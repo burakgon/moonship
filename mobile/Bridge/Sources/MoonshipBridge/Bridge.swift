@@ -78,12 +78,26 @@ public final class Bridge {
         let receive: Callback
         let single: Bool
         let blocksRecovery: Bool
+        let blocksUpgrade: Bool
         var tail = Data()
         var delivered = 0
         var deadline: ContinuousClock.Instant?
-        init(_ single: Bool, presentation: Bool = false, _ receive: @escaping Callback) {
+        init(_ single: Bool, request: Request? = nil, _ receive: @escaping Callback) {
             self.single = single
-            blocksRecovery = single && !presentation
+            // Fresh subscriptions re-offer size and focus. A speculative
+            // history page or program list must not strand a silent path.
+            // Leave all other commands and reads alone on a healthy path.
+            switch request {
+            case .resize, .focused:
+                blocksRecovery = false
+                blocksUpgrade = false
+            case .scroll, .programs:
+                blocksRecovery = false
+                blocksUpgrade = single
+            default:
+                blocksRecovery = single
+                blocksUpgrade = single
+            }
             self.receive = receive
             if single { deadline = .now + .seconds(20) }
         }
@@ -252,7 +266,7 @@ public final class Bridge {
     public var allowsUpgrade: Bool { allowsUpgrade(at: .now) }
     func allowsUpgrade(at now: ContinuousClock.Instant) -> Bool {
         ready && interactive && !paused && !preparing && writes.isEmpty
-            && !streams.values.contains(where: { $0.blocksRecovery })
+            && !streams.values.contains(where: { $0.blocksUpgrade })
             && lastWrite.map { now - $0 >= .milliseconds(650) } != false
     }
 
@@ -452,7 +466,9 @@ public final class Bridge {
     /// prepare a replacement on a previously responsive but now silent
     /// route. Any progress immediately cancels the speculative connection.
     static func quietDelay(roundTrip: Duration?, returning: Bool = false, standby: Bool = false) -> Duration? {
-        guard let roundTrip else { return nil }
+        // A verified Direct greeting and screen can precede the first
+        // pong. A second cut in that interval has no RTT to scale by.
+        guard let roundTrip else { return standby ? .milliseconds(750) : nil }
         // On return, input is paused until the original link or its
         // authenticated replacement answers. Starting after four trips
         // leaves only two for the new handshake before the foreground
@@ -566,15 +582,7 @@ public final class Bridge {
         }
         let id = try reserve()
         let packet = try Packet.request(request.encode(), id: id, open: true)
-        // Older Keepers acknowledge every resize separately. It is safe
-        // to replace a connection while geometry is pending. A new attach
-        // offers the current size, never a replay of keyboard input.
-        let presentation: Bool
-        switch request {
-        case .resize, .focused: presentation = true
-        default: presentation = false
-        }
-        let stream = Stream(single, presentation: presentation, receive)
+        let stream = Stream(single, request: request, receive)
         if stream.blocksRecovery { cancelQuietCheck() }
         streams[id] = stream
         transmit(packet)
@@ -585,10 +593,11 @@ public final class Bridge {
         try Task.checkCancellation()
         let id = try reserve()
         let packet = try Packet.request(request.encode(), id: id, open: true)
-        cancelQuietCheck()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                streams[id] = Stream(true) { continuation.resume(with: $0) }
+                let stream = Stream(true, request: request) { continuation.resume(with: $0) }
+                if stream.blocksRecovery { cancelQuietCheck() }
+                streams[id] = stream
                 transmit(packet)
             }
         } onCancel: {

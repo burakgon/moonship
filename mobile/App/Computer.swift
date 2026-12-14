@@ -277,6 +277,7 @@ final class Computer: Identifiable {
                 prepared?.session.close()
                 nextDirect?.pipe.close()
                 upgrade?.1.close()
+                if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
                 state = .suspended
                 link = nil
                 return
@@ -317,7 +318,17 @@ final class Computer: Identifiable {
                 } else if let direct {
                     session = nil
                     route = direct.route
+                } else if automatic, profile.activeDirect?.mode == .automatic,
+                    let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
+                    tools.account.matches(endpoint)
+                {
+                    // The listener can be down while the pinned SSH login
+                    // still works. Open a new channel on that login. The
+                    // ordinary greeting checks still precede any input.
+                    session = tools
+                    route = endpoint
                 } else {
+                    if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
                     if automatic, let access = profile.directAccess, access.mode == .direct {
                         guard access.ticket.valid else {
                             throw BridgeFailure.remote(
@@ -588,11 +599,18 @@ final class Computer: Identifiable {
                 let standbyRoute = wasLive && showing && !background && prepared == nil ? standby.take() : nil
                 var adopted = false
                 defer { if !adopted { standbyRoute?.session.close() } }
-                // An already verified replacement uses the same SSH login.
-                // Preserve its other channels, including previews and SFTP.
+                // A lost QUIC listener can end the stream before the quiet
+                // timer prepares a replacement. Give the independent SSH
+                // login one dial to survive a transport interruption. A
+                // failed handshake or a changed identity drops it as usual.
+                let interrupted =
+                    wasLive && !userStopped && profile.activeDirect?.mode == .automatic
+                    && proof != nil && proof?.device == profile.installation && proof?.keeper == profile.keeper
+                    && toolsEndpoint.map { profile.routes.contains($0) && ssh?.account.matches($0) == true } == true
+                    && DirectConnection.interrupted(error)
                 let keepTools =
                     !background && directDestination != nil && ssh?.active == true
-                    && (nextDirect != nil || prepared?.session === ssh)
+                    && (nextDirect != nil || prepared?.session === ssh || interrupted)
                 teardown(keepingMosh: profile.usesMosh, keepingTools: keepTools)
                 detail = error.localizedDescription
                 // Only transient path failures may keep a preview alive.
@@ -636,8 +654,9 @@ final class Computer: Identifiable {
                     state = .stopped(String(localized: "SSH shell ended. Open a new shell to continue."))
                     return
                 }
-                if direct != nil, nextDirect == nil, let liveFor, liveFor < .seconds(10) {
-                    directRetry.deferRetry(until: .now + .seconds(15))
+                if direct != nil, nextDirect == nil, let liveFor {
+                    directRetry.lost(
+                        after: liveFor, conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
                 }
                 errorCount += 1
                 state = .suspended

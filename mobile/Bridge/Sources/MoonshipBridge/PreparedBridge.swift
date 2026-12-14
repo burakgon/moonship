@@ -17,7 +17,7 @@ public struct PreparedBridge {
         routes: [Endpoint], credential: Credential, matching account: SSHSession.Account, greeting: Greeting
     ) async throws -> Self {
         guard !routes.isEmpty,
-            routes.allSatisfy({ $0.user == account.user && $0.fingerprints.contains(account.fingerprint) })
+            routes.allSatisfy({ account.matches($0) })
         else {
             throw BridgeFailure.changedDevice
         }
@@ -57,9 +57,7 @@ public struct PreparedBridge {
     public static func borrowing(
         _ ssh: SSHSession, on route: Endpoint, greeting: Greeting
     ) async throws -> Self {
-        guard ssh.active, ssh.account.user == route.user,
-            route.fingerprints.contains(ssh.account.fingerprint)
-        else { throw BridgeFailure.changedDevice }
+        guard ssh.active, ssh.account.matches(route) else { throw BridgeFailure.changedDevice }
         try Task.checkCancellation()
         let start = ContinuousClock.now
         let pipe = try await ssh.open(.execute(Bridge.command))

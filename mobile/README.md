@@ -533,9 +533,13 @@ route must prove the same account, host key, installation and Keeper,
 then answer a ping. Progress on the old route cancels this check. An
 unconfirmed keystroke or a pending operation such as creating a pane
 prevents this early handover. Replacing an SSH login also requires
-that no other channel is active on it. Resizing the terminal while
-folding and unacknowledged wheel events do not block recovery. When the app returns to the
-foreground, a responsive Direct route or a verified standby can begin
+that no other channel is active on it. Resizing while folding, reading
+history and fetching the program list do not block recovery. A Direct
+terminal or a verified standby can start the check after 750 ms of
+silence even before the first latency measurement.
+
+When the app returns to the foreground, a responsive Direct route or a
+verified standby can begin
 the check after two measured round trips, with a minimum of 180 ms.
 An eligible SSH route without a standby waits eight trips.
 Input remains paused until a fresh reply arrives. The normal foreground check allows 700 ms to
@@ -546,11 +550,17 @@ original deadline. A Direct peer that has already authenticated can
 get up to 400 ms for the service reply if the first handshake used
 most of that deadline. When the paired computer has two addresses,
 a fast first route cannot shorten the other route's handshake below
-510 ms.
+510 ms. If the Direct listener closes abruptly after verification,
+Automatic can keep an independent SSH login for files and previews
+through the next dial. It checks the saved account and key before
+reusing the login. A changed identity still stops the terminal.
 
 While the SSH terminal remains usable, Automatic checks for Direct
 again at increasing intervals. A network change can trigger an earlier
-attempt. The app waits for an idle, visible workspace, verifies the
+attempt. A single short-lived connection can retry after three seconds
+under normal power and network conditions. Consecutive short-lived
+connections leave at least 15 seconds between attempts on the same
+path. The app waits for an idle, visible workspace, verifies the
 same installation and Keeper, then requires a fresh ping reply, a
 terminal list and a complete screen for the selected pane. If the user
 types, changes panes or starts reading history, the attempt is discarded.
@@ -700,6 +710,17 @@ the second address. Both tests require the original app, terminal,
 local port and a working HTTP response. The restore test also checks
 that the transport error count stays unchanged. With `--stream` the
 terminal must display the final marker from a synthetic output burst.
+
+For two changes before a slow path has answered its first ping, add
+`--hold 125` to the switch test. The default hold is 750 ms. Add
+`--outage 4` to silence both UDP paths between switches. This checks the
+SSH preview during the interruption and measures time from restoring
+UDP to the next Direct screen. Rapid, repeated outages can delay a new
+attempt to conserve power. Use `--restart-listener --delay 40` to test a
+hard close instead. It restarts only the isolated loopback listener and
+requires a working HTTP response on the original port at each new grid.
+Combine it with `--outage 4` to require the SSH fallback and keep
+checking the original preview until Direct takes over again.
 
 Use `--load 75 --delay 115 --drop-every 33` to drop every 33rd datagram
 in each direction while generating both short updates and bursts. The
