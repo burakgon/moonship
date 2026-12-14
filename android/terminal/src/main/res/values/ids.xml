@@ -1,0 +1,8 @@
+<resources>
+    <item type="id" name="terminal_earliest" />
+    <item type="id" name="terminal_live" />
+    <item type="id" name="terminal_previous_prompt" />
+    <item type="id" name="terminal_next_prompt" />
+    <item type="id" name="terminal_show_keyboard" />
+    <item type="id" name="terminal_clear_selection" />
+</resources>

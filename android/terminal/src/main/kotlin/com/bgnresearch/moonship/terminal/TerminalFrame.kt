@@ -25,6 +25,8 @@ internal class TerminalFrame {
     val imageCount get() = meta[13].toInt()
     var hasBlink = false
         private set
+    var revision = 0L
+        private set
 
     fun read(handle: Long) {
         if (!NativeTerminal.frame(handle, meta, runs, chars, images)) {
@@ -33,6 +35,7 @@ internal class TerminalFrame {
             if (images.size < imageCount * IMAGE) images = LongArray(capacity(imageCount) * IMAGE)
             check(NativeTerminal.frame(handle, meta, runs, chars, images))
         }
+        revision++
         hasBlink = false
         for (i in 0 until runCount) {
             if (runs[i * RUN + FLAGS] and BLINK != 0) {
