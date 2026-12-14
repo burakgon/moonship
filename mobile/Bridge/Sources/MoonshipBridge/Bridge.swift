@@ -98,7 +98,7 @@ public final class Bridge {
             case .resize, .focused:
                 blocksRecovery = false
                 blocksUpgrade = false
-            case .scroll, .programs:
+            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox:
                 blocksRecovery = false
                 blocksUpgrade = single
             default:

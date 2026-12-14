@@ -52,6 +52,7 @@ public struct Sidebar: Sendable, Equatable {
     public var unseen: Set<TerminalID> = []
     public var parents: [TerminalID: TerminalID] = [:]
     public var focus: TerminalID?
+    public var inboxRevision: UInt64 = 0
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -72,6 +73,8 @@ public struct Facts: Sendable, Equatable, Identifiable {
     public var folder = "", name = ""
     public var exitStatus: Int32?
     public var marks: UInt64 = 0
+    public var questions: UInt32 = 0
+    public var questionRevision: UInt64 = 0
     public var inferred = false, conversation = false
     public init(id: TerminalID) { self.id = id }
 
@@ -79,7 +82,14 @@ public struct Facts: Sendable, Equatable, Identifiable {
         [name, title, app, program].first { !$0.isEmpty } ?? "Terminal \(id)"
     }
 
-    public var needsAttention: Bool { ["blocked", "done", "error"].contains(status) }
+    public var attentionStatus: String {
+        questions > 0 && exitStatus == nil ? "blocked" : status
+    }
+    public var attentionKind: String {
+        if status == "blocked" && (kind == "permission" || kind == "auth") { return kind }
+        return questions > 0 && exitStatus == nil ? "question" : kind
+    }
+    public var needsAttention: Bool { exitStatus == nil && ["blocked", "done", "error"].contains(attentionStatus) }
 }
 
 public struct Turn: Sendable, Equatable, Identifiable {
@@ -92,7 +102,7 @@ public struct Turn: Sendable, Equatable, Identifiable {
     public let parent: TerminalID
     public let agent, model: String
     public let task: Bool
-    public let question, key: String
+    public let question, key, folder: String
     public let state: State
     public let answer: String
 }
@@ -166,7 +176,12 @@ public enum Request: Sendable {
     case workspace(WorkspaceRequest)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
+    case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case history(String)
+    case agentOverview
+    case agentTurn(String)
+    case humanReply(TerminalID, String, String, String)
+    case dismissQuestions(TerminalID, UInt64)
     case inbox(TerminalID)
     case reply(TerminalID, String, String, String)
     case resume(TerminalID, String)
@@ -251,8 +266,9 @@ public enum Request: Sendable {
             w.tag(35, id)
             for helper in helpers { w.u32(helper) }
         case .programs: w.tag(39)
-        case .ask(let parent, let agent, let model, let task, let text, let key):
-            w.tag(40, 1, parent)
+        case .ask(let parent, let agent, let model, let task, let text, let key),
+            .askTab(let parent, let agent, let model, let task, let text, let key):
+            if case .askTab = self { w.tag(40, 15, parent) } else { w.tag(40, 1, parent) }
             w.string(agent)
             w.string(model)
             w.flag(task)
@@ -260,12 +276,18 @@ public enum Request: Sendable {
             w.string(key)
             w.string("")
             w.u32(0)
-        case .history(let receipt):
+        case .agentOverview: w.tag(40, 14)
+        case .dismissQuestions(let id, let revision):
+            guard id > 0, revision != 0 else { throw BridgeFailure.malformed }
+            w.tag(49, id)
+            w.u64(revision)
+        case .history(let receipt), .agentTurn(let receipt):
             w.tag(40, 2)
             w.string(receipt)
-            w.flag(true)
-        case .reply(let parent, let receipt, let text, let key):
-            w.tag(40, 7, parent)
+            if case .history = self { w.flag(true) } else { w.flag(false) }
+        case .reply(let parent, let receipt, let text, let key),
+            .humanReply(let parent, let receipt, let text, let key):
+            if case .humanReply = self { w.tag(40, 18, parent) } else { w.tag(40, 7, parent) }
             w.string(receipt)
             w.string(text)
             w.string(key)
@@ -355,6 +377,11 @@ public enum Reply: Sendable, Equatable {
             if r.available > 0 { f.folder = try r.string() }
             if r.available > 0 { f.name = try r.string() }
             if r.available > 0 { f.conversation = try r.flag() }
+            if r.available > 0 {
+                f.questions = try r.u32()
+                f.questionRevision = try r.u64()
+                guard (1...128).contains(f.questions), f.questionRevision != 0 else { throw BridgeFailure.malformed }
+            }
             return .facts(f)
         case 15: return try .foreground(r.string(), r.flag())
         case 16: return .restored(try r.ids())
@@ -489,6 +516,7 @@ struct Reader {
         }
         let focus = try u32()
         layout.focus = focus > 0 ? focus - 1 : nil
+        if available > 0 { layout.inboxRevision = try u64() }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
     }
@@ -505,12 +533,12 @@ struct Reader {
         let task = try flag()
         let question = try string()
         let key = try string()
-        _ = try string()
+        let folder = try string()
         guard let state = Turn.State(rawValue: try u32()) else { throw BridgeFailure.malformed }
         return try Turn(
             id: id, terminal: terminal, number: number, depth: depth,
             isUser: flags & 1 != 0, unread: flags & 2 != 0, ran: flags & 4 != 0,
             shortened: flags & 8 != 0, parent: parent, agent: agent,
-            model: model, task: task, question: question, key: key, state: state, answer: string())
+            model: model, task: task, question: question, key: key, folder: folder, state: state, answer: string())
     }
 }
