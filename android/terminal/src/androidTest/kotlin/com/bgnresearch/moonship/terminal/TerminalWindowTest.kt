@@ -52,6 +52,79 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun firstGridFlushPrecedesIdleWarmupAndLiveTopLinksUseTheOverlappingRow() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val warmed = CountDownLatch(1)
+            val order = mutableListOf<String>()
+            val owner = object : Events() {
+                override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                    order.add("write")
+                    return super.onWrite(bytes, wheel)
+                }
+                override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                    order.add("history")
+                    super.onRequestHistory(top, complete)
+                    complete(TerminalPage(18, 0, 20, "a\r\nhttps://example.org/path".encodeToByteArray()))
+                    warmed.countDown()
+                }
+            }
+            scenario.onActivity {
+                val view = it.top
+                view.screen?.close()
+                view.callbacks = owner
+                view.awaitingScreen = true
+                assertTrue(view.paste("first"))
+                // A lone token after a completely full row is intentionally
+                // treated as a hard-wrapped URL continuation by mobile/Engine.
+                view.screen = TerminalScreen(12, 3, 20, "ple.org/path\r\nnext line".encodeToByteArray())
+                assertTrue(order.isEmpty())
+                view.awaitingScreen = false
+                assertEquals(listOf("write"), order)
+                it.bottom.previewOnly = true
+                it.bottom.screen?.close()
+                it.bottom.screen = TerminalScreen(12, 3, 20)
+            }
+            assertTrue(warmed.await(3, TimeUnit.SECONDS))
+            scenario.onActivity {
+                val g = requireNotNull(it.top.projection)
+                it.top.tapAt(g.colWidth * 2.5f, g.rowHeight * 0.5f)
+                assertEquals(listOf("write", "history"), order)
+                assertEquals(listOf("first"), owner.writes)
+                assertEquals(18L, owner.requests.single().first)
+                assertTrue(it.bottomEvents.requests.isEmpty())
+                assertEquals(listOf("https://example.org/path"), owner.links)
+                assertFalse(it.top.readingHistory)
+                assertTrue(owner.positions.isEmpty())
+            }
+        }
+    }
+
+    @Test fun userJumpDoesNotWaitForUnrelatedWarmup() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val pending = CountDownLatch(1)
+            val owner = object : Events() {
+                override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                    super.onRequestHistory(top, complete)
+                    pending.countDown()
+                }
+            }
+            scenario.onActivity {
+                it.top.screen?.close()
+                it.top.callbacks = owner
+                it.top.screen = TerminalScreen(24, 6, 500)
+            }
+            assertTrue(pending.await(3, TimeUnit.SECONDS))
+            scenario.onActivity {
+                it.top.scrollToRow(30)
+                assertEquals(listOf(495L, 30L), owner.requests.map { entry -> entry.first })
+                owner.requests[1].second(TerminalPage(30, 0, 500, "wanted".encodeToByteArray()))
+                owner.requests[0].second(TerminalPage(495, 0, 500, "old".encodeToByteArray()))
+                assertTrue(it.top.visibleText.startsWith("wanted"))
+                assertEquals(30L, it.top.historyPosition?.top)
+            }
+        }
+    }
+
     @Test fun denseHardwareRowsPreserveNeighborsAcrossEditsEmptyLinesAndColorChanges() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             fun checkGrid(output: String, expected: (Int, Int) -> Int) {

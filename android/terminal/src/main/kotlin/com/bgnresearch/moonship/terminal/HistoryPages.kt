@@ -59,9 +59,32 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     private fun cancelRequests() {
+        view.removeCallbacks(warmLive)
         view.removeCallbacks(warmEdges)
         pending.clear()
         failed.clear()
+    }
+
+    /** Allow first-grid input and measurement to finish before any speculation. */
+    fun warm() {
+        view.removeCallbacks(warmLive)
+        if (view.isAttachedToWindow && !reading && view.acceptsPointer &&
+            live?.history == TerminalHistory.RECENT) view.postDelayed(warmLive, 220)
+    }
+
+    fun cancelWarmup() {
+        view.removeCallbacks(warmLive)
+        view.removeCallbacks(warmEdges)
+        if (!reading) pending.clear()
+    }
+
+    private val warmLive = Runnable {
+        val screen = live ?: return@Runnable
+        if (!view.isShown || !view.acceptsPointer || reading || !canScroll || screen.history != TerminalHistory.RECENT ||
+            screen.columns * screen.rows > 65536) return@Runnable
+        // An overlapping row lets the VT engine retain a final soft wrap.
+        val top = maxOf(start, screen.first - maxOf(1, screen.rows - 1))
+        if (top < screen.start) load(top)
     }
 
     fun output() {
@@ -102,7 +125,8 @@ internal class HistoryPages(private val view: TerminalView) {
             bottom()
             return
         }
-        if (moving || parked) cancelRequests()
+        // An explicit jump must not queue behind an unrelated speculative load.
+        if (moving || parked || wanted == null && top !in pending) cancelRequests()
         moving = false
         parked = false
         wanted = top
@@ -140,7 +164,8 @@ internal class HistoryPages(private val view: TerminalView) {
     private val warmEdges = Runnable {
         val screen = live ?: return@Runnable
         val top = position?.top ?: return@Runnable
-        if (moving || wanted != null || view.previewOnly || screen.alternate) return@Runnable
+        if (moving || wanted != null || !view.isShown || !view.acceptsPointer || screen.alternate ||
+            screen.columns * screen.rows > 65536) return@Runnable
         val step = maxOf(1, screen.rows - 1)
         if (top > start) load(maxOf(start, top - step))
         if (top + step < screen.start) load(top + step)

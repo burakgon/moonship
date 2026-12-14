@@ -66,6 +66,7 @@ class TerminalView @JvmOverloads constructor(
             field = value
             if (!releasing) {
                 reportSize()
+                pages.warm()
                 restartEditor()
                 invalidate()
             }
@@ -112,6 +113,7 @@ class TerminalView @JvmOverloads constructor(
             cancelInput()
             isFocusableInTouchMode = value && !previewOnly
             isFocusable = value && !previewOnly
+            if (value) pages.warm()
             invalidate()
         }
 
@@ -142,6 +144,7 @@ class TerminalView @JvmOverloads constructor(
                     onFailure = { owner.onInputRejected() },
                 )
                 if (destination == null) cancelInput()
+                else pages.warm()
             }
             invalidate()
         }
@@ -374,6 +377,7 @@ class TerminalView @JvmOverloads constructor(
             if (screen?.isClosed == true) screen = null else screen?.observe(observer, true)
         }
         updateProjection()
+        pages.warm()
         invalidate()
     }
 
@@ -470,6 +474,7 @@ class TerminalView @JvmOverloads constructor(
 
     fun cancelInput() {
         inputGeneration++
+        pages.cancelWarmup()
         input.cancel()
         firstGrid.cancel()
         touch.cancel()
@@ -578,7 +583,10 @@ class TerminalView @JvmOverloads constructor(
 
     internal fun historyChanged() {
         val position = pages.position
-        if (!readingHistory) layers.clear()
+        if (!readingHistory) {
+            layers.clear()
+            pages.warm()
+        }
         if (position != lastPosition) {
             lastPosition = position
             callbacks.onHistory(position)
