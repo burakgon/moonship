@@ -1059,6 +1059,27 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     until(|| app.scene().contains("change stage "));
     assert!(app.ask("copy").contains("activeID"));
     maybe_save_frame(&mut app, &pair.here.0, "review-studio");
+    app.ask("find");
+    app.ask("paste active");
+    until(|| app.scene().contains(" 1 / 2 "));
+    app.click("change allfiles");
+    until(|| app.scene().contains(" 1 / 3 Searched 4 changes"));
+    app.ask("find-next");
+    app.ask("find-next");
+    until(|| app.scene().contains(" 3 / 3 Searched 4 changes"));
+    maybe_save_frame(&mut app, &pair.here.0, "review-search-all");
+    app.ask("resize 360 520");
+    maybe_save_frame(&mut app, &pair.here.0, "review-search-compact");
+    app.ask("find-previous");
+    until(|| app.scene().contains(" 2 / 3 Searched 4 changes"));
+    app.ask("select-all");
+    app.ask("commit activeID");
+    until(|| app.scene().contains(" 1 / 2 Searched 4 changes"));
+    app.ask("select-all");
+    app.ask("commit no-match");
+    until(|| app.scene().contains("No match Searched 4 changes"));
+    app.click("change endfind");
+    app.ask("resize 1160 792");
     app.click("change-scope staged");
     assert!(app.scene().contains("change-file 1 ") && !app.scene().contains("change-file 2 "));
     app.click("change-scope unstaged");
@@ -1120,6 +1141,25 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     app.click("change close");
     until(|| !app.scene().contains("change stage "));
     assert!(pair.here.ok(&["read", local.trim()]).trim().is_empty());
+    assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
+
+    // A binary file sorts first. Search must still reach the other files.
+    std::fs::write(project.join("A.bin"),[1,0,3,5,0,7]).unwrap();
+    app.ask("resize 1000 650");
+    app.click(&it);
+    until(|| app.scene().contains("change find "));
+    app.click("change find");
+    app.ask("paste active");
+    until(|| app.scene().contains(" 1 / 3+ 3 searched · 1 unavailable"));
+    maybe_save_frame(&mut app,&pair.here.0,"review-search-unavailable");
+    app.click("change endfind");
+    app.click("change-scope staged");
+    until(|| app.scene().contains("change stage "));
+    app.click("change find");
+    app.ask("paste activeID");
+    until(|| app.scene().contains(" 1 / 2 Searched 2 changes"));
+    app.click("change endfind");
+    app.click("change close");
     assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
 }
 

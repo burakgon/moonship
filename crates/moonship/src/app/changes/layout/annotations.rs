@@ -164,7 +164,16 @@ impl Changes {
             comment.x - code.x - px(22.),
             footer.height,
         );
-        if (px(420.)..px(470.)).contains(&code.width) {
+        if self.find.open && g.narrow {
+            let status = self.find.progress().unwrap_or_default();
+            let name = visible(file.path.rsplit('/').next().unwrap_or(""));
+            let label = if status.is_empty() {
+                name
+            } else {
+                format!("{name}  ·  {status}")
+            };
+            c.p.text(left, &label, Style::Message, Align::Start, chrome.secondary);
+        } else if (px(420.)..px(470.)).contains(&code.width) {
             c.icon(
                 Copy,
                 box_at(left.x, stage.y, px(32.), stage.height),

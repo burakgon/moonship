@@ -18,6 +18,7 @@ fn sample() -> Changes {
             text: "@@ -1,2 +1,2 @@\n-old\n+new\n same\n".into(),
             digest: [42; 32],
         })
+        .map(Arc::new)
         .unwrap(),
     );
     ui.list = Some(List {
@@ -61,7 +62,10 @@ fn ties_feedback_to_the_original_patch_and_connection() {
     books.restore(&mut different);
     assert!(different.review.notes.is_empty());
     different.id = origin.id;
-    different.diff.as_mut().unwrap().patch.digest = [7; 32];
+    Arc::get_mut(different.diff.as_mut().unwrap())
+        .unwrap()
+        .patch
+        .digest = [7; 32];
     books.restore(&mut different);
     assert_eq!(different.note_at(2), None);
     let text = different.draft().unwrap();
@@ -126,6 +130,8 @@ fn every_control_fits_the_smallest_window_and_hits_its_own_center() {
                     detail,
                 );
                 ui.fit(g);
+                ui.find.open = detail;
+                ui.find.typing = detail;
                 for modal in [
                     Modal::None,
                     Modal::Edit,

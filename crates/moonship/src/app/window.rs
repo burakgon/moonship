@@ -1205,7 +1205,7 @@ impl Viewer {
             return matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. });
         }
         match event {
-            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Review | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
+            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Review | Command::Find | Command::FindNext | Command::FindPrevious | Command::SelectAll | Command::CloseTerminal)) => {
                 self.put_away_changes();
                 view.request_frame();
                 return false;

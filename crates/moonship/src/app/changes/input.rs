@@ -32,7 +32,16 @@ impl Changes {
     }
     pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
         let g = self.geometry(size, scale);
-        self.scene(g, theme).describe(self.id, g.panel)
+        let mut s = self.scene(g, theme).describe(self.id, g.panel);
+        if self.find.open {
+            s += &format!(
+                "matches status {} {} {}\n",
+                g.code,
+                self.find.status(),
+                self.find.progress().unwrap_or_default()
+            );
+        }
+        s
     }
 
     fn change_file(&mut self, view: View, g: Geometry, direction: isize) {
@@ -71,12 +80,34 @@ impl Changes {
         );
     }
     fn text(&mut self, view: View, text: &str, pasted: bool) {
-        if !self.searching {
+        if !self.searching && !self.find.typing {
             return;
         }
-        self.filter.clear_composing();
-        if self.filter.insert(text, pasted) {
+        let f = self.input_field();
+        f.clear_composing();
+        if f.insert(text, pasted) {
+            self.query_changed(view)
+        }
+    }
+    fn input_field(&mut self) -> &mut super::TextField {
+        if self.find.typing {
+            &mut self.find.field
+        } else {
+            &mut self.filter
+        }
+    }
+    fn query_changed(&mut self, view: View) {
+        if self.find.typing {
+            self.scan(view)
+        } else {
             self.filter_changed(view)
+        }
+    }
+    fn focus_search(&self, g: Geometry) -> Action {
+        if self.file.is_some() && (!g.narrow || self.detail) && !self.searching {
+            Action::Find
+        } else {
+            Action::Search
         }
     }
 
@@ -130,6 +161,9 @@ impl Changes {
             };
         }
         if key.code == 0x35 {
+            if self.find.open {
+                return Some(EndFind);
+            }
             if self.searching {
                 if self.filter.value.is_empty() {
                     self.searching = false;
@@ -149,51 +183,65 @@ impl Changes {
         let base = key.base.to_ascii_lowercase();
         if primary {
             match base.as_str() {
-                "f" => return Some(Search),
+                "f" => return Some(self.focus_search(g)),
                 "r" => return Some(Refresh),
-                "a" if self.searching => {
-                    self.filter.select_all();
+                "g" if self.find.open => return Some(if shift { PrevMatch } else { NextMatch }),
+                "a" if self.searching || self.find.typing => {
+                    self.input_field().select_all();
                     return None;
                 }
-                "c" if self.searching => {
-                    if let Some(text) = self.filter.selected_text() {
-                        let _ = view.set_pasteboard_text(text);
+                "x" | "c" if self.searching || self.find.typing => {
+                    if let Some(t) = self.input_field().selected_text()
+                        && view.set_pasteboard_text(t).is_ok()
+                        && base == "x"
+                    {
+                        self.input_field().delete_selection();
+                        self.query_changed(view)
                     }
                     return None;
                 }
                 "c" => return Some(Copy),
                 #[cfg(target_os = "linux")]
-                "v" if self.searching => {
+                "v" if self.searching || self.find.typing => {
                     view.read_paste();
                     return None;
                 }
                 _ => {}
             }
         }
-        if self.searching {
-            let f = &mut self.filter;
+        if self.searching || self.find.typing {
+            let finding = self.find.typing;
+            let f = self.input_field();
             match key.code {
                 0x33 => {
                     if f.backspace(word, cmd) {
-                        self.filter_changed(view)
+                        self.query_changed(view)
                     }
                 }
                 0x75 => {
                     if f.delete_forward(word, cmd) {
-                        self.filter_changed(view)
+                        self.query_changed(view)
                     }
                 }
                 0x7b => f.move_left(shift, word, cmd),
                 0x7c => f.move_right(shift, word, cmd),
                 0x73 => f.set_cursor(0, shift),
                 0x77 => f.set_cursor(f.value.len(), shift),
+                0x24 | 0x4c | 0x7d | 0x7e if finding => {
+                    return Some(if shift || key.code == 0x7e {
+                        PrevMatch
+                    } else {
+                        NextMatch
+                    });
+                }
+                0x30 if finding => return Some(EndFind),
                 0x7e => self.change_file(view, g, -1),
                 0x7d => self.change_file(view, g, 1),
                 0x24 | 0x4c | 0x30 => {
                     self.searching = false;
                     return self.current().map(File);
                 }
-                _ if !primary => self.text(view, &key.text, false),
+                _ if !primary && !ctrl => self.text(view, &key.text, false),
                 _ => {}
             }
             return None;
@@ -253,7 +301,7 @@ impl Changes {
         match m.kind {
             MouseKind::Moved => {
                 window::set_pointer(match hit {
-                    Some(Search | Body) => Pointer::Text,
+                    Some(Search | Find | Body) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
                 });
@@ -280,6 +328,7 @@ impl Changes {
             {
                 if first != to || self.dragging {
                     if !self.dragging {
+                        self.find.close();
                         self.select(first, m.modifiers & modifiers::SHIFT != 0);
                     }
                     self.dragging = true;
@@ -379,9 +428,12 @@ impl Changes {
             Event::Text(t) | Event::Paste(t) if self.modal == Modal::None && !self.busy() => {
                 self.text(view, t, matches!(event, Event::Paste(_)))
             }
-            Event::Marked { text, selected } if self.modal == Modal::None && self.searching => {
-                self.filter.composing = text.clone();
-                self.filter.composing_cursor = *selected;
+            Event::Marked { text, selected }
+                if self.modal == Modal::None && (self.searching || self.find.typing) =>
+            {
+                let f = self.input_field();
+                f.composing = text.clone();
+                f.composing_cursor = *selected;
             }
             Event::Scroll(s) if self.modal == Modal::Notes && s.dy != 0. => {
                 let count = self.review.notes.len();
@@ -409,8 +461,18 @@ impl Changes {
             }
             Event::Command(n) => match Command::numbered(*n) {
                 Some(Command::CloseTerminal | Command::Review) => action = Some(Close),
-                Some(Command::Find) if self.modal == Modal::None => action = Some(Search),
-                Some(Command::SelectAll) if self.searching => self.filter.select_all(),
+                Some(Command::Find) if self.modal == Modal::None => {
+                    action = Some(self.focus_search(g))
+                }
+                Some(Command::FindNext) if self.modal == Modal::None && self.find.open => {
+                    action = Some(NextMatch)
+                }
+                Some(Command::FindPrevious) if self.modal == Modal::None && self.find.open => {
+                    action = Some(PrevMatch)
+                }
+                Some(Command::SelectAll) if self.searching || self.find.typing => {
+                    self.input_field().select_all()
+                }
                 _ => {}
             },
             Event::Mouse(m) => return self.pointer(view, m, g, theme),
@@ -419,8 +481,8 @@ impl Changes {
                 self.pressed = None;
                 self.dragging = false;
             }
-            Event::Copy if self.searching => {
-                if let Some(text) = self.filter.selected_text() {
+            Event::Copy if self.searching || self.find.typing => {
+                if let Some(text) = self.input_field().selected_text() {
                     let _ = view.set_pasteboard_text(text);
                 }
             }

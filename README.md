@@ -112,8 +112,21 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 ### Review an agent’s changes
 
 Open **Changes** above the terminal or choose **File → Review Changes…**
-(⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Pick a file to compare lines
-and ask about a change. **Ask agent…** opens a draft for review.
+(⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Choose **Staged** to see what
+would go into a commit. Choose **Unstaged** for the remaining edits.
+
+- Pick a file and press ⌘F on Mac or Ctrl+F on Linux to search its patch.
+  **All files** extends the search to the filtered list. Return and
+  Shift+Return move between matches. Press Escape to keep reading.
+- Double-click a line to comment, or drag over several lines in one
+  change and choose **+ Note**. You can also use Shift+↑ or Shift+↓
+  and press C. Add more notes in other files.
+- Choose **Notes** to edit or remove a comment, then **Draft with agent…**
+  to collect the original lines and your notes in one message. Read and
+  edit it before sending. Unsent notes stay in that window for the same
+  computer, terminal and folder. Closing the window clears them.
+- For a single question, select a line and choose **Ask agent…**.
+
 **Stage file…** and **Unstage file…** ask for confirmation before
 changing the Git index on the selected computer. If the patch changed
 while you were reading it, refresh and review it again.

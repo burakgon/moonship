@@ -1,6 +1,7 @@
 //! Git review stays attached to its opening terminal, including when
 //! another computer has a terminal with the same number.
 mod diff;
+mod find;
 mod input;
 mod layout;
 mod notes;
@@ -14,7 +15,7 @@ use crate::{
 use desktop::window::View;
 use diff::{Diff, Kind, Row};
 pub use notes::{Notebooks, Origin};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -22,6 +23,11 @@ enum Action {
     Refresh,
     Files,
     Search,
+    Find,
+    AllFiles,
+    EndFind,
+    NextMatch,
+    PrevMatch,
     Clear,
     File(usize),
     Line(usize),
@@ -81,8 +87,9 @@ pub struct Changes {
     list: Option<List>,
     filtered: Vec<usize>,
     filter: TextField,
+    find: find::Find,
     pending: Option<Pending>,
-    diff: Option<Diff>,
+    diff: Option<Arc<Diff>>,
     file: Option<File>,
     selected: Option<usize>,
     anchor: Option<usize>,
@@ -120,6 +127,7 @@ impl Changes {
             list: None,
             filtered: vec![],
             filter: TextField::new(String::new(), false),
+            find: find::Find::default(),
             pending: None,
             diff: None,
             file: None,
@@ -188,6 +196,7 @@ impl Changes {
             return;
         }
         self.modal = Modal::None;
+        self.find.close();
         self.clear_diff();
         self.list = None;
         self.filtered.clear();
@@ -209,6 +218,7 @@ impl Changes {
     }
 
     pub fn wake(&mut self, view: View) {
+        self.find_wake(view);
         let Some(p) = &self.pending else { return };
         let result = match p.receiver.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
@@ -233,7 +243,10 @@ impl Changes {
             }
             Ok(Page::Patch(d)) => {
                 if self.file.as_ref() == Some(&d.patch.file) {
-                    self.diff = Some(d)
+                    self.diff = Some(Arc::new(d));
+                    if self.find.open {
+                        self.scan(view);
+                    }
                 } else {
                     self.problem = Some("The file list changed. Refresh to review it again.")
                 }
@@ -256,6 +269,9 @@ impl Changes {
                 }
                 self.notice = None;
                 self.problem = Some(error);
+                if self.find.open && self.find.all {
+                    self.scan(view)
+                }
             }
         }
         view.request_frame()
@@ -348,6 +364,30 @@ impl Changes {
         self.pressed = None;
         self.hovering = None;
         self.notice = None;
+        if !matches!(action, Find | AllFiles | NextMatch | PrevMatch) {
+            self.find.typing = false;
+        }
+        if matches!(
+            action,
+            Search
+                | Clear
+                | Files
+                | Scope(_)
+                | Refresh
+                | File(_)
+                | Stage
+                | Comment
+                | CommentAt(_)
+                | Notes
+                | Edit(_)
+                | Draft
+                | Line(_)
+                | Extend(_)
+                | Previous
+                | Next
+        ) {
+            self.find.close()
+        }
         match action {
             Close => return Outcome::Close,
             Files => {
@@ -356,6 +396,14 @@ impl Changes {
                 self.modal = Modal::None;
             }
             Refresh => self.refresh(view),
+            Find => self.start_find(view),
+            AllFiles => {
+                self.find.all = !self.find.all || self.diff.is_none();
+                self.find.typing = true;
+                self.scan(view);
+            }
+            NextMatch | PrevMatch => self.step_hit(action == PrevMatch),
+            EndFind => self.find.close(),
             Search => {
                 self.detail = false;
                 self.searching = true;

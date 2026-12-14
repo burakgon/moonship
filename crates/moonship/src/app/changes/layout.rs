@@ -1,5 +1,6 @@
 use super::{Action, Changes, Kind, Modal, diff::visible};
 mod annotations;
+mod find;
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -245,7 +246,8 @@ impl Canvas<'_> {
 impl Changes {
     pub(super) fn fit(&mut self, g: Geometry) {
         if g.code.width > 0 {
-            self.prepare(g.columns)
+            self.prepare(g.columns);
+            self.reveal_match(g)
         }
         self.files_scroll = self
             .files_scroll
@@ -334,7 +336,21 @@ impl Changes {
             title_end - name_x - px(6.),
             px(22.),
         );
-        c.p.text(name, "Changes", Style::Dialog, Align::Start, chrome.label);
+        let searching_file = self.file.as_ref().filter(|_| self.find.open);
+        let label = searching_file.map_or("Changes".to_string(), |f| {
+            visible(f.path.rsplit('/').next().unwrap_or(""))
+        });
+        c.p.text(
+            name,
+            &label,
+            if searching_file.is_some() {
+                Style::Heading
+            } else {
+                Style::Dialog
+            },
+            Align::Start,
+            chrome.label,
+        );
         let host = if self.connection.remote() {
             self.connection.name()
         } else {
@@ -348,7 +364,19 @@ impl Changes {
             .next()
             .unwrap_or_default();
         let mut location = format!("{}  /  {}", visible(host), visible(folder));
-        if let Some(list) = &self.list {
+        if g.narrow
+            && let Some(summary) = self.find.progress()
+        {
+            location = summary;
+        } else if let Some(f) = searching_file {
+            location = format!(
+                "{}  ·  {location}",
+                if f.staged { "Staged" } else { "Unstaged" }
+            );
+        }
+        if let Some(list) = &self.list
+            && !(self.find.open && g.narrow)
+        {
             location.push_str(&format!("  ·  {}", visible(&list.branch)))
         }
         c.p.text(
@@ -411,51 +439,8 @@ impl Changes {
                     filter.width - px(57.),
                     filter.height,
                 );
-                let v = &self.filter.value;
-                let f = &self.filter;
-                let placeholder = v.is_empty() && f.composing.is_empty() && !self.searching;
-                if placeholder {
-                    c.p.text(
-                        field,
-                        "Filter files",
-                        Style::Entry,
-                        Align::Start,
-                        chrome.secondary,
-                    )
-                } else {
-                    let n = (field.width / px(8.).max(1)).max(2) as usize;
-                    let pre = &v[..f.cursor];
-                    let start = pre.char_indices().rev().nth(n - 2).map_or(0, |(i, _)| i);
-                    let text = format!("{}{}{}", &v[start..f.cursor], f.composing, &v[f.cursor..]);
-                    if self.searching {
-                        let caret = |i: usize| {
-                            box_at(
-                                field.x
-                                    + (v[start..i.max(start)].chars().count() as i32 * px(7.6))
-                                        .min(field.width),
-                                field.y + px(7.),
-                                px(1.).max(1),
-                                field.height - px(14.),
-                            )
-                        };
-                        let at = caret(f.cursor);
-                        scene.cursor = Some(at);
-                        if let Some((a, b)) = f.selection() {
-                            c.p.fill(
-                                Rect {
-                                    width: caret(b).x - caret(a).x,
-                                    ..caret(a)
-                                },
-                                2.,
-                                tint(c.accent, 70),
-                            )
-                        } else {
-                            c.p.fill(at, 0., tint(chrome.status[1], 255))
-                        }
-                    }
-                    c.p.text(field, &text, Style::Diff, Align::Start, chrome.label);
-                }
-                if !v.is_empty() {
+                scene.cursor = c.query(field, &self.filter, self.searching, "Filter files");
+                if !self.filter.value.is_empty() {
                     c.icon(
                         Action::Clear,
                         box_at(end(filter) - px(27.), filter.y + px(3.), px(26.), px(26.)),
@@ -485,14 +470,16 @@ impl Changes {
                     self.file_rows(&mut c, g, list);
                 }
                 let count = self.filtered.len();
-                let summary = format!(
-                    "{count} {}  ·  {} staged",
-                    if count == 1 { "change" } else { "changes" },
-                    self.filtered
-                        .iter()
-                        .filter(|&&i| list.files[i].staged)
-                        .count()
-                );
+                let summary = self.find.progress().unwrap_or_else(|| {
+                    format!(
+                        "{count} {}  ·  {} staged",
+                        if count == 1 { "change" } else { "changes" },
+                        self.filtered
+                            .iter()
+                            .filter(|&&i| list.files[i].staged)
+                            .count()
+                    )
+                });
                 c.p.text(
                     box_at(x, footer.y, g.list.width - px(28.), footer.height),
                     self.notice.as_deref().unwrap_or(&summary),
@@ -503,6 +490,9 @@ impl Changes {
             }
             if g.code.width > 0 {
                 self.content(&mut c, g, footer);
+                if self.find.open && self.file.is_some() {
+                    scene.cursor = self.find_bar(&mut c, g)
+                }
             }
         } else if let Some(error) = &self.problem {
             c.message(area, "Changes unavailable", error)
@@ -559,7 +549,11 @@ impl Changes {
             let badge = box_at(r.x + px(9.), y + px(13.), px(22.), px(22.));
             c.p.fill(badge, 6., tint(color, 27));
             c.p.text(badge, status, Style::Caption, Align::Center, color);
-            let count = self.review.notes.iter().filter(|n| n.file == *path).count();
+            let count = if self.find.open && self.find.all {
+                self.find.count(at)
+            } else {
+                self.review.notes.iter().filter(|n| n.file == *path).count()
+            };
             if count > 0 {
                 let chip = box_at(end(r) - px(31.), y + px(7.), px(23.), px(17.));
                 c.p.fill(chip, 8., tint(chrome.status[1], 32));
@@ -632,13 +626,23 @@ impl Changes {
             return;
         };
         let Some(d) = &self.diff else {
-            c.p.text(
-                title,
-                &visible(&file.path),
-                Style::Heading,
-                Align::Start,
-                chrome.label,
-            );
+            if !self.find.open {
+                c.p.text(
+                    Rect {
+                        width: title.width - px(38.),
+                        ..title
+                    },
+                    &visible(&file.path),
+                    Style::Heading,
+                    Align::Start,
+                    chrome.label,
+                );
+                c.icon(
+                    Find,
+                    box_at(end(title) - px(32.), title.y + px(4.), px(30.), px(30.)),
+                    Icon::Search,
+                );
+            }
             c.message(
                 code,
                 if self.problem.is_some() {
@@ -650,79 +654,88 @@ impl Changes {
             );
             return;
         };
-        let compact = code.width < px(470.);
-        let navigation = d.hunks.len() > 1;
-        let mut right = end(title);
-        if navigation {
-            right -= px(28.);
-            c.button(
-                Next,
-                box_at(right, title.y + px(5.), px(28.), px(28.)),
-                "↓",
-                false,
-            );
-            right -= px(31.);
-            c.button(
-                Previous,
-                box_at(right, title.y + px(5.), px(28.), px(28.)),
-                "↑",
-                false,
-            );
-            right -= px(7.);
-        }
-        if !compact || code.width < px(420.) {
+        if !self.find.open {
+            let compact = code.width < px(470.);
+            let navigation = d.hunks.len() > 1;
+            let mut right = end(title);
+            if navigation {
+                right -= px(28.);
+                c.button(
+                    Next,
+                    box_at(right, title.y + px(5.), px(28.), px(28.)),
+                    "↓",
+                    false,
+                );
+                right -= px(31.);
+                c.button(
+                    Previous,
+                    box_at(right, title.y + px(5.), px(28.), px(28.)),
+                    "↑",
+                    false,
+                );
+                right -= px(7.);
+            }
+            if !compact || code.width < px(420.) {
+                c.icon(
+                    Copy,
+                    box_at(right - px(29.), title.y + px(5.), px(29.), px(28.)),
+                    Icon::Copy,
+                );
+                right -= px(36.);
+            }
             c.icon(
-                Copy,
+                Find,
                 box_at(right - px(29.), title.y + px(5.), px(29.), px(28.)),
-                Icon::Copy,
+                Icon::Search,
             );
-            right -= px(36.);
+            right -= px(33.);
+            let counts = box_at(right - px(112.), title.y, px(112.), title.height);
+            if compact {
+                c.p.text(
+                    Rect {
+                        width: right - title.x,
+                        ..title
+                    },
+                    &visible(file.path.rsplit('/').next().unwrap_or("")),
+                    Style::Title,
+                    Align::Start,
+                    chrome.label,
+                );
+            } else {
+                c.p.text(
+                    Rect {
+                        width: counts.x - title.x,
+                        ..title
+                    },
+                    &visible(&file.path),
+                    Style::Heading,
+                    Align::Start,
+                    chrome.label,
+                );
+                c.p.text(
+                    Rect {
+                        width: px(52.),
+                        ..counts
+                    },
+                    &format!("+{}", d.plus),
+                    Style::Code,
+                    Align::End,
+                    c.plus,
+                );
+                c.p.text(
+                    Rect {
+                        x: counts.x + px(53.),
+                        width: px(55.),
+                        ..counts
+                    },
+                    &format!("−{}", d.minus),
+                    Style::Code,
+                    Align::End,
+                    c.minus,
+                );
+            }
         }
-        let counts = box_at(right - px(112.), title.y, px(112.), title.height);
-        if compact {
-            c.p.text(
-                Rect {
-                    width: right - title.x,
-                    ..title
-                },
-                &visible(file.path.rsplit('/').next().unwrap_or("")),
-                Style::Title,
-                Align::Start,
-                chrome.label,
-            );
-        } else {
-            c.p.text(
-                Rect {
-                    width: counts.x - title.x,
-                    ..title
-                },
-                &visible(&file.path),
-                Style::Heading,
-                Align::Start,
-                chrome.label,
-            );
-            c.p.text(
-                Rect {
-                    width: px(52.),
-                    ..counts
-                },
-                &format!("+{}", d.plus),
-                Style::Code,
-                Align::End,
-                c.plus,
-            );
-            c.p.text(
-                Rect {
-                    x: counts.x + px(53.),
-                    width: px(55.),
-                    ..counts
-                },
-                &format!("−{}", d.minus),
-                Style::Code,
-                Align::End,
-                c.minus,
-            );
-        }
+        let file_index = self.find.open.then(|| self.current()).flatten();
         let first = self.scroll.floor() as usize;
         let row = px(LINE);
         let mut y = code.y - (self.scroll.fract() * row as f64).round() as i32;
@@ -801,6 +814,9 @@ impl Changes {
                     Align::Center,
                     color,
                 );
+            }
+            if let Some(index) = file_index {
+                self.highlights(c, r, body, &line.text, index);
             }
             let ink = if matches!(line.kind, Kind::Info | Kind::Hunk) {
                 chrome.secondary
