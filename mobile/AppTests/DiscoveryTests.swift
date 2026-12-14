@@ -259,11 +259,13 @@ import Testing
                 for: .automatic, rtt: 300, hasLogin: true, ready: true, switchingAddress: true) == .milliseconds(990))
     }
 
+    private var primary: Endpoint { Endpoint(host: "mac.local", user: "me") }
+
     @Test func temporaryFallbackBacksOffAndDoesNotRedialOnRepeatedPathEvents() {
         let start = ContinuousClock.now
         var retry = DirectRetry()
         func attempt(at date: ContinuousClock.Instant, conserving: Bool) -> Bool {
-            retry.begin(at: date, conserving: conserving)
+            !retry.begin([primary], at: date, conserving: conserving).isEmpty
         }
         #expect(attempt(at: start, conserving: false))
         retry.pathChanged(at: start + .seconds(1))
@@ -282,19 +284,96 @@ import Testing
         let start = ContinuousClock.now
         var retry = DirectRetry()
         func attempt(at date: ContinuousClock.Instant, conserving: Bool) -> Bool {
-            retry.begin(at: date, conserving: conserving)
+            !retry.begin([primary], at: date, conserving: conserving).isEmpty
         }
-        retry.lost(after: .seconds(2), at: start, conserving: false)
+        retry.lost(on: primary.host, after: .seconds(2), at: start, conserving: false)
         #expect(!attempt(at: start + .seconds(2), conserving: false))
         #expect(attempt(at: start + .seconds(3), conserving: false))
-        retry.lost(after: .seconds(1), at: start + .seconds(5), conserving: false)
+        retry.lost(on: primary.host, after: .seconds(1), at: start + .seconds(5), conserving: false)
         #expect(!attempt(at: start + .seconds(15), conserving: false))
         #expect(attempt(at: start + .seconds(20), conserving: false))
-        retry.lost(after: .seconds(90), at: start + .seconds(111), conserving: false)
+        retry.lost(on: primary.host, after: .seconds(90), at: start + .seconds(111), conserving: false)
         #expect(attempt(at: start + .seconds(112), conserving: false))
-        retry.lost(after: .seconds(1), at: start + .seconds(114), conserving: true)
+        retry.lost(on: primary.host, after: .seconds(1), at: start + .seconds(114), conserving: true)
         #expect(!attempt(at: start + .seconds(120), conserving: true))
         #expect(attempt(at: start + .seconds(129), conserving: true))
+    }
+
+    @Test func changingNetworksCannotShortenAnIdentityMismatchDelay() {
+        let start = ContinuousClock.now
+        var retry = DirectRetry()
+        func attempt(_ now: ContinuousClock.Instant) -> Bool {
+            !retry.begin([primary], at: now, conserving: false).isEmpty
+        }
+        #expect(attempt(start))
+        retry.deferRetry(until: start + .seconds(120))
+        retry.pathChanged(at: start + .seconds(8))
+        #expect(!attempt(start + .seconds(9)))
+        retry.pathChanged(at: start + .seconds(118))
+        #expect(!attempt(start + .seconds(119)))
+        #expect(attempt(start + .seconds(120)))
+    }
+
+    @Test func aNewlyVerifiedTerminalDoesNotInheritOldDialFailures() {
+        let start = ContinuousClock.now
+        var retry = DirectRetry()
+        func attempt(_ now: ContinuousClock.Instant) -> Bool {
+            !retry.begin([primary], at: now, conserving: false).isEmpty
+        }
+        for seconds in [0, 4, 12, 28, 60, 124] {
+            #expect(attempt(start + .seconds(seconds)))
+        }
+        retry.lost(on: primary.host, after: .seconds(2), at: start + .seconds(127), conserving: false)
+        #expect(!attempt(start + .seconds(129)))
+        #expect(attempt(start + .seconds(130)))
+        #expect(!attempt(start + .seconds(133)))
+        #expect(attempt(start + .seconds(134)))
+    }
+
+    @Test func aFlappingAddressCanYieldToTheOtherPairedRouteOnce() {
+        let start = ContinuousClock.now
+        let other = Endpoint(host: "100.96.2.7", user: "me")
+        let routes = [primary, other]
+        var retry = DirectRetry()
+        func dial(_ seconds: Int, _ addresses: [Endpoint], conserving: Bool = false) -> [Endpoint] {
+            retry.begin(addresses, at: start + .seconds(seconds), conserving: conserving)
+        }
+        retry.lost(on: primary.host, after: .seconds(2), at: start, conserving: false)
+        #expect(dial(3, routes) == routes)
+        retry.lost(on: primary.host, after: .seconds(1), at: start + .seconds(5), conserving: false)
+        #expect(dial(7, routes).isEmpty)
+        #expect(dial(8, [primary]).isEmpty)
+        #expect(dial(8, routes, conserving: true).isEmpty)
+        #expect(dial(8, routes) == [other])
+        #expect(dial(12, routes).isEmpty)
+        #expect(dial(19, [other, primary]).isEmpty)
+        #expect(dial(20, routes) == routes)
+        retry.lost(on: other.host, after: .seconds(1), at: start + .seconds(22), conserving: false)
+        #expect(dial(25, [other, primary]) == [primary])
+        retry.lost(on: primary.host, after: .seconds(1), at: start + .seconds(27), conserving: true)
+        #expect(dial(32, routes).isEmpty)
+        #expect(dial(42, routes) == routes)
+    }
+
+    @Test func alternateChecksRespectAddressAliasesAndIdentityHolds() {
+        let start = ContinuousClock.now
+        var retry = DirectRetry()
+        let v6 = Endpoint(host: "[::1]", user: "me")
+        let same = Endpoint(host: "0:0:0:0:0:0:0:1", user: "me")
+        func dial(_ hosts: [Endpoint], _ seconds: Int) -> [Endpoint] {
+            retry.begin(hosts, at: start + .seconds(seconds), conserving: false)
+        }
+        retry.lost(on: primary.host, after: .seconds(2), at: start, conserving: false)
+        retry.lost(on: "MAC.LOCAL", after: .seconds(1), at: start + .seconds(4), conserving: false)
+        #expect(dial([primary], 7).isEmpty)
+        #expect(dial([primary, v6], 7) == [v6])
+        retry.lost(on: v6.host, after: .seconds(1), at: start + .seconds(9), conserving: false)
+        #expect(dial([v6, same], 12).isEmpty)
+        retry.deferRetry(until: start + .seconds(132))
+        #expect(dial([v6, primary], 14).isEmpty)
+        retry.pathChanged(at: start + .seconds(16))
+        #expect(dial([primary], 28).isEmpty)
+        #expect(dial([primary], 132) == [primary])
     }
 
     @Test func choosingAnAdvertisementDoesNotGrantTrust() {

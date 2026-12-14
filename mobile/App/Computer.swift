@@ -318,7 +318,7 @@ final class Computer: Identifiable {
                 let automatic = pendingStorage == nil
                 if automatic, recovered == nil, direct == nil, let access = profile.activeDirect {
                     direct = try await DirectConnection.open(
-                        using: access, routes: routes,
+                        using: access, destinations: access.routes(routes),
                         keeper: profile.keeper, selected: showing && !background ? selected : nil,
                         budget: DirectConnection.handshakeBudget(
                             for: access.mode, rtt: roundTrips.percentile(90),
@@ -432,7 +432,8 @@ final class Computer: Identifiable {
                             let routes = connectionAddresses
                             do {
                                 candidate = try await DirectConnection.open(
-                                    using: access, routes: routes, keeper: proof.keeper, selected: selected,
+                                    using: access, destinations: access.routes(routes), keeper: proof.keeper,
+                                    selected: selected,
                                     budget: DirectConnection.handshakeBudget(
                                         for: access.mode, rtt: roundTrips.percentile(90),
                                         hasLogin: credential != nil, ready: ssh?.active == true,
@@ -671,9 +672,10 @@ final class Computer: Identifiable {
                     state = .stopped(String(localized: "SSH shell ended. Open a new shell to continue."))
                     return
                 }
-                if direct != nil, nextDirect == nil, let liveFor {
+                if let direct, nextDirect == nil, let liveFor {
                     directRetry.lost(
-                        after: liveFor, conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
+                        on: direct.route.host, after: liveFor,
+                        conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
                 }
                 errorCount += 1
                 state = .suspended
@@ -733,21 +735,23 @@ final class Computer: Identifiable {
             !Task.isCancelled && bridge === current && current.allowsUpgrade && canInteract && showing && !userStopped
                 && directDestination == nil && ssh === session && session.active
                 && profile.activeDirect == access && profile.installation == proof.device
-                && profile.keeper == proof.keeper
+                && profile.keeper == proof.keeper && connectionAddresses == routes
                 && self.selected == selected && selectedTerminal === terminal && layout == savedLayout
                 && terminal.inputGeneration == revision && terminal.canType && !overview.visible
                 && visible.contains(selected) && visible.allSatisfy { terminals[$0]?.canSwitchStream == true }
         }
-        guard eligible(),
-            directRetry.begin(conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
-        else { return }
+        guard eligible() else { return }
+        let destinations = directRetry.begin(
+            access.routes(routes), conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
+        guard !destinations.isEmpty else { return }
         upgrading = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { upgrading = nil } }
             do {
                 guard
                     let candidate = try await DirectConnection.open(
-                        using: access, routes: routes, keeper: proof.keeper, selected: selected, budget: .seconds(2))
+                        using: access, destinations: destinations, keeper: proof.keeper, selected: selected,
+                        budget: .seconds(2))
                 else { return }
                 guard eligible() else {
                     candidate.pipe.close()

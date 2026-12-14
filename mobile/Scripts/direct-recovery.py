@@ -84,7 +84,8 @@ async def load_terminal(args, gate, report, fixture, first, home, receipt):
 async def check_routes(args, gates, report, fixture, first):
     """Switch only the disposable loopback endpoints. The SSH preview stays live."""
     previous = first
-    samples = []
+    samples, usable = [], []
+    via_ssh = 0
     if bool(first["direct"]) == args.restore:
         raise RuntimeError("Unexpected initial path")
     checks = 0
@@ -94,40 +95,53 @@ async def check_routes(args, gates, report, fixture, first):
         await asyncio.wait_for(base["check_forward"](first["local"]), timeout=5)
         checks += 1
 
+    def current():
+        row = json.loads(report.read_text())
+        if fixture.returncode is not None or row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
+            raise RuntimeError("The app or the selected terminal changed during upgrade")
+        if row["local"] != first["local"]:
+            raise RuntimeError("Lost the original preview during fallback")
+        if row["grid"] < 0 or row["ssh"] < 0:
+            raise RuntimeError("Missing an interactive terminal")
+        if row["errors"] > previous["errors"] + int(not args.restore):
+            raise RuntimeError("Changing transport interrupted the fallback")
+        return row
+
     await preview()
     for index in range(args.count):
         await asyncio.sleep((args.hold if args.hold is not None else 750) / 1000)
         before, after = gates if index % 2 == 0 else reversed(gates)
         if not args.restore and not before.sessions:
             raise RuntimeError("The selected path was not in use")
-        start = time.monotonic()
+        cut = time.monotonic()
         before.block = True
         before.interrupt()
-        # Leave only the unrelated TCP tunnel reachable. It must still
-        # serve the original page while both terminal paths are silent.
+        first_draw = None
         if args.outage:
-            until = start + args.outage
+            # The simulator reports only a new interactive draw of the
+            # selected pane. A live preview cannot stand in for a terminal.
+            until = cut + args.outage
             while time.monotonic() < until:
+                row = current()
+                if row["errors"] > previous["errors"]:
+                    if row["direct"] or row["recovery"] < 0:
+                        raise RuntimeError("Expected a verified SSH screen with both UDP paths blocked")
+                    if first_draw is None:
+                        first_draw = time.monotonic()
+                        via_ssh += 1
                 await preview()
-                await asyncio.sleep(.1)
+                await asyncio.sleep(min(.05, max(0, until - time.monotonic())))
         after.block = False
-        if args.outage:
-            # Automatic can legitimately serve the terminal over SSH
-            # during the cut. After UDP returns, require Direct as well.
-            start = time.monotonic()
+        start = time.monotonic() if args.outage else cut
         if args.restore or args.outage:
-            # Restore starts on a working SSH connection. Switch starts
-            # on a Direct terminal and must observe a new verified draw.
             while time.monotonic() - start < (35 if args.outage else 14):
-                row = json.loads(report.read_text())
-                if fixture.returncode is not None or row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
-                    raise RuntimeError("The app or the selected terminal changed during upgrade")
-                if args.restore and row["errors"] != first["errors"]:
-                    raise RuntimeError("The app tore down the fallback to change routes")
-                if row["local"] != first["local"]:
-                    raise RuntimeError("Lost the original preview during fallback")
-                if row["direct"] and (args.restore or row["errors"] > previous["errors"]):
-                    break
+                row = current()
+                if args.restore or row["errors"] > previous["errors"]:
+                    if args.outage and first_draw is None:
+                        first_draw = time.monotonic()
+                        via_ssh += int(not row["direct"])
+                    if row["direct"]:
+                        break
                 await preview()
                 await asyncio.sleep(.05)
             else:
@@ -135,12 +149,16 @@ async def check_routes(args, gates, report, fixture, first):
         else:
             row = await base["frame"](report, fixture, previous)
         samples.append((time.monotonic() - start) * 1000)
+        if args.outage:
+            usable.append((first_draw - cut) * 1000)
         if not after.sessions or not row["direct"] or row["local"] != first["local"]:
             raise RuntimeError(f"Change {index + 1}: path={bool(after.sessions)} direct={row['direct']} "
                                f"same preview={row['local'] == first['local']}")
         await preview()
         previous = row
     print("Verified the same terminal and HTTP origin • responses", checks, "• path changes", len(samples))
+    if usable:
+        print("Cut to first interactive draw", base["quantiles"](usable), "via SSH", via_ssh)
     label = "UDP restored to Direct ready" if args.outage else "Direct ready"
     print(label, base["quantiles"](samples))
     return previous

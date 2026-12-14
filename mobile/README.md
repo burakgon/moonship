@@ -616,8 +616,15 @@ While the SSH terminal remains usable, Automatic checks for Direct
 again at increasing intervals. A network change can trigger an earlier
 attempt. A single short-lived connection can retry after three seconds
 under normal power and network conditions. Consecutive short-lived
-connections leave at least 15 seconds between attempts on the same
-path. The app waits for an idle, visible workspace, verifies the
+connections delay the next check of that address by 15 seconds.
+During that wait the phone can try the other paired address once,
+after three seconds. Low Power Mode, Low Data Mode and a fixed Direct
+address disable this early alternate check. A verified live connection
+clears backoff from earlier failed dials. Network notifications cannot
+shorten the two-minute delay after a change of installation or Keeper
+during an optional upgrade.
+
+The app waits for an idle, visible workspace, verifies the
 same installation and Keeper, then requires a fresh ping reply, a
 terminal list and a complete screen for the selected pane. If the user
 types, changes panes or starts reading history, the attempt is discarded.
@@ -771,9 +778,11 @@ terminal must display the final marker from a synthetic output burst.
 For two changes before a slow path has answered its first ping, add
 `--hold 125` to the switch test. The default hold is 750 ms. Add
 `--outage 4` to silence both UDP paths between switches. This checks the
-SSH preview during the interruption and measures time from restoring
-UDP to the next Direct screen. Rapid, repeated outages can delay a new
-attempt to conserve power. Use `--restart-listener --delay 40` to test a
+SSH preview during the interruption and reports two times. One runs
+from the cut until a new screen accepts input over either transport.
+The other runs from restoring UDP until Direct is ready. Both include
+the reporting interval of up to 50 ms plus the local preview request.
+The test rejects an extra transport failure during the upgrade. Use `--restart-listener --delay 40` to test a
 hard close instead. It restarts only the isolated loopback listener and
 requires a working HTTP response on the original port at each new grid.
 Combine it with `--outage 4` to require the SSH fallback and keep
