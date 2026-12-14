@@ -18,7 +18,7 @@ internal class LinkWindow private constructor(
 ) {
     private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray) {
         // The viewport writer canonicalizes OSC 8 with an empty ID.
-        val hasLinks get() = bytes.indexOf(']'.code.toByte()) >= 0 && bytes.decodeToString().contains("\u001b]8;;")
+        val hasLinks get() = hasLinks(bytes)
         fun namesDestination(url: String) = bytes.indexOf(']'.code.toByte()) >= 0 &&
             bytes.decodeToString().contains("\u001b]8;;" + url + "\u001b\\")
     }
@@ -63,10 +63,29 @@ internal class LinkWindow private constructor(
         if (bytes.size > MAX_BYTES) return false
         TerminalScreen(columns, height, initial = bytes, history = TerminalHistory.NONE).use { grid ->
             val lines = matchingLines(grid, first) ?: return false
-            val url = grid.link((tap - first).toInt(), col)
+            val row = (tap - first).toInt()
+            val url = grid.link(row, col)
+            // A plain copy forgets the boundary between a URL and the
+            // visible label of a different OSC 8 link. In that case use the
+            // exact VT path below, including for labels on adjacent pages.
+            if (url != null && !plainContext(screen, first, lines, row)) return false
             link = url?.takeIf { (direct == null || it.startsWith(direct)) && (last == end || !needsMore(lines, it)) }
             return true
         }
+    }
+
+    private fun plainContext(screen: TerminalScreen, first: Long, lines: List<String>, row: Int): Boolean {
+        var start = row
+        var end = row
+        while (start > 0 && lines[start - 1].isNotBlank()) start--
+        while (end < lines.lastIndex && lines[end + 1].isNotBlank()) end++
+        var budget = MAX_BYTES
+        for (offset in start..end step rows) {
+            val data = screen.viewport(first + offset)
+            budget -= data.size
+            if (budget < 0 || hasLinks(data)) return false
+        }
+        return true
     }
 
     fun advance(start: Long, end: Long, local: (Long) -> TerminalScreen?) {
@@ -159,6 +178,9 @@ internal class LinkWindow private constructor(
     }
 
     companion object {
+        private fun hasLinks(bytes: ByteArray) =
+            bytes.indexOf(']'.code.toByte()) >= 0 && bytes.decodeToString().contains("\u001b]8;;")
+
         private fun needsMore(lines: List<String>, address: String?): Boolean {
             val last = lines.last().trim { it.isWhitespace() || it in BORDERS }
             if (last.isEmpty()) return false

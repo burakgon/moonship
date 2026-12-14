@@ -65,6 +65,28 @@ class TerminalLinkTest {
         }
     }
 
+    @Test fun retainedPlainTextMustNeverTurnAnAdjacentOscLabelIntoPartOfAnAddress() = onMain {
+        val prefix = "https://sample.test/abcd"
+        val explicit = "https://example.org/different"
+        fun label(text: String) = "\u001b]8;;" + explicit + "\u001b\\" + text + "\u001b]8;;\u001b\\"
+        for (height in 1..2) {
+            for (labelFirst in listOf(false, true)) {
+                TerminalScreen(12, height, history = TerminalHistory.FULL).use { screen ->
+                    val content = if (labelFirst) label(prefix) + "wrong" else prefix + label("wrong")
+                    screen.feed((content + "\r\n\r\nend").encodeToByteArray())
+                    val view = terminalView(screen, Events())
+                    fun link(row: Long): String? {
+                        view.scrollToRow(row)
+                        return view.pages.link(GridHit(0, 1, 0, 0), 0.5f)
+                    }
+                    assertEquals(explicit, link(if (labelFirst) 0 else 2))
+                    if (labelFirst) assertNull(link(2)) else assertEquals(prefix, link(0))
+                    view.release()
+                }
+            }
+        }
+    }
+
     @Test fun aOneRowSplitCanFollowAnAddressAcrossItsNumberedSnapshots() = onMain {
         val target = "https://sample.test/path/longer/than/a/row?a=1&b=2"
         TerminalScreen(12, 1, history = TerminalHistory.FULL).use { screen ->
