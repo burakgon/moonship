@@ -390,7 +390,8 @@ internal class Computer(
         val next = sessions[id] ?: return
         if (selected != id) {
             selectedSession?.let { old ->
-                if (old.keyboard && app.settings.keepKeyboard) next.keyboard = true
+                next.keyboard = old.keyboard && app.settings.keepKeyboard
+                if (old.keyboard && !next.keyboard) old.view?.hideKeyboard()
                 old.keyboard = false
                 old.cancelInput()
             }

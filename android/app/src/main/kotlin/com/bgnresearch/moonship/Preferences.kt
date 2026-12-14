@@ -33,10 +33,17 @@ class Preferences(context: Context) {
         private set
     var keepKeyboard by mutableStateOf(file.getBoolean("keepKeyboard", true))
         private set
+    internal var keyLayout by mutableStateOf(KeyLayout.decode(file.getString("keyLayout.v1", null)))
+        private set
     var locked by mutableStateOf(file.getBoolean("lock", false))
         private set
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
+
+    internal fun keys(layout: KeyLayout) {
+        keyLayout = layout.safe()
+        file.edit { putString("keyLayout.v1", keyLayout.encode()) }
+    }
 
     fun selectTheme(name: String) { theme = name; file.edit { putString("theme", name) } }
     fun size(value: Float) { fontSize = value.coerceIn(8f, 30f); file.edit { putFloat("size", fontSize) } }

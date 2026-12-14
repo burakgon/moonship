@@ -121,6 +121,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var locked by mutableStateOf(0)
     var keyboard by mutableStateOf(false)
     var arrows by mutableStateOf(false)
+    var previousKeys: KeyLayout? = null
+    val keyBandAnchors = mutableMapOf<String, String>()
     var inputEpoch by mutableLongStateOf(0L)
         private set
     val references = FileReferences()

@@ -1,31 +1,39 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.window.layout.FoldingFeature
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.bridge.Position
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
@@ -33,118 +41,254 @@ import com.bgnresearch.moonship.terminal.TerminalKey
 import com.bgnresearch.moonship.terminal.TerminalMatch
 import com.bgnresearch.moonship.terminal.TerminalPosition
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-private const val DELAY = 360L
-
-private class PressTarget(val state: WorkspaceState, val session: Session) {
+private class PressTarget(val state: WorkspaceState, val session: Session, val window: WindowInfo, val layout: KeyLayout) {
     private val link = session.host.connectionId
     private val epoch = session.inputEpoch
-    val enabled get() = session.inputEpoch == epoch && session.host.connectionId == link &&
-        state.keyBarAvailable && state.host.selectedSession === session && (session.acceptsInput || session.waitingForGrid)
+    private val latch = ModifierLatch()
+    val enabled get() = window.isWindowFocused && session.inputEpoch == epoch && session.host.connectionId == link &&
+        state.keyBarAvailable && state.host.selectedSession === session && session.history == null &&
+        (session.acceptsInput || session.waitingForGrid)
 
-    fun stroke(code: Int, repeat: Boolean = false): Boolean = enabled && session.view?.sendKey(
-        code, action = if (repeat) TerminalKey.REPEAT else TerminalKey.PRESS,
-    ) == true
+    private fun pulse() {
+        if (session.host.app.settings.haptics) session.view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    private fun modifiers(active: Int, locked: Int) {
+        session.locked = locked
+        session.modifiers = active
+        session.view?.let { it.lockedModifiers = locked; it.modifiers = active }
+    }
+
+    fun lock(mask: Int): Boolean {
+        if (!enabled) return false
+        modifiers(session.modifiers or mask, session.locked or mask)
+        pulse()
+        return true
+    }
+
+    fun arrow(code: Int, repeated: Boolean = false): Boolean {
+        val item = BarKey.find("key-$code") ?: return false
+        return activate(item, repeated)
+    }
+
+    fun activate(item: BarKey?, repeated: Boolean = false): Boolean {
+        val terminal = session.view ?: return false
+        if (!enabled) return false
+        if (item == null) session.arrows = false
+        else when (item.tool) {
+            KeyTool.Paste -> state.paste(session, terminal.context.pasted())
+            KeyTool.Search -> state.finding = Target(session)
+            KeyTool.Top -> terminal.scrollToTop()
+            KeyTool.PreviousPrompt -> terminal.jumpPrompt(false)
+            KeyTool.NextPrompt -> terminal.jumpPrompt(true)
+            KeyTool.Settings -> state.fleet.open(Panel.KeyBar)
+            null -> if (item.switch) {
+                val (active, locked) = latch.toggle(item.modifier, session.modifiers, session.locked, SystemClock.uptimeMillis())
+                modifiers(active, locked)
+            } else {
+                val action = if (repeated) TerminalKey.REPEAT else TerminalKey.PRESS
+                if (!terminal.sendKey(item.code, item.modifier, item.text, action)) return false
+            }
+        }
+        if (!repeated) pulse()
+        return true
+    }
 }
 
 /** A scroll cancels the press. Repetition owns the original session and
  * stops immediately on a missed key, a pane change or an interrupted link. */
 @Composable
-private fun Key(
-    target: PressTarget, title: String, glyph: G? = null, label: String? = null, modifier: Modifier = Modifier,
-    marked: Boolean = false, repeat: Boolean = false, activate: (Boolean) -> Boolean,
-) {
+private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifier, accent: Boolean = false) {
     val enabled = target.enabled
-    val source = remember(target) { MutableInteractionSource() }
+    val source = remember(target, item) { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    var repeated by remember(target) { mutableStateOf(false) }
-    val action by rememberUpdatedState(activate)
-    LaunchedEffect(down, enabled, target) {
-        if (!enabled || !down || !repeat) return@LaunchedEffect
-        repeated = false
-        delay(DELAY)
-        while (target.enabled) {
-            val result = action(repeated)
-            repeated = true
-            if (!result) break
-            delay(50)
+    var repeated by remember(source) { mutableStateOf(false) }
+    if (item?.repeats == true) LaunchedEffect(source, enabled) {
+        if (!enabled) return@LaunchedEffect
+        source.interactions.collectLatest { interaction ->
+            if (interaction is PressInteraction.Cancel) repeated = false
+            if (interaction !is PressInteraction.Press) return@collectLatest
+            repeated = false
+            delay(target.layout.delay.toLong())
+            while (target.enabled) {
+                val accepted = target.activate(item, repeated)
+                repeated = true
+                if (!accepted) break
+                delay(target.layout.interval(item.code))
+            }
         }
     }
+    val mask = if (item?.switch == true) item.modifier else 0
+    val selected = mask != 0 && mask and target.session.modifiers != 0
+    val locked = mask != 0 && mask and target.session.locked != 0
+    val marked = accent || selected
+    val action = t(R.string.bar_lock)
+    val title = item?.title() ?: t(R.string.terminal_key_bar)
+    val state = if (mask == 0) null else t(if (locked) R.string.bar_locked else if (selected) R.string.bar_enabled else R.string.bar_disabled)
     val fill = if (down || marked) ink.tint.copy(alpha = 0.23f) else ink.raised
     val textColor = if (!enabled) ink.quiet.copy(alpha = 0.5f) else if (marked) ink.tint else ink.text
     Box(
-        modifier.heightIn(min = 48.dp).widthIn(min = 46.dp).padding(horizontal = 2.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(11.dp)).background(fill)
-            .semantics { contentDescription = title }
-            .clickable(source, indication = null, enabled = enabled, role = Role.Button) {
-                if (target.enabled && !repeated && !action(false)) target.session.reportMissed()
-                repeated = false
-            }.padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
+        modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = title
+            if (state != null) stateDescription = state
+            if (enabled && mask != 0 && !locked) customActions = listOf(CustomAccessibilityAction(action) { target.lock(mask) })
+        }.clickable(source, indication = null, enabled = enabled, role = Role.Button) {
+            if (target.enabled && !repeated) target.activate(item)
+            repeated = false
+        }.padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
-        if (glyph != null) Glyph(glyph, tint = textColor, size = 19.dp)
-        else Text(label ?: title, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)).background(fill).padding(horizontal = 3.dp),
+            contentAlignment = Alignment.Center) {
+            KeyLegend(item, textColor)
+            if (locked) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                .size(15.dp, 2.dp).background(ink.tint, RoundedCornerShape(1.dp)))
+        }
+    }
+}
+
+@Composable
+private fun KeyBand(target: PressTarget, keys: List<BarKey>, anchor: String, modifier: Modifier = Modifier) {
+    val session = target.session
+    val start = session.keyBandAnchors[anchor]
+    val list = rememberLazyListState(keys.indexOfFirst { it.id == start }.coerceAtLeast(0))
+    DisposableEffect(list, keys) {
+        onDispose { keys.getOrNull(list.firstVisibleItemIndex)?.let { session.keyBandAnchors[anchor] = it.id } }
+    }
+    val previous = remember(target) { session.previousKeys }
+    LaunchedEffect(list, keys) {
+        val reveal = previous?.let(target.layout::revealAfter)
+        val index = keys.indexOfFirst { it.id == reveal }
+        if (index >= 0) list.scrollToItem(index)
+    }
+    BoxWithConstraints(modifier) {
+        val minimum = 48.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
+        val count = (maxWidth / minimum).toInt().coerceAtLeast(1)
+        val width = (maxWidth / count).coerceAtMost(minimum * 1.45f)
+        val height = minimum + 4.dp
+        LazyRow(
+            Modifier.fillMaxWidth().height(height).testTag("strip-$anchor"), state = list,
+            flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(keys, key = { it.id }) { item ->
+                Key(target, item, Modifier.size(width, height).testTag("strip-${item.id}"))
+            }
+        }
+        if (keys.size > count) {
+            val track = ink.hairline
+            val thumb = ink.quiet
+            Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
+                val position = list.firstVisibleItemIndex + list.firstVisibleItemScrollOffset / width.toPx().coerceAtLeast(1f)
+                val offset = (position / (keys.size - count)).coerceIn(0f, 1f)
+                val line = (size.width * count / keys.size).coerceAtLeast(18.dp.toPx()).coerceAtMost(size.width)
+                drawRect(track)
+                drawRect(thumb, Offset((size.width - line) * offset, 0f), Size(line, size.height))
+            }
+        }
     }
 }
 
 @Composable
 internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean) {
-    val context = LocalContext.current
-    val control = session.modifiers
-    fun toggle(mask: Int): Boolean {
-        val next = control xor mask
-        session.modifiers = next
-        session.view?.modifiers = next
-        return true
+    val layout = prefs.keyLayout
+    val window = LocalWindowInfo.current
+    val available = state.keyBarAvailable && window.isWindowFocused
+    val target = remember(state, session, session.host.connectionId, session.inputEpoch, window, available, layout) {
+        PressTarget(state, session, window, layout)
     }
-    val target = remember(state, session, session.host.connectionId, session.inputEpoch) { PressTarget(state, session) }
-    fun stroke(code: Int, repeat: Boolean = false) = target.stroke(code, repeat)
-    key(target, state.keyBarAvailable) {
+    val fold = LocalFold.current
+    val density = LocalDensity.current
+    val primary = remember(layout) { layout.visible(true) }
+    val secondary = remember(layout) { layout.visible(false) }
+    var left by remember { mutableFloatStateOf(0f) }
+    key(target) {
         if (session.arrows) ArrowKeys(target)
-        else Row(
-            Modifier.fillMaxWidth().background(ink.layer).padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        else BoxWithConstraints(
+            Modifier.fillMaxWidth().background(ink.layer).onGloballyPositioned { left = it.positionInWindow().x },
         ) {
-            Tool(
-                if (keyboard) G.KeyboardOff else G.Keyboard,
-                t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
-                enabled = target.enabled, active = keyboard,
-            ) {
-                session.keyboard = !keyboard
-                if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
-            }
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Key(target, t(R.string.terminal_escape), label = "Esc") { stroke(TerminalKey.ESCAPE) }
-                Key(target, t(R.string.terminal_tab), label = "Tab") { stroke(TerminalKey.TAB) }
-                Key(target, "Ctrl", marked = control and TerminalKey.CTRL != 0) { toggle(TerminalKey.CTRL) }
-                Key(target, t(R.string.terminal_left), G.ArrowLeft, repeat = true) { stroke(TerminalKey.LEFT, it) }
-                Key(target, t(R.string.terminal_up), G.ArrowUp, repeat = true) { stroke(TerminalKey.UP, it) }
-                Key(target, t(R.string.terminal_down), G.ArrowDown, repeat = true) { stroke(TerminalKey.DOWN, it) }
-                Key(target, t(R.string.terminal_right), G.ArrowRight, repeat = true) { stroke(TerminalKey.RIGHT, it) }
-                Key(target, t(R.string.terminal_erase), G.Delete, repeat = true) { stroke(TerminalKey.BACKSPACE, it) }
-                Key(target, t(R.string.terminal_enter), G.CornerDownLeft) { stroke(TerminalKey.ENTER) }
-                Key(target, "Alt", marked = control and TerminalKey.ALT != 0) { toggle(TerminalKey.ALT) }
-                Key(target, "Shift", marked = control and TerminalKey.SHIFT != 0) { toggle(TerminalKey.SHIFT) }
-                Key(target, "Home") { stroke(TerminalKey.HOME) }
-                Key(target, "End") { stroke(TerminalKey.END) }
-                Key(target, t(R.string.paste), G.ClipboardPaste) {
-                    state.paste(session, context.pasted())
-                    true
+            val gap = fold?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL }?.bounds
+            val before = with(density) { ((gap?.left ?: 0) - left).toDp() - 3.dp }
+            val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
+            val split = gap != null && before >= 96.dp && maxWidth - after >= 96.dp
+            val compose = if (split) maxWidth - after >= 144.dp else maxWidth >= 192.dp
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Tool(
+                    if (keyboard) G.KeyboardOff else G.Keyboard,
+                    t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
+                    Modifier.testTag("terminal-keyboard"), enabled = target.enabled, active = keyboard,
+                ) {
+                    if (target.enabled) {
+                        session.select()
+                        session.keyboard = !keyboard
+                        if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
+                    }
                 }
-                Tool(G.Search, t(R.string.terminal_find)) { state.finding = Target(session) }
-                Tool(G.ChevronsUp, t(R.string.terminal_top)) { session.view?.scrollToTop() }
+                if (split) {
+                    KeyBand(target, primary, "left", Modifier.width(before - 48.dp))
+                    Spacer(Modifier.width(after - before))
+                    KeyBand(target, secondary, "right", Modifier.weight(1f))
+                } else KeyBand(target, primary + secondary, "all", Modifier.weight(1f))
+                DirectionPad(target)
+                if (compose) Tool(G.SquarePen, t(R.string.compose), enabled = target.enabled) {
+                    if (target.enabled) state.composing = Target(session)
+                }
             }
-            Tool(G.Move, t(R.string.terminal_arrows), Modifier.testTag("show-arrows"), enabled = target.enabled) {
-                session.arrows = true
-            }
-            Tool(G.SquarePen, t(R.string.compose)) { state.composing = Target(session) }
+            SideEffect { session.previousKeys = layout }
         }
+    }
+}
+
+@Composable
+private fun DirectionPad(target: PressTarget) {
+    val enabled = target.enabled
+    var direction by remember(target) { mutableIntStateOf(0) }
+    LaunchedEffect(direction, target, enabled) {
+        val key = direction
+        if (key == 0 || !enabled) return@LaunchedEffect
+        delay(target.layout.delay.toLong())
+        while (direction == key && target.enabled && target.arrow(key, repeated = true)) delay(target.layout.interval(key))
+    }
+    val arrows = listOf(
+        TerminalKey.LEFT to t(R.string.terminal_left), TerminalKey.RIGHT to t(R.string.terminal_right),
+        TerminalKey.UP to t(R.string.terminal_up), TerminalKey.DOWN to t(R.string.terminal_down),
+    )
+    val icon = when (direction) {
+        TerminalKey.LEFT -> G.ArrowLeft
+        TerminalKey.RIGHT -> G.ArrowRight
+        TerminalKey.UP -> G.ArrowUp
+        TerminalKey.DOWN -> G.ArrowDown
+        else -> G.Move
+    }
+    Tool(icon, t(R.string.terminal_arrows), Modifier.testTag("show-arrows").semantics {
+        if (enabled) customActions = arrows.map { (code, name) -> CustomAccessibilityAction(name) { target.arrow(code) } }
+    }.pointerInput(target, enabled) {
+        if (enabled) {
+            var motion = Offset.Zero
+            val threshold = 6.dp.toPx()
+            detectDragGestures(
+                onDragStart = { motion = Offset.Zero }, onDragEnd = { direction = 0 },
+                onDragCancel = { direction = 0 },
+            ) { change, delta ->
+                change.consume()
+                motion += delta
+                val x = motion.x
+                val y = motion.y
+                val next = when {
+                    !target.enabled || maxOf(abs(x), abs(y)) < threshold -> 0
+                    abs(x) > abs(y) -> if (x < 0) TerminalKey.LEFT else TerminalKey.RIGHT
+                    else -> if (y < 0) TerminalKey.UP else TerminalKey.DOWN
+                }
+                if (next != direction) direction = if (next != 0 && target.arrow(next)) next else 0
+            }
+        }
+    }, active = direction != 0, enabled = enabled) {
+        if (target.enabled) target.session.arrows = true
     }
 }
 
@@ -155,22 +299,16 @@ private fun ArrowKeys(target: PressTarget) {
     var left by remember { mutableFloatStateOf(0f) }
     @Composable fun RowScope.buttons(specs: List<Int>) {
         for (code in specs) {
-            val (title, glyph, tag) = when (code) {
-                TerminalKey.LEFT -> Triple(R.string.terminal_left, G.ArrowLeft, "left")
-                TerminalKey.UP -> Triple(R.string.terminal_up, G.ArrowUp, "up")
-                TerminalKey.DOWN -> Triple(R.string.terminal_down, G.ArrowDown, "down")
-                TerminalKey.RIGHT -> Triple(R.string.terminal_right, G.ArrowRight, "right")
-                TerminalKey.ENTER -> Triple(R.string.terminal_enter, G.CornerDownLeft, "enter")
-                else -> Triple(R.string.terminal_key_bar, G.ChevronLeft, "close")
+            val tag = when (code) {
+                TerminalKey.LEFT -> "left"
+                TerminalKey.UP -> "up"
+                TerminalKey.DOWN -> "down"
+                TerminalKey.RIGHT -> "right"
+                TerminalKey.ENTER -> "enter"
+                else -> "close"
             }
-            val enter = code == TerminalKey.ENTER
-            Key(target, t(title), glyph, modifier = Modifier.weight(1f).testTag("arrow-$tag"),
-                marked = enter, repeat = code != 0 && !enter) { repeating ->
-                if (code == 0) {
-                    target.session.arrows = false
-                    true
-                } else target.stroke(code, repeating)
-            }
+            Key(target, BarKey.find("key-$code"), Modifier.weight(1f).height(52.dp).testTag("arrow-$tag"),
+                accent = code == TerminalKey.ENTER)
         }
     }
     val first = listOf(0, TerminalKey.LEFT, TerminalKey.UP)
@@ -181,12 +319,12 @@ private fun ArrowKeys(target: PressTarget) {
         val before = with(density) { ((gap?.left ?: 0) - left).toDp() - 3.dp }
         val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
         when {
-            gap != null && before >= 138.dp && maxWidth - after >= 138.dp -> Row(Modifier.padding(vertical = 2.dp)) {
+            gap != null && before >= 144.dp && maxWidth - after >= 144.dp -> Row(Modifier.padding(vertical = 2.dp)) {
                 Row(Modifier.width(before)) { buttons(first) }
                 Spacer(Modifier.width(after - before))
                 Row(Modifier.weight(1f)) { buttons(last) }
             }
-            maxWidth < 280.dp -> Column {
+            maxWidth < 288.dp -> Column {
                 Row { buttons(first) }
                 Row { buttons(last) }
             }

@@ -24,6 +24,7 @@ def chooser():
     """Read actual application-cursor, Enter and SGR mouse sequences."""
     tty_before = termios.tcgetattr(0)
     step, submitted, marks, wheel, last = 1, 0, 0, 0, "ready"
+    erase, arrows = 0, 0
     cursor = {"A": "up", "B": "down", "C": "right", "D": "left"}
     sequence = re.compile(rb"\033(?:O([ABCD])|\[<([0-9]+);[0-9]+;[0-9]+[Mm])")
 
@@ -32,7 +33,8 @@ def chooser():
         for i, title in enumerate(["Quiet", "Balanced", "Fast", "Maximum"]):
             lines.append(f"\033[1;32m  > {title}\033[0m" if step == i else f"    {title}")
         lines += ["", "Arrows to move, Enter to choose", "Swipe to scroll",
-                  f"Last {last} / Mark {marks}", f"Enter {submitted} / Wheel {wheel}"]
+                  f"Last {last} / Mark {marks}", f"Enter {submitted} / Wheel {wheel}",
+                  f"Erase {erase} / Arrows {arrows}"]
         print("\033[H\033[2J" + "\r\n".join(lines), end="", flush=True)
 
     try:
@@ -50,6 +52,7 @@ def chooser():
                 if match:
                     data = data[match.end():]
                     if match[1]:
+                        arrows += 1
                         last = cursor[match[1].decode()]
                         step = (step + (-1 if last in ("left", "up") else 1)) % 4
                     elif int(match[2]) in (64, 65):
@@ -66,6 +69,15 @@ def chooser():
                     if key == 120:
                         marks += 1
                         last = "mark"
+                    elif key in (8, 127):
+                        erase += 1
+                        last = "erase"
+                    elif key == 24:
+                        last = "ctrl-x"
+                    elif key == 12:
+                        last = "ctrl-l"
+                    elif key == 47:
+                        last = "slash"
                     elif key == 13:
                         submitted += 1
                         last = "enter"
@@ -75,6 +87,28 @@ def chooser():
                 draw()
     finally:
         print("\033[?1006l\033[?1000l\033[?1l\033[?1049l", end="", flush=True)
+        termios.tcsetattr(0, termios.TCSADRAIN, tty_before)
+
+
+def editor():
+    """Verify the UTF-8 and hardware key sequence without logging input."""
+    tty_before = termios.tcgetattr(0)
+    expected = ("İstanbul ğüş 👩‍🔧".encode(), b"\x7f\x7f", b"\x1b[3~", b"\x18", b"\r")
+    try:
+        tty.setraw(0)
+        print("Ready for editor checks", end="\r\n", flush=True)
+        for index, part in enumerate(expected):
+            actual = b""
+            while len(actual) < len(part):
+                data = os.read(0, len(part) - len(actual))
+                if not data:
+                    return
+                actual += data
+            if actual != part:
+                print("Incorrect stage", index, end="\r\n", flush=True)
+                return
+        print("Verified native editor", end="\r\n", flush=True)
+    finally:
         termios.tcsetattr(0, termios.TCSADRAIN, tty_before)
 
 
@@ -195,6 +229,8 @@ if __name__ == "__main__":
         with subprocess.Popen(["/moonship", "bridge", "serve"], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, bufsize=0) as child:
             relay(child)
+    elif sys.argv[1:] == ["editor"] and os.isatty(0):
+        editor()
     elif len(sys.argv) == 2 and sys.argv[1].isdecimal() and os.isatty(0):
         chooser()
     else:

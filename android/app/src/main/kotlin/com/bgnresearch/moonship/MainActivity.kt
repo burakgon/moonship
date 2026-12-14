@@ -172,6 +172,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             Panel.Computers -> Computers(fleet)
                             Panel.Add -> Add(fleet)
                             Panel.Settings -> SettingsScreen(fleet)
+                            Panel.KeyBar -> KeyBarSettings(fleet)
                             Panel.Terms -> Terms(fleet)
                             Panel.Tools -> Tools(fleet)
                             Panel.Activity -> ActivityScreen(fleet)
