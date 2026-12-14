@@ -48,6 +48,12 @@ impl Scene {
             if l.grants.questions {
                 s += "inbox grant questions\n";
             }
+            if l.grants.review {
+                s += "inbox grant review\n";
+            }
+            if l.copied {
+                s += "inbox command copied\n";
+            }
             if l.grants.browser {
                 s += "inbox grant browser\n";
             }
@@ -1060,7 +1066,7 @@ impl Inbox {
         let gap = px(if tight || w < px(420.) { 6. } else { 18. });
         let width = (w - 2 * gap).clamp(0, px(710.));
         let wanted = if self.launcher.is_some() {
-            if width < px(570.) { 596. } else { 424. }
+            if width < px(570.) { 650. } else { 508. }
         } else if self.help {
             416.
         } else if let Some(d) = &self.detail {

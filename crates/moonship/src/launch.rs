@@ -36,14 +36,25 @@ pub struct Options {
 }
 
 impl Options {
+    fn tools(self) -> impl Iterator<Item = &'static str> {
+        [
+            self.browser.then_some("--browser"),
+            self.review.then_some("--review"),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub fn stdio(self) -> String {
+        std::iter::once("moonship mcp")
+            .chain(self.tools())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub fn args(self, agent: Agent) -> Vec<String> {
         let mut args = vec!["agent".into(), agent.name().into()];
-        if self.browser {
-            args.push("--browser".into())
-        }
-        if self.review {
-            args.push("--review".into())
-        }
+        args.extend(self.tools().map(str::to_owned));
         if self.questions {
             args.push("--questions".into())
         }
@@ -95,13 +106,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
 }
 
 fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> Result<(), String> {
-    let mut mcp = r#""mcp""#.to_owned();
-    if options.browser {
-        mcp.push_str(r#","--browser""#);
-    }
-    if options.review {
-        mcp.push_str(r#","--review""#);
-    }
+    let mcp = std::iter::once("mcp")
+        .chain(options.tools())
+        .map(quoted)
+        .collect::<Vec<_>>()
+        .join(",");
     let path = quoted(exe);
     let server = format!(r#"{{"command":{path},"args":[{mcp}]}}"#);
     let alerts = options.questions && !questions::enabled(agent);
@@ -278,6 +287,8 @@ mod tests {
             review: true,
             questions: true,
         };
+        assert_eq!(options.stdio(), "moonship mcp --browser --review");
+        assert_eq!(Options::default().stdio(), "moonship mcp");
         for agent in agents::AGENTS {
             let words = options.args(agent);
             let refs = words[1..].iter().map(String::as_str).collect::<Vec<_>>();

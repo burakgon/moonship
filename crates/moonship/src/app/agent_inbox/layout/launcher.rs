@@ -108,6 +108,7 @@ impl Canvas<'_> {
             }
             y += count.div_ceil(cols) as i32 * (h + gap) + px(7.);
         }
+        let command = l.grants.stdio();
         let sections: Vec<(&str, Style, Rgb)> = if !l.loaded {
             if l.busy() {
                 vec![("Checking installed agents…", Style::Entry, c.secondary)]
@@ -123,13 +124,13 @@ impl Canvas<'_> {
             vec![
                 (intro, Style::Entry, c.label),
                 (
-                    "Choose stdio in your client. Use moonship as the command and mcp as its only argument.",
+                    "Choose stdio and paste this command. Enter each word after moonship as a separate argument if asked.",
                     Style::Entry,
                     c.secondary,
                 ),
-                ("moonship mcp", Style::Code, c.label),
+                (&command, Style::Code, c.label),
                 (
-                    "Start your client in a Moonship terminal on this computer. Ask it to list the tools it can use.",
+                    "Run the client inside this Moonship terminal. If you save the command, these options apply each time.",
                     Style::Entry,
                     c.secondary,
                 ),
@@ -148,20 +149,18 @@ impl Canvas<'_> {
             }
             y += px(8.);
         }
-        if l.loaded
-            && let Some(agent) = l.chosen
-        {
-            let info = match agent {
-                Agent::Codex => {
+        if l.loaded {
+            let info = match l.chosen {
+                Some(Agent::Codex) => {
                     "Codex also sends your prompts to a local hook. Moonship keeps no prompt text."
                 }
-                Agent::Claude => {
+                Some(Agent::Claude) => {
                     "Report when Claude asks a question. Review and answer in the terminal."
                 }
-                Agent::Pi => {
+                Some(Agent::Pi) => {
                     "Watch supported question tools in Pi. Review and answer in the terminal."
                 }
-                Agent::OpenCode => "",
+                Some(Agent::OpenCode) | None => "",
             };
             for (action, label, detail, checked) in [
                 (
@@ -169,6 +168,12 @@ impl Canvas<'_> {
                     "Show questions in Inbox",
                     info,
                     l.grants.questions,
+                ),
+                (
+                    ReviewSwitch,
+                    "Share Git changes",
+                    "Read this project’s diffs, recent commits, branches and worktree names. No Git writes.",
+                    l.grants.review,
                 ),
                 (
                     BrowserSwitch,
@@ -314,12 +319,15 @@ impl Canvas<'_> {
             0
         };
         let top = bar.y + dy + (bar.height - dy - h) / 2;
-        let summary = match (l.chosen, l.grants.questions, l.grants.browser) {
-            (None, _, _) => "Local stdio server",
-            (_, true, true) => "Questions + browser",
-            (_, true, false) => "Questions on",
-            (_, false, true) => "Browser on",
-            _ => "No extra access",
+        let summary = match (l.grants.questions, l.grants.review, l.grants.browser) {
+            (false, false, false) => "No extra access",
+            (true, false, false) => "Questions on",
+            (false, true, false) => "Git review on",
+            (false, false, true) => "Browser on",
+            (true, true, false) => "Questions + Git",
+            (true, false, true) => "Questions + browser",
+            (false, true, true) => "Git + browser",
+            (true, true, true) => "All 3 options on",
         };
         if dy > 0 {
             let label = warning
