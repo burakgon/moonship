@@ -17,6 +17,7 @@ import com.bgnresearch.moonship.terminal.TerminalKey
 internal fun BarKey.title(): String = when (tool) {
     KeyTool.Paste -> t(R.string.paste)
     KeyTool.Search -> t(R.string.terminal_find)
+    KeyTool.ProjectFile -> t(R.string.doc_open)
     KeyTool.Top -> t(R.string.terminal_top)
     KeyTool.PreviousPrompt -> t(R.string.terminal_prompt_prev)
     KeyTool.NextPrompt -> t(R.string.terminal_prompt_next)
@@ -50,6 +51,7 @@ internal fun BarKey.title(): String = when (tool) {
 private fun BarKey.glyph(symbols: Boolean): G? = when (tool) {
     KeyTool.Paste -> G.ClipboardPaste
     KeyTool.Search -> G.Search
+    KeyTool.ProjectFile -> G.TextSearch
     KeyTool.Top -> G.ChevronsUp
     KeyTool.PreviousPrompt -> G.ChevronUp
     KeyTool.NextPrompt -> G.ChevronDown

@@ -74,6 +74,9 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         when (code) {
             KeyEvent.KEYCODE_F -> finding = Target(terminal)
             KeyEvent.KEYCODE_L -> fleet.open(BrowserPage(host).apply { address(true) })
+            KeyEvent.KEYCODE_O -> if (event.isShiftPressed && !terminal.raw && terminal.facts.folder.startsWith('/') &&
+                (host.interactive || terminal.projectDrafts.isNotEmpty())
+            ) fleet.open(ProjectFilesPage(terminal)) else return false
             KeyEvent.KEYCODE_P -> actions = Target(terminal)
             KeyEvent.KEYCODE_B -> fleet.open(Panel.Terminals(host))
             KeyEvent.KEYCODE_T -> if (host.interactive) host.newTerminal()

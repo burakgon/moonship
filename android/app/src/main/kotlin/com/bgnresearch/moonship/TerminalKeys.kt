@@ -84,6 +84,9 @@ private class PressTarget(val state: WorkspaceState, val session: Session, val w
         else when (item.tool) {
             KeyTool.Paste -> state.paste(session, terminal.context.pasted())
             KeyTool.Search -> state.finding = Target(session)
+            KeyTool.ProjectFile -> if (!session.raw && session.facts.folder.startsWith('/')) {
+                state.fleet.open(ProjectFilesPage(session))
+            } else return false
             KeyTool.Top -> terminal.scrollToTop()
             KeyTool.PreviousPrompt -> terminal.jumpPrompt(false)
             KeyTool.NextPrompt -> terminal.jumpPrompt(true)
@@ -105,7 +108,7 @@ private class PressTarget(val state: WorkspaceState, val session: Session, val w
  * stops immediately on a missed key, a pane change or an interrupted link. */
 @Composable
 private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifier, accent: Boolean = false) {
-    val enabled = target.enabled
+    val enabled = target.enabled && (item?.tool != KeyTool.ProjectFile || !target.session.raw)
     val source = remember(target, item) { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     var repeated by remember(source) { mutableStateOf(false) }

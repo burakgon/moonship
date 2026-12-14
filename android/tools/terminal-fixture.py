@@ -142,6 +142,7 @@ def relay(core):
     muted = set()
     remaining = {}
     held = {}
+    documents = {}
     quiet = None
     late_pong = None
     delay_reply = False
@@ -173,6 +174,16 @@ def relay(core):
                 send(1, packet(2, stream, frame(bytes([13]))[:2]))
         if kind == 2 and len(data) >= 9:
             tag, terminal = struct.unpack_from("<BI", data, 4)
+            if tag == 47 and len(data) >= 49 and struct.unpack_from("<I", data, 9)[0] == 32:
+                command = struct.unpack_from("<I", data, 45)[0]
+                if command == 2:
+                    event(f"trace-{terminal}", "save")
+                    if trigger("doc-lost", terminal):
+                        documents[stream] = (terminal, None)
+                    elif trigger("doc-hold", terminal):
+                        documents[stream] = (terminal, bytearray())
+                elif command == 0 and trigger("doc-wait", terminal):
+                    documents[stream] = (terminal, bytearray())
             if tag == 9 and len(data) == 9:
                 views[stream] = terminal
                 event(f"trace-{terminal}", "attach")
@@ -212,6 +223,14 @@ def relay(core):
         if kind == 3:
             views.pop(stream, None)
             sidebars.discard(stream)
+        if kind in (2, 3) and stream in documents:
+            terminal, data = documents[stream]
+            if data is None:
+                del documents[stream]
+                end(stream)
+            else:
+                data.extend(raw)
+            return
         if kind == 2 and stream in held:
             held[stream][1].extend(raw)
             return
@@ -241,6 +260,10 @@ def relay(core):
             event(f"trace-{quiet}", "resumed")
             send(1, late_pong)
             quiet = late_pong = None
+        for stream, (terminal, data) in list(documents.items()):
+            if data and trigger("doc-release", terminal):
+                send(1, data)
+                del documents[stream]
         for stream, (terminal, data) in list(held.items()):
             if trigger("release", terminal):
                 send(1, data)

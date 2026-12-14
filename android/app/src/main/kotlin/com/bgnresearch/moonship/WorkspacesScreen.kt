@@ -84,6 +84,7 @@ private fun WorkspaceList(fleet: Fleet, page: WorkspacePage, expanded: Boolean) 
             Tool(G.RefreshCw, t(R.string.refresh), enabled = !page.busy && host.interactive, onClick = page::refresh)
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        OpenProjectFile(fleet, page.terminal, compact = true, available = !page.busy)
         if (page.status == R.string.project_no_repo) {
             if (!expanded) ProjectStart(page)
             return

@@ -213,6 +213,9 @@ private fun FileList(
             Tool(G.RefreshCw, t(R.string.refresh), enabled = enabled) { page.visit(page.location) }
             Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("file-options")) { options = true }
         }
+        page.terminal?.takeIf { !it.raw && it.active && !search && folder?.path == page.initial }?.let {
+            OpenProjectFile(fleet, it, compact = true, available = enabled)
+        }
         if (search) Field(page.query, t(R.string.file_search), Modifier.padding(horizontal = 12.dp), G.Search,
             focus = true) { page.query = it }
         Row(

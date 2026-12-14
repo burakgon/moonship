@@ -35,7 +35,7 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
             showDetail = viewed != null,
             master = { ChangeList(fleet, page) },
             detail = { expanded ->
-                if (viewed != null) PatchScreen(page, viewed, expanded, back)
+                if (viewed != null) PatchScreen(fleet, page, viewed, expanded, back)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Glyph(G.Diff, size = 42.dp, tint = ink.quiet)

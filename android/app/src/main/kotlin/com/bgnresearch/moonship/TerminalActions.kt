@@ -110,6 +110,8 @@ internal fun Tools(fleet: Fleet) {
         QuickTools(fleet, host)
         if (host.profile.isBridge) host.selectedSession?.let { session ->
             Group {
+                OpenProjectFile(fleet, session)
+                Rule()
                 NewAgentTab(fleet, session)
                 Rule()
                 DesktopTabsLink(fleet, session)
@@ -193,6 +195,8 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             SimulatorLink(state.fleet, host, dismiss)
         }
         if (host.profile.isBridge) Group {
+            OpenProjectFile(state.fleet, terminal, dismiss)
+            Rule()
             NewAgentTab(state.fleet, terminal, dismiss)
             Rule()
             DesktopTabsLink(state.fleet, terminal, dismiss)

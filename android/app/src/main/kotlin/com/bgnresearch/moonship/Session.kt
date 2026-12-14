@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.Facts
@@ -136,6 +137,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             recovery.schedule(DraftBody(value))
         }
     var fileDraft by mutableStateOf<DocumentDraft?>(null)
+    val projectDrafts = mutableStateListOf<ProjectEditor>()
+    val documentRecents = DocumentRecents()
     val review = ReviewBook()
     var shellName: String = ""
     var shellMode = Mode.Shell
@@ -490,5 +493,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         agent.recovery?.flush()
         textDraft = ""
         fileDraft = null
+        projectDrafts.clear()
+        documentRecents.clear()
     }
 }

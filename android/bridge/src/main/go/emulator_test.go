@@ -179,6 +179,22 @@ func testProject(t *testing.T, ctx context.Context) string {
 	run("config", "user.email", "test@example.invalid")
 	run("config", "commit.gpgSign", "false")
 	save("orbit.kt", "fun orbit(distance: Int) = distance\n")
+	if _, err := os.Stat("/control/test-views"); err == nil {
+		for _, name := range []string{"Sources/Views", "Tests", "Docs"} {
+			if err := os.MkdirAll(folder+"/"+name, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("Sources/Views/Orbit.swift", "import Foundation\nstruct Orbit {\n    let title = \"Moonship\"\n    var count: Int\n}\n")
+		save("Tests/Orbit.swift", "Tests only\n")
+		save("Docs/İçerik.md", "# İçerik\nTürkçe açıklama 🪐\n")
+		save("Docs/Field.txt", "\ufeffThe first line\r\nThe second line\r\n")
+		save("Docs/Large.txt", strings.Repeat("line for editing\n", 30000))
+		save("Docs/Conflict.txt", "Original\n")
+		save(".gitignore", ".env\n*.tmp\n")
+		save(".env", "excluded")
+		run("add", "Sources", "Tests", "Docs", ".gitignore")
+	}
 	run("add", "orbit.kt")
 	run("commit", "-qm", "First orbit")
 	run("branch", "stable")

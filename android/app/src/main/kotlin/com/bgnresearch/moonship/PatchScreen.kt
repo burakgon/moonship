@@ -36,7 +36,7 @@ private fun Context.lineLabel(line: PatchLine) = getString(
 )
 
 @Composable
-internal fun PatchScreen(page: ReviewPage, view: PatchView, expanded: Boolean, back: () -> Unit) {
+internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expanded: Boolean, back: () -> Unit) {
     val patch = view.patch
     val file = view.file
     val context = LocalContext.current
@@ -127,6 +127,11 @@ internal fun PatchScreen(page: ReviewPage, view: PatchView, expanded: Boolean, b
                 Text("+${patch.additions}", color = ink.good, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text("−${patch.deletions}", color = ink.danger, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             }
+        }
+        if (!page.terminal.raw && !view.repo.readOnly && !searching && extending == null) {
+            val anchorLine = range?.first?.let { patch.lines.getOrNull(it)?.after }
+            val current = ExactFile(page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
+            OpenProjectFile(fleet, page.terminal, compact = true, available = page.ready, initial = current)
         }
         if (extending != null) {
             Row(Modifier.fillMaxWidth().background(ink.layer).padding(start = 16.dp),

@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 internal data class FileProgress(val name: String, val total: Long?, val completed: Long = 0)
 
 internal class FileBrowser(
-    val host: Computer, private val terminal: Session? = host.selectedSession,
+    val host: Computer, val terminal: Session? = host.selectedSession,
     val initial: String = terminal?.facts?.folder?.takeIf { it.startsWith('/') } ?: ".",
 ) : TaskPanel() {
     private val account = host.accountKey

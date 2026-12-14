@@ -3,7 +3,7 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.terminal.TerminalKey
 
 internal enum class KeyFamily { Essentials, Navigation, Control, Characters, Functions, Tools }
-internal enum class KeyTool { Paste, Search, Top, PreviousPrompt, NextPrompt, Settings }
+internal enum class KeyTool { Paste, Search, Top, PreviousPrompt, NextPrompt, Settings, ProjectFile }
 
 /** Keys are chosen only from these definitions. Stored IDs and terminal
  * labels never supply text or escape sequences to a live session. */
