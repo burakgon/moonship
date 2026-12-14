@@ -51,6 +51,9 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
         page.visit(site.url)
     }
     LaunchedEffect(page, tab) { requester.requestFocus() }
+    LaunchedEffect(page.recorder.failed) {
+        if (page.recorder.failed) page.problem = R.string.movie_failed
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
@@ -60,7 +63,9 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 3.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Tool(if (private) G.X else G.ArrowLeft, t(if (private) R.string.close else R.string.web_back),
-                            Modifier.testTag("browser-exit"), onClick = fleet::back)
+                            Modifier.testTag("browser-exit")) {
+                            if (page.recorder.busy) page.recorder.stop() else fleet.back()
+                        }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                             .background(ink.layer).clickable(!private, role = Role.Button) { page.address(true) }
                             .testTag("browser-location").padding(horizontal = 13.dp, vertical = 7.dp)) {
@@ -98,6 +103,11 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     key(tab) { PageSurface(tab, !host.background) }
                     page.picking?.let { PickSurface(page, it) }
+                    if (page.recorder.busy) DraggableOverlay(top = true) { position, drag ->
+                        RecordingBadge(page.recorder, position.pointerInput(drag) {
+                            detectDragGestures { change, delta -> change.consume(); drag(delta) }
+                        })
+                    }
                 }
                 if (!page.full) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -252,25 +262,35 @@ private fun PageSurface(tab: WebTab, foreground: Boolean) {
 }
 
 @Composable
-private fun FloatingBrowserTools(page: BrowserPage) {
+private fun DraggableOverlay(top: Boolean = false, content: @Composable (Modifier, (Offset) -> Unit) -> Unit) {
     var position by remember { mutableStateOf<Offset?>(null) }
     var controls by remember { mutableStateOf(IntSize.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
         val right = maxOf(0, constraints.maxWidth - controls.width).toFloat()
         val bottom = maxOf(0, constraints.maxHeight - controls.height).toFloat()
-        val origin = position ?: Offset(right, bottom)
+        val start = Offset(right, if (top) 0f else bottom)
+        val origin = position ?: start
         val current = Offset(origin.x.coerceIn(0f, right), origin.y.coerceIn(0f, bottom))
-        Row(Modifier.offset { IntOffset(current.x.roundToInt(), current.y.roundToInt()) }
-            .onSizeChanged { controls = it }.clip(RoundedCornerShape(24.dp)).background(ink.layer.copy(alpha = .95f))
+        val drag = remember(right, bottom, top) {
+            { delta: Offset ->
+                val value = (position ?: start) + delta
+                position = Offset(value.x.coerceIn(0f, right), value.y.coerceIn(0f, bottom))
+            }
+        }
+        content(Modifier.offset { IntOffset(current.x.roundToInt(), current.y.roundToInt()) }
+            .onSizeChanged { controls = it }, drag)
+    }
+}
+
+@Composable
+private fun FloatingBrowserTools(page: BrowserPage) {
+    DraggableOverlay { placement, drag ->
+        Row(placement.clip(RoundedCornerShape(24.dp)).background(ink.layer.copy(alpha = .95f))
             .border(1.dp, ink.hairline, RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
             val message = t(R.string.web_drag)
             Box(Modifier.size(48.dp).semantics { contentDescription = message }
-                .pointerInput(right, bottom) {
-                    detectDragGestures { change, delta ->
-                        change.consume()
-                        val value = (position ?: Offset(right, bottom)) + delta
-                        position = Offset(value.x.coerceIn(0f, right), value.y.coerceIn(0f, bottom))
-                    }
+                .pointerInput(drag) {
+                    detectDragGestures { change, delta -> change.consume(); drag(delta) }
                 }, contentAlignment = Alignment.Center) { Glyph(G.GripVertical, tint = ink.quiet) }
             Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("web-float-menu")) { page.tool = BrowserTool.Tools }
             Tool(G.Minimize, t(R.string.exit_full_screen), Modifier.testTag("web-show-controls")) { page.full = false }

@@ -85,6 +85,15 @@ internal class Attachment private constructor(
             }
         }
 
+        suspend fun movie(context: Context, file: File): Attachment =
+            snapshot(context, "Preview.mp4", imageOnly = false, decode = false) { output ->
+                val length = file.length()
+                if (length !in 1L..ATTACHMENT_LIMIT) throw LinkException(Failure.Overflow)
+                val size = file.inputStream().use { stageAttachment(it, output) }
+                if (length != size) throw LinkException(Failure.CannotRead)
+                size
+            }
+
         suspend fun capture(context: Context, render: () -> Bitmap): Attachment =
             snapshot(context, "Preview.png", imageOnly = true) { output ->
                 val flat = render()
@@ -98,7 +107,8 @@ internal class Attachment private constructor(
             }
 
         private suspend fun snapshot(
-            context: Context, name: String, imageOnly: Boolean, copy: suspend (OutputStream) -> Long?,
+            context: Context, name: String, imageOnly: Boolean, decode: Boolean = true,
+            copy: suspend (OutputStream) -> Long?,
         ): Attachment {
             val path = File(root(context), UUID.randomUUID().toString())
             try {
@@ -108,7 +118,9 @@ internal class Attachment private constructor(
                     val bytes = path.length()
                     if (bytes > ATTACHMENT_LIMIT) throw LinkException(Failure.Overflow)
                     if (expected != null && expected != bytes) throw LinkException(Failure.CannotRead)
-                    val image = try { FilePreview.decode(path) } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+                    val image = if (!decode) null else try {
+                        FilePreview.decode(path)
+                    } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
                     if (imageOnly && image == null) throw LinkException(Failure.CannotRead)
                     Attachment(name, path, bytes, image)
                 }

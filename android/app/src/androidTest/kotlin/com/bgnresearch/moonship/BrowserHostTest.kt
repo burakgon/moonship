@@ -96,6 +96,126 @@ internal class BrowserHostTest : EmulatorClient() {
         waitFor("controls restored") { !page.full }
     }
 
+    private fun startMovie(page: BrowserPage) {
+        press("browser-options")
+        press("web-record")
+        waitFor("same page recording confirmation") { page.recording?.valid == true && !page.recorder.busy }
+        press("movie-start")
+        waitFor("page pixels entering encoder") { page.recorder.frames >= 6 }
+    }
+
+    @Test fun directSilentRecordingPlaybackAndReviewedUpload() {
+        loginDirect()
+        val page = openServer()
+        val tab = ui.runOnUiThread { page.tab!! }
+        val origin = ui.runOnUiThread { session }
+        startMovie(page)
+        val start = ui.onNodeWithTag("movie-stop").fetchSemanticsNode().boundsInRoot
+        ui.onNodeWithTag("movie-stop").performTouchInput { swipe(center, center + Offset(-125f, 280f), 220) }
+        waitFor("recording remains after drag") { page.recorder.started }
+        val moved = ui.onNodeWithTag("movie-stop").fetchSemanticsNode().boundsInRoot
+        assertTrue(moved.top > start.top + 40)
+        tap(tab, "#visit")
+        waitFor("bounded page recording") { page.recorder.seconds >= 2 }
+        capture("direct-movie-record")
+        press("movie-stop")
+        waitFor("local clip playback ready") {
+            val player = fleet.panel as? MoviePage
+            player?.prepared == true && player.clip.samples > 4 && player.clip.durationUs > 1_000_000
+        }
+        val review = ui.runOnUiThread { fleet.panel as MoviePage }
+        val clip = review.clip
+        assertTrue(clip.file.length() in 1L..ATTACHMENT_LIMIT)
+        val metadata = android.media.MediaMetadataRetriever()
+        try {
+            metadata.setDataSource(clip.file.path)
+            assertNull(metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+            val image = checkNotNull(metadata.getFrameAtTime(100_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST))
+            val header = image.getPixel(image.width / 10, image.height * 24 / 100)
+            assertTrue(android.graphics.Color.green(header) > android.graphics.Color.red(header) + 20)
+        } finally {
+            metadata.release()
+        }
+        press("movie-play")
+        waitFor("playback has advanced") { review.position > 200 && review.playing }
+        press("movie-play")
+        waitFor("user paused") { !review.playing }
+        capture("direct-movie-review")
+        press("movie-upload")
+        waitFor("MP4 review before upload") {
+            review.review?.file?.size == clip.file.length() && !review.busy && review.receipt == null
+        }
+        press("media-confirm")
+        waitFor("one completed video in private folder") { review.receipt != null && !review.busy }
+        val path = ui.runOnUiThread { review.receipt!!.reference.path }
+        val bytes = remoteFiles { files ->
+            val remote = files.list(path.substringBeforeLast('/')).files.single { it.path == path }
+            files.preview(remote)
+        }
+        assertArrayEquals(clip.file.readBytes(), bytes)
+        press("media-draft")
+        waitFor("unsent video reference only") {
+            fleet.panel is AgentPage && origin.agent.text.contains(path) && origin.agent.attempt == null && !origin.agent.task
+        }
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun directRecordingStopsAfterSixtySeconds() {
+        org.junit.Assume.assumeTrue(options.getString("longClip") == "yes")
+        loginDirect()
+        val page = openServer()
+        startMovie(page)
+        waitFor("one minute recording stops and opens local review", 76_000) {
+            (fleet.panel as? MoviePage)?.prepared == true && !page.recorder.busy
+        }
+        val clip = ui.runOnUiThread { (fleet.panel as MoviePage).clip }
+        assertEquals(60_000_000L, clip.durationUs)
+        assertTrue(clip.file.length() in 1L..ATTACHMENT_LIMIT)
+        assertTrue(clip.samples in 300..725)
+        java.io.File(context.cacheDir, "clip-results").writeText(
+            "frames=${clip.samples} durationUs=${clip.durationUs} bytes=${clip.file.length()}"
+        )
+    }
+
+    @Test fun sshRetakeStopOnBackgroundAndDelete() {
+        loginSSH()
+        val page = openServer()
+        startMovie(page)
+        press("movie-stop")
+        waitFor("first recording") { (fleet.panel as? MoviePage)?.prepared == true }
+        val first = ui.runOnUiThread { (fleet.panel as MoviePage).clip }
+        press("movie-retake")
+        waitFor("original page and explicit retake") {
+            fleet.panel === page && page.recording?.valid == true && !page.recorder.busy
+        }
+        assertTrue(first.file.exists())
+        press("movie-start")
+        waitFor("new frames") { page.recorder.frames >= 10 }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        try {
+            waitFor("background finalizes privately") {
+                !page.recorder.busy && page.browser.movie?.second !== first && fleet.panel === page
+            }
+        } finally {
+            ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+        assertFalse(first.file.exists())
+        press("browser-options")
+        press("web-movie")
+        waitFor("playback of the replacement") { (fleet.panel as? MoviePage)?.prepared == true }
+        val second = ui.runOnUiThread { (fleet.panel as MoviePage).clip }
+        assertTrue(!ui.runOnUiThread { (fleet.panel as MoviePage).playing })
+        press("movie-share")
+        waitFor("prepared share without launching an external app") {
+            (fleet.panel as? MoviePage)?.review?.file?.size == second.file.length()
+        }
+        ui.runOnUiThread { (fleet.panel as MoviePage).dismiss() }
+        press("movie-delete")
+        press("confirm-action")
+        waitFor("recording deleted") { fleet.panel === page && page.browser.movie == null }
+        assertFalse(second.file.exists())
+    }
+
     @Test fun directDrawResumeAndUploadOnlyFlattenedPixels() {
         loginDirect()
         val page = openServer()

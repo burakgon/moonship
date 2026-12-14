@@ -99,6 +99,16 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
             if (browser.selected === tab) browser.tabs.filter { it !== tab }.forEach(browser::remove)
         }
     }
+    page.recording?.let { source ->
+        val text = t(R.string.movie_info) + if (browser.movie != null) "\n\n" + t(R.string.movie_replace) else ""
+        Sheet(t(R.string.movie_start), { page.recording = null }) {
+            Detail(source.tab.address.authority, icon = G.Globe)
+            CopyText(text)
+            if (!source.valid) ErrorNote(t(R.string.target_changed))
+            Action(t(R.string.movie_start), Modifier.testTag("movie-start"), G.Video,
+                enabled = source.valid) { page.record(fleet, source) }
+        }
+    }
     page.replacingCapture?.let { capture ->
         Confirm(t(R.string.markup_replace), t(R.string.markup_replace_hint), t(R.string.markup_capture),
             { page.replacingCapture = null }, danger = true) { page.capture(fleet, capture) }
@@ -163,11 +173,25 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
         if (!private) {
             Group {
                 Detail(t(R.string.markup_capture), Modifier.testTag("web-capture"), icon = G.Camera,
-                    enabled = tab.loadedPage) { page.capture(fleet) }
+                    enabled = tab.loadedPage && !page.recorder.busy) { page.capture(fleet) }
                 if (page.browser.markup != null) {
                     Rule()
                     Detail(t(R.string.markup_resume), Modifier.testTag("web-markup-resume"),
                         icon = G.PencilLine) { page.resumeMarkup(fleet) }
+                }
+                Rule()
+                if (page.recorder.busy) {
+                    Detail(t(R.string.movie_end), Modifier.testTag("web-stop-record"), icon = G.CircleStop, danger = true,
+                        enabled = page.recorder.started) { close(); page.recorder.stop() }
+                } else {
+                    Detail(t(R.string.movie_start), Modifier.testTag("web-record"), icon = G.Video,
+                        enabled = tab.loadedPage, onClick = page::requestMovie)
+                    if (page.browser.movie != null) {
+                        Rule()
+                        Detail(t(R.string.movie_view), Modifier.testTag("web-movie"), icon = G.CirclePlay) {
+                            page.reviewMovie(fleet)
+                        }
+                    }
                 }
                 Rule()
                 Detail(t(R.string.inspect_pick), Modifier.testTag("web-pick"), icon = G.MousePointer2,

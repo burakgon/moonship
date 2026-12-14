@@ -15,6 +15,8 @@ internal class BrowserPage(
     var tool by mutableStateOf<BrowserTool?>(null)
     var full by mutableStateOf(false)
     var search by mutableStateOf(false)
+    val recorder = PageRecorder(scope)
+    var recording by mutableStateOf<WebFrames?>(null)
     var replacingCapture by mutableStateOf<WebCapture?>(null)
     var picking by mutableStateOf<WebInspection?>(null)
     var inspection by mutableStateOf<WebInspection?>(null)
@@ -110,6 +112,7 @@ internal class BrowserPage(
 
     fun select(item: WebTab) {
         if (busy) return
+        if (tab !== item) recorder.stop()
         tab?.clearMatches()
         search = false
         browser.choose(item)
@@ -123,6 +126,7 @@ internal class BrowserPage(
 
     fun closeTab(item: WebTab?) {
         if (busy || once != null || item == null) return
+        if (tab === item) recorder.stop()
         browser.remove(item)
         if (browser.tabs.isEmpty()) {
             full = false
@@ -131,9 +135,47 @@ internal class BrowserPage(
         }
     }
 
+    fun requestMovie() {
+        val item = tab ?: return
+        if (once != null || busy || recorder.busy || !item.loadedPage) return
+        tool = null
+        search = false
+        item.clearMatches()
+        recording = WebFrames(item)
+    }
+
+    fun record(fleet: Fleet, source: WebFrames) {
+        if (source !== recording || recorder.busy || fleet.panel !== this) return
+        recording = null
+        if (!source.valid || fleet.locked) {
+            problem = R.string.target_changed
+            return
+        }
+        problem = null
+        BrowserDebugging.disable(source.tab)
+        recorder.start(source, PreviewTarget(host)) { clip ->
+            if (source.tab !in browser.tabs) clip.close()
+            else {
+                browser.recording(source.tab.id, clip)
+                if (fleet.panel === this && !fleet.locked && !host.background && tool == null && source.active) {
+                    reviewMovie(fleet)
+                }
+            }
+        }
+    }
+
+    fun reviewMovie(fleet: Fleet) {
+        val saved = browser.movie ?: return
+        if (fleet.panel !== this || once != null || recorder.started) return
+        tool = null
+        fleet.open(MoviePage(saved.second,
+            discard = { if (browser.movie === saved) browser.recording(saved.first, null) },
+            retake = if (tab?.id == saved.first) ::requestMovie else null))
+    }
+
     fun capture(fleet: Fleet, reviewed: WebCapture? = null) {
         val item = tab ?: return
-        if (busy || once != null || fleet.panel !== this || !item.loadedPage) return
+        if (busy || recorder.busy || once != null || fleet.panel !== this || !item.loadedPage) return
         tool = null
         search = false
         item.clearMatches()
@@ -180,6 +222,7 @@ internal class BrowserPage(
 
     fun back(fleet: Fleet) {
         when {
+            recorder.busy -> recorder.stop()
             picking != null -> picking = null
             tool != null -> tool = null
             search -> { tab?.clearMatches(); search = false }
@@ -220,6 +263,8 @@ internal class BrowserPage(
     }
 
     override fun hide() {
+        recorder.stop()
+        recording = null
         replacingCapture = null
         picking = null
         inspection = null
@@ -231,6 +276,7 @@ internal class BrowserPage(
     }
 
     override fun close() {
+        recorder.discard()
         hide()
         super.close()
     }

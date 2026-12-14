@@ -113,6 +113,7 @@ class MoonshipApp : Application() {
         scope.launch(Dispatchers.IO) {
             SharedDocument.prune(this@MoonshipApp)
             Attachment.prune(this@MoonshipApp)
+            PageClip.prune(this@MoonshipApp)
         }
         readProfiles()
     }
