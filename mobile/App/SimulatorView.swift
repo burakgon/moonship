@@ -243,9 +243,9 @@ private struct SimulatorDisplay: View {
         .onChange(of: host.canInteract) { _, _ in reset(clear: false) }
         .onChange(of: host.connectionID) { _, _ in reset(clear: true) }
         .onChange(of: markup?.id) { _, _ in reset(clear: false) }
-        .onDisappear { reset(clear: true) }
-        .sheet(item: $markup) { data in
-            NavigationStack { MarkupView(capture: data, host: host, terminal: host.selectedTerminal) }
+        .onDisappear { reset(clear: markup == nil) }
+        .fullScreenCover(item: $markup) { data in
+            MarkupView(capture: data, host: host, terminal: host.selectedTerminal)
         }
         .alert(
             "Simulator control",

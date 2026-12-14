@@ -639,7 +639,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("Mark up").wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
         capture("Desktop followed link")
         button("Mark up").tap()
-        XCTAssertTrue(button("Undo").exists)
+        try markPicture("Desktop")
+        XCTAssertTrue(button("Mark up").isEnabled)
+        XCTAssertTrue(button("Page elements").isHittable)
     }
 
     func testPreviewThisSimulator() throws {
@@ -675,7 +677,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(restore.waitForNonExistence(timeout: 4))
         XCTAssertTrue(button("simulator-control").isHittable)
         button("Mark up").tap()
-        XCTAssertTrue(button("Undo").exists)
+        try markPicture("Simulator")
+        XCTAssertTrue(image.waitForExistence(timeout: 6))
+        XCTAssertTrue(button("simulator-back").isHittable)
     }
 
     private func tapWrappedAddress(direct: Bool) throws {
@@ -738,6 +742,52 @@ final class Flows: XCTestCase {
     func testSSHWrappedWebAddress() throws { try tapWrappedAddress(direct: false) }
     func testDirectWrappedWebAddress() throws { try tapWrappedAddress(direct: true) }
 
+    /// XCTest can report a portrait app frame for a landscape Duo window.
+    /// Use the actual aspect-fitted image, including on split displays.
+    private func markPicture(_ source: String, resumable: Bool = false) throws {
+        let image = app.images["markup-picture"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 6), app.debugDescription)
+        let undo = button("Undo")
+        let redo = button("Redo")
+        let close = button("markup-close")
+        let note = button("markup-note")
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertTrue(image.isHittable && close.isHittable && note.isHittable)
+        XCTAssertFalse(image.frame.intersects(undo.frame), app.debugDescription)
+        XCTAssertFalse(image.frame.intersects(note.frame), app.debugDescription)
+        let start = image.coordinate(withNormalizedOffset: .init(dx: 0.29, dy: 0.4))
+        let end = image.coordinate(withNormalizedOffset: .init(dx: 0.71, dy: 0.56))
+        start.press(forDuration: 0.15, thenDragTo: end)
+        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        capture(source + " mark up")
+        undo.tap()
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertTrue(redo.isEnabled)
+        redo.tap()
+        XCTAssertTrue(undo.isEnabled)
+        if resumable {
+            note.tap()
+            let editor = app.textViews["markup-note-text"].firstMatch
+            XCTAssertTrue(editor.waitForExistence(timeout: 4), app.debugDescription)
+            editor.tap()
+            editor.typeText("Check this section")
+            capture("Markup note", fold: false)
+            button("markup-note-done").tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(undo.isEnabled)
+        }
+        close.tap()
+        if !resumable {
+            let dialog = app.alerts.firstMatch
+            XCTAssertTrue(dialog.waitForExistence(timeout: 4))
+            dialog.buttons["Cancel"].tap()
+            XCTAssertTrue(undo.isEnabled)
+            close.tap()
+            dialog.buttons["Discard changes"].tap()
+        }
+        XCTAssertTrue(image.waitForNonExistence(timeout: 4))
+    }
+
     func testBrowserOverSSH() throws {
         try start()
         button("terminal-menu").tap()
@@ -755,13 +805,81 @@ final class Flows: XCTestCase {
         button("page-options").tap()
         button("page-capture").tap()
         button("Capture and mark up").tap()
-        XCTAssertTrue(button("Undo").exists)
-        let center = app.coordinate(withNormalizedOffset: .init(dx: 0.42, dy: 0.46))
-        center.press(forDuration: 0.2, thenDragTo: center.withOffset(.init(dx: 52, dy: 30)))
+        try markPicture("Preview", resumable: true)
+        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 6))
+        button("page-options").tap()
+        button("page-capture").tap()
+        button("Resume mark up").tap()
         XCTAssertTrue(button("Undo").isEnabled)
-        capture("Preview mark up")
-        button("Undo").tap()
-        XCTAssertFalse(button("Undo").isEnabled)
+        button("markup-note").tap()
+        let note = app.textViews["markup-note-text"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, "Check this section")
+        button("markup-note-done").tap()
+        button("markup-close").tap()
+    }
+
+    func testReviewMarkupDelivery() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Browser").tap()
+        button("browser-bookmark").tap()
+        button("Open tunnel").tap()
+        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        button("page-options").tap()
+        button("page-capture").tap()
+        button("Capture and mark up").tap()
+        let image = app.images["markup-picture"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 6))
+        button("markup-pin").tap()
+        image.tap()
+        capture("Markup pin", fold: false)
+        let undo = button("Undo")
+        XCTAssertTrue(undo.isEnabled)
+        let upload = button("markup-upload")
+        upload.tap()
+        let review = app.alerts["Upload to private folder?"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5), app.debugDescription)
+        let destination = review.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+        for part in ["Studio", "@127.0.0.1:", "~/.moonship-uploads", "Preview.png"] {
+            XCTAssertTrue(destination.contains(part))
+        }
+        review.buttons["Cancel"].tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(undo.isEnabled)
+        upload.tap()
+        review.buttons["Upload"].tap()
+        let saved = app.alerts["Preview uploaded"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
+        let path = try XCTUnwrap(
+            saved.staticTexts.allElementsBoundByIndex.map(\.label).first { $0.hasSuffix("-Preview.png") })
+        XCTAssertTrue(path.contains("/.moonship-check.") && path.contains("/.moonship-uploads/"))
+        saved.buttons["Done"].tap()
+        XCTAssertTrue(saved.waitForNonExistence(timeout: 5))
+        button("markup-share").tap()
+        let share = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 6), app.debugDescription)
+        // A transient accessibility entry can precede the actual system sheet.
+        // Wait until its content is visible before interacting with it.
+        let copy = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'com.apple.UIKit.activity.CopyToPasteboard' OR label == 'Copy'")
+        ).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 6), app.debugDescription)
+        let outside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if outside.exists {
+            // iOS can anchor the activity list on either side of the button.
+            let background = outside.frame
+            let list = share.frame
+            let edge: CGFloat = list.midY < background.midY ? 0.88 : 0.12
+            outside.coordinate(withNormalizedOffset: .init(dx: 0.22, dy: edge)).tap()
+        } else {
+            share.swipeDown()
+        }
+        XCTAssertTrue(share.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(undo.isEnabled)
+        button("markup-close").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
     }
 
     func testSaveAndRestoreTabs() throws {
@@ -831,6 +949,23 @@ final class Flows: XCTestCase {
         let remove = button("Discard recording")
         XCTAssertTrue(remove.isEnabled)
         capture("Page recording")
+        let upload = button("movie-upload")
+        XCTAssertTrue(upload.isEnabled)
+        upload.tap()
+        let review = app.alerts["Upload to private folder?"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 6))
+        let destination = review.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+        XCTAssertTrue(destination.contains("Preview.mp4") && destination.contains("Studio"))
+        review.buttons["Cancel"].tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(remove.isEnabled)
+        upload.tap()
+        review.buttons["Upload"].tap()
+        let receipt = app.alerts["Preview uploaded"].firstMatch
+        XCTAssertTrue(receipt.waitForExistence(timeout: 8))
+        XCTAssertTrue(receipt.staticTexts.allElementsBoundByIndex.contains { $0.label.hasSuffix("-Preview.mp4") })
+        receipt.buttons["Done"].tap()
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 4))
         remove.tap()
         button("page-options").tap()
         button("page-capture").tap()
@@ -2268,6 +2403,7 @@ final class Flows: XCTestCase {
             let payload =
                 #"{"version":1,"name":"Studio","endpoint":{"host":"192.0.2.15","port":22,"user":"alex","fingerprints":["\#(key)"]}\#(extra)}"#
             app.typeText(payload)
+            waitForValue(payload, of: field)
             visibleButton("pair-review").tap()
             XCTAssertTrue(app.staticTexts["pair-destination"].firstMatch.waitForExistence(timeout: 5))
         }
@@ -2554,8 +2690,14 @@ final class Flows: XCTestCase {
         app.typeKey("j", modifierFlags: [.command, .shift])
         let title = button("terminal-overview")
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), app.debugDescription)
+        let visible = cardsInDisplayOrder()
+        guard visible.count > 1 else { return XCTFail(app.debugDescription) }
+        let second = visible[1].identifier.replacingOccurrences(of: "overview-terminal-", with: "terminal-canvas-")
+        button("Close").tap()
+        XCTAssertTrue(title.isHittable)
         app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 4), app.debugDescription)
+        let canvas = app.descendants(matching: .any)[second].firstMatch
+        XCTAssertTrue(canvas.wait(for: \.isSelected, toEqual: true, timeout: 4), app.debugDescription)
         app.typeKey("j", modifierFlags: [.command, .shift])
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), app.debugDescription)
     }
@@ -3102,6 +3244,24 @@ final class Flows: XCTestCase {
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
     }
 
+    private func cardsInDisplayOrder() -> [XCUIElement] {
+        // A test that started an agent can leave a helper between panes.
+        // Compare the shortcut with the real Sidebar order, including helpers.
+        button("terminal-overview").tap()
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-'"))
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
+        // The AX tree can put the selected card before other cells in
+        // a grid. Check the same visual order the keyboard user sees.
+        return cards.allElementsBoundByIndex.filter { !$0.frame.isEmpty }.sorted { a, b in
+            let left = a.frame
+            let right = b.frame
+            // A title can wrap or a secondary label can change height.
+            // Overlapping vertical ranges identify cards in the same row.
+            let overlap = min(left.maxY, right.maxY) - max(left.minY, right.minY)
+            return overlap > min(left.height, right.height) * 0.5 ? left.minX < right.minX : left.minY < right.minY
+        }
+    }
+
     func testHardwareNavigation() throws {
         try start()
         connectSimulatedKeyboard()
@@ -3116,21 +3276,7 @@ final class Flows: XCTestCase {
         let selected = canvases.allElementsBoundByIndex.filter(\.isSelected)
         XCTAssertEqual(selected.count, 1, app.debugDescription)
         let active = try XCTUnwrap(selected.first).identifier.replacingOccurrences(of: "terminal-canvas-", with: "")
-        // A test that started an agent can leave a helper between panes.
-        // Compare the shortcut with the real Sidebar order, including helpers.
-        button("terminal-overview").tap()
-        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-'"))
-        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
-        // The AX tree can put the selected card before other cells in
-        // a grid. Check the same visual order the keyboard user sees.
-        let ordered = cards.allElementsBoundByIndex.filter { !$0.frame.isEmpty }.sorted { a, b in
-            let left = a.frame
-            let right = b.frame
-            // A title can wrap or a secondary label can change height.
-            // Overlapping vertical ranges identify cards in the same row.
-            let overlap = min(left.maxY, right.maxY) - max(left.minY, right.minY)
-            return overlap > min(left.height, right.height) * 0.5 ? left.minX < right.minX : left.minY < right.minY
-        }
+        let ordered = cardsInDisplayOrder()
         guard ordered.count > 1 else { return XCTFail(app.debugDescription) }
         XCTAssertEqual(ordered[1].identifier, "overview-terminal-" + active, app.debugDescription)
         XCTAssertTrue(ordered[1].isSelected, app.debugDescription)

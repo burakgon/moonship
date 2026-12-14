@@ -194,134 +194,334 @@ private struct MarkedImage: View {
     }
 }
 
-struct ShareFile: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+/// Anchor the system share controller to its button on the same screen.
+/// Present it directly so a refresh of the canvas cannot rebuild the sheet.
+private struct SharePicture: UIViewControllerRepresentable {
+    let items: () -> [Any]?
+    @Environment(\.isEnabled) private var enabled
+
+    final class Controller: UIViewController {
+        var items: (() -> [Any]?)?
+        let button = UIButton(type: .system)
+
+        override func loadView() {
+            button.setImage(UIImage(systemName: "square.and.arrow.up"), for: .normal)
+            button.accessibilityIdentifier = "markup-share"
+            button.accessibilityLabel = String(localized: "Share")
+            button.addTarget(self, action: #selector(shareImage), for: .touchUpInside)
+            view = button
+        }
+
+        @objc private func shareImage() {
+            guard presentedViewController == nil, view.window != nil, let items = items?() else { return }
+            let share = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            share.popoverPresentationController?.sourceView = button
+            share.popoverPresentationController?.sourceRect = button.bounds
+            present(share, animated: true)
+        }
     }
-    func updateUIViewController(_ view: UIActivityViewController, context: Context) {}
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.items = items
+        controller.button.isEnabled = enabled
+    }
+}
+
+/// Lay out the controls around the picture. A folded display gets one
+/// unobstructed surface for drawing and the other for tools and notes.
+struct MarkupLayout {
+    let canvas: CGRect
+    let actions: CGRect
+    let tools: CGRect
+    let vertical: Bool
+
+    init(size: CGSize, image: CGSize, division: DisplayDivision?) {
+        let width = max(0, size.width)
+        let height = max(0, size.height)
+        let bar: CGFloat = 56
+        if let division {
+            let frames = LiveDeckLayout(size: size, division: division, enabled: false, preference: nil)
+            if let panel = frames.inspector {
+                canvas = frames.picture
+                actions = CGRect(x: panel.minX, y: panel.minY, width: panel.width, height: bar)
+                tools = CGRect(x: panel.minX, y: panel.maxY - bar, width: panel.width, height: bar)
+                vertical = false
+                return
+            }
+        }
+        let top = min(height, bar)
+        let remaining = height - top
+        actions = CGRect(x: 0, y: 0, width: width, height: top)
+        // Only move the palette to the side when it makes the image larger.
+        func scale(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
+            min(w / max(1, image.width), h / max(1, image.height))
+        }
+        vertical =
+            remaining >= 324 && width >= 300
+            && scale(width - bar, remaining) > scale(width, remaining - bar)
+        if vertical {
+            canvas = CGRect(x: 0, y: top, width: width - bar, height: remaining)
+            tools = CGRect(x: width - bar, y: top, width: bar, height: remaining)
+        } else {
+            let bottom = min(bar, remaining)
+            canvas = CGRect(x: 0, y: top, width: width, height: remaining - bottom)
+            tools = CGRect(x: 0, y: height - bottom, width: width, height: bottom)
+        }
+    }
 }
 
 struct MarkupView: View {
     @Bindable var capture: Capture
     let host: Computer
     let terminal: Terminal?
+    var resumable = false
     @Environment(\.dismiss) private var dismiss
-    @State private var share: Capture?
+    @Environment(\.theme) private var theme
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(Preferences.self) private var preferences
     @State private var reviewCover = false
     @State private var sending = false
-    @State private var saved: String?
     @State private var issue: String?
+    @State private var discard = false
+    @State private var editing = false
     @FocusState private var writing: Bool
 
-    var body: some View {
-        VStack(spacing: 10) {
-            MarkedImage(image: capture.image, marks: capture.preview)
-                .overlay {
-                    GeometryReader { proxy in
-                        Color.clear.contentShape(.rect)
-                            .modifier(
-                                TouchDrag(
-                                    enabled: !sending,
-                                    changed: { value in
-                                        writing = false
-                                        capture.draw(value.location, in: proxy.size)
-                                    },
-                                    ended: { value in
-                                        capture.draw(value.location, in: proxy.size)
-                                        capture.finishDrawing()
-                                    },
-                                    cancelled: {
-                                        let interruptedCover = capture.drawing?.tool == .cover
-                                        capture.finishDrawing(interrupted: true)
-                                        if interruptedCover { reviewCover = true }
-                                    }))
-                    }
+    private var busy: Bool { capture.drawing != nil || sending || reviewCover }
+
+    private var picture: some View {
+        MarkedImage(image: capture.image, marks: capture.preview)
+            .overlay {
+                GeometryReader { proxy in
+                    Color.clear.contentShape(.rect)
+                        .modifier(
+                            TouchDrag(
+                                enabled: !sending && !editing && !reviewCover,
+                                changed: { value in capture.draw(value.location, in: proxy.size) },
+                                ended: { value in
+                                    capture.draw(value.location, in: proxy.size)
+                                    capture.finishDrawing()
+                                },
+                                cancelled: {
+                                    let interruptedCover = capture.drawing?.tool == .cover
+                                    capture.finishDrawing(interrupted: true)
+                                    if interruptedCover { reviewCover = true }
+                                }))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 10) {
-                Picker("Tool", selection: $capture.tool) {
-                    ForEach(MarkTool.allCases) { tool in
-                        Label(tool.title, systemImage: tool.icon).labelStyle(.iconOnly).tag(tool)
-                    }
-                }.pickerStyle(.segmented)
-                ColorPicker("Ink", selection: $capture.color, supportsOpacity: false).labelsHidden().frame(
-                    width: 44, height: 44
-                )
-                .disabled(capture.tool == .cover)
             }
-            TextField("Add a note", text: $capture.note, axis: .vertical).focused($writing).lineLimit(1...3)
-                .padding(12).background(.quinary, in: .rect(cornerRadius: 16))
-            HStack(spacing: 10) {
-                Button("Undo", systemImage: "arrow.uturn.backward", action: capture.undo).disabled(
-                    capture.marks.isEmpty
-                )
-                .labelStyle(.iconOnly).buttonStyle(IconAction()).keyboardShortcut("z")
-                Button("Redo", systemImage: "arrow.uturn.forward", action: capture.restore).disabled(
-                    capture.redo.isEmpty
-                )
-                .labelStyle(.iconOnly).buttonStyle(IconAction()).keyboardShortcut(
-                    "z", modifiers: [.command, .shift])
-                Spacer()
-                if sending { ProgressView() }
-                Button("Upload", systemImage: "laptopcomputer") { upload() }
-                    .disabled(sending || !host.canInteract).buttonStyle(.bordered)
-                Button("Share", systemImage: "square.and.arrow.up") {
-                    do { share = Capture(image: try capture.rendered()) } catch { issue = error.localizedDescription }
-                }.labelStyle(.iconOnly).buttonStyle(IconAction())
-            }.disabled(capture.drawing != nil || sending || reviewCover)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Screenshot")
+            .accessibilityAddTraits(.isImage)
+            .accessibilityIdentifier("markup-picture")
+    }
+
+    private func close() {
+        if resumable || capture.marks.isEmpty && capture.note.isEmpty {
+            dismiss()
+        } else {
+            discard = true
         }
-        .padding(.horizontal, 14).padding(.bottom, 8)
-        .sheetTitle("Mark up")
+    }
+
+    private func actions(width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Button("Close", systemImage: "xmark", action: close)
+                .keyboardShortcut(.cancelAction)
+                .background(.quinary, in: .circle)
+                .accessibilityIdentifier("markup-close")
+            Spacer(minLength: 4).frame(maxWidth: 18)
+            Button("Undo", systemImage: "arrow.uturn.backward", action: capture.undo)
+                .disabled(capture.marks.isEmpty).keyboardShortcut("z")
+            Button("Redo", systemImage: "arrow.uturn.forward", action: capture.restore)
+                .disabled(capture.redo.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift])
+            Spacer(minLength: 0)
+            PreviewUploadButton(source: .picture(capture), host: host, terminal: terminal, sending: $sending)
+                .accessibilityIdentifier("markup-upload")
+            SharePicture {
+                guard !busy else { return nil }
+                do {
+                    let image = try capture.rendered()
+                    return capture.note.isEmpty ? [image] : [image, capture.note]
+                } catch {
+                    issue = error.localizedDescription
+                    return nil
+                }
+            }.frame(width: 44, height: 44)
+        }
+        .padding(.horizontal, width > 264 ? 14 : 6)
+        .overlay {
+            if width >= 530 && !type.isAccessibilitySize {
+                Text("Mark up").font(.headline).foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .labelStyle(.iconOnly).buttonStyle(IconAction()).disabled(busy)
+    }
+
+    private var noteButton: some View {
+        Button {
+            editing = true
+        } label: {
+            if capture.note.isEmpty {
+                Label("Add a note", systemImage: "note.text")
+            } else {
+                Label("Edit note", systemImage: "note.text").foregroundStyle(theme.tint)
+            }
+        }
+        .buttonStyle(IconAction()).labelStyle(.iconOnly)
+        .accessibilityIdentifier("markup-note")
+        .accessibilityValue(Text(verbatim: capture.note))
+    }
+
+    private func palette(vertical: Bool, length: CGFloat, folded: Bool) -> some View {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let compact = length < (folded ? 272 : 316)
+        return layout {
+            if compact {
+                Menu {
+                    Picker("Tool", selection: $capture.tool) {
+                        ForEach(MarkTool.allCases) { tool in
+                            Label(tool.title, systemImage: tool.icon).tag(tool)
+                        }
+                    }
+                } label: {
+                    Label(capture.tool.title, systemImage: capture.tool.icon).labelStyle(.iconOnly).frame(
+                        width: 44, height: 44)
+                }
+            } else {
+                layout {
+                    ForEach(MarkTool.allCases) { tool in
+                        let selected = tool == capture.tool
+                        Button(tool.title, systemImage: tool.icon) { capture.tool = tool }
+                            .labelStyle(.iconOnly).buttonStyle(IconAction())
+                            .foregroundStyle(selected ? theme.tint : Color.primary)
+                            .background(selected ? theme.tint.opacity(0.16) : Color.clear, in: .circle)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("markup-" + tool.rawValue)
+                    }
+                }.padding(2).background(.quinary, in: .capsule)
+            }
+            ColorPicker("Ink", selection: $capture.color, supportsOpacity: false)
+                .labelsHidden().frame(width: 44, height: 44)
+                .disabled(capture.tool == .cover)
+            if !folded { noteButton }
+        }
+        .disabled(busy)
+    }
+
+    private func finishNote() {
+        writing = false
+        editing = false
+    }
+
+    private func note(in proxy: GeometryProxy) -> some View {
+        let fold = DisplayDivision.active(in: proxy, minimum: CGSize(width: 230, height: 86))
+        let layout = LiveDeckLayout(size: proxy.size, division: fold, enabled: true, preference: nil, typing: true)
+        let height = min(proxy.size.height, max(96, min(216, (proxy.size.height * 0.32).rounded())))
+        let field =
+            layout.input
+            ?? CGRect(
+                x: 0, y: proxy.size.height - height, width: proxy.size.width, height: height)
+        let canvas =
+            layout.input == nil
+            ? CGRect(x: 0, y: 0, width: proxy.size.width, height: field.minY) : layout.picture
+        return ZStack(alignment: .topLeading) {
+            MarkedImage(image: capture.image, marks: capture.marks)
+                .frame(width: canvas.width, height: canvas.height)
+                .contentShape(.rect)
+                .onTapGesture(perform: finishNote)
+                .accessibilityHidden(true)
+                .position(x: canvas.midX, y: canvas.midY)
+            HStack(alignment: .top, spacing: 8) {
+                TextEditor(text: $capture.note)
+                    .font(.body).focused($writing)
+                    .accessibilityIdentifier("markup-note-text")
+                    .accessibilityLabel("Add a note")
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.quinary, in: .rect(cornerRadius: 16))
+                    .overlay(alignment: .topLeading) {
+                        if capture.note.isEmpty {
+                            Text("Add a note").foregroundStyle(.secondary)
+                                .lineLimit(1).padding(.leading, 13).padding(.top, 12)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .onAppear { writing = true }
+                Button("Done", systemImage: "checkmark", action: finishNote)
+                    .labelStyle(.iconOnly).buttonStyle(IconAction())
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .foregroundStyle(theme.interfaceTint)
+                    .background(theme.interfaceTint.opacity(0.15), in: .circle)
+                    .accessibilityIdentifier("markup-note-done")
+            }
+            .padding(12)
+            .frame(width: field.width, height: field.height)
+            .position(x: field.midX, y: field.midY)
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if editing {
+                note(in: proxy)
+            } else {
+                let fold = DisplayDivision.active(in: proxy, minimum: CGSize(width: 250, height: 174))
+                let layout = MarkupLayout(size: proxy.size, image: capture.image.size, division: fold)
+                picture.frame(width: layout.canvas.width, height: layout.canvas.height)
+                    .position(x: layout.canvas.midX, y: layout.canvas.midY)
+                actions(width: layout.actions.width)
+                    .frame(width: layout.actions.width, height: layout.actions.height)
+                    .position(x: layout.actions.midX, y: layout.actions.midY)
+                if fold != nil {
+                    Button {
+                        editing = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label {
+                                if capture.note.isEmpty { Text("Add a note") } else { Text("Edit note") }
+                            } icon: {
+                                Image(systemName: "note.text")
+                            }.font(.headline).foregroundStyle(theme.tint)
+                            if !capture.note.isEmpty {
+                                Text(verbatim: capture.note).lineLimit(5).multilineTextAlignment(.leading)
+                            }
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
+                    }
+                    .buttonStyle(.plain).disabled(busy).accessibilityIdentifier("markup-note")
+                    .frame(width: layout.actions.width, height: layout.tools.minY - layout.actions.maxY)
+                    .clipped()
+                    .position(x: layout.actions.midX, y: (layout.actions.maxY + layout.tools.minY) / 2)
+                }
+                palette(
+                    vertical: layout.vertical, length: layout.vertical ? layout.tools.height : layout.tools.width,
+                    folded: fold != nil
+                )
+                .frame(width: layout.tools.width, height: layout.tools.height)
+                .position(x: layout.tools.midX, y: layout.tools.midY)
+            }
+        }
+        .background(theme.backdrop.ignoresSafeArea())
+        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .tint(theme.interfaceTint)
+        .privacySensitive()
+        .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
+        .interactiveDismissDisabled()
+        .alert("Discard your edits?", isPresented: $discard) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Cancel", role: .cancel) {}
+        }
         .alert("Cover interrupted", isPresented: $reviewCover) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Check the covered area before sharing or uploading.")
         }
-        .sheet(item: $share) { data in
-            ShareFile(items: capture.note.isEmpty ? [data.image] : [data.image, capture.note])
-        }
-        .alert(
-            "Preview uploaded", isPresented: Binding(get: { saved != nil }, set: { if !$0 { saved = nil } }),
-            presenting: saved
-        ) { path in
-            Button("Copy path") { UIPasteboard.general.string = path }
-            if let terminal {
-                if !terminal.raw {
-                    Button("Add to agent draft") {
-                        if let reference = try? AttachmentReference(name: "Preview.png", path: path) {
-                            terminal.agent.files.append(reference)
-                            terminal.agent.appendScreen(capture.summary)
-                            dismiss()
-                        }
-                    }
-                }
-                Button("Insert path") {
-                    if let quoted = try? Shell.pathForPaste(path), terminal.paste(quoted + " ") { dismiss() }
-                }.disabled(!terminal.canType)
-            }
-            Button("Done", role: .cancel) {}
-        } message: { path in
-            Text(verbatim: path)
-        }
         .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: issue ?? "")
-        }
-    }
-
-    private func upload() {
-        guard capture.drawing == nil, !reviewCover, !sending, let session = host.ssh, host.canInteract else { return }
-        sending = true
-        Task {
-            defer { sending = false }
-            do {
-                guard let bytes = try capture.rendered().pngData() else { throw CocoaError(.fileWriteUnknown) }
-                let path = try await session.upload(bytes, name: "Preview.png")
-                guard host.ssh === session else { throw BridgeFailure.disconnected }
-                saved = path
-            } catch { issue = error.localizedDescription }
         }
     }
 }

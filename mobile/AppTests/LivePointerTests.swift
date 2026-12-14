@@ -6,6 +6,39 @@ import UIKit
 @testable import Moonship
 
 @MainActor struct LivePointerTests {
+    @Test func accessibilityFollowsTheImageAcrossZoomScrollAndRotation() throws {
+        let view = ZoomPicture.ZoomView()
+        let picture = CGSize(width: 720, height: 1248)
+        view.photo.image = UIGraphicsImageRenderer(size: picture).image { _ in }
+        view.frame = CGRect(x: 20, y: 40, width: 860, height: 520)
+        view.layoutIfNeeded()
+        func verify(_ region: CGRect) {
+            let expected = UIAccessibility.convertToScreenCoordinates(region, in: view)
+            let actual = view.accessibilityFrame
+            #expect(abs(actual.minX - expected.minX) < 1)
+            #expect(abs(actual.minY - expected.minY) < 1)
+            #expect(abs(actual.width - expected.width) < 1)
+            #expect(abs(actual.height - expected.height) < 1)
+        }
+        verify(CGRect(x: 280, y: 0, width: 300, height: 520))
+        view.setZoomScale(view.minimumZoomScale * 2, animated: false)
+        view.contentOffset = .init(x: 0, y: 240)
+        view.layoutIfNeeded()
+        verify(CGRect(x: 130, y: 240, width: 600, height: 520))
+        view.setZoomScale(view.minimumZoomScale, animated: false)
+        view.frame.size = .init(width: 300, height: 700)
+        view.layoutIfNeeded()
+        verify(CGRect(x: 0, y: 90, width: 300, height: 520))
+        // The live viewport centers through insets instead of moving its content.
+        let live = UIScrollView(frame: .init(x: 0, y: 0, width: 860, height: 520))
+        let surface = UIView(frame: .init(x: 0, y: 0, width: 300, height: 520))
+        live.addSubview(surface)
+        live.contentInset = .init(top: 0, left: 280, bottom: 0, right: 280)
+        live.contentOffset = .init(x: -280, y: 0)
+        let frame = try #require(live.previewAccessibilityFrame(of: surface))
+        #expect(frame == UIAccessibility.convertToScreenCoordinates(surface.bounds, in: surface))
+    }
+
     @Test func zoomedStillKeepsTheSameContentAtTheCenterWithOrWithoutTools() {
         let view = ZoomPicture.ZoomView()
         view.photo.image = UIGraphicsImageRenderer(size: .init(width: 750, height: 1000)).image { _ in }

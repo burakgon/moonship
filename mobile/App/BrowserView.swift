@@ -222,8 +222,8 @@ struct BrowserView: View {
         .sheet(isPresented: $groups) {
             NavigationStack { TabGroups(host: host, browser: browser) }
         }
-        .sheet(item: $capture) { item in
-            NavigationStack { MarkupView(capture: item, host: host, terminal: host.selectedTerminal) }
+        .fullScreenCover(item: $capture) { item in
+            MarkupView(capture: item, host: host, terminal: host.selectedTerminal, resumable: true)
         }
         .sheet(item: $recording) { item in
             NavigationStack {
@@ -244,7 +244,7 @@ struct BrowserView: View {
         .onChange(of: phase) { _, new in
             if new != .active { browser.current?.recorder.stop() }
         }
-        .onDisappear { browser.current?.recorder.stop() }
+        .onDisappear { if capture == nil { browser.current?.recorder.stop() } }
         .sheet(item: $tools) { page in
             NavigationStack { PageInspector(page: page) }
         }
