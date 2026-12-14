@@ -29,7 +29,7 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
         val top = max(first.row, page.first)
         val bottom = min(last.row, page.first + page.rows - 1)
         if (top > bottom) return false
-        val frame = page.frame
+        val frame = page.displayFrame ?: return false
         val a = frame.highlightColumns(range, (top - page.first).toInt())
         val b = frame.highlightColumns(range, (bottom - page.first).toInt())
         if (a.isEmpty() || b.isEmpty()) return false

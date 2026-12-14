@@ -118,7 +118,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     private var selected: TerminalSelection? = null
 
     private fun grid(): AccessibleGrid? {
-        val frame = view.pages.visible?.frame ?: return null
+        val frame = view.pages.visible?.displayFrame ?: return null
         if (owner !== frame.identity || revision != frame.revision) {
             owner = frame.identity
             revision = frame.revision

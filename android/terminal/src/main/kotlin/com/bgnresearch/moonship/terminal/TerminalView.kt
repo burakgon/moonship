@@ -44,17 +44,11 @@ class TerminalView @JvmOverloads constructor(
     private var lastPosition: TerminalHistoryPosition? = null
     private var blink = true
     private var blinkScheduled = false
-    private var waitingForSync = false
     private val observer = ScreenObserver(::screenChanged)
     private val blinkTick = Runnable {
         blinkScheduled = false
         blink = !blink
         invalidate()
-    }
-    private val forceFrame = Runnable {
-        waitingForSync = false
-        invalidate()
-        access.contentChanged()
     }
 
     private object Unbound : TerminalCallbacks
@@ -272,18 +266,7 @@ class TerminalView @JvmOverloads constructor(
             ScreenChange.OUTPUT -> {
                 pages.output()
                 if (source !== screen) return
-                if (source.synchronizedOutput) {
-                    if (!waitingForSync) {
-                        waitingForSync = true
-                        postDelayed(forceFrame, 150)
-                    }
-                    return
-                }
-                if (waitingForSync) {
-                    removeCallbacks(forceFrame)
-                    waitingForSync = false
-                }
-                if (readingHistory) return
+                if (source.synchronizedDrawing || readingHistory) return
                 touch.output()
             }
             ScreenChange.RESET, ScreenChange.HISTORY, ScreenChange.RESIZE -> {
@@ -306,6 +289,17 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // AndroidView can supply a translated canvas clipped only to the
+        // parent. Bound the background, caret and handles to this pane.
+        val saved = canvas.save()
+        try {
+            if (canvas.clipRect(0, 0, width, height)) drawTerminal(canvas)
+        } finally {
+            canvas.restoreToCount(saved)
+        }
+    }
+
+    private fun drawTerminal(canvas: Canvas) {
         input.drawn()
         val grid = projection
         val live = screen
@@ -314,7 +308,11 @@ class TerminalView @JvmOverloads constructor(
             return
         }
         val visible = pages.visible ?: live
-        val frame = visible.frame
+        val frame = visible.displayFrame
+        if (frame == null) {
+            canvas.drawColor(painter.background)
+            return
+        }
         canvas.drawColor(painter.base(frame))
         val checkpoint = canvas.save()
         canvas.clipRect(grid.left.toFloat(), grid.top.toFloat(), grid.right, grid.bottom)
@@ -324,7 +322,7 @@ class TerminalView @JvmOverloads constructor(
         var hasBlink = false
         var drewProgram = false
         pages.draw { page, offset ->
-            val f = page.frame
+            val f = page.displayFrame ?: return@draw
             hasBlink = hasBlink || f.hasBlink
             val save = canvas.save()
             canvas.translate(0f, offset * painter.cellHeight)
@@ -364,9 +362,7 @@ class TerminalView @JvmOverloads constructor(
         layers.clear()
         painter.clear()
         access.detach()
-        removeCallbacks(forceFrame)
         removeCallbacks(blinkTick)
-        waitingForSync = false
         blinkScheduled = false
         blink = true
     }
@@ -427,7 +423,7 @@ class TerminalView @JvmOverloads constructor(
     /** Use the exact grid-to-window transform used for drawing the preedit. */
     internal fun imeAnchor(start: Int, end: Int, marked: Int, text: String): CursorAnchorInfo {
         val grid = projection
-        val frame = screen?.takeUnless { it.isClosed || readingHistory || awaitingScreen }?.frame
+        val frame = screen?.takeUnless { it.isClosed || readingHistory || awaitingScreen }?.displayFrame
         val builder = CursorAnchorInfo.Builder().setSelectionRange(start, end)
         if (text.isNotEmpty()) builder.setComposingText(marked, text)
         if (grid != null && frame != null) {

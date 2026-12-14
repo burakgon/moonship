@@ -52,6 +52,27 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun unfinishedSynchronizedOutputEventuallyPaintsEvenWithoutAnotherPacket() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            val painted = CountDownLatch(1)
+            var start = 0L
+            scenario.onActivity {
+                val view = it.top
+                val s = requireNotNull(view.screen)
+                s.feed("previous".encodeToByteArray())
+                view.render()
+                start = android.os.SystemClock.uptimeMillis()
+                s.feed("\u001b[?2026h\u001b[Hcomplete".encodeToByteArray())
+                view.viewTreeObserver.addOnDrawListener {
+                    if (view.createAccessibilityNodeInfo().text.toString().contains("complete")) painted.countDown()
+                }
+                view.invalidate()
+            }
+            assertTrue(painted.await(5, TimeUnit.SECONDS))
+            assertTrue(android.os.SystemClock.uptimeMillis() - start >= 125)
+        }
+    }
+
     @Test fun detachedViewRejectsInputAndReattachesToTheLatestScreen() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             scenario.onActivity {

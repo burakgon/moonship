@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,6 +13,58 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalDrawingTest {
+    @Test fun translatedComposeCanvasPreservesHeaderFooterAndAdjacentPanes() = onMain {
+        TerminalScreen(24, 5, initial = "preview".encodeToByteArray()).use { screen ->
+            val view = terminalView(screen, Events(), preview = true)
+            view.fit(220, 113)
+            val parent = Bitmap.createBitmap(300, 185, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(parent)
+            canvas.translate(29f, 31f)
+            fun checkBounds() {
+                parent.eraseColor(Color.MAGENTA)
+                val save = canvas.saveCount
+                view.draw(canvas)
+                assertEquals(save, canvas.saveCount)
+                assertNotEquals(Color.MAGENTA, parent.getPixel(140, 117))
+                for (y in 0 until parent.height) for (x in 0 until parent.width) {
+                    if (x !in 29 until 249 || y !in 31 until 144)
+                        assertEquals(Color.MAGENTA, parent.getPixel(x, y))
+                }
+            }
+            checkBounds()
+            view.previewOnly = false
+            view.selectAll()
+            checkBounds()
+            view.screen = null
+            checkBounds()
+        }
+    }
+    @Test fun synchronizedPacketsStayAtomicAcrossIndependentRedrawsAndModeQueries() = onMain {
+        TerminalScreen(16, 4).use { screen ->
+            val view = terminalView(screen, Events())
+            screen.feed("\u001b[?25l\u001b[41m OLD \u001b[0m".encodeToByteArray())
+            val initial = view.render().getPixel(1, 1)
+            val thumbnail = terminalView(screen, Events(), preview = true)
+            screen.feed("\u001b[?2026h\u001b[H\u001b[42m PART".encodeToByteArray())
+            assertTrue(screen.synchronizedOutput)
+            assertTrue(screen.text.contains("PART"))
+            assertFalse(screen.bracketedPaste)
+            assertEquals(initial, view.render().getPixel(1, 1))
+            assertTrue(view.createAccessibilityNodeInfo().text.toString().contains("OLD"))
+            thumbnail.release()
+            assertEquals(initial, view.render().getPixel(1, 1))
+            screen.feed("\u001b[?2004h\u001b[H\u001b[44m FINAL \u001b[0m".encodeToByteArray())
+            assertTrue(screen.bracketedPaste)
+            assertEquals(initial, view.render().getPixel(1, 1))
+            screen.feed("\u001b[?2026l".encodeToByteArray())
+            assertFalse(screen.synchronizedOutput)
+            assertNotEquals(initial, view.render().getPixel(1, 1))
+            assertTrue(view.createAccessibilityNodeInfo().text.toString().contains("FINAL"))
+            screen.feed("\u001b[?2026h\u001b[HPAUSED".encodeToByteArray())
+            screen.reset()
+            assertFalse(view.createAccessibilityNodeInfo().text.toString().contains("FINAL"))
+        }
+    }
     @Test fun colorsInverseVideoAndHiddenRunsUseTheEngineGrid() = onMain {
         TerminalScreen(8, 4).use { s ->
             val view = terminalView(s, Events())

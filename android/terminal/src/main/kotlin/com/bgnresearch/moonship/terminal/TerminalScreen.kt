@@ -33,6 +33,16 @@ class TerminalScreen(
     private var observers = emptyList<WeakReference<ScreenObserver>>()
     private val searches = mutableSetOf<Search>()
     private var cached: TerminalFrame? = null
+    private var held: TerminalFrame? = null
+    private var spare: TerminalFrame? = null
+    internal var synchronizedDrawing = false
+        private set
+    private val forceFrame = Runnable {
+        if (!isClosed && synchronizedDrawing) {
+            resumeDrawing()
+            notifyObservers(ScreenChange.OUTPUT)
+        }
+    }
     private var dirty = true
     private var lastOutput = NO_OUTPUT
     // The local ring can evict old rows without removing them from the remote
@@ -91,16 +101,46 @@ class TerminalScreen(
             }
             return result
         }
+
+    // Mode 2026 can span many packets. A layout, blink, IME or accessibility
+    // query must not present a half-updated grid. Pin the last buffer and
+    // borrow a second one only when someone actually queries the new modes.
+    internal val displayFrame: TerminalFrame?
+        get() = if (synchronizedDrawing) held else frame
+
+    private fun deferDrawing() {
+        if (synchronizedDrawing) return
+        synchronizedDrawing = true
+        held = cached
+        cached = spare
+        spare = null
+        handler.postDelayed(forceFrame, 150)
+    }
+
+    private fun resumeDrawing() {
+        if (!synchronizedDrawing) return
+        handler.removeCallbacks(forceFrame)
+        if (cached == null) cached = held else spare = held
+        held = null
+        synchronizedDrawing = false
+    }
     internal fun image(serial: Long, sample: Int = 1) = NativeTerminal.image(handle, serial, sample)
 
     internal fun observe(observer: ScreenObserver, enabled: Boolean) {
         checkTerminalThread()
         observers = observers.filter { it.get() != null && it.get() !== observer }
         if (enabled && !isClosed) observers = observers + WeakReference(observer)
+        if (observers.isEmpty()) resumeDrawing()
     }
 
     private fun changed(change: ScreenChange) {
         dirty = true
+        if (change == ScreenChange.OUTPUT && observers.isNotEmpty() && synchronizedOutput) deferDrawing()
+        else resumeDrawing()
+        notifyObservers(change)
+    }
+
+    private fun notifyObservers(change: ScreenChange) {
         // Snapshot semantics allow a callback to detach itself or close a sibling.
         val listeners = observers
         for (i in listeners.indices) listeners[i].get()?.onScreenChange(this, change)
@@ -149,6 +189,8 @@ class TerminalScreen(
         historyFloor = 0
         NativeTerminal.free(old)
         lastOutput = NO_OUTPUT
+        resumeDrawing()
+        spare = null
         cached = null
         changed(ScreenChange.RESET)
     }
@@ -225,7 +267,6 @@ class TerminalScreen(
         private var finder: Long,
         private val complete: (TerminalMatch?) -> Unit,
     ) : Runnable, AutoCloseable {
-        private val handler = Handler(Looper.getMainLooper())
         private val result = LongArray(7)
         fun schedule() { if (!handler.post(this)) close() }
         override fun run() {
@@ -260,6 +301,8 @@ class TerminalScreen(
         cancelSearches()
         NativeTerminal.free(pointer)
         pointer = 0
+        resumeDrawing()
+        spare = null
         cached = null
         lastOutput = NO_OUTPUT
         changed(ScreenChange.CLOSED)
@@ -267,6 +310,7 @@ class TerminalScreen(
     }
 
     private companion object {
+        val handler by lazy { Handler(Looper.getMainLooper()) }
         val EMPTY = ByteArray(0)
         val NO_OUTPUT = TerminalOutput(EMPTY, null)
         fun requireSize(columns: Int, rows: Int) {
