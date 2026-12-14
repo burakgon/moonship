@@ -20,12 +20,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
@@ -130,6 +136,9 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
         onDispose { if (fleet.touches === state.touch) fleet.touches = null }
     }
     val active = host.selectedSession
+    val reduced = prefs.reduceMotion
+    state.touch.gap = with(LocalDensity.current) { 24.dp.toPx() }
+    LaunchedEffect(host.overview) { if (!host.overview) state.selectPreview = false }
     val folded = LocalFold.current != null
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var keyboardVisible by remember { mutableStateOf(false) }
@@ -150,10 +159,14 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
             val tree = host.group
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (active != null && tree != null) {
-                    TerminalCanvas(state, tree, Modifier.fillMaxSize())
+                    TerminalCanvas(state, tree, Modifier.fillMaxSize().graphicsLayer {
+                        val factor = if (reduced || host.overview) 1f else state.touch.scale
+                        scaleX = factor
+                        scaleY = factor
+                    })
                     if (host.fullScreen) ReturnButton(host)
-                    val preview = host.floating?.let(host.sessions::get)
-                    if (preview != null && preview.id !in tree.ids && !host.overview) Floating(preview)
+                    val preview = host.floating
+                    if (preview != null && preview.id !in tree.ids && !host.overview && !host.fullScreen) Floating(preview)
                 } else NoTerminal(fleet, host)
             }
             if (active != null) {
@@ -234,10 +247,15 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
                 fleet.open(FileBrowser(host, current))
             }
             Tool(G.Search, t(R.string.terminal_find)) { state.finding = Target(current) }
-            Tool(G.Maximize, t(R.string.full_screen)) { host.full() }
+            if (host.zoomed) Tool(G.Columns2, t(R.string.terminal_restore), Modifier.testTag("restore-panes")) {
+                host.zoom()
+            }
+            Tool(G.Maximize, t(R.string.full_screen), Modifier.testTag("full-screen")) { host.full() }
         }
         Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { host.newTerminal() }
-        if (current != null) Tool(G.LayoutGrid, t(R.string.terminal_overview)) { host.overview(true) }
+        if (current != null) Tool(G.LayoutGrid, t(R.string.terminal_overview), Modifier.testTag("overview")) {
+            host.overview(true)
+        }
         Tool(G.Ellipsis, t(R.string.more_tools), Modifier.testTag("workspace-tools")) {
             if (current == null) fleet.open(Panel.Tools) else state.actions = Target(current)
         }
@@ -341,57 +359,90 @@ internal fun Closing(host: Computer, item: Computer.PendingClose) {
 
 @Composable
 private fun ReturnButton(host: Computer) {
-    Movable(48, 48, startRight = true) { modifier ->
-        Tool(G.Minimize, t(R.string.exit_full_screen), modifier.clip(RoundedCornerShape(18.dp)).background(ink.raised)) {
-            host.full()
-        }
+    Movable(preview = false) { modifier, _ ->
+        Tool(G.Minimize, t(R.string.exit_full_screen), modifier.testTag("exit-full")
+            .clip(RoundedCornerShape(18.dp)).background(ink.raised)) { host.full() }
     }
 }
 
 @Composable
 private fun Floating(terminal: Session) {
     val host = terminal.host
-    if (host.minimized) Movable(48, 48, startRight = true) { modifier ->
-        Tool(G.PictureInPicture2, t(R.string.float_restore),
-            modifier.clip(RoundedCornerShape(18.dp)).background(ink.raised)) { host.minimize() }
-    } else Movable(226, 160, startRight = true) { modifier ->
-        Column(modifier.clip(RoundedCornerShape(16.dp)).background(ink.raised).padding(3.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Tool(G.Minus, t(R.string.float_minimize)) { host.minimize() }
-                Text(terminal.facts.label, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Tool(G.RefreshCw, t(R.string.float_swap)) { host.switchFloating() }
-                Tool(G.X, t(R.string.close)) { host.float(null) }
+    val minimized = host.minimized
+    val shape = RoundedCornerShape(16.dp)
+    Movable(preview = !minimized) { modifier, compact ->
+        LaunchedEffect(terminal, compact) { host.compactFloating(terminal, compact) }
+        if (minimized) {
+            Tool(G.PictureInPicture2, t(R.string.float_restore),
+                modifier.testTag("float-restore").shadow(6.dp, shape).background(ink.raised, shape)) {
+                host.minimize(terminal)
             }
-            Thumbnail(terminal, Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))) { host.switchFloating() }
+        } else {
+            Column(modifier.testTag("floating-pane").shadow(8.dp, shape).clip(shape)
+                .border(1.dp, ink.hairline, shape).background(ink.raised).padding(3.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Tool(G.Minus, t(R.string.float_minimize), Modifier.testTag("float-minimize")) { host.minimize(terminal) }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Glyph(G.GripHorizontal, tint = ink.quiet, size = 14.dp)
+                        Text(terminal.facts.label, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                    Tool(G.RefreshCw, t(R.string.float_swap), Modifier.testTag("float-swap"),
+                        enabled = host.interactive && !terminal.closing) { host.switchFloating(terminal) }
+                    Tool(G.X, t(R.string.close), Modifier.testTag("float-close")) { host.closeFloating(terminal) }
+                }
+                if (!compact) {
+                    Thumbnail(terminal, Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))) {
+                        host.switchFloating(terminal)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-internal fun Movable(
-    width: Int, height: Int, startRight: Boolean = true, block: @Composable (Modifier) -> Unit,
-) {
-    var right by remember { mutableStateOf(startRight) }
+private fun Movable(preview: Boolean, block: @Composable (Modifier, compact: Boolean) -> Unit) {
+    var right by remember { mutableStateOf(true) }
     var lower by remember { mutableStateOf(false) }
     var shift by remember { mutableStateOf(Offset.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInWindow().topLeft }) {
         val density = LocalDensity.current.density
-        val dx = ((maxWidth.value - width - 16) * density).coerceAtLeast(0f)
-        val dy = ((maxHeight.value - height - 16) * density).coerceAtLeast(0f)
-        val at = Offset(if (right) dx else 0f, if (lower) dy else 0f)
-        block(Modifier.offset(8.dp, 8.dp).offset {
-            IntOffset((at.x + shift.x).coerceIn(0f, dx).roundToInt(), (at.y + shift.y).coerceIn(0f, dy).roundToInt())
-        }.size(width.dp, height.dp).pointerInput(at, dx, dy) {
-            detectDragGestures(
-                onDragCancel = { shift = Offset.Zero },
-                onDragEnd = {
-                    right = at.x + shift.x >= dx / 2f
-                    lower = at.y + shift.y >= dy / 2f
-                    shift = Offset.Zero
-                },
-            ) { event, delta -> event.consume(); shift += delta }
-        })
+        val fold = LocalFold.current?.let {
+            val bounds = it.bounds
+            if (it.orientation == FoldingFeature.Orientation.VERTICAL) {
+                Fold(true, (bounds.left - origin.x) / density, (bounds.right - origin.x) / density)
+            } else Fold(false, (bounds.top - origin.y) / density, (bounds.bottom - origin.y) / density)
+        }
+        val width = maxWidth.value
+        val height = maxHeight.value
+        val layout = FloatingFrame(width, height, fold, right, lower, preview)
+        val at = layout.corner
+        val horizontal = t(if (right) R.string.float_left else R.string.float_right)
+        val vertical = t(if (lower) R.string.float_up else R.string.float_down)
+        block(Modifier.absoluteOffset {
+            IntOffset(
+                ((at.left + shift.x).coerceIn(0f, maxOf(0f, width - at.width)) * density).roundToInt(),
+                ((at.top + shift.y).coerceIn(0f, maxOf(0f, height - at.height)) * density).roundToInt(),
+            )
+        }.size(at.width.dp, at.height.dp).semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(horizontal) { right = !right; true },
+                CustomAccessibilityAction(vertical) { lower = !lower; true },
+            )
+        }.pointerInput(at, layout.pivot, density) {
+            try {
+                detectDragGestures(
+                    onDragCancel = { shift = Offset.Zero },
+                    onDragEnd = {
+                        right = at.center.x + shift.x >= layout.pivot.x
+                        lower = at.center.y + shift.y >= layout.pivot.y
+                        shift = Offset.Zero
+                    },
+                ) { event, delta -> event.consume(); shift += delta / density }
+            } finally { shift = Offset.Zero }
+        }, layout.compact)
     }
 }
 
@@ -399,6 +450,19 @@ internal fun Movable(
 private fun Overview(state: WorkspaceState) {
     val host = state.host
     val grid = rememberLazyGridState()
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerSize
+    val width = with(density) { window.width.toDp() }
+    val hinge = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL }
+    // A centered hinge gets the gap between two columns. Keep each card
+    // on one screen as the posture and font scale change.
+    val spacing = if (hinge == null) 11.dp else maxOf(11.dp, with(density) { hinge.bounds.width().toDp() } + 8.dp)
+    val minimum = if (largeText) 235.dp else if (width >= 650.dp) 207.dp else 154.dp
+    val cells = if (hinge == null) GridCells.Adaptive(minimum) else {
+        val each = (((width - 24.dp + spacing) / (minimum + spacing)) / 2f).toInt().coerceAtLeast(1)
+        GridCells.Fixed(each * 2)
+    }
+    val reduced = prefs.reduceMotion
     val closeLabel = t(R.string.terminal_close)
     val order = host.sidebar.ordered
     val exit = { state.selectPreview = false; host.overview(false) }
@@ -411,22 +475,28 @@ private fun Overview(state: WorkspaceState) {
         val at = order.indexOf(host.selected)
         if (at > 0) grid.scrollToItem(at)
     }
-    Column(Modifier.fillMaxSize().background(ink.base)) {
+    Column(Modifier.fillMaxSize().testTag("terminal-overview").background(ink.base)) {
         Top(t(if (state.selectPreview) R.string.float_choose else R.string.terminal_overview),
             androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_count, order.size, order.size), { Tool(G.X, t(R.string.close), onClick = exit) }) {
             Tool(G.List, t(R.string.all_terminals)) { exit(); state.fleet.open(Panel.Terminals(host)) }
             Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { exit(); host.newTerminal() }
         }
         LazyVerticalGrid(
-            GridCells.Adaptive(if (largeText) 235.dp else 154.dp), Modifier.fillMaxSize(),
+            cells,
+            Modifier.fillMaxSize().testTag("overview-grid").graphicsLayer {
+                val factor = if (reduced) 1f else state.touch.scale
+                scaleX = factor
+                scaleY = factor
+            },
             state = grid, contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp), horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp), horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             items(order, key = { it }) { id ->
                 val terminal = host.sessions[id] ?: return@items
-                val select = {
-                    if (state.selectPreview) host.float(id) else host.select(id)
-                    exit()
+                val canChoose = !terminal.closing && (!state.selectPreview || !terminal.active)
+                val select = { if (canChoose) state.touch.choose(terminal, split = false) }
+                val split = host.expanded && !state.selectPreview && host.sidebar.rows.any {
+                    it.ids.size > 1 && id in it.ids
                 }
                 val facts = terminal.facts
                 val tone = facts.accent()
@@ -435,16 +505,17 @@ private fun Overview(state: WorkspaceState) {
                 val fill = if (terminal.active) ink.tint.copy(alpha = 0.12f) else ink.layer
                 DisposableEffect(state, terminal) { onDispose { state.touch.cards.remove(id) } }
                 Column(
-                    Modifier.clip(shape).background(fill).border(if (terminal.active) 1.5.dp else 1.dp, stroke, shape)
+                    Modifier.testTag("overview-$id").clip(shape).background(fill).border(if (terminal.active) 1.5.dp else 1.dp, stroke, shape)
                         .onGloballyPositioned { state.touch.cards[id] = it.boundsInWindow() }
-                        .clickable(role = Role.Button, onClick = select)
+                        .clickable(enabled = canChoose, role = Role.Button, onClick = select)
                         .padding(horizontal = 11.dp, vertical = 9.dp),
                 ) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 35.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Glyph(facts.icon, tint = tone, size = 17.dp)
                         Text(facts.label, Modifier.weight(1f).padding(horizontal = 6.dp),
-                            fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = if (largeText) 5 else 2,
+                            overflow = TextOverflow.Ellipsis)
                         if (id in host.sidebar.pins) Glyph(G.Pin, tint = ink.quiet, size = 14.dp)
                         if (host.interactive && !state.selectPreview) {
                             IconButton(
@@ -463,14 +534,25 @@ private fun Overview(state: WorkspaceState) {
                                 .background(ink.raised.copy(alpha = 0.52f)).padding(10.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(facts.message.ifEmpty { facts.folder.ifEmpty { facts.summary() } },
-                                color = ink.muted, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            val parent = host.sidebar.parents[id]?.let(host.sessions::get)
+                            val detail = parent?.let { t(R.string.list_helper) + " · " + it.paneLabel }
+                                ?: facts.message.ifEmpty { facts.folder.ifEmpty { facts.summary() } }
+                            Text(detail, color = ink.muted, fontSize = 14.sp,
+                                maxLines = if (largeText) 8 else 4, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(facts.summary(), Modifier.weight(1f), color = if (facts.status.isBlank()) ink.muted else tone,
                             fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("#$id", color = ink.quiet, fontSize = 12.sp)
+                    }
+                    if (split) {
+                        DisposableEffect(state, terminal) { onDispose { state.touch.splits.remove(id) } }
+                        TextButton(onClick = { state.touch.choose(terminal, split = true) },
+                            modifier = Modifier.fillMaxWidth().testTag("overview-split-$id")
+                                .onGloballyPositioned { state.touch.splits[id] = it.boundsInWindow() },
+                            enabled = canChoose,
+                        ) { Text(t(R.string.terminal_restore)) }
                     }
                 }
             }

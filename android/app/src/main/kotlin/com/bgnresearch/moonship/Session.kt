@@ -271,7 +271,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     fun fit() {
         val value = desired ?: return
-        if (isPreview || !host.interactive || !attached || history != null || view?.readingHistory == true) return
+        if (isPreview || host.overview || !host.interactive || !attached || history != null ||
+            view?.readingHistory == true) return
         if (claim || offered == null) {
             resize?.cancel()
             sendSize(value)
@@ -284,7 +285,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         resize?.cancel()
         resize = host.scope.launch {
             delay(65)
-            if (attached && desired == value && !isPreview && host.interactive && history == null &&
+            if (attached && desired == value && !isPreview && !host.overview && host.interactive && history == null &&
                 view?.readingHistory != true
             ) sendSize(value)
         }
