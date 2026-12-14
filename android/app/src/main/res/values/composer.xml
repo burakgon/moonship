@@ -1,9 +1,9 @@
 <resources>
     <string name="prompt_ask">Ask a question</string>
     <string name="prompt_task">Assign a task</string>
-    <string name="prompt_ask_hint">Ask about this folder</string>
-    <string name="prompt_task_hint">Describe the change</string>
-    <string name="prompt_ask_guide">The agent can read files. Choose Assign a task to allow changes.</string>
+    <string name="prompt_ask_hint">Ask a question</string>
+    <string name="prompt_task_hint">Describe the task</string>
+    <string name="prompt_ask_guide">The agent can read your files. Assign a task to allow edits.</string>
     <string name="prompt_task_guide">The agent can edit files in this folder. Review the task before sending.</string>
     <string name="prompt_read_note">Ask a question. The agent can read your project files.</string>
     <string name="prompt_task_note">Assign a task. You will confirm before the agent can edit your files.</string>

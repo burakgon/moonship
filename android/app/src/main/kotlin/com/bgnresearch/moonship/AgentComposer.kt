@@ -58,7 +58,8 @@ internal fun NewMessageHeader(page: AgentPage, back: () -> Unit, wide: Boolean) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val identity = page.origin?.let { "#${it.id} · " }.orEmpty()
                 Text("$leaf · $identity$profile", Modifier.weight(1f, fill = false),
-                    fontSize = 13.sp, color = ink.muted, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontSize = 13.sp, color = ink.muted, lineHeight = 17.sp, maxLines = if (largeText) 2 else 1,
+                    overflow = TextOverflow.Ellipsis)
                 Glyph(G.ChevronDown, Modifier.padding(start = 4.dp), tint = ink.muted, size = 16.dp)
             }
         }
@@ -177,7 +178,7 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
         contentAlignment = Alignment.BottomCenter,
     ) {
         val font = LocalDensity.current.fontScale
-        val narrow = maxWidth.value / font < 344f
+        val narrow = maxWidth.value / font < 305f
         val tiny = maxWidth.value / font < 236f
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()
             .border(1.dp, if (task) tone.copy(alpha = .64f) else ink.hairline, frame)
@@ -209,7 +210,7 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (draft.text.isEmpty()) Text(prompt, maxLines = if (tiny) 1 else 2, color = ink.muted,
+                    if (draft.text.isEmpty()) Text(prompt, maxLines = 2, color = ink.muted,
                         fontSize = 16.sp, lineHeight = 21.sp, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         draft.input, Modifier.fillMaxWidth().testTag("agent-text").semantics { contentDescription = prompt }

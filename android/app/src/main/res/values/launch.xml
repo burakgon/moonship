@@ -1,9 +1,7 @@
 <resources>
-    <string name="start_pair">On your computer, open Moonship and choose Computers → Connect phone.</string>
+    <string name="start_pair">Open the phone pairing code in Moonship on your computer.</string>
     <string name="start_sessions">Sessions</string>
-    <string name="start_agent_hint">Ask a question, assign a task or open an agent in its own tab.</string>
-    <string name="start_shell_hint">Run commands on this computer.</string>
-    <string name="start_connected">You’re connected</string>
+    <string name="start_agent_hint">Ask about your project or assign a task.</string>
     <string name="agent_select_folder">Select a terminal</string>
     <string name="agent_new_context">Open a terminal first?</string>
     <string name="agent_context_detail">This opens a terminal in your home folder on %1$s. You can review the folder before sending a message or launching a program.</string>

@@ -96,8 +96,12 @@ internal class LandingTest : EmulatorClient() {
         back()
         press("select-${owner.id}")
         waitFor("return from sessions") { fleet.panel == null && owner.view?.inputEnabled == true }
-        press("workspace-project")
+        press("workspace-files")
+        waitFor("directory") { (fleet.panel as? FileBrowser)?.listing != null }
+        ui.onNodeWithTag("file-upload").assertIsDisplayed()
+        press("open-project-file")
         waitFor("open file") { fleet.panel is ProjectFilesPage }
+        back()
         back()
         press("workspace-agents")
         composer()
@@ -184,7 +188,10 @@ internal class LandingTest : EmulatorClient() {
         ui.onNodeWithTag("agent-ask").assertIsSelected().assertIsDisplayed()
         ui.onNodeWithTag("agent-mode").assertIsNotSelected().assertIsDisplayed()
         capture("launch-large-permissions")
-        click("agent-center-tab")
+        val tab = ui.onNodeWithTag("agent-center-tab")
+        tab.performScrollTo().assertIsDisplayed().assertIsEnabled()
+        capture("launch-large-tab-entry")
+        tab.performClick()
         waitFor("large tab review") { fleet.panel is AgentTabPage }
         ui.onNodeWithTag("tab-browser").performScrollTo().assertIsOff()
         back()
@@ -255,6 +262,45 @@ internal class LandingTest : EmulatorClient() {
             assertEquals("Review only", again.draft.text)
             assertFalse(again.draft.task)
             assertNull(again.draft.attempt)
+        }
+    }
+
+
+    @Test fun welcomeScanAndManualEntryStaySeparateAndNeverCreateAProfileByOpening() {
+        fixture()
+        press("welcome-pair")
+        waitFor("view-only camera entry") { (fleet.panel as? Pairing)?.camera == true }
+        ui.onNodeWithTag("pairing-text").assertDoesNotExist()
+        ui.runOnUiThread {
+            val window = ui.activity.window
+            assertTrue(window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+        press("pair-manual")
+        ui.onNodeWithTag("pairing-text").assertIsDisplayed()
+        ui.onNodeWithTag("review-card").assertIsNotEnabled()
+        back()
+        ui.onNodeWithTag("welcome-pair").assertIsDisplayed()
+        assertTrue(ui.runOnUiThread { fleet.panel == null && fleet.saved.isEmpty() })
+    }
+
+    @Test fun toolsStayAtTheSameHeightAndKeepActionsOnTheCorrectTab() {
+        loginDirect()
+        openTerminal()
+        val selected = ui.runOnUiThread { session }
+        press("workspace-tools")
+        val tabs = listOf("tools-terminal", "tools-project", "tools-computer")
+        val sections = listOf("compose-command", "quick-files", "live-open")
+        ui.waitForIdle()
+        val baseline = ui.onNodeWithTag("tools-terminal").fetchSemanticsNode().boundsInWindow.top
+        for (index in listOf(0, 1, 2, 0)) {
+            press(tabs[index])
+            ui.waitForIdle()
+            ui.onNodeWithTag(tabs[index]).assertIsSelected()
+            ui.onNodeWithTag(sections[index]).assertIsDisplayed()
+            for (tag in sections.filterNot { it == sections[index] }) ui.onNodeWithTag(tag).assertDoesNotExist()
+            val top = ui.onNodeWithTag(tabs[index]).fetchSemanticsNode().boundsInWindow.top
+            assertEquals("switching tools moved the navigation", baseline, top, 3f)
+            assertSame(selected, ui.runOnUiThread { session })
         }
     }
 }

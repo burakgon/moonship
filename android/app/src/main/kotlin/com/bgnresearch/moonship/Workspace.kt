@@ -154,6 +154,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
             if (!host.fullScreen) {
                 WorkspaceHeader(state, wide, shortcuts)
                 if (shortcuts) Destinations(fleet, host, LaunchPoint.Workspace)
+                HorizontalDivider(color = ink.hairline)
             }
             Status(fleet, host)
             val tree = host.group
@@ -213,13 +214,14 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
             .paneArea(state.drag, PaneArea.Computer, host).padding(horizontal = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tool(G.PanelLeft, t(R.string.computers), Modifier.testTag("computers")) { fleet.home() }
+        Tool(G.ArrowLeft, t(R.string.computers), Modifier.testTag("computers")) { fleet.home() }
+        val compactTitle = !shortcuts && current != null
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                .then(if (shortcuts) Modifier else Modifier.testTag("workspace-sessions"))
-                .clickable(role = Role.Button, onClickLabel = t(R.string.start_sessions)) {
-                    fleet.open(Panel.Terminals(host))
-                }.padding(horizontal = 5.dp, vertical = 5.dp),
+                .then(if (!compactTitle) Modifier else Modifier.testTag("workspace-sessions")
+                    .clickable(role = Role.Button, onClickLabel = t(R.string.start_sessions)) {
+                        fleet.open(Panel.Terminals(host))
+                    }).padding(horizontal = 5.dp, vertical = 5.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -227,12 +229,13 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
                     fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Glyph(G.ChevronDown, tint = ink.quiet, size = 16.dp, modifier = Modifier.padding(start = 5.dp))
+                if (compactTitle) Glyph(G.ChevronDown, tint = ink.quiet, size = 16.dp,
+                    modifier = Modifier.padding(start = 5.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(host.indicator()))
                 Text(
-                    listOfNotNull(host.profile.name, host.link?.label?.substringBefore(" · ")).joinToString(" · "),
+                    if (current == null) host.status() else host.profile.name,
                     Modifier.padding(start = 6.dp), color = ink.muted, fontSize = 12.sp, lineHeight = 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -243,7 +246,7 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
         }
         if (wide && current != null) {
             ActivityTool(fleet)
-            if (host.canUseFiles) Tool(G.Folder, t(R.string.files), enabled = host.interactive) {
+            if (!shortcuts && host.canUseFiles) Tool(G.Folder, t(R.string.files), enabled = host.interactive) {
                 fleet.open(FileBrowser(host, current))
             }
             Tool(G.Search, t(R.string.terminal_find)) { state.finding = Target(current) }
@@ -252,7 +255,8 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
             }
             Tool(G.Maximize, t(R.string.full_screen), Modifier.testTag("full-screen")) { host.full() }
         }
-        Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { host.newTerminal() }
+        if (current != null && (shortcuts || wide)) Tool(G.Plus, t(R.string.new_terminal),
+            enabled = host.interactive) { host.newTerminal() }
         if (current != null) Tool(G.LayoutGrid, t(R.string.terminal_overview), Modifier.testTag("overview")) {
             host.overview(true)
         }
@@ -301,26 +305,22 @@ private fun NoTerminal(fleet: Fleet, host: Computer) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(ink.good.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center) { Glyph(G.LaptopMinimalCheck, size = 32.dp, tint = ink.good) }
-            Text(t(R.string.start_connected), color = ink.text, textAlign = TextAlign.Center,
-                fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 31.sp)
+            Action(t(R.string.new_terminal), Modifier.testTag("first-terminal"), icon = G.SquareTerminal) {
+                host.newTerminal()
+            }
             Group {
-                Detail(t(R.string.new_terminal), Modifier.testTag("first-terminal"), icon = G.SquareTerminal,
-                    subtitle = t(R.string.start_shell_hint)) { host.newTerminal() }
                 if (host.profile.isBridge) {
-                    Rule()
                     Detail(t(R.string.agents), Modifier.testTag("first-agents"), icon = G.Bot,
                         subtitle = t(R.string.start_agent_hint)) { fleet.openAgents(host) }
                 }
                 if (host.canUseFiles) {
-                    Rule()
+                    if (host.profile.isBridge) Rule()
                     Detail(t(R.string.files), Modifier.testTag("first-files"), icon = G.Folder) {
                         fleet.open(FileBrowser(host, null))
                     }
                 }
                 if (host.canReadVideo) {
-                    Rule()
+                    if (host.canUseFiles || host.profile.isBridge) Rule()
                     Detail(t(R.string.live_screens), Modifier.testTag("first-screens"), icon = G.Monitor) {
                         fleet.open(LivePage(host))
                     }

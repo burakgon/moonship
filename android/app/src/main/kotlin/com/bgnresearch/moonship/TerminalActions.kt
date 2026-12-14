@@ -41,22 +41,7 @@ internal fun Facts.searchable(): String {
 internal fun Tools(fleet: Fleet) {
     val host = fleet.selected ?: return
     Page(t(R.string.workspace_tools), fleet::back, host.profile.name) {
-        QuickTools(fleet, host)
-        if (host.profile.isBridge) host.selectedSession?.let { session ->
-            Group {
-                OpenProjectFile(fleet, session)
-                Rule()
-                NewAgentTab(fleet, session)
-                Rule()
-                DesktopTabsLink(fleet, session)
-            }
-        }
-        Group {
-            LiveLink(fleet, host)
-            Rule()
-            SimulatorLink(fleet, host)
-        }
-        ToolLinks(fleet, host)
+        ComputerTools(fleet, host)
     }
 }
 
@@ -115,7 +100,6 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
     val row = host.sidebar.rows.indexOfFirst { id in it.ids }
     val split = host.sidebar.rows.getOrNull(row)?.ids?.size?.let { it > 1 } == true
     val pinned = id in host.sidebar.pins
-    val title = terminal.facts.label
     val dismiss = { state.actions = null }
     fun perform(request: Request) {
         dismiss()
@@ -123,26 +107,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             host.sidebar.rows.indexOfFirst { id in it.ids } == row
         ) host.perform(request) else host.notice = R.string.target_changed
     }
-    Sheet(title, dismiss) {
-        QuickTools(state.fleet, host, terminal, dismiss)
-        Group {
-            LiveLink(state.fleet, host, dismiss = dismiss)
-            Rule()
-            SimulatorLink(state.fleet, host, dismiss)
-        }
-        if (host.profile.isBridge) Group {
-            OpenProjectFile(state.fleet, terminal, dismiss)
-            Rule()
-            NewAgentTab(state.fleet, terminal, dismiss)
-            Rule()
-            Detail(t(R.string.program_title), Modifier.testTag("open-program"), icon = G.CirclePlay,
-                subtitle = t(R.string.program_entry), enabled = canEdit && terminal.facts.exitStatus == null) {
-                dismiss()
-                if (target.selected) state.fleet.open(OpenProgram(terminal))
-            }
-            Rule()
-            DesktopTabsLink(state.fleet, terminal, dismiss)
-        }
+    SessionTools(state.fleet, target, dismiss) {
         Group {
             Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()
@@ -165,7 +130,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
                 state.fleet.open(Panel.KeyBar)
             }
         }
-        Section(t(R.string.workspace_tools))
+        Section(t(R.string.nav_window))
         Group {
             Detail(t(R.string.new_terminal), subtitle = terminal.facts.folder, icon = G.Plus, enabled = target.valid) {
                 dismiss(); host.newTerminal(terminal.facts.folder)
@@ -248,7 +213,6 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
             Rule()
             Detail(t(R.string.terminal_clear), icon = G.Trash, enabled = target.valid) { dismiss(); state.clear = target }
         }
-        ToolLinks(state.fleet, host)
         Action(t(R.string.terminal_close), icon = G.X, danger = true, enabled = target.valid) {
             dismiss(); state.closing = CloseIntent(target)
         }

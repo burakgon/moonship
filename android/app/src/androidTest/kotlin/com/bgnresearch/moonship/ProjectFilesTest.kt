@@ -63,7 +63,7 @@ internal class ProjectFilesTest : EmulatorClient() {
     }
 
     private fun picker(): ProjectFilesPage {
-        press("workspace-tools")
+        projectTools()
         click("open-project-file")
         waitFor("project picker") { fleet.panel is ProjectFilesPage }
         return ui.runOnUiThread { fleet.panel as ProjectFilesPage }
@@ -305,7 +305,7 @@ internal class ProjectFilesTest : EmulatorClient() {
 
     @Test fun reviewOpensWorkingContentAndWorkspacePickerUsesTheSameTarget() {
         val owner = terminal(true)
-        press("workspace-tools")
+        projectTools()
         click("quick-changes")
         waitFor("checkout changes") { (fleet.panel as? ReviewPage)?.repo?.changes?.size == 2 }
         val review = ui.runOnUiThread { fleet.panel as ReviewPage }
@@ -325,7 +325,7 @@ internal class ProjectFilesTest : EmulatorClient() {
         capture("project-from-diff")
         ui.runOnUiThread { fleet.show(host, owner.id) }
         waitFor("return to live terminal") { owner.view?.inputEnabled == true }
-        press("workspace-tools")
+        projectTools()
         click("quick-workspaces")
         waitFor("workspace selected") { (fleet.panel as? WorkspacePage)?.project?.workspaces?.size == 1 }
         press("open-project-file")

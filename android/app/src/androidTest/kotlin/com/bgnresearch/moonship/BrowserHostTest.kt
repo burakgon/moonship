@@ -30,7 +30,7 @@ internal class BrowserHostTest : EmulatorClient() {
             press("quick-all-servers")
         } else {
             openTerminal()
-            ui.onNodeWithTag("workspace-tools").performClick()
+            projectTools()
             click("quick-servers")
         }
         waitFor("approved development listeners") {
@@ -429,7 +429,7 @@ internal class BrowserHostTest : EmulatorClient() {
         val address = "http://localhost:4173/evening?view=private#notes"
         submit("printf 'http://localhost:%s/ev%s?view=private#notes\\n' 4173 ening")
         waitFor("terminal URL") { session.screen?.text?.contains(address) == true }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("quick-browser")
         waitFor("browser landing page") { fleet.panel is BrowserPage }
         val page = ui.runOnUiThread { fleet.panel as BrowserPage }
@@ -470,7 +470,7 @@ internal class BrowserHostTest : EmulatorClient() {
     @Test fun sshForwardSearchAndCloseUsesTheExactItem() {
         loginSSH()
         openTerminal()
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("quick-ports")
         waitFor("ports page") { fleet.panel is PortsPage }
         val page = ui.runOnUiThread { fleet.panel as PortsPage }

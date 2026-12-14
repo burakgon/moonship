@@ -232,39 +232,48 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
         }
         return
     }
-    Page(t(R.string.pair_direct), fleet::back, max = 520.dp) {
+    Page(t(if (form.camera) R.string.pair_scan else R.string.pair_paste), fleet::back, max = 520.dp) {
         CopyText(t(R.string.pair_instructions))
-        when {
-            form.failedCamera -> ErrorNote(t(R.string.pair_camera_missing))
-            form.camera && authorized -> CameraPreview(form)
-            form.camera -> {
+        if (form.camera && !form.failedCamera) {
+            if (authorized) CameraPreview(form) else {
+                Spacer(Modifier.height(8.dp))
+                Glyph(G.ScanQrCode, size = 54.dp)
                 CopyText(t(R.string.pair_camera))
-                Action(t(if (denied) R.string.open_settings else R.string.pair_camera_action), icon = G.Camera) {
+                Action(t(if (denied) R.string.open_settings else R.string.pair_camera_action),
+                    Modifier.testTag("pair-camera"), G.Camera) {
                     if (denied) context.permissionsPage() else permission.launch(camera)
                 }
             }
-            else -> Group {
-                Detail(t(R.string.pair_scan), icon = G.ScanQrCode) {
-                    form.camera = true
-                    form.problem = null
+            Detail(t(R.string.pair_paste), Modifier.testTag("pair-manual"), icon = G.ClipboardPaste) {
+                form.camera = false
+                form.problem = null
+            }
+        } else {
+            if (form.failedCamera) ErrorNote(t(R.string.pair_camera_missing))
+            ErrorNote(form.problem?.let { t(it) })
+            Field(form.pasted, t(R.string.pair_label), Modifier.testTag("pairing-text"),
+                single = false, mono = true, minLines = 2, maxLines = 4) {
+                form.pasted = it.take(ConnectionCard.LIMIT)
+            }
+            Action(t(R.string.continue_action), icon = G.ArrowRight, modifier = Modifier.testTag("review-card"),
+                enabled = form.pasted.isNotBlank(), busy = form.busy) {
+                form.read(form.pasted.trim().encodeToByteArray())
+            }
+            Group {
+                Detail(t(R.string.paste), icon = G.ClipboardPaste) {
+                    val clip = context.pasted()?.take(ConnectionCard.LIMIT).orEmpty()
+                    form.read(clip.encodeToByteArray())
+                }
+                Rule()
+                Detail(t(R.string.pair_file), icon = G.File) { file.launch(arrayOf("*/*")) }
+                if (!form.failedCamera) {
+                    Rule()
+                    Detail(t(R.string.pair_scan), icon = G.ScanQrCode) {
+                        form.camera = true
+                        form.problem = null
+                    }
                 }
             }
-        }
-        ErrorNote(form.problem?.let { t(it) })
-        Group {
-            Detail(t(R.string.paste), icon = G.ClipboardPaste) {
-                val clip = context.pasted()?.take(ConnectionCard.LIMIT).orEmpty()
-                form.read(clip.encodeToByteArray())
-            }
-            Rule()
-            Detail(t(R.string.pair_file), icon = G.File) { file.launch(arrayOf("*/*")) }
-        }
-        Field(form.pasted, t(R.string.pair_label), Modifier.testTag("pairing-text"),
-            single = false, mono = true, minLines = 2, maxLines = 4) {
-            form.pasted = it.take(ConnectionCard.LIMIT)
-        }
-        Action(t(R.string.continue_action), icon = G.ArrowRight, modifier = Modifier.testTag("review-card"), enabled = form.pasted.isNotBlank(), busy = form.busy) {
-            form.read(form.pasted.trim().encodeToByteArray())
         }
     }
 }

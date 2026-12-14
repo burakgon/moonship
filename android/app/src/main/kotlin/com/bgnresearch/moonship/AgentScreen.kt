@@ -285,7 +285,9 @@ private fun ConversationHistory(page: AgentPage, compact: Boolean) {
             }
             items(rows, key = { it.id }) { turn -> TurnView(page, turn) }
         }
-        if (!followed && state.canScrollForward) {
+        // The intro scrolls at large font sizes but has no recent turn.
+        // A floating jump button here would intercept its final action.
+        if (rows.isNotEmpty() && !followed && state.canScrollForward) {
             Tool(G.ArrowDown, t(R.string.agent_jump_recent),
                 Modifier.align(Alignment.BottomCenter).padding(8.dp).clip(CircleShape).background(ink.layer)) {
                 scope.launch {

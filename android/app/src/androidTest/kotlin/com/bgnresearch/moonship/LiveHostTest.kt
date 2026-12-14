@@ -60,7 +60,7 @@ internal class LiveHostTest : EmulatorClient() {
     }
 
     private fun browse(expected: SharingState = SharingState.Available): LivePage {
-        press("workspace-tools")
+        computerTools()
         click("live-open")
         waitFor("screen catalog") { (fleet.panel as? LivePage)?.catalog?.state == expected }
         baseline += events().size
