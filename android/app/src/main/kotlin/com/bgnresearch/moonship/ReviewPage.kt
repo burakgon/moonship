@@ -207,8 +207,12 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
             return
         }
         try {
-            terminal.draft = if (quote == null) terminal.review.transfer(projectFolder, terminal.draft)
-                else appendReview(terminal.draft, quote)
+            val draft = terminal.agent
+            if (!draft.editable) throw LinkException(Failure.Conflict)
+            val updated = if (quote == null) terminal.review.transfer(projectFolder, draft.text)
+                else appendReview(draft.text, quote)
+            draft.change(updated)
+            draft.task = false
             problem = null
             notesVisible = false
             composing = true

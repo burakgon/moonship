@@ -46,7 +46,12 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
             },
         )
     }
-    if (page.composing) Composer(page.anchor.target) { page.composing = false }
+    LaunchedEffect(page.composing) {
+        if (page.composing && fleet.panel === page) {
+            page.composing = false
+            fleet.open(AgentPage(page.host, page.terminal, forceNew = true))
+        }
+    }
     if (page.choosingFolder) Sheet(t(R.string.review_change_directory), { page.choosingFolder = false }) {
         var path by remember { mutableStateOf(page.folder()) }
         Field(path, t(R.string.review_folder), mono = true, focus = true) { path = it }

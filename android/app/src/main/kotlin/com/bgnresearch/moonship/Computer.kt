@@ -20,6 +20,8 @@ import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.SSH
 import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Turn
+import com.bgnresearch.moonship.bridge.installedAgents
 import java.io.Closeable
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -90,6 +92,7 @@ internal class Computer(
     var wantsConnection by mutableStateOf(false)
         private set
     val sessions = mutableStateMapOf<Int, Session>()
+    val agents = AgentBook(this)
     val facts = mutableStateMapOf<Int, Facts>()
     var floating by mutableStateOf<Int?>(null)
         private set
@@ -292,10 +295,7 @@ internal class Computer(
             sessions.getOrPut(id) { Session(this, id) }.attach(client)
         }
         client.submit(Request.programs()) { reply ->
-            if (bridge === client) programs = (reply.getOrNull() as? Reply.Text)?.text?.lines()?.mapNotNull {
-                val fields = it.split('\t')
-                fields[0].takeIf { fields.size == 2 && fields[1] == "available" }
-            }.orEmpty()
+            if (bridge === client) programs = installedAgents((reply.getOrNull() as? Reply.Text)?.text.orEmpty())
         }
         client.start()
         if (background) client.pause()
@@ -313,6 +313,17 @@ internal class Computer(
             automaticAttempt = true
             enroll(automatic = true)
         }
+    }
+
+    fun rememberReceipt(turn: Turn) {
+        if (profile.receipts[turn.terminal] == turn.id) return
+        val keep = (profile.receipts - turn.terminal).entries.toList().takeLast(63)
+        val next = keep.associate { it.key to it.value } + (turn.terminal to turn.id)
+        persist(profile.copy(receipts = next))
+    }
+
+    suspend fun readPrograms() {
+        programs = installedAgents((request(Request.programs()) as? Reply.Text)?.text.orEmpty())
     }
 
     fun firstScreen(id: Int) {
@@ -761,6 +772,7 @@ internal class Computer(
         facts.clear()
         sidebar = Sidebar()
         programs = emptyList()
+        agents.clear()
         recent.clear()
         connectedBefore = false
         automaticAttempt = false

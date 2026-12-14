@@ -4,12 +4,19 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import com.bgnresearch.moonship.bridge.RemoteFiles
+import com.bgnresearch.moonship.bridge.AgentMessage
+import com.bgnresearch.moonship.bridge.Turn
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -176,12 +183,14 @@ class EmulatorHostTest {
         waitFor("restored review note") { review.notes.size == 1 && !review.canRestore }
         capture("$route-notes")
         ui.onNodeWithTag("review-transfer").performClick()
-        waitFor("unsent draft") { origin.draft.contains("Explain the threshold") && review.composing }
+        waitFor("unsent draft") { origin.agent.text.contains("Explain the threshold") && fleet.panel is AgentPage }
         ui.runOnUiThread {
-            assertTrue(origin.draft.contains("-const val MIN = 3"))
-            assertTrue(origin.draft.contains("+const val MIN = 5"))
+            assertTrue(origin.agent.text.contains("-const val MIN = 3"))
+            assertTrue(origin.agent.text.contains("+const val MIN = 5"))
             assertFalse(origin.screen?.text?.contains("Explain the threshold") == true)
-            review.composing = false
+            assertFalse(origin.agent.task)
+            assertTrue(origin.draft.isEmpty())
+            fleet.back()
         }
         ui.onNodeWithTag("review-apply").performClick()
         ui.onNodeWithTag("confirm-action").performClick()
@@ -216,8 +225,8 @@ class EmulatorHostTest {
         }
         ui.runOnUiThread {
             assertEquals(project, origin.facts.folder)
-            assertTrue(origin.draft.contains("Explain the threshold"))
-            assertFalse(session.draft.contains("Explain the threshold"))
+            assertTrue(origin.agent.text.contains("Explain the threshold"))
+            assertTrue(origin.draft.isEmpty() && session.agent.text.isEmpty() && session.draft.isEmpty())
             host.disconnect()
         }
     }
@@ -312,6 +321,158 @@ class EmulatorHostTest {
             fleet.back()
             host.disconnect()
         }
+    }
+
+    @Test fun directAgentConversation() {
+        loginDirect()
+        agents("direct")
+    }
+
+    @Test fun sshAgentConversation() {
+        loginSSH()
+        agents("ssh")
+    }
+
+    private fun agents(route: String) {
+        openTerminal()
+        val first = ui.runOnUiThread { session }
+        waitFor("synthetic CLI registry") { host.programs.containsAll(listOf("orbit", "codex")) }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("agent page") { (fleet.panel as? AgentPage)?.available == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-program").performClick()
+        click("agent-program-codex")
+        waitFor("synthetic catalog") { page.options.models.size == 2 && page.ready }
+        capture("$route-agents")
+        ui.onNodeWithTag("agent-model").performClick()
+        ui.onNodeWithTag("agent-choice-orbit-1").performClick()
+        ui.onNodeWithTag("agent-effort-high").performClick()
+        capture("$route-models")
+        ui.onNodeWithTag("agent-model-save").performClick()
+        val modern = ui.runOnUiThread { page.modern }
+        if (modern) click("agent-tab")
+        ui.onNodeWithTag("agent-mode").performClick()
+        ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
+        ui.activityRule.scenario.recreate()
+        waitFor("restored agent draft") {
+            page.draft.text == "Review the layout" && page.draft.task && page.draft.model == ModelPick("orbit-1", "high") &&
+                page.draft.tab == modern && page.canSend
+        }
+        ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("editing grant") { page.delivery?.message?.task == true }
+        capture("$route-task")
+        click("agent-confirm-send")
+        waitFor("clarification") { page.waiting != null && page.ready }
+        val waiting = ui.runOnUiThread { page.waiting!! }
+        val helper = waiting.terminal
+        assertTrue(ui.runOnUiThread {
+            waiting.parent == first.id && waiting.model == "orbit-1@high" && waiting.task && !waiting.isUser &&
+                (if (modern) host.sidebar.parents[helper] == null else host.sidebar.parents[helper] == first.id)
+        })
+        capture("$route-question")
+        ui.onNodeWithTag("agent-text").performTextInput("Tablet")
+        waitFor("pinned reply") { page.draft.replyTo == waiting.id && page.canSend }
+        ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("reply grant") { page.delivery?.message?.replyTo == waiting.id }
+        click("agent-confirm-send")
+        waitFor("answer returned to opener") {
+            val last = page.history.lastOrNull()
+            page.history.size == 2 && last?.state == Turn.State.Answered &&
+                last.unread && last.isUser == modern && last.answer.contains("12 checks") && page.ready
+        }
+        ui.waitUntil(6000) { ui.onAllNodesWithTag("answer-table").fetchSemanticsNodes().isNotEmpty() }
+        capture("$route-answer")
+        click("answer-table")
+        capture("$route-table")
+        ui.onNodeWithTag("answer-table-close").performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+        ui.onNodeWithTag("agent-quote-2").performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("opened quote editor") { page.quote != null }
+        ui.onNodeWithTag("quote-comment").performTextInput("Focus on portrait")
+        click("insert-quote")
+        assertTrue(ui.runOnUiThread {
+            page.draft.text.contains("> ## Review complete") && page.draft.text.endsWith("Focus on portrait") &&
+                !page.draft.task && session === first && page.history.size == 2
+        })
+        ui.onNodeWithTag("agent-search").performClick()
+        ui.onNodeWithTag("agent-search-text").performTextInput("Which platform")
+        val key = waiting.id
+        ui.waitUntil(5000) { ui.onAllNodesWithTag("agent-result-$key").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("agent-result-$key").performClick()
+        waitFor("jump to clarification") { page.dialog == null && page.jumping == null }
+        ui.onNodeWithTag("agent-text").performTextReplacement("Confirm the model")
+        waitFor("model follow-up") { page.canSend }
+        ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("choice retained") {
+            page.history.lastOrNull()?.answer?.contains("Orbit One with high reasoning") == true && page.ready
+        }
+        val last = ui.runOnUiThread { page.history.last() }
+        assertTrue(ui.runOnUiThread {
+            !last.task && last.terminal == helper && host.profile.receipts[helper] == last.id && first.draft.isEmpty()
+        })
+        if (!ui.runOnUiThread { page.wide }) ui.onNodeWithTag("agent-inbox").performClick()
+        waitFor("inbox") { page.rows.any { it.id == last.id } }
+        capture("$route-inbox")
+        ui.onNodeWithTag("inbox-list").performScrollToNode(hasTestTag("inbox-$helper-3"))
+        ui.onNodeWithTag("inbox-$helper-3").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("view selected") {
+            !page.inbox && page.jumping == null && page.destination == helper && page.ready &&
+                page.history.lastOrNull()?.let { it.id == last.id && it.unread } == true
+        }
+        capture("$route-follow")
+        ui.onNodeWithTag("agent-messages").performScrollToNode(hasTestTag("agent-collect-3"))
+        ui.onNodeWithTag("agent-collect-3").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("receipt collected by explicit action") { page.history.lastOrNull()?.unread == false && page.ready }
+        ui.runOnUiThread {
+            fleet.back()
+            host.disconnect()
+        }
+    }
+
+    @Test fun directDismissRecheckAndOtherClientReply() {
+        loginDirect()
+        openTerminal()
+        val parent = ui.runOnUiThread { session }
+        val id = parent.id
+        submit("printf '\\033]7501;state=working:app=pi\\007'; \"${'$'}MOONSHIP_EXE\" signal open f1 2; echo Ready")
+        waitFor("working agent with questions") { parent.facts.openAsyncQuestions == 2 && parent.facts.status == "working" }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-activity")
+        waitFor("attention") { fleet.activityEntries().firstOrNull { it.session === parent }?.group == ActivityGroup.Waiting }
+        capture("direct-activity")
+        ui.onNodeWithTag("dismiss-$id").performClick()
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("dismissed") { parent.facts.openAsyncQuestions == 0 }
+        ui.runOnUiThread { fleet.back() }
+        waitFor("original screen unchanged") { parent.view?.inputEnabled == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("modern app") { (fleet.panel as? AgentPage)?.modern == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-program").performClick()
+        click("agent-program-orbit")
+        ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
+        waitFor("ready to ask") { page.canSend }
+        ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("user question") { page.waiting != null && page.ready }
+        val waiting = ui.runOnUiThread { page.waiting!! }
+        ui.onNodeWithTag("agent-text").performTextInput("Other client already took this")
+        waitFor("typed a reply") { page.canSend }
+        runBlocking(Dispatchers.Main) {
+            val reply = AgentMessage(id, "orbit", "Tablet", target = waiting.terminal, replyTo = waiting.id)
+            host.agents.api.send(reply.attempt(null), modern = true)
+        }
+        waitFor("revision updated") {
+            page.history.lastOrNull()?.state == Turn.State.Answered && page.waiting == null &&
+                page.draft.stale(null) && !page.canSend
+        }
+        assertTrue(ui.runOnUiThread {
+            page.draft.text == "Other client already took this" && page.history.none { "Other client" in it.question }
+        })
+        capture("direct-stale")
+        ui.runOnUiThread { host.disconnect() }
     }
 
     @Test fun sshWindowUsesVerifiedInputAndRestoresAfterBackgroundAndRotation() {

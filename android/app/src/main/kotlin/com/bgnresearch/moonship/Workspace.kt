@@ -78,6 +78,8 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             )
             KeyEvent.KEYCODE_K -> clear = Target(terminal)
             KeyEvent.KEYCODE_I -> composing = Target(terminal)
+            KeyEvent.KEYCODE_A -> if (host.profile.isBridge) fleet.open(AgentPage(host, terminal))
+            KeyEvent.KEYCODE_J -> fleet.nextWaiting()
             KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS -> fleet.settings.size(fleet.settings.fontSize + 1)
             KeyEvent.KEYCODE_MINUS -> fleet.settings.size(fleet.settings.fontSize - 1)
             KeyEvent.KEYCODE_0 -> fleet.settings.size(13f)
@@ -201,6 +203,7 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean) {
             }
         }
         if (wide && current != null) {
+            ActivityTool(fleet)
             if (host.canUseFiles) Tool(G.Folder, t(R.string.files), enabled = host.interactive) {
                 fleet.open(FileBrowser(host, current))
             }

@@ -11,7 +11,10 @@ mkdir -m 700 -- "$root"
 mkdir -m 700 -- "$root/control" "$root/home"
 touch "$root/control/private" "$root/home/.moonship-android-fixture"
 mkdir -m 700 -- "$root/home/bin" "$root/home/config" "$root/home/config/moonship" "$root/home/config/moonship/agents"
-install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/codex"
+# Shadow every built-in CLI, even if the host has one in /usr/bin.
+for tool in codex claude opencode agy pi; do
+    install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/$tool"
+done
 install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship/agents/orbit"
 printf 'guest:x:%s:%s:Guest:/home/guest:/bin/sh\n' "$(id -u)" "$(id -g)" > "$root/passwd"
 printf 'guest:x:%s:\n' "$(id -g)" > "$root/group"

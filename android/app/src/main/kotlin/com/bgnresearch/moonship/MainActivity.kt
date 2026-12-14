@@ -168,6 +168,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             Panel.Settings -> SettingsScreen(fleet)
                             Panel.Terms -> Terms(fleet)
                             Panel.Tools -> Tools(fleet)
+                            Panel.Activity -> ActivityScreen(fleet)
                             is Panel.Manage -> Manage(fleet, page.host)
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
                             is Panel.Terminals -> Terminals(fleet, page.host)
@@ -177,6 +178,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is FileBrowser -> FilesScreen(fleet, page)
                             is WorkspacePage -> WorkspacesScreen(fleet, page)
                             is ReviewPage -> ReviewScreen(fleet, page)
+                            is AgentPage -> AgentScreen(fleet, page)
                         }
                     }
                 }

@@ -345,21 +345,24 @@ internal fun webLink(text: String): Boolean {
 }
 
 @Composable
-private fun LinkReview(link: LinkTarget, close: () -> Unit) {
+private fun LinkReview(link: LinkTarget, close: () -> Unit) = WebReview(link.target.host, link.url, close)
+
+@Composable
+internal fun WebReview(host: Computer, url: String, close: () -> Unit) {
     val context = LocalContext.current
     Sheet(t(R.string.terminal_link), close) {
         CopyText(t(R.string.terminal_link_review))
-        SelectionContainer { Text(link.url, fontFamily = FontFamily.Monospace, color = ink.tint) }
-        if (webLink(link.url)) Action(t(R.string.terminal_link_here), icon = G.ExternalLink) {
-            val intent = Intent(Intent.ACTION_VIEW, link.url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+        SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, color = ink.tint) }
+        if (webLink(url)) Action(t(R.string.terminal_link_here), icon = G.ExternalLink) {
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
             try {
                 context.startActivity(intent)
                 close()
             } catch (_: ActivityNotFoundException) {
-                link.target.host.notice = R.string.terminal_link_unavailable
+                host.notice = R.string.terminal_link_unavailable
             }
         }
-        Action(t(R.string.copy), icon = G.Copy, secondary = true) { context.copy(link.url); close() }
+        Action(t(R.string.copy), icon = G.Copy, secondary = true) { context.copy(url); close() }
     }
 }
 

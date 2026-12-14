@@ -35,6 +35,15 @@ internal fun QuickTools(
             launch(ReviewPage(terminal))
         } else QuickTool(G.Laptop, R.string.computer, "computer") { launch(Panel.Manage(host)) }
     }
+    if (host.profile.isBridge) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        QuickTool(G.Bot, R.string.agents, "agents", enabled = terminal != null) {
+            launch(AgentPage(host, terminal))
+        }
+        QuickTool(G.MessagesSquare, R.string.inbox, "inbox") {
+            launch(AgentPage(host, terminal, fromInbox = true))
+        }
+        QuickTool(G.Activity, R.string.activity, "activity") { launch(Panel.Activity) }
+    }
 }
 
 @Composable

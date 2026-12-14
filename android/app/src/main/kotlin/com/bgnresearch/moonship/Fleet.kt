@@ -29,6 +29,7 @@ internal sealed interface Panel {
     data object Settings : Panel
     data object Terms : Panel
     data object Tools : Panel
+    data object Activity : Panel
     class Manage(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
     class Terminals(val host: Computer) : Panel
