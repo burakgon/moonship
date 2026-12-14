@@ -316,9 +316,98 @@ class EmulatorHostTest {
         val file = ui.runOnUiThread { page.listing!!.files.single { it.name == "image.bin" } }
         assertArrayEquals(payload, remoteFiles { it.preview(file) })
         upload.close()
+        click("uploaded-agent")
+        waitFor("uploaded file in unsent agent draft") {
+            val agent = fleet.panel as? AgentPage
+            agent != null && agent.isNew && agent.draft.references.items.singleOrNull()?.path == file.path &&
+                agent.draft.text == FileReference(file.path).addTo("") && agent.draft.attempt == null
+        }
         ui.runOnUiThread {
-            page.uploaded = null
             fleet.back()
+            fleet.back()
+            host.disconnect()
+        }
+    }
+
+    @Test fun directReviewedAttachment() {
+        loginDirect()
+        attachment("direct")
+    }
+
+    @Test fun sshReviewedAttachment() {
+        loginSSH()
+        attachment("ssh")
+    }
+
+    private fun attachment(prefix: String) {
+        openTerminal()
+        waitFor("agent catalogue") { "orbit" in host.programs }
+        val upload = SharedDocument.create(context, "a photo's view.png")
+        val image = Bitmap.createBitmap(360, 170, Bitmap.Config.ARGB_8888)
+        image.eraseColor(0xff272963.toInt())
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0xfff3c66f.toInt()
+        android.graphics.Canvas(image).apply {
+            drawCircle(76f, 85f, 46f, paint)
+            paint.color = 0xffffffff.toInt()
+            paint.textSize = 33f
+            drawText("Moonship", 155f, 96f, paint)
+        }
+        upload.file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val original = upload.file.readBytes()
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".exports", upload.file)
+        val clip = context.getSystemService(android.content.ClipboardManager::class.java)!!
+        fun paste() {
+            ui.runOnUiThread { clip.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "Preview", uri)) }
+            click("attachment-paste")
+            ui.waitUntil(6_000) { ui.onAllNodesWithTag("attachment-upload").fetchSemanticsNodes().isNotEmpty() }
+        }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("writable agent") { (fleet.panel as? AgentPage)?.ready == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-text").performTextInput("Review")
+        ui.onNodeWithTag("agent-add").performSemanticsAction(SemanticsActions.OnClick)
+        paste()
+        capture("$prefix-attachment")
+        // A changed provider must not replace the reviewed image.
+        upload.file.writeText("Changed after review")
+        click("attachment-upload")
+        waitFor("quoted path in draft") { page.draft.references.items.size == 1 && page.dialog == null }
+        val link = ui.runOnUiThread { page.draft.references.items.single() }
+        assertTrue(link.path.startsWith("/home/guest/.moonship-uploads/"))
+        assertTrue(link.quoted.contains("'\\''"))
+        assertTrue(ui.runOnUiThread {
+            page.draft.text == link.addTo("Review") && page.history.isEmpty() && page.draft.attempt == null
+        })
+        assertArrayEquals(original, remoteFiles { it.revision(link.path) }.bytes())
+        capture("$prefix-attached")
+        ui.onNodeWithTag("remove-file-0").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("removed from draft") { page.draft.text.trim() == "Review" && page.draft.references.items.isEmpty() }
+        ui.runOnUiThread {
+            val destination = DraftDestination.agent(page)
+            page.draft.program = "other"
+            assertEquals(R.string.target_changed, destination.add(link))
+            assertEquals("Review", page.draft.text.trim())
+            fleet.back()
+            session.draft = "cat"
+        }
+        upload.file.writeBytes(original)
+        waitFor("active terminal") { session.view?.inputEnabled == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("compose-command")
+        ui.onNodeWithTag("compose-add").performSemanticsAction(SemanticsActions.OnClick)
+        paste()
+        click("attachment-upload")
+        waitFor("quoted path in shell composer") {
+            session.references.items.size == 1 && session.draft == session.references.items.single().addTo("cat")
+        }
+        assertFalse(ui.runOnUiThread { session.draft.contains('\n') })
+        ui.onNodeWithTag("remove-file-0").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("removed from composer") { session.draft.trim() == "cat" }
+        upload.close()
+        ui.runOnUiThread {
+            if (Build.VERSION.SDK_INT >= 28) clip.clearPrimaryClip()
             host.disconnect()
         }
     }

@@ -442,6 +442,7 @@ private fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                 }
             }
         }
+        References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
         val size = draft.size
         if (size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {

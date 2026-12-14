@@ -372,6 +372,7 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     val host = target.host
     val ready = target.selected && session.acceptsInput && session.draft.isNotEmpty()
     var send by remember { mutableStateOf(false) }
+    var attach by remember(target) { mutableStateOf(false) }
     val title = t(R.string.compose_target, session.facts.label, host.profile.name)
     fun insert(enter: Boolean) {
         if (target.selected && session.paste(session.draft, enter)) {
@@ -383,6 +384,7 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     Sheet(t(R.string.compose), cancel) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CopyText(title, Modifier.weight(1f))
+            Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("compose-add"), enabled = target.selected) { attach = true }
             DraftReview(session.recovery, session.draft.isEmpty() && target.selected) {
                 if (target.selected && session.draft.isEmpty()) {
                     session.draft = it.text
@@ -394,6 +396,8 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
             session.draft, t(R.string.compose_message), Modifier.testTag("draft"), single = false,
             minLines = 5, maxLines = 12, focus = true,
         ) { if (it.length <= 1_048_576) session.draft = it }
+        References(session.references, session.draft, target.selected) { session.draft = it }
+        if (attach) AttachmentPicker(remember(target) { DraftDestination.command(target) }, { attach = false })
         if (!target.selected) ErrorNote(t(R.string.target_changed))
         Action(t(R.string.compose_insert), icon = G.ClipboardPaste, enabled = ready) { insert(false) }
         Action(t(R.string.compose_send), icon = G.Send, enabled = ready, secondary = true) { send = true }

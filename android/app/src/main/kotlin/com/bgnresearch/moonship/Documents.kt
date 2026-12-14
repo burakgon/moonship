@@ -181,7 +181,7 @@ internal class FilePreview(
         }
 
         @Suppress("DEPRECATION")
-        private fun decode(file: File): Bitmap? {
+        internal fun decode(file: File): Bitmap? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, bounds)
             val longest = maxOf(bounds.outWidth, bounds.outHeight)

@@ -158,7 +158,13 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
     page.uploaded?.let { path ->
         Sheet(t(R.string.file_upload_done, page.host.profile.name), { page.uploaded = null }) {
             CopyText(path)
+            page.problem?.let { ErrorNote(t(it)) }
             Group {
+                if (page.host.profile.isBridge) {
+                    Detail(t(R.string.attach_agent), Modifier.testTag("uploaded-agent"), icon = G.Bot,
+                        enabled = page.canAttach && Shell.safe(path)) { page.attach(fleet, path) }
+                    Rule()
+                }
                 Detail(t(R.string.file_insert), icon = G.Terminal, enabled = page.canPaste && Shell.safe(path)) {
                     page.uploaded = null
                     page.insert(fleet, path)

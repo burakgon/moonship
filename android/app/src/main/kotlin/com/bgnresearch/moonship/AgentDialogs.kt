@@ -99,7 +99,7 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
             if (draft.text.isNotBlank()) Action(t(R.string.agent_discard), icon = G.Trash, danger = true,
                 enabled = !draft.sending) { page.dialog = AgentDialog.Discard }
         }
-        AgentDialog.Insert -> Sheet(t(R.string.agent_attach), close) {
+        AgentDialog.Insert -> AttachmentPicker(remember(page) { DraftDestination.agent(page) }, close) {
             val screen = page.visibleScreen ?: page.origin?.screen?.text
             Group {
                 page.selectedText?.takeIf { it.isNotBlank() }?.let { selected ->

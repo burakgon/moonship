@@ -116,6 +116,27 @@ internal class FileBrowser(
         } else problem = R.string.target_changed
     }
 
+    val canAttach get() = online && host.profile.isBridge && target?.selected == true &&
+        target.session.agent.editable && !target.session.agent.stale(null)
+
+    fun attach(fleet: Fleet, path: String) {
+        if (!canAttach || terminal == null || !Shell.safe(path) || uploaded != path) {
+            problem = R.string.target_changed
+            return
+        }
+        val draft = terminal.agent
+        val reference = FileReference(path)
+        val updated = reference.addTo(draft.text)
+        if (updated.toByteArray().size > com.bgnresearch.moonship.bridge.AgentMessage.MAX_BYTES) {
+            problem = R.string.attach_long
+            return
+        }
+        draft.change(updated)
+        draft.references.add(reference)
+        uploaded = null
+        fleet.open(AgentPage(host, terminal, forceNew = true))
+    }
+
     fun resume() {
         problem = null
         editor = draft

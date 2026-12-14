@@ -94,11 +94,13 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var modifiers by mutableStateOf(0)
     var locked by mutableStateOf(0)
     var keyboard by mutableStateOf(false)
+    val references = FileReferences()
     private var textDraft by mutableStateOf("")
     var draft: String
         get() = textDraft
         set(value) {
             textDraft = value
+            if (value.isEmpty()) references.items.clear()
             recovery.schedule(DraftBody(value))
         }
     var fileDraft by mutableStateOf<DocumentDraft?>(null)

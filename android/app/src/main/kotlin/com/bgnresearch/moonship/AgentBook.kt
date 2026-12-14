@@ -27,6 +27,7 @@ internal data class ModelPick(val id: String = "", val effort: String = "") {
 /** A draft belongs to one conversation. A clarification also belongs to
  * one receipt. A new question never inherits a previous reply as consent. */
 internal class AgentDraft(val recovery: DraftWriter? = null) {
+    val references = FileReferences()
     var input by mutableStateOf(TextFieldState())
         private set
     val text get() = input.text.toString()
@@ -119,6 +120,7 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         start = false
         task = false
         input = TextFieldState()
+        references.items.clear()
         replyTo = null
         recovery?.schedule(DraftBody(""), immediate = true)
     }
