@@ -39,6 +39,11 @@ struct KeyStrip: View {
                     Button("Insert file or photo", systemImage: "paperclip") {
                         fleet.panel = .files(host.id, terminal.id)
                     }
+                    if !terminal.raw {
+                        Button("Workspaces", systemImage: "square.stack.3d.up") {
+                            fleet.panel = .workspaces(host.id, terminal.id)
+                        }
+                    }
                     Button("Browse changes", systemImage: "arrow.triangle.branch") {
                         fleet.panel = .changes(host.id, terminal.id)
                     }

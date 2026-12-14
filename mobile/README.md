@@ -264,6 +264,24 @@ depend on the captured surface, encoder, network and receiver. A
 **Browser** preview loads a web app locally, **Desktop tabs** works with
 existing Chromium pages and **Live screens** streams pixels from a window.
 
+## Start a task in a separate folder
+
+Open **Workspaces** from the terminal tools or press ⌥⌘J.
+Pick a branch or search by folder or terminal. Tap **…** to choose
+between running sessions or start another one. To open a different
+project, tap the folder and browse from **Home** or **This terminal**.
+
+Choose **New workspace**, type a task name, check **Start from** and
+choose a terminal or installed agent in **Open with**. **Create and open**
+creates a Git worktree under `~/Moonship Workspaces` and a new
+`ms/` branch on that computer. It uses the last commit of the chosen
+branch. Uncommitted files stay in the original checkout. The branch and
+folder stay on disk after you close the terminal.
+
+Use Moonship 0.10.0 or later on the host computer. After a connection
+interruption, reopen Workspaces and check for a new folder before trying
+again. Moonship won't automatically repeat the launch.
+
 ## Working from the phone
 
 - Pinch inward to see one card per tab in Sidebar order. The current

@@ -1,0 +1,396 @@
+//! One worktree operation per stream. The server resolves the terminal
+//! on the original Core connection. A lost reply is never replayed.
+use super::*;
+use crate::wire::{self, Reader, Reply, Request, Writer};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    terminal: u32,
+    folder: Key,
+    launch: Option<Launch>,
+    browse: Option<Browse>,
+}
+impl Call {
+    pub fn list(terminal: u32, folder: &str) -> Self {
+        Self {
+            terminal,
+            folder: sys::sha256(folder.as_bytes()),
+            launch: None,
+            browse: None,
+        }
+    }
+    pub fn browse(mut self, browse: Browse) -> Self {
+        self.browse = Some(browse);
+        self.launch = None;
+        self
+    }
+    fn mutating(&self) -> bool {
+        self.launch.is_some() || self.browse.as_ref().is_some_and(|b| b.open.is_some())
+    }
+    pub fn launch(mut self, start: Launch) -> Self {
+        self.browse = None;
+        self.launch = Some(start);
+        self
+    }
+    pub fn write(&self, w: &mut Writer) {
+        w.u32(self.terminal).bytes(&self.folder);
+        if let Some(browse) = &self.browse {
+            w.u32(3);
+            browse.write(w);
+        } else if let Some(request) = &self.launch {
+            match &request.target {
+                Target::Existing(key) => {
+                    w.u32(1).bytes(key);
+                }
+                Target::New { base, name } => {
+                    w.u32(2).bytes(base).str(name);
+                }
+            }
+            w.str(&request.agent);
+        } else {
+            w.u32(0);
+        }
+    }
+    pub fn read(r: &mut Reader) -> Option<Self> {
+        let terminal = r.u32()?;
+        let folder = r.bytes()?.try_into().ok()?;
+        let number = r.u32()?;
+        if number == 3 {
+            return Some(Self {
+                terminal,
+                folder,
+                launch: None,
+                browse: Some(Browse::read(r)?),
+            });
+        }
+        let launch = if number == 0 {
+            None
+        } else {
+            let key = r.bytes()?.try_into().ok()?;
+            let target = match number {
+                1 => Target::Existing(key),
+                2 => {
+                    let name = r.str()?;
+                    if name.is_empty() || name.len() > 64 || slug(&name) != name {
+                        return None;
+                    }
+                    Target::New { base: key, name }
+                }
+                _ => return None,
+            };
+            let agent = r.str()?;
+            if !agent.is_empty() && agents::Agent::named(&agent).is_none() {
+                return None;
+            }
+            Some(Launch { target, agent })
+        };
+        Some(Self {
+            terminal,
+            folder,
+            launch,
+            browse: None,
+        })
+    }
+}
+
+fn row(w: &mut Writer, c: &Checkout) {
+    let flags = (c.main as u32)
+        | (c.current as u32) << 1
+        | (c.missing as u32) << 2
+        | (c.locked as u32) << 3;
+    w.bytes(&c.key)
+        .str(&c.path)
+        .str(&c.branch)
+        .str(&c.head)
+        .u32(flags);
+}
+fn read_row(r: &mut Reader) -> Option<Checkout> {
+    let key = r.bytes()?.try_into().ok()?;
+    let path = r.str()?;
+    let branch = r.str()?;
+    let head = r.str()?;
+    let flags = r.u32()?;
+    if flags > 15
+        || !Path::new(&path).is_absolute()
+        || path.contains('\0')
+        || path.len() > 4096
+        || branch.len() > 4096
+        || (!head.is_empty() && !history::oid(&head))
+    {
+        return None;
+    }
+    Some(Checkout {
+        key,
+        path,
+        branch,
+        head,
+        main: flags & 1 != 0,
+        current: flags & 2 != 0,
+        missing: flags & 4 != 0,
+        locked: flags & 8 != 0,
+    })
+}
+
+fn encode(answer: Result<Answer>) -> Vec<u8> {
+    let mut w = Writer::default();
+    match answer {
+        Err(e) => {
+            w.tag(0).u32(e as u32);
+        }
+        Ok(Answer::Folders(rows)) => {
+            w.tag(4);
+            rows.write(&mut w);
+        }
+        Ok(Answer::Project(p)) => {
+            w.tag(1)
+                .str(&p.name)
+                .str(&p.destination)
+                .u32(p.checkouts.len() as u32);
+            for c in &p.checkouts {
+                row(&mut w, c)
+            }
+            w.u32(p.bases.len() as u32);
+            for b in &p.bases {
+                w.bytes(&b.key).str(&b.name).str(&b.detail).str(&b.short);
+            }
+            w.strs(&p.agents);
+        }
+        Ok(Answer::Opened(id)) => {
+            w.tag(2).u32(id);
+        }
+        Ok(Answer::Created(c)) => {
+            w.tag(3);
+            row(&mut w, &c)
+        }
+    }
+    w.finish()
+}
+
+fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
+    let mut r = Reader(bytes);
+    let reply = match r.u8()? {
+        0 => {
+            use Issue::*;
+            let issues = [
+                NotRepo,
+                NoAccess,
+                Changed,
+                Missing,
+                NoHistory,
+                Conflict,
+                Invalid,
+                Unavailable,
+                Launch,
+                Check,
+                Busy,
+                Old,
+                Offline,
+                TooMany,
+                InProject,
+                Broken,
+                Access,
+            ];
+            let n = r.u32()?;
+            Err(issues.into_iter().find(|i| *i as u32 == n)?)
+        }
+        4 if call.browse.is_some() && !call.mutating() => {
+            Ok(Answer::Folders(Folders::read(&mut r)?))
+        }
+        1 if call.launch.is_none() && call.browse.is_none() => {
+            let name = r.str()?;
+            let destination = r.str()?;
+            let n = r.u32()?;
+            if n > 512
+                || name.len() > 4096
+                || destination.len() > 8192
+                || !destination.starts_with('/')
+                || destination.contains('\0')
+            {
+                return None;
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut checkouts = vec![];
+            for _ in 0..n {
+                let entry = read_row(&mut r)?;
+                if !seen.insert(entry.key) {
+                    return None;
+                }
+                checkouts.push(entry);
+            }
+            if checkouts.iter().filter(|c| c.current).count() != 1 {
+                return None;
+            }
+            let n = r.u32()?;
+            if n > 201 {
+                return None;
+            }
+            let mut bases = vec![];
+            for _ in 0..n {
+                let key = r.bytes()?.try_into().ok()?;
+                let name = r.str()?;
+                let detail = r.str()?;
+                let short = r.str()?;
+                if !seen.insert(key)
+                    || name.len() > 4096
+                    || detail.len() > 96
+                    || short.len() != 9
+                    || !short.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return None;
+                }
+                bases.push(Base {
+                    key,
+                    name,
+                    detail,
+                    short,
+                })
+            }
+            let agents = r.strs()?;
+            if agents.len() > agents::AGENTS.len()
+                || agents.iter().any(|a| agents::Agent::named(a).is_none())
+            {
+                return None;
+            }
+            Ok(Answer::Project(Project {
+                name,
+                destination,
+                checkouts,
+                bases,
+                agents,
+            }))
+        }
+        2 if call.mutating() => {
+            let id = r.u32()?;
+            if id == 0 {
+                return None;
+            }
+            Ok(Answer::Opened(id))
+        }
+        3 if matches!(
+            call.launch,
+            Some(Launch {
+                target: Target::New { .. },
+                ..
+            })
+        ) =>
+        {
+            Ok(Answer::Created(read_row(&mut r)?))
+        }
+        _ => return None,
+    };
+    r.end(reply)
+}
+
+fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>) -> Result<u32> {
+    let request = Request::Open {
+        argv,
+        cwd: cwd.into(),
+        env,
+    };
+    core.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|_| Issue::Offline)?;
+    wire::send(core, &request.encode()).map_err(|_| Issue::Check)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let bytes = wire::receive(core, 8 << 20).map_err(|_| Issue::Check)?;
+        match Reply::decode(&bytes) {
+            Some(Reply::Sidebar(_) | Reply::Facts(_)) => {}
+            Some(Reply::Opened { id }) => return Ok(id),
+            Some(Reply::Failed { .. }) => return Err(Issue::Launch),
+            _ => return Err(Issue::Check),
+        }
+    }
+    Err(Issue::Check)
+}
+
+fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    struct Permit;
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let jobs = ACTIVE.fetch_add(1, Ordering::Relaxed);
+    let _guard = Permit;
+    if jobs >= 4 {
+        return Err(Issue::Busy);
+    }
+    let folder = super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
+        .map_err(|_| Issue::Changed)?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .and_then(|p| p.canonicalize().ok())
+        .ok_or(Issue::NoAccess)?;
+    if let Some(browse) = &call.browse {
+        let result = browse.resolve(&home, &folder)?;
+        if browse.open.is_some() {
+            let (argv, _, mut env) = cli::local_shell(&settings::current());
+            env.retain(|s| !s.starts_with("SSH_"));
+            return launch(&mut core, &result.path, argv, env).map(Answer::Opened);
+        }
+        return Ok(Answer::Folders(result));
+    }
+    let root = repository(Path::new(&folder)).map_err(|_| Issue::NotRepo)?;
+    let project = describe(&root, &home)?;
+    let Some(plan) = call.launch else {
+        return Ok(Answer::Project(project));
+    };
+    let (mut argv, _, mut env) = cli::local_shell(&settings::current());
+    env.retain(|s| !s.starts_with("SSH_"));
+    if !plan.agent.is_empty() {
+        if !project.agents.contains(&plan.agent) {
+            return Err(Issue::Unavailable);
+        }
+        let path = directory::program(&plan.agent)
+            .filter(|p| p.is_absolute())
+            .ok_or(Issue::Unavailable)?;
+        argv = vec![path.to_str().ok_or(Issue::Unavailable)?.into()];
+    }
+    match plan.target {
+        Target::Existing(key) => {
+            let c = checked(&root, &project, key)?;
+            launch(&mut core, &c.path, argv, env).map(Answer::Opened)
+        }
+        Target::New { base, name } => {
+            let created = create(&root, &project, &home, base, &name)?;
+            match launch(&mut core, &created.path, argv, env) {
+                Ok(id) => Ok(Answer::Opened(id)),
+                Err(Issue::Launch) => Ok(Answer::Created(created)),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
+    let _ = std::thread::Builder::new()
+        .name("workspaces".into())
+        .spawn(move || {
+            let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
+            let _ = wire::send(&mut channel, &encode(local(core, call)));
+        });
+}
+
+pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
+    if !remote {
+        return local(stream, call);
+    }
+    let fail = if call.mutating() {
+        Issue::Check
+    } else {
+        Issue::Old
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(125)))
+        .map_err(|_| Issue::Offline)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|_| Issue::Offline)?;
+    wire::send(&mut stream, &Request::Workspace(call.clone()).encode()).map_err(|_| fail)?;
+    let bytes = wire::receive(&mut stream, 6 << 20).map_err(|_| fail)?;
+    decode(&bytes, &call).ok_or(fail)?
+}

@@ -355,6 +355,8 @@ struct PanelContent: View {
             }
         case .files(let h, let id):
             if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
+        case .workspaces(let h, let id):
+            if let c = host(h), let t = c.terminals[id] { WorkspacesView(host: c, terminal: t) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }

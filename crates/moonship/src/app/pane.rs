@@ -48,6 +48,9 @@ pub struct Live {
     /// How many times its thread has connected to a Core: a Core started
     /// anew, after a crash, is told the size of the cells again.
     connections: u64,
+    /// During recovery the previous program may no longer be running.
+    /// Don't accept any input until the replacement screen is complete.
+    recovering: bool,
     /// The window no longer shows it: its thread stops.
     detached: bool,
     /// The stream its thread reads now, to end when it is no longer shown:
@@ -77,8 +80,13 @@ impl Live {
     // Input belongs only to the subscription that supplied the screen.
     pub fn incomplete(&self) -> bool { self.owed > 0 }
 
-    pub fn accepting(&self) -> Option<u64> {
-        (!self.connection.stale() && self.stream.is_some() && self.owed == 0 && !self.detached && !self.done).then_some(self.connections)
+    pub fn subscription(&self) -> Option<Subscription> {
+        let key = Subscription(self.connections, self.connection.interruptions());
+        (!self.connection.stale() && self.stream.is_some() && !self.recovering && !self.detached && !self.done).then_some(key)
+    }
+
+    pub fn accepting(&self) -> Option<Subscription> {
+        self.subscription().filter(|_| self.owed == 0)
     }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
@@ -165,9 +173,23 @@ pub fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
     live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subscription(u64, u64);
+
 enum Input {
+    Physical(window::Key),
     Paste(String),
     Keys(Vec<u8>),
+}
+
+impl Input {
+    fn size(&self) -> usize {
+        match self {
+            Self::Physical(key) => key.characters.len() + key.text.len() + key.shifted.len() + key.base.len(),
+            Self::Paste(text) => text.len(),
+            Self::Keys(bytes) => bytes.len(),
+        }
+    }
 }
 
 /// Rows from `top` on, as bytes that draw them, and the oldest row the
@@ -216,7 +238,7 @@ pub type Ask = (Request, Option<Asker>);
 /// Who waits on a request's reply.
 pub enum Asker {
     /// Remote input and its original screen subscription.
-    Input(Shared, u64),
+    Input(Shared, Subscription),
     /// A Pane, told what the Core answered.
     Pane(Shared),
     /// The window, which shows the Terminal a request opened.
@@ -343,9 +365,12 @@ pub struct Pane {
     /// When the user last typed to its program, or pasted or dropped what
     /// it was sent.
     typed: Option<Instant>,
-    /// A paste received before the attached screen told its input modes,
-    /// together with any keys that follow it. Belongs only to this Pane.
+    /// Decode physical keys and pastes with the modes of this Pane's complete screen.
+    keyboard: keys::Keyboard,
     pending: Vec<Input>,
+    waiting_on: Option<Subscription>,
+    buffered: usize,
+    since: Instant,
     /// The Core told that its Terminal's output ended.
     over: bool,
     /// The history's oldest row as the Core last told it, and the count of
@@ -401,6 +426,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         ended: false,
         clipboard: None,
         connections: next_connection(),
+        recovering: false,
         detached: false,
         stream: stream.try_clone().ok(),
         first: 0,
@@ -457,6 +483,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                         shared.connections = next_connection();
                         if connection.remote() {
                             shared.owed = u64::MAX;
+                            shared.recovering = true;
                         }
                         drop(shared);
                         stream = next;
@@ -534,6 +561,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
     if !was_ready && live.owed == 0 {
+        live.recovering = false;
         live.connection.screen_ready(true);
     }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
@@ -587,7 +615,11 @@ impl Pane {
             typed: None,
             fitted_at: None,
             following: false,
+            keyboard: keys::Keyboard::default(),
             pending: Vec::new(),
+            waiting_on: None,
+            buffered: 0,
+            since: Instant::now(),
             over: false,
             oldest: None,
             scroller: None,
@@ -1375,55 +1407,119 @@ impl Pane {
         }
     }
 
-    /// Sends the program what the user typed, pasted or dropped: were it
-    /// to end a moment after, the user ended it.
-    pub fn send(&mut self, bytes: Vec<u8>) {
-        if !self.pending.is_empty() {
-            self.pending.push(Input::Keys(bytes));
-            return;
+    /// Hold input only for a live subscription that hasn't finished drawing.
+    /// A disconnect, even if it heals before the next UI wake, invalidates it.
+    fn queue(&mut self, input: Input) -> bool {
+        let (origin, modes, ready) = {
+            let live = lock(&self.live);
+            let origin = if self.remote {
+                let Some(key) = live.subscription() else {
+                    self.pending.clear();
+                    self.keyboard = Default::default();
+                    return false;
+                };
+                Some(key)
+            } else {
+                None
+            };
+            (origin, live.screen.modes(), live.owed == 0)
+        };
+        if !self.pending.is_empty() && self.waiting_on != origin {
+            self.pending.clear();
+            self.keyboard = Default::default();
         }
-        if !bytes.is_empty() {
-            self.typed = Some(Instant::now());
+        if !ready && (self.remote || matches!(input, Input::Paste(_)) || !self.pending.is_empty()) {
+            if self.pending.is_empty() {
+                self.waiting_on = origin;
+                self.buffered = 0;
+                self.since = Instant::now();
+            }
+            let size = input.size();
+            if self.remote && (self.pending.len() >= 1024 || self.buffered.saturating_add(size) > 8 << 20) {
+                // Never append a Return to an incomplete paste.
+                self.buffered = usize::MAX;
+                return false;
+            }
+            self.buffered = self.buffered.saturating_add(size);
+            self.pending.push(input);
+            return true;
         }
-        self.report(bytes);
+        if !self.pending.is_empty() && !self.drain(origin, modes) {
+            return false;
+        }
+        self.deliver(input, modes, origin)
     }
 
-    /// A newline pasted before bracketed paste is known could run a
-    /// command. Wait for the same complete screen that will be drawn.
-    pub fn paste(&mut self, text: String) {
-        if self.remote && lock(&self.live).accepting().is_none() {
-            return;
+    pub fn key(&mut self, key: window::Key) -> bool {
+        self.queue(Input::Physical(key))
+    }
+
+    pub fn send(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.queue(Input::Keys(bytes));
         }
-        self.pending.push(Input::Paste(text));
-        self.flush_input();
+    }
+
+    pub fn paste(&mut self, text: String) {
+        self.queue(Input::Paste(text));
     }
 
     fn flush_input(&mut self) {
         let modes = {
             let live = lock(&self.live);
+            if self.remote && (self.waiting_on.is_none() || live.subscription() != self.waiting_on) {
+                self.pending.clear();
+                self.keyboard = Default::default();
+                return;
+            }
             if live.owed > 0 {
                 return;
             }
             live.screen.modes()
         };
-        for input in std::mem::take(&mut self.pending) {
-            self.send(match input {
-                Input::Paste(text) => modes.paste(&text),
-                Input::Keys(bytes) => bytes,
-            });
-        }
+        self.drain(self.waiting_on, modes);
     }
 
-    /// Tells the program what the mouse did, which ends nothing: the user
-    /// may point at a program as it ends.
+    fn drain(&mut self, origin: Option<Subscription>, modes: vt::Modes) -> bool {
+        if self.remote && (self.buffered == usize::MAX || self.since.elapsed() > Duration::from_secs(3)) {
+            self.pending.clear();
+            self.keyboard = Default::default();
+            return false;
+        }
+        for input in std::mem::take(&mut self.pending) {
+            self.deliver(input, modes, origin);
+        }
+        true
+    }
+
+    fn deliver(&mut self, input: Input, modes: vt::Modes, origin: Option<Subscription>) -> bool {
+        let bytes = match input {
+            Input::Physical(key) => self.keyboard.bytes(&key, &modes),
+            Input::Paste(text) => modes.paste(&text),
+            Input::Keys(bytes) => bytes,
+        };
+        if bytes.is_empty() {
+            return false;
+        }
+        self.typed = Some(Instant::now());
+        self.write(bytes, origin);
+        true
+    }
+
+    /// Mouse reports reflect the screen under the pointer and never wait.
     fn report(&self, bytes: Vec<u8>) {
+        let origin = if self.remote {
+            let Some(key) = lock(&self.live).accepting() else { return };
+            Some(key)
+        } else {
+            None
+        };
+        self.write(bytes, origin);
+    }
+
+    fn write(&self, bytes: Vec<u8>, origin: Option<Subscription>) {
         if !bytes.is_empty() {
-            let origin = if self.remote {
-                let Some(connection) = lock(&self.live).accepting() else { return };
-                Some(Asker::Input(self.live.clone(), connection))
-            } else {
-                None
-            };
+            let origin = origin.map(|key| Asker::Input(self.live.clone(), key));
             let _ = self.requests.send((Request::Write { id: self.id, bytes }, origin));
         }
     }
@@ -1467,6 +1563,7 @@ mod tests {
             ended: false,
             clipboard: None,
             connections: 1,
+            recovering: false,
             detached: false,
             stream: None,
             first: 0,
@@ -1476,6 +1573,82 @@ mod tests {
             screens: 0,
             version: 0,
         }))
+    }
+
+    fn attaching() -> (Pane, mpsc::Receiver<Ask>) {
+        let live = test_live(u64::MAX, true);
+        lock(&live).stream = Some(UnixStream::pair().unwrap().0);
+        let (send, rx) = mpsc::channel();
+        let mut pane = Pane::new(42, live, send, (8, 16), 1.);
+        pane.remote = true;
+        (pane, rx)
+    }
+
+    #[test]
+    fn remote_switch_decodes_keys_and_paste_only_after_the_right_screen_arrives() {
+        let (mut pane, rx) = attaching();
+        let active = lock(&pane.live).subscription().unwrap();
+        pane.send(b"first".to_vec());
+        pane.paste("a\nb".into());
+        pane.key(window::Key { kind: Some(window::KeyKind::Down), code: 0x7e, ..Default::default() });
+        pane.send(b"last".to_vec());
+        let mut inbox = Queue::default();
+        let part = b"\x1b[?2004h\x1b[?1h";
+        inbox.push(&Reply::Attached { cols: 20, rows: 5, len: part.len() as u64 }.encode());
+        inbox.push(&Reply::Output { bytes: part[..6].to_vec() }.encode());
+        take(&mut inbox, &pane.live, || {});
+        pane.flush_input();
+        assert!(rx.try_recv().is_err());
+        inbox.push(&Reply::Output { bytes: part[6..].to_vec() }.encode());
+        take(&mut inbox, &pane.live, || {});
+        pane.flush_input();
+        pane.flush_input();
+        for bytes in [&b"first"[..], b"\x1b[200~a\nb\x1b[201~", b"\x1bOA", b"last"] {
+            let (request, origin) = rx.try_recv().unwrap();
+            assert_eq!(request, Request::Write { id: 42, bytes: bytes.to_vec() });
+            assert!(matches!(origin, Some(Asker::Input(live, key)) if key == active && Arc::ptr_eq(&live, &pane.live)));
+        }
+        assert!(rx.try_recv().is_err());
+        // A resize on the same stream must not invalidate already encoded bytes.
+        lock(&pane.live).owed = 12;
+        assert_eq!(lock(&pane.live).subscription(), Some(active));
+        assert!(lock(&pane.live).accepting().is_none());
+    }
+
+    #[test]
+    fn pending_remote_input_cannot_cross_a_disconnect_or_go_to_a_later_terminal() {
+        for transition in 0..7 {
+            let (mut pane, rx) = attaching();
+            let route = lock(&pane.live).connection.clone();
+            route.follow(true);
+            let before = lock(&pane.live).subscription().unwrap();
+            pane.paste("old clipboard".into());
+            pane.send(b"\r".to_vec());
+            match transition {
+                0 => lock(&pane.live).connections += 1,
+                1 => { route.follow(false); route.follow(true); }
+                2 => lock(&pane.live).done = true,
+                3 => lock(&pane.live).detached = true,
+                4 => lock(&pane.live).stream = None,
+                5 => lock(&pane.live).recovering = true,
+                _ => pane.since -= Duration::from_secs(4),
+            }
+            lock(&pane.live).owed = 0;
+            pane.flush_input();
+            if transition < 6 {
+                assert_ne!(lock(&pane.live).subscription(), Some(before));
+            }
+            assert!(rx.try_recv().is_err());
+            assert!(pane.pending.is_empty());
+        }
+        let (mut pane, rx) = attaching();
+        lock(&pane.live).recovering = true;
+        pane.send(b"offline".to_vec());
+        lock(&pane.live).recovering = false;
+        lock(&pane.live).owed = 0;
+        pane.send(b"live".to_vec());
+        assert_eq!(rx.try_recv().unwrap().0, Request::Write { id: 42, bytes: b"live".to_vec() });
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

@@ -426,7 +426,6 @@ impl Viewer {
         self.panes.clear();
         self.pressed = None;
         self.marked = Default::default();
-        self.keyboard = Keyboard::default();
         self.link = None;
         self.context = None;
         self.copied = Arc::default();

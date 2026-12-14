@@ -43,6 +43,9 @@ impl Bar {
                     "Show Browser Pane (⇧⌘B)"
                 }
             }
+            Button::Workspaces(_) => {
+                if cfg!(target_os = "linux") { "Workspaces (Ctrl+Alt+Shift+J)" } else { "Workspaces (⌥⌘J)" }
+            }
             Button::Review(_) => {
                 if cfg!(target_os = "linux") { "Review Changes (Ctrl+Alt+Shift+G)" } else { "Review Changes (⌥⌘G)" }
             }
@@ -161,7 +164,10 @@ impl Bar {
 
     pub(super) fn visible_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let mut actions = self.card_buttons(shown);
-        let chips = self.chips(shown, &actions);
+        let mut chips = self.chips(shown, &actions);
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let end = chips.last().or(actions.last()).map_or(shown.header.x + shown.header.width - px(size::HEADER_X), |(_, r)| r.x - px(size::FOLDER_GAP));
+        chips.extend(self.header_workspace(shown, end));
         let footer = self.footer_buttons(shown);
         if self.selection() != Some(shown.id) && self.pointed_card() != Some(shown.id) {
             return chips.into_iter().chain(footer).collect();

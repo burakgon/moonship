@@ -1016,6 +1016,55 @@ private func credentials() throws -> (Endpoint, Credential) {
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func workspacesOpenInPlaceOrCreateACleanBranchOnTheConnectedComputer() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let dir = try #require(env["MS_TEST_DIR"]) + "/Lunar Project"
+        let root = Shell.quote(dir)
+        _ = try await link.session.run(
+            "git init -q -b main -- " + root + " && cd " + root
+                + " && echo initial > App && git add App && git -c user.name=Test -c user.email=fixture@example.invalid commit -qm First && git branch baseline && echo update >> App && git -c user.name=Test -c user.email=fixture@example.invalid commit -qam Update && echo here >> App"
+        )
+        guard case .opened(let original) = try await client.request(.open(["/bin/cat"], dir)) else {
+            throw BridgeFailure.malformed
+        }
+        try await link.wait { link.facts[original]?.folder == dir }
+        await #expect(throws: WorkspaceIssue.changed) {
+            try await client.workspaces(terminal: original, in: dir + "/stale")
+        }
+        let project = try await client.workspaces(terminal: original, in: dir)
+        let owner = try #require(project.owner(of: dir))
+        #expect(project.name == "Lunar Project" && owner.main && owner.current)
+        let base = try #require(project.bases.first { $0.name == "baseline" })
+        let name = "Mavi Ay 東京"
+        guard case .opened(let other) = try await client.newWorkspace(name, in: project, from: base) else {
+            throw BridgeFailure.malformed
+        }
+        let path = project.destination + "/mavi-ay-東京"
+        try await link.wait { link.facts[other]?.folder == path }
+        #expect(try await link.session.download(path + "/App") == Data("initial\n".utf8))
+        #expect(try await link.session.download(dir + "/App") == Data("initial\nupdate\nhere\n".utf8))
+        let refreshed = try await client.workspaces(terminal: other, in: path)
+        #expect(refreshed.workspaces.count == 2 && refreshed.conflict("mavi-ay-東京"))
+        await #expect(throws: WorkspaceIssue.conflict) { try await client.newWorkspace(name, in: project, from: base) }
+        guard case .opened(let another) = try await client.openWorkspace(owner, in: project) else {
+            throw BridgeFailure.malformed
+        }
+        try await link.wait { link.facts[another]?.folder == dir }
+        let folders = try await client.workspaceFolders(terminal: original, in: dir, at: .init())
+        #expect(folders.rows.contains { $0.name == "Lunar Project" && $0.project })
+        let pick = try await client.workspaceFolders(
+            terminal: original, in: dir, at: folders.location.inside("Lunar Project"))
+        #expect(pick.project && pick.path == dir && pick.location.parent == folders.location)
+        guard case .opened(let viaBrowser) = try await client.openFolder(pick) else { throw BridgeFailure.malformed }
+        try await link.wait { link.facts[viaBrowser]?.folder == dir }
+        for id in [original, other, another, viaBrowser] {
+            #expect(try await client.request(.close(id, [])) == .done)
+        }
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
     func reviewExactlyTheDisplayedDiffOnOneBridgeStream() async throws {
         let link = try await Link.connect()
         defer { link.stop() }

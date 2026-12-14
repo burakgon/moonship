@@ -105,10 +105,12 @@ pub enum Command {
     Direct,
     PairPhone,
     Review,
+    Workspaces,
+    OpenFolder,
 }
 
 impl Command {
-    const ALL: [Command; 67] = [
+    const ALL: [Command; 69] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -176,6 +178,8 @@ impl Command {
         Command::Direct,
         Command::PairPhone,
         Command::Review,
+        Command::Workspaces,
+        Command::OpenFolder,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -295,6 +299,8 @@ pub const APP: [Menu; 6] = [
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND | OPTION),
+            Do("Workspaces…", Command::Workspaces as isize, "j", COMMAND | OPTION),
             Do("Review Changes…", Command::Review as isize, "g", COMMAND | OPTION),
             Separator,
             Do("New Browser Tab", Command::BrowserTab as isize, "", 0),

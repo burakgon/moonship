@@ -121,6 +121,8 @@ pub enum Request {
     Models { agent: String },
     /// One Git review operation. Only the host resolves paths.
     Review(crate::review::Call),
+    /// A worktree listing or a launch, scoped to the selected terminal.
+    Workspace(crate::review::workspaces::Call),
     /// Bridge-only. The viewer can select a previously listed service, never an address.
     DevelopmentServers,
     Preview { service: [u8; 16] },
@@ -352,6 +354,7 @@ impl Request {
     pub const WRITE_TAG: u8 = 4;
     pub const PREVIEW_TAG: u8 = 44;
     pub const REVIEW_TAG: u8 = 45;
+    pub const WORKSPACE_TAG: u8 = 46;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -386,6 +389,7 @@ impl Request {
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
             Request::Review(call) => { call.write(w.tag(Self::REVIEW_TAG)); &mut w }
+            Request::Workspace(call) => { call.write(w.tag(Self::WORKSPACE_TAG)); &mut w }
             Request::DevelopmentServers => w.tag(43),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Present { id, size, intent } => {
@@ -516,6 +520,7 @@ impl Request {
             41 => Request::Models { agent: r.str()? },
             43 => Request::DevelopmentServers,
             Self::REVIEW_TAG => Request::Review(crate::review::Call::read(&mut r)?),
+            Self::WORKSPACE_TAG => Request::Workspace(crate::review::workspaces::Call::read(&mut r)?),
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             42 => {
                 let id = r.u32()?;

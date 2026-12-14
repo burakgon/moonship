@@ -109,6 +109,27 @@ The conversation opens under its Terminal. The card shows each message, its mode
 
 Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
 
+### Work on two tasks at once
+
+Click the folder in the terminal header or choose **File → Workspaces**
+(⌥⌘J on Mac, Ctrl+Alt+Shift+J on Linux). Find a branch, folder or
+terminal on the active computer. Choose **Switch** for a running
+terminal or **Open** for a folder. The **…** menu lists all sessions
+in that checkout and lets you start another one.
+
+![One project with three workspaces](docs/images/workspaces.png)
+
+Choose **New workspace**, name the task, and check the starting branch.
+Moonship shows the new branch and folder before you create them. Choose
+a terminal or an installed agent. Git creates a worktree from the selected
+commit in `~/Moonship Workspaces` on that computer. Files you haven’t
+committed stay in the original checkout. Closing the terminal keeps the
+folder and branch.
+
+For a different project, use **File → Open Folder** (⌥⌘O on Mac,
+Ctrl+Alt+Shift+O on Linux). Start at Home or the current terminal.
+Update Moonship on the host computer to use this over a remote connection.
+
 ### Review an agent’s changes
 
 Open **Changes** above the terminal or choose **File → Review Changes…**

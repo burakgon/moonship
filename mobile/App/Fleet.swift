@@ -25,6 +25,7 @@ enum Panel: Identifiable {
     case files(UUID, TerminalID)
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)
+    case workspaces(UUID, TerminalID)
     case browser(UUID)
     case simulators(UUID)
     case live(UUID, SharedSurface.Kind?)
@@ -56,7 +57,7 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .compose, .live: true
+        case .compose, .live, .workspaces: true
         default: false
         }
     }

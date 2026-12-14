@@ -119,6 +119,29 @@ a commit by author. Check a root commit and a renamed file. The index,
 working tree and HEAD should be unchanged. Move a branch before opening
 a file. The reader should ask you to choose the revision again.
 
+## Start a second task
+
+Use [Orca worktrees](https://orca.dev/docs/model/worktrees) to compare
+how someone starts a second task in a project. Use [T3 Code projects](https://t3.codes/docs/multi-repo-projects)
+to compare how they identify the repository and branch they are about
+to change. Ask someone unfamiliar with Git to work on a new feature
+without touching an unfinished fix. Check whether they can predict the
+destination before pressing Create.
+
+Open [Workspaces](images/workspaces.png) on a connected computer. Keep a
+second repository with the same name locally. Check the computer, branch
+and folder before and after creating a task. Try a remote branch and a
+local one, then move the selected branch from another terminal while
+the form is open. A stale selection should require a refresh. Check that
+uncommitted and ignored files remain in the original folder.
+
+Start two terminals in one workspace. Leave an agent waiting for a
+reply in one and switch to it from the other computer. Repeat from a
+phone with the keyboard up. Hide the form while a launch is in progress,
+open another terminal, and verify that the completed launch doesn't
+steal focus. Drop the connection during creation and look for the
+new folder before retrying.
+
 ## Verify what changed
 
 Use the smallest supported phone, a regular phone, both Duo displays, a

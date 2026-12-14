@@ -9,6 +9,7 @@ mod pane;
 pub mod renderer;
 mod card;
 mod changes;
+mod workspaces;
 mod close_card;
 mod computers;
 mod connection;

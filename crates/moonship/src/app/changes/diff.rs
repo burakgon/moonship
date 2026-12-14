@@ -28,24 +28,7 @@ pub(super) struct Diff {
     pub hunks: Vec<usize>,
 }
 
-pub(super) fn visible(s: &str) -> String {
-    let mut text = String::new();
-    for ch in s.chars() {
-        match ch {
-            '\n' => text.push_str("\\n"),
-            '\r' => text.push_str("\\r"),
-            '\t' => text.push_str("    "),
-            '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{061c}' => text.extend(ch.escape_unicode()),
-            c if c.is_control() => text.extend(c.escape_default()),
-            _ => text.push(ch),
-        }
-    }
-    text
-}
+pub(super) use crate::app::text_field::visible;
 
 fn start(range: &str, prefix: char) -> Option<u32> {
     range.strip_prefix(prefix)?.split(',').next()?.parse().ok()

@@ -1617,6 +1617,40 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
 }
 
 #[test]
+fn the_first_keystrokes_after_switching_computers_wait_for_the_selected_screen() {
+    struct Paused(String);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").args(["-CONT", &self.0]).status();
+        }
+    }
+    let pair = Pair::new();
+    for client in [&pair.here, &pair.there] {
+        client.ok(&["open", "--", "sh", "-c", "stty raw -echo; echo ready; exec cat"]);
+        until(|| client.ok(&["read", "1"]).contains("ready"));
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains("machine-row studio.1 "));
+    let pid = std::fs::read_to_string(pair.here.0.join("connections"))
+        .unwrap().trim().parse::<u32>().unwrap().to_string();
+    // Stop just the fixture transport so the selection is visible before
+    // the first screen. A real SSH round trip can be much longer.
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    let paused = Paused(pid);
+    app.click("machine-row studio.1");
+    until(|| app.scene().contains("bridge studio 0 0 0 0 syncing"));
+    app.ask("commit first-");
+    app.ask("commit İkinci");
+    drop(paused);
+    let read = || pair.there.ok(&["read", "1"]);
+    until(|| read().contains("first-İkinci"));
+    app.ask("commit -last");
+    until(|| read().contains("first-İkinci-last"));
+    assert_eq!(read().matches("first-").count(), 1);
+    assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
+}
+
+#[test]
 fn terminal_search_prioritizes_a_remote_question_over_a_local_completion() {
     let pair = Pair::new();
     pair.here.ok(&["open", "--", "cat"]);
@@ -2657,4 +2691,162 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
         assert!(bx>=x && by>=fy+fh && bx+bw<=x+w && by+bh<=y+h,"{s}");
         app.click("save map");
     }
+}
+
+#[test]
+fn workspace_create_on_the_selected_host_and_switch_to_the_existing_session(){
+    use std::os::unix::fs::PermissionsExt;
+    let pair=Pair::new();
+    for (host, local) in [(&pair.there,false),(&pair.here,true)]{
+        let theme=if local{"dark"}else{"light"};
+        let config=pair.here.0.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings"),format!("theme = {theme}\n")).unwrap();
+        let project=host.0.join("Orbit");
+        let src=project.join("Sources");
+        std::fs::create_dir_all(&src).unwrap();
+        let agent=host.0.join(".local/bin/codex");
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(&agent,r#"#!/bin/sh
+printf 'opened:%s:%s\n' "${ORIGIN-local}" "$(cat Sources/Name)"
+exec /bin/cat
+"#).unwrap();
+        std::fs::set_permissions(&agent,std::fs::Permissions::from_mode(0o700)).unwrap();
+        let git=|args:&[&str]|{
+            let out=Command::new("/usr/bin/git").current_dir(&project)
+                .env_clear().env("HOME",&host.0).env("PATH","/usr/bin:/bin")
+                .args(["-c","user.name=Alex","-c","user.email=alex@example.invalid","-c","commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(out.status.success(),"{:?}",out.stderr);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init","-q","-b","main"]);
+        let path=src.join("Name");
+        std::fs::write(&path,"Orbit").unwrap();
+        git(&["add","."]);
+        git(&["commit","-qm","First"]);
+        git(&["checkout","-qb","feature/navigation"]);
+        std::fs::write(&path,"Navigator").unwrap();
+        git(&["commit","-qam","Rename"]);
+        git(&["branch","feature/sidebar"]);
+        git(&["update-ref","refs/remotes/origin/test","HEAD"]);
+        git(&["worktree","add","-q","-b","feature/theme",host.0.join("Themes").to_str().unwrap()]);
+        std::fs::write(&path,"Private draft").unwrap();
+        let out=host.command(&["open","--","/bin/cat"]).current_dir(&src).output().unwrap();
+        assert!(out.status.success());
+        let id=String::from_utf8(out.stdout).unwrap();
+        let id=id.trim();
+        let mut app=App::start(&pair.here,if local{&["app","--control"]}else{&["--on","studio","app","--control"]});
+        app.ask("resize 1120 754");
+        let button=format!("button {id}.workspaces");
+        until(||app.scene().contains(&button));
+        app.click(&button);
+        let ready=|app:&mut App,what:&str|{
+            until(||{let s=app.scene();assert!(!s.contains("workspace-error"),"{s}");s.contains(what)})
+        };
+        ready(&mut app,"workspace row 1 ");
+        let save=|app:&mut App,what:&str|maybe_save_frame(app,&pair.here.0,&format!("ws-{what}-{theme}"));
+        save(&mut app,"initial");
+        app.ask("paste theme");
+        assert!(!app.scene().contains("workspace row 0 "));
+        app.click("workspace clear");
+        app.click("workspace new");
+        app.ask("commit Better search");
+        save(&mut app,"name");
+        app.click("workspace base");
+        save(&mut app,"bases");
+        app.ask("commit MAIN");
+        send_key(&mut app,0x24,0);
+        app.click("workspace program");
+        save(&mut app,"program");
+        app.click("workspace use 1");
+        app.ask("resize 355 513");
+        save(&mut app,"compact");
+        app.click("workspace create");
+        ready(&mut app,"pane 2 ");
+        until(||host.ok(&["read","2"]).contains(if local{"opened:local:Orbit"}else{"opened:host:Orbit"}));
+        let list=git(&["worktree","list","--porcelain"]);
+        assert!(list.contains("better-search\nHEAD")&&list.contains("refs/heads/ms/better-search"),"{list}");
+        assert_eq!(git(&["worktree","list","--porcelain"]).matches("worktree ").count(),3);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),"Private draft");
+        assert_eq!(git(&["branch","--show-current"]).trim(),"feature/navigation");
+        app.ask("resize 1120 754");
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        save(&mut app,"switch");
+        app.click("workspace more 0");
+        save(&mut app,"sessions");
+        app.click(&format!("workspace select {id}"));
+        until(||app.scene().contains(&format!("pane {id} ")));
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        app.ask("commit better search");
+        send_key(&mut app,0x24,0);
+        until(||app.scene().contains("pane 2 "));
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),2);
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        app.click("workspace new");
+        app.ask("paste Better search");
+        assert!(!app.scene().contains("workspace create "));
+        send_key(&mut app,0x24,0);
+        assert!(app.scene().contains("workspace-error Conflict"));
+        save(&mut app,"conflict");
+        send_key(&mut app,0x35,0);
+        app.click("workspace more 0");
+        app.click("workspace start 0");
+        ready(&mut app,"pane 3 ");
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),3);
+        assert!(host.ok(&["read",id]).trim().is_empty());
+    }
+}
+
+#[test]
+fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
+    let pair=Pair::new();
+    let selected=pair.there.0.join("Developer").join("Tokyo 東京");
+    std::fs::create_dir_all(&selected).unwrap();
+    for name in ["Music","Pictures","Downloads","Library","Documents","Desktop","Things"] {
+        std::fs::create_dir(pair.there.0.join(name)).unwrap();
+    }
+    let status=Command::new("/usr/bin/git").current_dir(&selected).env_clear()
+        .env("HOME",&pair.there.0).env("PATH","/usr/bin:/bin")
+        .args(["init","-q","-b","main"]).status().unwrap();
+    assert!(status.success());
+    let id=pair.run(&["--on","studio","open","--","/bin/cat"]);
+    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
+    app.ask("resize 1050 689");
+    until(||app.scene().contains(&format!("button {}.workspaces",id.trim())));
+    app.ask("workspaces");
+    until(||app.scene().contains("workspace browse "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-before-project");
+    app.click("workspace browse");
+    until(||app.scene().contains("workspace folder 1 "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-home");
+    app.ask("commit developer");
+    send_key(&mut app,0x24,0);
+    until(||app.scene().contains("workspace up ") && app.scene().contains("workspace folder 0 "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-projects");
+    app.click("workspace folder 0");
+    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
+    app.ask("resize 355 423");
+    maybe_save_frame(&mut app,&pair.here.0,"ws-folder-compact");
+    app.click("workspace openfolder");
+    until(||app.scene().contains("pane 2 "));
+    app.ask("workspaces");
+    until(||app.scene().contains("workspace row 0 "));
+    assert!(!app.scene().contains("workspace new "));
+    maybe_save_frame(&mut app,&pair.here.0,"ws-unborn");
+    app.click("workspace close");
+    app.ask("resize 1000 720");
+    app.ask("browse-folders");
+    until(||app.scene().contains("workspace folder 1 "));
+    app.click("workspace here");
+    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
+    std::fs::rename(&selected,pair.there.0.join("moved")).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+    app.click("workspace openfolder");
+    until(||{let s=app.scene();s.contains("workspace-error")||!s.contains("workspaces ")});
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
+    assert!(pair.there.ok(&["read",id.trim()]).trim().is_empty());
 }
