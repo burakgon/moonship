@@ -64,8 +64,8 @@ private fun inline(text: String, link: (String) -> Unit): AnnotatedString {
 
 @Composable
 internal fun Answer(host: Computer, text: String) {
-    var url by remember(text) { mutableStateOf<String?>(null) }
-    val open = { value: String -> url = value }
+    var invitation by remember(host, text) { mutableStateOf<WebInvitation?>(null) }
+    val open = { value: String -> invitation = WebInvitation(host, value) }
     val blocks by produceState<List<AnswerBlock>?>(null, text) {
         value = withContext(Dispatchers.Default) { answerBlocks(text) }
     }
@@ -108,7 +108,7 @@ internal fun Answer(host: Computer, text: String) {
             }
         }
     }
-    url?.let { WebReview(host, it) { url = null } }
+    invitation?.let { WebReview(it) { invitation = null } }
 }
 
 @Composable

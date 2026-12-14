@@ -22,6 +22,7 @@ import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
 import java.net.URI
+import kotlinx.coroutines.launch
 
 internal fun Facts.searchable(): String {
     val activity = when (status) {
@@ -275,7 +276,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
             } else host.notice = R.string.target_changed
         }
     }
-    state.link?.let { link -> LinkReview(link) { state.link = null } }
+    state.link?.let { link -> WebReview(link) { state.link = null } }
     state.paste?.let { paste ->
         val session = paste.target.session
         val cancel = { state.paste = null }
@@ -308,19 +309,21 @@ internal fun webLink(text: String): Boolean {
 }
 
 @Composable
-private fun LinkReview(link: LinkTarget, close: () -> Unit) = WebReview(link.target.host, link.url, close)
-
-@Composable
-internal fun WebReview(host: Computer, url: String, close: () -> Unit) {
+internal fun WebReview(link: WebInvitation, close: () -> Unit) {
     val context = LocalContext.current
     val fleet = LocalFleet.current
-    val site = remember(url) { WebAddress.parse(url, typed = false) }
+    val scope = rememberCoroutineScope()
+    val host = link.host
+    val site = link.site
+    val url = site?.url ?: link.text
     Sheet(t(R.string.terminal_link), close) {
         CopyText(t(R.string.terminal_link_review))
         SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, color = ink.tint) }
-        if (site != null && (site.local || site.tls)) Action(t(R.string.web_in_app), Modifier.testTag("web-in-app"), G.Globe) {
+        if (site != null && (site.local || site.tls)) Action(t(R.string.web_in_app),
+            Modifier.testTag("web-in-app"), G.Globe, enabled = !site.local || link.valid,
+        ) {
             close()
-            if (host in fleet.saved) {
+            if (host in fleet.saved && (!site.local || link.valid)) {
                 val page = BrowserPage(host)
                 fleet.open(page)
                 page.visit(site.url)
@@ -333,6 +336,25 @@ internal fun WebReview(host: Computer, url: String, close: () -> Unit) {
                 close()
             } catch (_: ActivityNotFoundException) {
                 host.notice = R.string.terminal_link_unavailable
+            }
+        }
+        if (site != null) {
+            val result = link.result
+            if (result == WebInvitation.Result.Ready && link.available) {
+                Action(t(R.string.web_on_computer, link.name),
+                    Modifier.testTag("web-on-computer"), G.Laptop, secondary = true,
+                ) {
+                    if (host in fleet.saved && !fleet.locked) scope.launch { link.open() }
+                }
+            } else {
+                val message = when (result) {
+                    WebInvitation.Result.Opening -> t(R.string.web_opening_on, link.name)
+                    WebInvitation.Result.Opened -> t(R.string.web_opened_on, link.name)
+                    WebInvitation.Result.Denied -> t(R.string.web_denied_on, link.name)
+                    WebInvitation.Result.Unconfirmed -> t(R.string.web_unconfirmed_on, link.name)
+                    else -> t(R.string.web_source_changed)
+                }
+                CopyText(message, Modifier.testTag("web-result-${result.name}"))
             }
         }
         Action(t(R.string.copy), icon = G.Copy, secondary = true) { context.copy(url); close() }

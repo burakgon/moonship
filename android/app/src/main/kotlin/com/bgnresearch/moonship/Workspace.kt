@@ -41,7 +41,6 @@ import com.bgnresearch.moonship.bridge.Side
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-internal data class LinkTarget(val target: Target, val url: String)
 internal data class PasteTarget(val target: Target, val text: String)
 
 internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
@@ -51,7 +50,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var closing by mutableStateOf<CloseIntent?>(null)
     var clear by mutableStateOf<Target?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
-    var link by mutableStateOf<LinkTarget?>(null)
+    var link by mutableStateOf<WebInvitation?>(null)
     var composing by mutableStateOf<Target?>(null)
     var finding by mutableStateOf<Target?>(null)
     var selectPreview by mutableStateOf(false)

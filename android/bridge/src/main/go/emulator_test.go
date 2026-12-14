@@ -325,6 +325,11 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 						(strings.Contains(payload.Text, "devicehubctl") || strings.Contains(payload.Text, "xcrun simctl io") ||
 							strings.Contains(payload.Text, "adb ")):
 					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
+				case strings.HasPrefix(payload.Text, "exec /bin/sh -c '\nIFS= read -r address || exit 1\n") &&
+					strings.Contains(payload.Text, "Linux) exec xdg-open \"$address\" ;;"):
+					// Exercise the fixed command with only the local recorder in PATH.
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
+					cmd.Env = []string{"PATH=/home/guest/bin", "HOME=/home/guest"}
 				case strings.HasSuffix(payload.Text, " moonship browser status"):
 					cmd = exec.CommandContext(ctx, "/moonship", "browser", "status")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -u -S -c '") && strings.Contains(payload.Text, "/tmp/moonship-page-"):
@@ -468,6 +473,26 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 9:
 		_, _ = s.Write([]byte{1})
 		_, _ = (testFrameWriter{s}).Write([]byte(previewInventory))
+	case 10:
+		if os.Remove("/home/guest/decline-next-link") == nil {
+			_, _ = s.Write([]byte{0})
+			break
+		}
+		_, _ = s.Write([]byte{1})
+		message, err := readTestFrame(s, 65536)
+		var url string
+		if err != nil || json.Unmarshal(message, &url) != nil || strings.ContainsAny(url, "\r\n") ||
+			!(strings.HasPrefix(url, "https://example.invalid/") || strings.HasPrefix(url, "http://localhost:")) {
+			return
+		}
+		log, err := os.OpenFile("/home/guest/opened-direct-links", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return
+		}
+		_, err = log.WriteString(url + "\n")
+		if log.Close() == nil && err == nil && os.Remove("/home/guest/drop-link-receipt") != nil {
+			_, _ = s.Write([]byte{1})
+		}
 	case 11:
 		_, _ = s.Write([]byte{1})
 		_ = emulatorProcess(exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server"), in, output)

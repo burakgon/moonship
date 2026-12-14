@@ -73,8 +73,10 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         }
     }
     override fun onLink(url: String) {
-        WebAddress.parse(url, typed = false)?.let(session.host.browser::remember)
-        workspace.link = LinkTarget(Target(session), url)
+        if (host.sessions[id] !== session || session.closing || host.overview) return
+        val link = WebInvitation(host, url, Target(session))
+        link.site?.let(host.browser::remember)
+        workspace.link = link
     }
     override fun onCopy(text: String) { host.notice = R.string.copied }
     override fun onSelection(selection: TerminalSelection?) { session.selection = selection }

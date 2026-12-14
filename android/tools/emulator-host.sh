@@ -18,6 +18,14 @@ mkdir -m 700 -- "$root/control" "$root/home"
 touch "$root/control/private" "$root/home/.moonship-android-fixture"
 python3 -I -S "$(dirname "$0")/agent-history.py" "$root/home"
 mkdir -m 700 -- "$root/home/bin" "$root/home/config" "$root/home/config/moonship" "$root/home/config/moonship/agents"
+# Never open a real page, even when running with the separate Xvfb fixture.
+cat > "$root/home/bin/xdg-open" <<'LINK'
+#!/bin/sh
+test "$HOME" = /home/guest && test -f /control/private && test "$#" = 1 || exit 1
+case "$1" in https://example.invalid/*|http://localhost:*) ;; *) exit 2 ;; esac
+printf '%s\n' "$1" >> "$HOME/opened-ssh-links"
+LINK
+chmod 700 "$root/home/bin/xdg-open"
 # Shadow every built-in CLI, even if the host has one in /usr/bin.
 for tool in codex claude opencode agy pi; do
     install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/$tool"
