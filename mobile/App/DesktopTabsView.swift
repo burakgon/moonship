@@ -88,22 +88,16 @@ struct DesktopTabsView: View {
                     choose: preview.perform)
             }
         }
-        .sheet(item: $view.capture) { capture in
-            NavigationStack {
-                MarkupView(capture: capture, host: preview.host, terminal: preview.terminal)
-            }
+        .fullScreenCover(item: $view.capture) { capture in
+            MarkupView(capture: capture, host: preview.host, terminal: preview.terminal)
+                .task { await keepPreviewAlive() }
         }
         .sheet(item: $view.movie) { clip in
             NavigationStack {
                 MovieReview(clip: clip, host: preview.host, terminal: preview.terminal) { preview.movie = nil }
             }
         }
-        .task(id: preview.connected) {
-            while preview.connected && !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(40)) } catch { return }
-                if phase == .active && preview.available { preview.keepAlive() }
-            }
-        }
+        .task(id: preview.connected) { await keepPreviewAlive() }
         .task(id: preview.started) {
             guard preview.started != nil else { return }
             do {
@@ -115,7 +109,16 @@ struct DesktopTabsView: View {
         .onChange(of: phase) { _, state in if state == .background { preview.clear() } }
         .onChange(of: preview.available) { _, value in if !value { preview.clear() } }
         .onChange(of: preview.host.connectionID) { _, _ in preview.clear() }
-        .onDisappear { preview.clear() }
+        .onDisappear { if preview.capture == nil { preview.clear() } }
+    }
+
+    // The parent view's task is suspended while a full-screen editor
+    // covers it. Keep the original helper and tab until the editor closes.
+    private func keepPreviewAlive() async {
+        while preview.connected && !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(40)) } catch { return }
+            if phase == .active && preview.available { preview.keepAlive() }
+        }
     }
 
     private var invitation: some View {

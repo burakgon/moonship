@@ -70,6 +70,144 @@ struct AttachmentReference: Identifiable, Equatable {
     }
 }
 
+/// Keep the authenticated connection and the intended terminal with the
+/// item being reviewed. Opening another pane must never redirect a paste.
+@MainActor
+struct ReviewedUpload {
+    let file: Attachment
+    let session: SSHSession
+    let terminal: Terminal?
+    let destination: String
+
+    init(_ file: Attachment, on host: Computer, terminal: Terminal?) throws {
+        guard let session = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
+        self.file = file
+        self.session = session
+        self.terminal = terminal
+        destination = host.profile.name + "\n" + host.profile.accountLabel
+    }
+
+    var description: Text {
+        Text(
+            "\(file.name) • \(file.bytes.count.formatted(.byteCount(style: .file)))\n\(destination) · ~/.moonship-uploads"
+        )
+    }
+
+    func matches(_ host: Computer) -> Bool {
+        host.canInteract && host.ssh === session && session.active
+    }
+
+    func canInsert(on host: Computer) -> Bool {
+        guard let terminal else { return false }
+        return matches(host) && host.selectedTerminal === terminal && !terminal.isClosing
+    }
+
+    func send(on host: Computer, progress: TransferProgress? = nil) async throws -> String {
+        guard matches(host) else { throw BridgeFailure.disconnected }
+        try Task.checkCancellation()
+        let path = try await session.upload(file.bytes, name: file.name, progress: progress)
+        try Task.checkCancellation()
+        guard matches(host) else { throw BridgeFailure.disconnected }
+        return path
+    }
+}
+
+struct PreviewUploadButton: View {
+    enum Source {
+        case picture(Capture)
+        case movie(PageClip)
+    }
+
+    let source: Source
+    let host: Computer
+    let terminal: Terminal?
+    @Binding var sending: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var pending: ReviewedUpload?
+    @State private var saved: (upload: ReviewedUpload, path: String)?
+    @State private var issue: String?
+
+    var body: some View {
+        Button("Upload", systemImage: "laptopcomputer", action: review)
+            .disabled(sending || !host.canInteract || host.ssh == nil)
+            .overlay { if sending { ProgressView().padding(6).background(.regularMaterial, in: .circle) } }
+            .alert(
+                "Upload to private folder?",
+                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                presenting: pending
+            ) { request in
+                Button("Upload") { upload(request) }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                request.description
+            }
+            .alert(
+                "Preview uploaded", isPresented: Binding(get: { saved != nil }, set: { if !$0 { saved = nil } }),
+                presenting: saved
+            ) { result in
+                Button("Copy path") { UIPasteboard.general.string = result.path }
+                if let target = result.upload.terminal, result.upload.canInsert(on: host) {
+                    if !target.raw {
+                        Button("Add to agent draft") {
+                            guard result.upload.canInsert(on: host) else { return }
+                            if let reference = try? AttachmentReference(
+                                name: result.upload.file.name, path: result.path)
+                            {
+                                target.agent.files.append(reference)
+                                if case .picture(let capture) = source { target.agent.appendScreen(capture.summary) }
+                                dismiss()
+                            }
+                        }
+                    }
+                    Button("Insert path") {
+                        guard result.upload.canInsert(on: host) else { return }
+                        if let quoted = try? Shell.pathForPaste(result.path), target.paste(quoted + " ") { dismiss() }
+                    }.disabled(!target.canType)
+                }
+                Button("Done", role: .cancel) {}
+            } message: { result in
+                Text(verbatim: result.path)
+            }
+            .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(verbatim: issue ?? "")
+            }
+    }
+
+    private func review() {
+        guard !sending, let session = host.ssh, host.canInteract else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                let attachment: Attachment
+                switch source {
+                case .picture(let capture):
+                    guard let data = try capture.rendered().pngData() else { throw CocoaError(.fileWriteUnknown) }
+                    attachment = Attachment(bytes: data, name: "Preview.png")
+                case .movie(let clip):
+                    attachment = try await Attachment.read(clip.url)
+                }
+                guard host.ssh === session else { throw BridgeFailure.disconnected }
+                pending = try ReviewedUpload(attachment, on: host, terminal: terminal)
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func upload(_ request: ReviewedUpload) {
+        guard !sending else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                let path = try await request.send(on: host)
+                saved = (request, path)
+            } catch { issue = error.localizedDescription }
+        }
+    }
+}
+
 struct DraftAttachmentButton: View {
     let host: Computer
     let terminal: Terminal
@@ -81,7 +219,7 @@ struct DraftAttachmentButton: View {
     @State private var files = false
     @State private var photos = false
     @State private var photo: PhotosPickerItem?
-    @State private var pending: Attachment?
+    @State private var pending: ReviewedUpload?
     @State private var task: Task<Void, Never>?
     @State private var progress: Double?
     @State private var issue: String?
@@ -111,27 +249,25 @@ struct DraftAttachmentButton: View {
             guard let item else { return }
             perform {
                 defer { photo = nil }
-                pending = try await Attachment.photo(item)
+                review(try await Attachment.photo(item))
             }
         }
         .fileImporter(isPresented: $files, allowedContentTypes: [.data]) { selection in
             guard case .success(let url) = selection else { return }
-            perform { pending = try await Attachment.read(url) }
+            perform { review(try await Attachment.read(url)) }
         }
         .dropDestination(for: PastedImage.self, isEnabled: !busy && host.canInteract) { images, _ in
-            pending = images.first?.image
+            if let image = images.first?.image { review(image) }
         }
         .confirmationDialog(
             "Upload to private folder?",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             titleVisibility: .visible, presenting: pending
         ) { attachment in
-            Button("Upload and add path") { send(attachment) }.disabled(!host.canInteract)
+            Button("Upload and add path") { send(attachment) }.disabled(!attachment.canInsert(on: host))
             Button("Cancel", role: .cancel) {}
-        } message: { attachment in
-            Text(
-                "\(attachment.name) • \(attachment.bytes.count.formatted(.byteCount(style:.file)))\n\(host.profile.name) · ~/.moonship-uploads"
-            )
+        } message: { request in
+            request.description
         }
         .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
@@ -161,7 +297,7 @@ struct DraftAttachmentButton: View {
                     Spacer()
                     PasteButton(payloadType: PastedImage.self) { images in
                         menu = false
-                        pending = images.first?.image
+                        if let image = images.first?.image { review(image) }
                     }.labelStyle(.iconOnly).accessibilityLabel("Paste image")
                 }.frame(minHeight: 44)
             }.disabled(!host.canInteract)
@@ -188,15 +324,20 @@ struct DraftAttachmentButton: View {
             .contentShape(Rectangle())
     }
 
-    private func send(_ attachment: Attachment) {
+    private func review(_ file: Attachment) {
+        do { pending = try ReviewedUpload(file, on: host, terminal: terminal) } catch {
+            issue = error.localizedDescription
+        }
+    }
+
+    private func send(_ request: ReviewedUpload) {
         perform {
-            guard let ssh = host.ssh, host.canInteract else { throw BridgeFailure.disconnected }
-            let path = try await ssh.upload(attachment.bytes, name: attachment.name) { count in
-                progress = Double(count) / Double(max(attachment.bytes.count, 1))
+            guard request.canInsert(on: host) else { throw BridgeFailure.disconnected }
+            let path = try await request.send(on: host) { count in
+                progress = Double(count) / Double(max(request.file.bytes.count, 1))
             }
-            try Task.checkCancellation()
-            guard host.ssh === ssh else { throw BridgeFailure.disconnected }
-            insert(try AttachmentReference(name: attachment.name, path: path))
+            guard request.canInsert(on: host) else { throw BridgeFailure.disconnected }
+            insert(try AttachmentReference(name: request.file.name, path: path))
         }
     }
 

@@ -114,8 +114,6 @@ struct MovieReview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var sending = false
-    @State private var path: String?
-    @State private var issue: String?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -132,49 +130,12 @@ struct MovieReview: View {
                     dismiss()
                 }.labelStyle(.iconOnly).buttonStyle(IconAction()).foregroundStyle(StatusInk.error.color)
                 Spacer()
-                if sending { ProgressView() }
-                Button("Upload", systemImage: "laptopcomputer", action: upload)
-                    .disabled(sending || !host.canInteract).buttonStyle(.bordered)
+                PreviewUploadButton(source: .movie(clip), host: host, terminal: terminal, sending: $sending)
+                    .buttonStyle(.bordered).accessibilityIdentifier("movie-upload")
                 ShareLink(item: clip.url).prominentAction()
             }.disabled(sending)
         }.padding(.horizontal, 16).padding(.bottom, 10)
             .sheetTitle("Page recording")
-            .alert(
-                "Preview uploaded", isPresented: Binding(get: { path != nil }, set: { if !$0 { path = nil } }),
-                presenting: path
-            ) { result in
-                Button("Copy path") { UIPasteboard.general.string = result }
-                if let terminal, !terminal.raw {
-                    Button("Add to agent draft") {
-                        if let reference = try? AttachmentReference(name: clip.url.lastPathComponent, path: result) {
-                            terminal.agent.files.append(reference)
-                            dismiss()
-                        }
-                    }
-                }
-                Button("Done", role: .cancel) {}
-            } message: {
-                Text(verbatim: $0)
-            }
-            .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(verbatim: issue ?? "")
-            }
-    }
-
-    private func upload() {
-        guard let session = host.ssh, host.canInteract else { return }
-        sending = true
-        Task {
-            defer { sending = false }
-            do {
-                let attachment = try await Attachment.read(clip.url)
-                guard host.ssh === session, host.canInteract else { throw BridgeFailure.disconnected }
-                let saved = try await session.upload(attachment.bytes, name: attachment.name)
-                guard host.ssh === session else { throw BridgeFailure.disconnected }
-                path = saved
-            } catch { issue = error.localizedDescription }
-        }
+            .interactiveDismissDisabled(sending)
     }
 }

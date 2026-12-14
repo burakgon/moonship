@@ -1177,6 +1177,37 @@ struct EngineTests {
         #expect(next == [true, true, false])
     }
 
+    @Test func markupUsesTheLargerDrawingAreaAndKeepsBothBarsOffTheHinge() throws {
+        let landscape = CGSize(width: 840, height: 580)
+        let portrait = CGSize(width: 390, height: 830)
+        func fit(_ area: CGSize, _ image: CGSize) -> CGFloat {
+            min(area.width / image.width, area.height / image.height)
+        }
+        for size in [CGSize(width: 320, height: 502), portrait, landscape, CGSize(width: 820, height: 1120)] {
+            for image in [landscape, portrait, CGSize(width: 800, height: 800)] {
+                let view = MarkupLayout(size: size, image: image, division: nil)
+                let bounds = CGRect(origin: .zero, size: size)
+                #expect(bounds.contains(view.tools) && bounds.contains(view.actions) && bounds.contains(view.canvas))
+                #expect(view.tools.intersection(view.canvas).isEmpty)
+                #expect(view.actions.intersection(view.canvas).isEmpty)
+                let below = CGSize(width: size.width, height: size.height - 112)
+                let side = CGSize(width: size.width - 56, height: size.height - 56)
+                #expect(fit(view.canvas.size, image) == max(fit(side, image), fit(below, image)))
+            }
+        }
+
+        for gap in [CGRect(x: 385, y: 0, width: 20, height: 580), CGRect(x: 0, y: 250, width: 840, height: 20)] {
+            let fold = try #require(DisplayDivision(frame: gap, in: landscape, minimum: .init(width: 250, height: 174)))
+            let view = MarkupLayout(size: landscape, image: portrait, division: fold)
+            for area in [view.canvas, view.actions, view.tools] {
+                #expect(!area.intersects(gap))
+            }
+            #expect(!view.canvas.intersects(view.tools))
+            #expect(!view.canvas.intersects(view.actions))
+            #expect(view.actions.maxY + 44 <= view.tools.minY)
+        }
+    }
+
     @Test func interruptedCoverIsExportedWhileUnfinishedMarksBlockSharing() throws {
         let size = CGSize(width: 100, height: 60)
         let capture = Capture(image: referenceImage(size))

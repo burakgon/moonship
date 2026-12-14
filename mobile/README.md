@@ -411,6 +411,27 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   agent summaries and confirm replies while the phone app is open and
   unlocked. It receives no SSH key and cannot type into a shell.
 
+## Mark up an image
+
+Choose **Page options → Capture and share → Capture and mark up** in
+the browser, or **Mark up** in a simulator or desktop tab preview. The
+image opens full screen. On a partially folded Duo, draw on one display
+and use the tools on the other. On a single screen the tools move below
+or beside the image to give you the larger drawing area.
+
+Draw, add a numbered pin or hide sensitive details with **Cover**.
+Check the result before sharing or uploading. Choose **Add a note** to
+type with the picture in view and tap the checkmark to return to the
+tools. When sharing, the note accompanies the image as separate text.
+Before uploading a PNG or a recording over SSH, review the file size,
+computer, login and destination folder. Choose **Upload** to send the
+file. For a screenshot, **Add to agent draft** includes your note and
+the positions of the marks. Sending the draft is a separate step.
+
+Choose **Resume mark up** in the same browser tab to edit the most
+recent capture again. Capturing a new image replaces the tab's previous
+capture. A simulator or desktop preview asks before discarding edits.
+
 ## Saved chats
 
 Choose Codex, Claude Code, OpenCode or Pi, then tap **Find saved chats**.

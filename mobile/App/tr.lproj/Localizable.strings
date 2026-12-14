@@ -342,7 +342,7 @@
 "Couldn’t resolve this address. Try again or add it manually." = "Adres çözümlenemedi. Yeniden dene veya elle ekle.";
 "Couldn’t start Moonship Bridge. Check the installation and shell startup output." = "Moonship Bridge başlatılamadı. Kurulumu ve kabuğun başlangıç çıktısını kontrol et.";
 "Couldn’t update draft recovery" = "Taslak kurtarma ayarı güncellenemedi";
-"Cover" = "Kapat";
+"Cover" = "Karart";
 "Cover interrupted" = "Karartma yarıda kaldı";
 "Cover screen" = "Kapak ekranı";
 "Create" = "Oluştur";
@@ -390,6 +390,7 @@
 "Direct didn’t respond. Check the selected address and UDP access on the Mac." = "Direct yanıt vermedi. Mac’te seçili adresi ve UDP erişimini denetle.";
 "Direct only" = "Yalnızca Direct";
 "Disabled" = "Devre dışı";
+"Discard changes" = "Değişiklikleri sil";
 "Discard draft" = "Taslağı sil";
 "Discard recording" = "Kaydı sil";
 "Discard your edits and reload?" = "Düzenlemelerin silinip dosya yeniden yüklensin mi?";
@@ -447,6 +448,7 @@
 "Earliest output" = "İlk çıktıya git";
 "Edit as text" = "Metin olarak düzenle";
 "Edit computer" = "Bilgisayarı düzenle";
+"Edit note" = "Notu düzenle";
 "Edit on computer" = "Bilgisayarda düzenle";
 "Edit options" = "Düzenleme seçenekleri";
 "Edit shortcuts" = "Kestirmeleri düzenle";
