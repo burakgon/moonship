@@ -188,6 +188,10 @@ func testSSHServer(t *testing.T, ctx context.Context, password string) (int, str
 				defer conn.Close()
 				go ssh.DiscardRequests(global)
 				for req := range requests {
+					if req.ChannelType() == "direct-tcpip" {
+						go previewSSH(req)
+						continue
+					}
 					if req.ChannelType() != "session" {
 						_ = req.Reject(ssh.UnknownChannelType, "")
 						continue
@@ -219,6 +223,8 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 		case "exec":
 			if ssh.Unmarshal(msg.Payload, &payload) == nil {
 				switch {
+				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
+					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
 				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
 					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
@@ -336,6 +342,11 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 2:
 		_, _ = s.Write([]byte{1})
 		_, _ = io.CopyN(output, s, 8)
+	case 7:
+		previewDirect(s)
+	case 9:
+		_, _ = s.Write([]byte{1})
+		_, _ = (testFrameWriter{s}).Write([]byte(previewInventory))
 	case 11:
 		_, _ = s.Write([]byte{1})
 		_ = emulatorProcess(exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server"), in, output)

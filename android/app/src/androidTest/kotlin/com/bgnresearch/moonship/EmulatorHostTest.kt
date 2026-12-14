@@ -15,6 +15,11 @@ import androidx.compose.ui.test.performScrollToNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import com.bgnresearch.moonship.bridge.RemoteFiles
+import com.bgnresearch.moonship.bridge.DevelopmentServer
+import com.bgnresearch.moonship.bridge.ForwardRoute
+import com.bgnresearch.moonship.bridge.PortForward
+import com.bgnresearch.moonship.bridge.developmentServers
+import java.net.Socket
 import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.AgentSetup
 import com.bgnresearch.moonship.bridge.AgentProgram
@@ -359,6 +364,47 @@ class EmulatorHostTest {
             assertTrue(origin.draft.isEmpty() && session.agent.text.isEmpty() && session.draft.isEmpty())
             host.disconnect()
         }
+    }
+
+    @Test fun sshLoopbackPreviewStreamsOnlyToTheApprovedPort() {
+        loginSSH()
+        previewStreams(false)
+    }
+
+    @Test fun directPreviewStreamsOnlyToTheSelectedDevelopmentApp() {
+        loginDirect()
+        previewStreams(true)
+    }
+
+    private fun previewStreams(paired: Boolean) {
+        val apps = runBlocking(Dispatchers.Main) {
+            if (paired) host.directService().developmentServers() else host.service().developmentServers()
+        }
+        assertEquals(listOf(DevelopmentServer(4173, "Vite"), DevelopmentServer(9292, "Python", true)), apps)
+        fun route(app: DevelopmentServer) = runBlocking(Dispatchers.Main) {
+            if (paired) ForwardRoute.direct(host.directService(), app) else ForwardRoute.ssh(host.service(), app.port, app.ipv6)
+        }
+        fun body(link: PortForward, path: String): String {
+            Socket("127.0.0.1", link.localPort).use { client ->
+                client.soTimeout = 8_000
+                val head = "GET /$path HTTP/1.1\r\nHost: ${link.localHost}:${link.localPort}\r\nConnection: close\r\n\r\n"
+                client.getOutputStream().write(head.toByteArray())
+                val response = client.getInputStream().readBytes().decodeToString()
+                return response.substringAfter("\r\n\r\n", "")
+            }
+        }
+        for (app in apps) {
+            val destination = route(app)
+            runBlocking { PortForward.start(destination, recoverable = true, privateHttp = true) }.use { link ->
+                assertTrue("Atlas" in body(link, ""))
+                assertTrue("Ferry" in body(link, "detail"))
+                link.pause()
+                assertFalse(link.active)
+                link.resume(route(app))
+                assertEquals("01a".repeat(180000), body(link, "bytes"))
+            }
+        }
+        ui.runOnUiThread { host.disconnect() }
     }
 
     @Test fun sshFilesAndEditor() {
