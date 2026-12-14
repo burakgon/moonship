@@ -93,8 +93,9 @@ internal class Computer(
     val browser = WebBrowser(this)
     val standby = Standby(this)
     val facts = mutableStateMapOf<Int, Facts>()
-    var floating by mutableStateOf<Int?>(null)
+    var floating by mutableStateOf<Session?>(null)
         private set
+    private var compactPreview = false
     var minimized by mutableStateOf(false)
         private set
     var expanded by mutableStateOf(false)
@@ -144,6 +145,7 @@ internal class Computer(
     private var shouldFit = false
     private var requestedSelection: Int? = null
     private var previews = emptySet<Int>()
+    private var sliding: PaneSlide? = null
     private var visibleViews = emptySet<Int>()
     var pendingClose by mutableStateOf<PendingClose?>(null)
         private set
@@ -663,7 +665,10 @@ internal class Computer(
             selected = id
             saveSelection()
         }
-        if (overview) overview = false
+        if (overview) {
+            overview = false
+            previews = emptySet()
+        }
         shouldFit = true
         reconcile()
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))
@@ -690,19 +695,63 @@ internal class Computer(
     }
 
     fun zoom() { zoomed = !zoomed; reconcile() }
-    fun full() { fullScreen = !fullScreen; reconcile() }
-    fun float(id: Int?) {
-        floating = id?.takeIf { it != selected && it in sessions }
-        minimized = false
+
+    fun presentPane(session: Session, split: Boolean) {
+        if (sessions[session.id] !== session || session.closing) return
+        val grouped = sidebar.rows.any { session.id in it.ids && it.ids.size > 1 }
+        zoomed = expanded && grouped && !split
+        if (split) fullScreen = false
+        select(session.id)
+    }
+
+    fun previewSlide(slide: PaneSlide, showing: Boolean) {
+        if (showing) {
+            if (!slide.current || slide.source.session.host !== this) return
+            sliding = slide
+        } else {
+            if (sliding !== slide) return
+            sliding = null
+        }
         reconcile()
     }
-    fun minimize() { minimized = !minimized; reconcile() }
-    fun switchFloating() {
-        val next = floating ?: return
-        val previous = selected
+
+    fun full() { fullScreen = !fullScreen; reconcile() }
+    fun float(candidate: Session) {
+        if (!interactive || candidate === selectedSession || selectedSession == null ||
+            sessions[candidate.id] !== candidate || candidate.closing
+        ) return
+        if (group?.ids?.contains(candidate.id) == true) zoomed = true
+        floating = candidate
+        minimized = false
+        compactPreview = false
+        reconcile()
+    }
+
+    fun closeFloating(candidate: Session) {
+        if (floating !== candidate) return
         floating = null
-        select(next)
-        float(previous)
+        reconcile()
+    }
+
+    fun minimize(candidate: Session) {
+        if (floating !== candidate) return
+        minimized = !minimized
+        reconcile()
+    }
+
+    fun compactFloating(candidate: Session, small: Boolean) {
+        if (floating !== candidate || small == compactPreview) return
+        compactPreview = small
+        reconcile()
+    }
+
+    fun switchFloating(candidate: Session) {
+        val previous = selectedSession ?: return
+        if (!interactive || !visible || overview || fullScreen || floating !== candidate ||
+            sessions[candidate.id] !== candidate || candidate.closing || candidate.id in group?.ids.orEmpty()
+        ) return
+        floating = previous
+        select(candidate.id)
     }
 
     fun overview(value: Boolean) {
@@ -710,6 +759,7 @@ internal class Computer(
         overview = value
         if (value) {
             cancelClose()
+            selectedSession?.view?.hideKeyboard()
             selectedSession?.cancelInput()
             selectedSession?.keyboard = false
         } else previews = emptySet()
@@ -718,7 +768,7 @@ internal class Computer(
 
     fun preview(ids: List<Int>) {
         if (!overview) return
-        val next = ids.take(8).toSet()
+        val next = ids.take(12).toSet()
         if (previews == next) return
         previews = next
         reconcile()
@@ -729,13 +779,16 @@ internal class Computer(
             sessions[owner.id] === owner && owner.id in visibleViews && owner.id in sidebar.ordered
 
     private fun reconcile() {
-        if (floating == selected || floating !in sessions) floating = null
+        floating?.let { if (it === selectedSession || sessions[it.id] !== it) floating = null }
         val visiblePanes = if (visible && online && !background) group?.ids.orEmpty() else emptyList()
+        sliding = sliding?.takeIf { it.current && visiblePanes.singleOrNull() == it.source.id }
         val extra = when {
             visiblePanes.isEmpty() -> emptyList()
-            overview -> previews.filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceAtLeast(0))
-            !minimized -> listOfNotNull(floating?.takeIf { it !in visiblePanes && visiblePanes.size < 12 })
-            else -> emptyList()
+            overview -> previews.filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceIn(0, 8))
+            else -> listOfNotNull(sliding?.destination?.id, floating?.id?.takeUnless {
+                minimized || compactPreview || fullScreen
+            })
+                .distinct().filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceAtLeast(0))
         }
         val visibleIds = visiblePanes + extra
         visibleViews = visibleIds.toSet()
@@ -1108,6 +1161,7 @@ internal class Computer(
     }
 
     private fun teardown() {
+        sliding = null
         connectionId++
         standby.reset()
         browser.pause()
@@ -1136,6 +1190,7 @@ internal class Computer(
     private fun clearSessions() {
         sessions.values.toList().forEach(Session::close)
         sessions.clear()
+        floating = null
         facts.clear()
         sidebar = Sidebar()
         programs = emptyList()

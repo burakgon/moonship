@@ -52,11 +52,9 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     private val host get() = session.host
     private val id get() = session.id
     var navigation: PanePlan? = null
-    private var swiping = false
-    var direction by mutableStateOf<TerminalDirection?>(null)
+    var slide by mutableStateOf<PaneSlide?>(null)
         private set
-    var destination by mutableStateOf<Int?>(null)
-        private set
+    private var pinching: Target? = null
     var fraction by mutableFloatStateOf(0f)
         private set
     var scale by mutableFloatStateOf(1f)
@@ -93,37 +91,61 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
 
     fun neighbor(side: TerminalDirection) = navigation?.neighbor(id, Side.entries[side.ordinal])
 
-    override fun canSwipe(direction: TerminalDirection): Boolean =
-        !host.overview && !session.closing && neighbor(direction) != null
+    override fun canSwipe(direction: TerminalDirection): Boolean {
+        if (!workspace.keyBarAvailable || !session.active || session.closing || session.selection != null ||
+            !host.interactive || host.group?.ids?.size != 1
+        ) return false
+        val destination = neighbor(direction)?.let(host.sessions::get) ?: return false
+        return !destination.closing
+    }
 
     override fun onSwipe(direction: TerminalDirection, fraction: Float, phase: TerminalGesture) {
         when (phase) {
             TerminalGesture.BEGIN -> {
-                this.direction = direction
-                destination = neighbor(direction)
-                swiping = true
+                if (!canSwipe(direction)) return
+                val plan = navigation ?: return
+                val next = neighbor(direction)?.let(host.sessions::get) ?: return
+                val value = PaneSlide(Target(session), next, direction, plan)
+                slide = value
+                host.previewSlide(value, showing = true)
             }
-            TerminalGesture.UPDATE -> if (swiping) this.fraction = fraction
+            TerminalGesture.UPDATE -> if (slide != null) this.fraction = fraction.coerceIn(0f, 1f)
             TerminalGesture.END, TerminalGesture.CANCEL -> {
-                val next = destination
-                val commit = phase == TerminalGesture.END && swiping && !host.overview && next != null &&
-                    next == neighbor(direction) && host.sessions[id] === session
-                this.direction = null
-                destination = null
+                val value = slide ?: return
+                val commit = phase == TerminalGesture.END && value.current && direction == value.direction &&
+                    canSwipe(direction) && neighbor(direction) == value.destination.id
+                slide = null
                 this.fraction = 0f
-                swiping = false
-                if (commit) host.select(checkNotNull(next))
+                if (commit) host.select(value.destination.id)
+                host.previewSlide(value, showing = false)
             }
         }
     }
 
+    fun cancelGestures() {
+        slide?.let { host.previewSlide(it, showing = false) }
+        slide = null
+        fraction = 0f
+        pinching = null
+        scale = 1f
+    }
+
     override fun onPinch(x: Float, y: Float, scale: Float, phase: TerminalGesture) {
-        this.scale = if (phase == TerminalGesture.UPDATE) scale.coerceIn(0.62f, 1.06f) else 1f
-        if (phase == TerminalGesture.END && scale < 0.83f) onOverview()
+        if (phase == TerminalGesture.BEGIN) {
+            pinching = Target(session).takeIf { it.valid && workspace.keyBarAvailable }
+        }
+        val current = pinching?.valid == true && workspace.keyBarAvailable
+        this.scale = if (phase == TerminalGesture.UPDATE && current) scale.coerceIn(.62f, 1.09f) else 1f
+        if (phase == TerminalGesture.END || phase == TerminalGesture.CANCEL) {
+            pinching = null
+            if (phase != TerminalGesture.END || !current) return
+            if (scale < .83f) onOverview()
+            if (scale > 1.16f && (host.group?.ids?.size ?: 0) > 1) host.presentPane(session, split = false)
+        }
     }
 
     override fun onOverview() {
-        if (session === host.sessions[id]) host.overview(true)
+        if (session === host.sessions[id] && workspace.keyBarAvailable) host.overview(true)
     }
 
     override fun onShortcut(event: KeyEvent) = workspace.shortcut(event)
@@ -150,6 +172,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
         },
         modifier = modifier.clipToBounds().testTag("terminal-${session.id}"),
         onRelease = {
+            motion.cancelGestures()
             session.unbind(it)
             it.release()
         },
@@ -176,7 +199,9 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
 }
 
 @Composable
-internal fun Thumbnail(session: Session, modifier: Modifier = Modifier, choose: () -> Unit) {
+internal fun Thumbnail(
+    session: Session, modifier: Modifier = Modifier, rounded: Boolean = true, choose: () -> Unit,
+) {
     val style = terminalStyle()
     val now by rememberUpdatedState(choose)
     val screen = session.screen
@@ -185,6 +210,11 @@ internal fun Thumbnail(session: Session, modifier: Modifier = Modifier, choose: 
         factory = { context ->
             TerminalView(context).apply {
                 previewOnly = true
+                // Keep the first prompt and last line out of the rounded corners.
+                if (rounded) {
+                    val margin = (5f * resources.displayMetrics.density).toInt()
+                    setPadding(margin, margin, margin, margin)
+                }
                 callbacks = object : TerminalCallbacks { override fun onActivate() = now() }
             }
         },
@@ -321,21 +351,12 @@ private fun PaneSurface(
     Box(modifier.testTag("pane-${session.id}").paneArea(workspace.drag, PaneArea.Pane, host, session)
         .clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
         Column(Modifier.fillMaxSize().graphicsLayer {
-            if (!reduce) {
-                val delta = motion.fraction.coerceIn(0f, 1f) * 0.36f
-                translationX = when (motion.direction) {
-                    TerminalDirection.LEFT -> size.width * delta
-                    TerminalDirection.RIGHT -> -size.width * delta
-                    else -> 0f
-                }
-                translationY = when (motion.direction) {
-                    TerminalDirection.UP -> size.height * delta
-                    TerminalDirection.DOWN -> -size.height * delta
-                    else -> 0f
-                }
-                scaleX = motion.scale
-                scaleY = motion.scale
-            }
+            val slide = motion.slide?.takeIf { !reduce && it.current }
+            val shift = motion.fraction * (slide?.sign ?: 0f)
+            translationX = if (slide?.across == true) size.width * shift else 0f
+            translationY = if (slide?.across == false) size.height * shift else 0f
+            scaleX = if (reduce) 1f else motion.scale
+            scaleY = if (reduce) 1f else motion.scale
         }) {
             if (multiple) {
                 Row(
@@ -382,23 +403,7 @@ private fun PaneSurface(
                 }
             }
         }
-        val destination = motion.destination
-        if (destination != null) {
-            val icon = when (motion.direction) {
-                TerminalDirection.UP -> G.ArrowUp
-                TerminalDirection.DOWN -> G.ArrowDown
-                TerminalDirection.LEFT -> G.ArrowLeft
-                else -> G.ArrowRight
-            }
-            Row(
-                Modifier.align(Alignment.Center).clip(shape).background(ink.raised).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Glyph(icon)
-                Text(host.sessions[destination]?.facts?.label.orEmpty(), Modifier.padding(start = 8.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        motion.slide?.let { SlidePreview(it, motion) }
         if (motion.scale < 0.9f) {
             Glyph(G.LayoutGrid, tint = tint, size = 40.dp, modifier = Modifier.align(Alignment.Center))
         }

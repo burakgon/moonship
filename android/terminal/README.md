@@ -98,14 +98,8 @@ fun TerminalPane(
   view never retries rejected writes. Route the key strip through `sendKey`
   and `paste` to use the same gate and mode handling as the keyboard.
   `TerminalScreen.key`, `paste` and `mouse` only encode bytes.
-* Use `requestKeyboard()` after explicit activation. Return true from
-  `onShortcut` only for a shortcut the host consumed. Pinch coordinates
-  are view-local pixels. Swipe direction names the destination pane. Send
-  `ACTION_CANCEL` if the parent intercepts a gesture.
-* Treat `onLink` as an untrusted user-selected URL. Validate the scheme and
-  show the destination before opening. The shared URL heuristic can join a
-  bare token after a full-width line. Explicit OSC 8 links provide their
-  own destination. `onCopy` reports a user-initiated Android clipboard copy.
+* `onCopy` reports a user-initiated Android clipboard copy. Validate the
+  scheme and show the destination of an `onLink` callback before opening it.
 * Use `FULL` for local history, `RECENT` for remote scrollback and `NONE` for
   snapshots. Return `TerminalPage(top, start, end, bytes)` or null to each
   `onRequestHistory` completion. The bytes describe one viewport at the
@@ -116,6 +110,61 @@ fun TerminalPane(
   `showMatch` and `scrollToBottom` for navigation. `screen.find` searches
   local history in slices. Close the returned operation to cancel. The host
   handles remote search, motion and copy outside retained history.
+
+### Keyboard focus
+
+Use `requestKeyboard()` after explicit activation. Return true from
+`onShortcut` only for a shortcut the host consumed. Android can request two
+input connections while installing just one. The serving editor stays usable
+until another takes over. Losing focus, cancelling input or switching the
+target retires both connections. A thin outline marks keyboard focus without
+tinting ANSI colors. It disappears on touch or when another window takes focus.
+
+The IME sees its local preedit and a disposable boundary. Previously sent
+text stays in the terminal. Wait for `hasComposingText` to clear before
+switching an active session to a different transport.
+
+Send a key strip press with `TerminalKey.PRESS`, zero or more
+`TerminalKey.REPEAT` events and a final `TerminalKey.RELEASE` with the same
+code and text. A tap also needs a release for applications requesting Kitty
+key events. Stop on rejection or a session change. The view retains the
+press modifiers and ignores orphan repeats and releases. Holding Delete
+first edits whole graphemes in local composition, then reaches the shell.
+
+### Scrolling and pane gestures
+
+History can rest between rows. Two adjacent pages supply the visible pixels
+while the exact numbered viewport is loading. A failed fetch keeps the
+available slices visible. On live mouse-tracking grids, the view subtracts
+Android's touch slop before sending wheel steps. It starts coasting only
+after seeing a band of rows translate. Fixed headers and prompts stay put.
+
+Swipe direction names the destination pane. Commit the selection on
+`END` and restore on `CANCEL`. The host owns the animation. For a pinch,
+`BEGIN` reports the initial midpoint in pane pixels and scale 1.
+`UPDATE` reports the current midpoint in that same coordinate system and
+the ratio to the original span. Translate by the midpoint delta even when
+the scale stays at 1. A parent handling touches across two different panes
+must deliver `ACTION_CANCEL` to the interrupted child.
+
+### Links and accessibility
+
+Explicit OSC 8 links have priority. The view resolves wrapped addresses
+against the visible cells and overlapping numbered snapshots. It bounds a
+lookup to 32 snapshots, 511 rows, 131,072 cells and 2 MiB. A tap can request
+up to eight missing pages within two seconds. With eight or fewer visible
+rows, locally retained text can cover up to 255 rows on either side of the
+tap. The engine limits addresses to fewer than 8,192 UTF-8 bytes.
+
+A single remote row has no outgoing wrap flag. The view checks both hard
+and soft wraps and suppresses ambiguous prefixes. A full-width line followed
+by a bare token can still look like an intentionally split address.
+
+Give the pane a short `contentDescription`. The accessibility node keeps the
+label separate from its navigable text and excludes hidden runs. Arrow,
+Enter, Escape and program wheel actions require the focused, live pane.
+Exploring a node never requests remote pages. The explicit open-link
+action can request missing context.
 
 ## Build and verify
 
@@ -144,5 +193,8 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w -r -e metrics true -e capture tr
 
 Both instrumentation options are optional. `capture` writes dark and light
 specimens to the test app cache. `metrics` reports CPU recording times and
-window FrameMetrics separately. Emulator measurements depend on the host,
-window size and graphics backend. They cannot guarantee a device frame rate.
+window FrameMetrics separately. The window tests schedule 150 updates for
+each workload, covering single-row edits, rolling output, full repaints and
+live program redraws during a drag. The CPU tests also measure newly loaded
+history pages. Emulator measurements depend on the host, window size and
+graphics backend. They cannot guarantee a device frame rate.

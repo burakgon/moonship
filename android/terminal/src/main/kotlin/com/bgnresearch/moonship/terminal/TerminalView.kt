@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -15,11 +16,13 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import kotlin.math.roundToInt
 
 /**
  * A focus-neutral terminal surface for a View hierarchy or Compose AndroidView.
@@ -41,6 +44,11 @@ class TerminalView @JvmOverloads constructor(
     private val access = TerminalAccessibility(this)
     private val selectionUi = SelectionControls(this)
     private val caretBounds = RectF()
+    private val focusOutline = Paint(0).apply { style = Paint.Style.STROKE }
+    private val touchModeChanged = ViewTreeObserver.OnTouchModeChangeListener {
+        // A focusable-in-touch-mode editor can keep focus through a tap.
+        if (isFocused) invalidate()
+    }
     internal var inputGeneration = 0L
         private set
     private var detached = false
@@ -238,6 +246,8 @@ class TerminalView @JvmOverloads constructor(
     init {
         isClickable = true
         isFocusable = false
+        // The platform's default keyboard highlight tints every ANSI cell.
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
@@ -325,10 +335,22 @@ class TerminalView @JvmOverloads constructor(
         // parent. Bound the background, caret and handles to this pane.
         val saved = canvas.save()
         try {
-            if (canvas.clipRect(0, 0, width, height)) drawTerminal(canvas)
+            if (!canvas.clipRect(0, 0, width, height)) return
+            drawTerminal(canvas)
+            if (isFocused && !isInTouchMode && hasWindowFocus() && isEnabled && inputEnabled && !previewOnly)
+                drawKeyboardFocus(canvas)
         } finally {
             canvas.restoreToCount(saved)
         }
+    }
+
+    private fun drawKeyboardFocus(canvas: Canvas) {
+        val stroke = density.roundToInt().coerceAtLeast(1).toFloat()
+        if (width <= 2 * stroke || height <= 2 * stroke) return
+        focusOutline.color = painter.cursor
+        focusOutline.strokeWidth = stroke
+        val inset = stroke / 2
+        canvas.drawRect(inset, inset, width - inset, height - inset, focusOutline)
     }
 
     private fun drawTerminal(canvas: Canvas) {
@@ -401,6 +423,7 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnTouchModeChangeListener(touchModeChanged)
         windowSuspended = false
         if (detached) {
             detached = false
@@ -412,6 +435,7 @@ class TerminalView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnTouchModeChangeListener(touchModeChanged)
         detached = true
         screen?.observe(observer, false)
         discardState()
