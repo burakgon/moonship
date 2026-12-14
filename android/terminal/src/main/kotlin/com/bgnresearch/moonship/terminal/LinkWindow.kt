@@ -40,13 +40,13 @@ internal class LinkWindow private constructor(
 
     /**
      * A single-row viewport cannot serialize its trailing soft wrap, and a
-     * long token can cross dozens of small pages. For fully retained history,
+     * long token can cross dozens of small pages. For locally retained rows,
      * copy the logical lines once. VT removes only its own soft newlines
      * (including wide-glyph spacers). Replay plain text at the same width
      * and require the tapped page to match before using the engine's URL.
      */
     fun resolveRetained(screen: TerminalScreen): Boolean {
-        if (screen.history != TerminalHistory.FULL || rows > 8 || screen.first > Long.MAX_VALUE - rows ||
+        if (screen.history == TerminalHistory.NONE || rows > 8 || screen.first > Long.MAX_VALUE - rows ||
             screen.synchronizedDrawing || original.first < screen.start ||
             original.hasLinks) return false
         val reach = minOf(255, 16_384 / columns)
@@ -65,6 +65,10 @@ internal class LinkWindow private constructor(
             val lines = matchingLines(grid, first) ?: return false
             val row = (tap - first).toInt()
             val url = grid.link(row, col)
+            // The prefix may live on the server, before the local ring.
+            // Let the numbered request path look for it on an explicit tap.
+            if (url == null && above && screen.history == TerminalHistory.RECENT &&
+                first == screen.start && first > 0) return false
             // A plain copy forgets the boundary between a URL and the
             // visible label of a different OSC 8 link. In that case use the
             // exact VT path below, including for labels on adjacent pages.
