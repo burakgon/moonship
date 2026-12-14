@@ -6,11 +6,18 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.os.Bundle
 import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.annotation.RequiresApi
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,24 +46,79 @@ class TerminalThroughputTest {
             work(i)
             times[i] = SystemClock.elapsedRealtimeNanos() - before
         }
+        summarize(label, times)
+    }
+
+    private fun summarize(label: String, times: LongArray) {
+        if (!metrics || times.isEmpty()) return
         times.sort()
         report(String.format(Locale.US, "%s n=%d median=%.3fms p95=%.3fms max=%.3fms",
             label, times.size, times[times.size / 2] / 1e6, times[(times.size * 95 - 1) / 100] / 1e6,
             times.last() / 1e6))
     }
 
-    private fun payload(rows: Int, dense: Boolean) = buildString {
+    @Test fun scheduledUpdatesReachAHardwareWindow() {
+        val limit = if (metrics) 150 else 12
+        val updates = Array(limit) { "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray() }
+        val done = CountDownLatch(1)
+        val draws = mutableListOf<Long>()
+        val totals = mutableListOf<Long>()
+        val gpu = mutableListOf<Long>()
+        var missedReports = 0
+        var completed = 0
+        val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
+            if (completed > 3 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) {
+                missedReports += missed
+                draws.add(frame.getMetric(FrameMetrics.DRAW_DURATION))
+                totals.add(frame.getMetric(FrameMetrics.TOTAL_DURATION))
+                if (Build.VERSION.SDK_INT >= 31) {
+                    frame.getMetric(FrameMetrics.GPU_DURATION).takeIf { it > 0 }?.let { gpu.add(it) }
+                }
+            }
+        }
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val view = activity.top
+                val screen = requireNotNull(view.screen)
+                screen.resize(96, 32)
+                screen.feed(payload(32, true))
+                activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+                view.postOnAnimation(object : Runnable {
+                    override fun run() {
+                        if (completed == limit) {
+                            done.countDown()
+                            return
+                        }
+                        screen.feed(updates[completed++])
+                        view.postOnAnimation(this)
+                    }
+                })
+            }
+            assertTrue(done.await(20, TimeUnit.SECONDS))
+            scenario.onActivity {
+                it.window.removeOnFrameMetricsAvailableListener(listener)
+                assertTrue(it.top.visibleText.contains("progress ${limit - 1}"))
+                assertTrue(it.top.isHardwareAccelerated)
+                assertTrue(totals.isNotEmpty())
+                summarize("window draw", draws.toLongArray())
+                summarize("window total (missed reports $missedReports)", totals.toLongArray())
+                summarize("window GPU", gpu.toLongArray())
+            }
+        }
+    }
+
+    private fun payload(rows: Int, dense: Boolean, phase: Int = 0) = buildString {
         append("\u001b[H\u001b[2J")
         repeat(rows) { row ->
             if (row > 0) append("\r\n")
             if (dense) {
                 repeat(96) { col ->
-                    append("\u001b[38;5;").append((row * 7 + col) % 216 + 16).append('m')
+                    append("\u001b[38;5;").append((row * 7 + col + phase) % 216 + 16).append('m')
                     append(('a'.code + col % 26).toChar())
                 }
                 append("\u001b[0m")
             } else {
-                append("\u001b[32m✓\u001b[0m  test ").append(row)
+                append("\u001b[32m✓\u001b[0m  test ").append(row + phase)
                 append("  \u001b[1;34mterminal/grid\u001b[0m   İstanbul    東京    👩‍🔧    ")
                 append("\u001b[36m────────────────────\u001b[0m")
             }
@@ -112,12 +174,19 @@ class TerminalThroughputTest {
     @RequiresApi(29)
     private fun record(view: TerminalView, screen: TerminalScreen, shell: ByteArray, dense: ByteArray) =
         Recording(view).use { recorder ->
+            val mixed2 = payload(screen.rows, false, 12)
+            val dense2 = payload(screen.rows, true, 25)
             sample("feed+RenderNode 96x32 mixed", 120) {
-                screen.feed(shell)
+                screen.feed(if (it % 2 == 0) shell else mixed2)
                 recorder.draw()
             }
             sample("feed+RenderNode 3072 color runs", 60) {
-                screen.feed(dense)
+                screen.feed(if (it % 2 == 0) dense else dense2)
+                recorder.draw()
+            }
+            val edits = Array(2) { "\u001b[15;1H\u001b[2Kwide 東京 progress $it".encodeToByteArray() }
+            sample("feed+RenderNode 1 dirty row of 32 dense", 120) {
+                screen.feed(edits[it % 2])
                 recorder.draw()
             }
             screen.feed(("\r\n" + "history entry\r\n".repeat(320)).encodeToByteArray())

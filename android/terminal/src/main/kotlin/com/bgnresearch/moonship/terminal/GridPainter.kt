@@ -76,9 +76,15 @@ internal class GridPainter(
         fill.color = base
         canvas.drawRect(0f, 0f, (frame.columns * cellWidth).toFloat(), (frame.rows * cellHeight).toFloat(), fill)
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = true)
+        drawRuns(canvas, frame, 0, frame.runCount, blink)
+        if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
+    }
+
+    fun drawRuns(canvas: Canvas, frame: TerminalFrame, start: Int, end: Int, blink: Boolean) {
+        val base = base(frame)
         val r = frame.runs
         val chars = frame.chars
-        for (run in 0 until frame.runCount) {
+        for (run in start until end) {
             val i = run * TerminalFrame.RUN
             val flags = r[i + TerminalFrame.FLAGS]
             val left = (r[i + TerminalFrame.COL] * cellWidth).toFloat()
@@ -137,7 +143,6 @@ internal class GridPainter(
                 canvas.drawRect(left, top, right, top + stroke, fill)
             }
         }
-        if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
     }
 
     private fun underline(canvas: Canvas, left: Float, right: Float, bottom: Float, kind: Int, color: Int) {

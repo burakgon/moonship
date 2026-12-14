@@ -52,6 +52,67 @@ class TerminalTestActivity : Activity() {
 
 @RunWith(AndroidJUnit4::class)
 class TerminalWindowTest {
+    @Test fun denseHardwareRowsPreserveNeighborsAcrossEditsEmptyLinesAndColorChanges() {
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            fun checkGrid(output: String, expected: (Int, Int) -> Int) {
+                val ready = CountDownLatch(1)
+                lateinit var pixels: Bitmap
+                lateinit var grid: GridProjection
+                var status = -1
+                scenario.onActivity { activity ->
+                    val view = activity.top
+                    val s = requireNotNull(view.screen)
+                    s.feed(output.encodeToByteArray())
+                    assertTrue(s.frame.runCount > s.rows * s.columns / 2)
+                    // Two display callbacks let the submitted frame reach the window.
+                    view.postOnAnimation {
+                        view.postOnAnimation {
+                            val location = IntArray(2)
+                            view.getLocationInWindow(location)
+                            grid = requireNotNull(view.projection)
+                            pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                            val src = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+                            PixelCopy.request(activity.window, src, pixels, {
+                                status = it
+                                ready.countDown()
+                            }, Handler(Looper.getMainLooper()))
+                        }
+                    }
+                }
+                assertTrue(ready.await(5, TimeUnit.SECONDS))
+                assertEquals(PixelCopy.SUCCESS, status)
+                for (row in 0 until grid.rows) for (col in 0 until grid.columns) {
+                    val x = (grid.left + grid.colWidth * (col + 0.5f)).toInt()
+                    val y = (grid.top + grid.rowHeight * (row + 0.5f)).toInt()
+                    assertEquals("cell ($row, $col)", expected(row, col), pixels.getPixel(x, y) and 0xffffff)
+                }
+            }
+            fun checker(row: Int, col: Int) = if ((row + col) % 2 == 0) 0xff0000 else 0x00ff00
+            val dense = buildString {
+                append("\u001b[?25l")
+                repeat(15) { row ->
+                    if (row != 0) append("\r\n")
+                    repeat(48) { col ->
+                        append(if (checker(row, col) == 0xff0000) "\u001b[48;2;255;0;0m " else "\u001b[48;2;0;255;0m ")
+                    }
+                }
+                append("\u001b[0m")
+            }
+            checkGrid(dense, ::checker)
+            repeat(6) { checkGrid("\u001b[H", ::checker) }
+            checkGrid("\u001b[2;1H\u001b[2K\u001b[10;9H\u001b[48;2;0;0;255m \u001b[0m") { row, col ->
+                when {
+                    row == 1 -> TerminalTheme.Dark.background
+                    row == 9 && col == 8 -> 0x0000ff
+                    else -> checker(row, col)
+                }
+            }
+            checkGrid("\u001b[H" + dense, ::checker)
+            checkGrid("\u001b[?5h") { _, _ -> TerminalTheme.Dark.foreground }
+            checkGrid("\u001b[?5l", ::checker)
+        }
+    }
+
     @Test fun unfinishedSynchronizedOutputEventuallyPaintsEvenWithoutAnotherPacket() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             val painted = CountDownLatch(1)

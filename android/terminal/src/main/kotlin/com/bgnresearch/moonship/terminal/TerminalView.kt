@@ -328,7 +328,7 @@ class TerminalView @JvmOverloads constructor(
             canvas.translate(0f, offset * painter.cellHeight)
             if (touch.drawProgram(canvas, page, f)) drewProgram = true
             else {
-                layers.draw(canvas, painter, page, f, blink || noMotion, page !== live)
+                layers.draw(canvas, painter, page, f, blink || noMotion, page !== live, previewOnly)
             }
             searchRange?.let { painter.highlight(canvas, f, it, search = true) }
             selection?.let { painter.highlight(canvas, f, it, search = false) }
