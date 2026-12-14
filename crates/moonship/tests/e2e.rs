@@ -4069,7 +4069,9 @@ fn what_outlives_a_closed_terminals_hangup_is_killed_a_second_later() {
     // A program that ignores the hangup, and one that leaves on it but
     // started a child of its group under nohup, which ignores it.
     let ignores = format!("trap '' HUP; echo $$ > '{d}/ignores'; echo ready; while :; do sleep 0.05; done");
-    let leaves = format!("nohup sleep 77 > /dev/null 2>&1 & echo $! > '{d}/nohup'; echo ready; wait");
+    // The child, not its parent, must announce readiness. The parent's
+    // background launch can return before nohup sets the signal disposition.
+    let leaves = format!("nohup sh -c 'echo $$ > \"$1\"; exec sleep 77' sh '{d}/nohup' > /dev/null 2>&1 & while [ ! -s '{d}/nohup' ]; do sleep 0.01; done; echo ready; wait");
     let [ignoring, leaving] = [ms.open(&["sh", "-c", &ignores]), ms.open(&["sh", "-c", &leaves])];
     for id in [&ignoring, &leaving] {
         ms.wait_for_screen(id, |rows| rows.contains(&"ready"));
@@ -4080,7 +4082,8 @@ fn what_outlives_a_closed_terminals_hangup_is_killed_a_second_later() {
     ms.ok(&["close", &leaving]);
     // As Rex does, the group is let go on its own for a second first.
     std::thread::sleep(Duration::from_millis(300));
-    assert!(still_running(&pid("ignores")) && still_running(&pid("nohup")));
+    assert!(still_running(&pid("ignores")), "ignoring process ended after {:?}", closed.elapsed());
+    assert!(still_running(&pid("nohup")), "nohup child ended after {:?}", closed.elapsed());
     wait_until_collected(&pid("ignores"));
     wait_until_collected(&pid("nohup"));
     assert!(closed.elapsed() >= Duration::from_millis(900), "{:?}", closed.elapsed());
