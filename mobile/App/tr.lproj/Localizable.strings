@@ -1933,4 +1933,4 @@
 "Update Moonship on this computer to open a separate tab." = "Ayrı bir sekme açmak için bu bilgisayarda Moonship’i güncelle.";
 "Your reply is saved in this window. Reopen the conversation before sending." = "Yanıtın bu pencerede saklanıyor. Göndermeden önce sohbeti tekrar aç.";
 "Open the conversation" = "Sohbeti aç";
-"%@ · %@" = "%1$@ · %2$@";
+"%@ · %@" = "%@ · %@";
