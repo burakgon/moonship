@@ -432,6 +432,19 @@ again. Moonship won't automatically repeat the launch.
   confirmation, and stops if the plan or session changed. It never passes
   the force flag. Codex, OpenCode and Pi share the skill file. Removing
   it affects all three. A new Codex session hook needs approval in Codex.
+- **Open file** (⇧⌘O) searches the current terminal's project over
+  Direct or SSH. Type a partial path or `view:42` to open a match at line
+  42. From a patch, **Open working file** opens the current checkout.
+  Select text or place the cursor on a line and tap **Ask agent** to
+  prepare an unsent draft with file and line numbers. **Save** (⌘S)
+  checks the checkout and file revision before replacing a file. Use
+  **Check file** after a conflict or interrupted save to compare versions.
+  Keeping a draft requires another explicit save. Unsaved file drafts stay
+  in memory for this terminal. Save them before closing it or quitting.
+  Requires a Moonship 0.14.0 host. Search includes regular project files
+  outside ignored paths and most hidden folders. Outside Git it searches
+  visible files in the current directory. Editing is limited to 512 KiB
+  of UTF-8 text. Use **Files** to browse or transfer other items.
 - **Files** uses SFTP over Direct or SSH. Open **Save to Files** from
   a file's menu or select
   **Upload** for a file-backed transfer. You can also drag a single file
@@ -635,6 +648,12 @@ and try again. Physical phones are outside the simulator viewer.
 
 ## Connection behavior
 
+To investigate an interruption after it ends, open **Diagnostics →
+Connection history**. The last 16 events distinguish a foreground check,
+a lost link, a stalled screen or list, and a missing scroll or keystroke
+receipt. Relative ages, transport types and durations stay in memory until
+you disconnect. **Preview report** lets you review the text before sharing.
+
 The computer keeps Moonship sessions alive. After a break the phone
 keeps the last complete image, verifies the host, installation and Keeper,
 then requests a fresh screen. A path update from iOS or a new grid size
@@ -807,6 +826,20 @@ MS_HINGE_TOOL=/path/to/devicehubctl \
   mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
   -only-testing:MoonshipUITests/Flows/testOpenScreensRemoteDesktop \
   -only-testing:MoonshipUITests/Flows/testSidebarOpensSelectedTerminal
+```
+
+Exercise project search, Direct, accessibility and a competing writer
+on the isolated Duo fixture. Run these separately from the smaller Files
+fixture to keep the test data independent.
+
+```sh
+MS_TEST_PROJECT_FILES=1 MS_TEST_FIXED_POSTURE=cover \
+  mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testProjectFilesSearchEditAndAsk \
+  -only-testing:MoonshipUITests/Flows/testProjectFilesTurkishAccessibility \
+  -only-testing:MoonshipUITests/Flows/testProjectFilesOverDirect \
+  -only-testing:MoonshipUITests/Flows/testProjectFileConflictDoesNotOverwriteOrLoseEdits \
+  -only-testing:MoonshipUITests/Flows/testWorkingSourceFromPatch
 ```
 
 For arrow keys and wheel events while a question is open, use the

@@ -122,7 +122,18 @@ struct FilesView: View {
             case .error(let message): issue = message
             }
         }
-        .toolbar { ToolbarItem(placement: .primaryAction) { menu } }
+        .toolbar {
+            if !terminal.raw {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        ProjectPicker(host: host, terminal: terminal)
+                    } label: {
+                        Label("Search project", systemImage: "doc.text.magnifyingglass")
+                    }.accessibilityIdentifier("files-search-project")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { menu }
+        }
         .safeAreaInset(edge: .bottom) { attachments }
         .task(id: revision) {
             await read()

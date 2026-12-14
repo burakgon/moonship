@@ -76,8 +76,9 @@ def run(sim, args):
         host.setdefault("EnvironmentVariables", {})["MS_TEST_QUESTION"] = "1"
     if os.environ.get("MS_TEST_LOAD") == "offline-question":
         host.setdefault("EnvironmentVariables", {})["MS_TEST_OFFLINE_CHOICES"] = "1"
-    if os.environ.get("MS_TEST_AGENT_TABS") == "1":
-        host.setdefault("EnvironmentVariables", {})["MS_TEST_AGENT_TABS"] = "1"
+    for name in ["MS_TEST_AGENT_TABS", "MS_TEST_PROJECT_FILES"]:
+        if os.environ.get(name) == "1":
+            host.setdefault("EnvironmentVariables", {})[name] = "1"
     host.setdefault("EnvironmentVariables", {}).update(
         MS_POSTURE_REQUEST=request, MS_POSTURE_STEPS=selected, MS_POSTURE_FIXED="1" if fixed else "0"
     )
@@ -146,6 +147,14 @@ def run(sim, args):
                     # on display 3. Finish writing before signalling the test.
                     with (directory / f"{token}.png").open("xb") as output:
                         output.write(picture.read_bytes())
+                if label == "Other writer" and os.environ.get("MS_TEST_PROJECT_FILES") == "1":
+                    folder = Path(os.environ["MS_TEST_DIR"])
+                    if not folder.name.startswith(".moonship-check."):
+                        raise ValueError("Missing disposable test project")
+                    path = folder / "Projects" / "Conflict.txt"
+                    if path.is_symlink() or not path.is_file():
+                        raise ValueError("Missing conflict fixture")
+                    path.write_text("Edited on the computer\n")
                 if root is not None and label == "Confirm Direct code":
                     code = (directory / (request + ".code")).read_text()
                     if not re.fullmatch("[0-9]{6}", code):

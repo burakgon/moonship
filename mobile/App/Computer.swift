@@ -168,6 +168,7 @@ final class Computer: Identifiable {
     @ObservationIgnored private var pendingShells = false
     @ObservationIgnored private var earlyScreen: Terminal?
     @ObservationIgnored private var healthCheck: Task<Void, Never>?
+    @ObservationIgnored private var checkingSince: ContinuousClock.Instant?
     @ObservationIgnored private var activeProbe: Task<Void, Never>?
     @ObservationIgnored private var focusedTerminal: TerminalID?
     @ObservationIgnored private var selectionCheck: Task<Void, Never>?
@@ -585,6 +586,8 @@ final class Computer: Identifiable {
                             }
                         }
                         if checking {
+                            record(.verified, duration: Self.elapsed(since: checkingSince))
+                            checkingSince = nil
                             checking = false
                             healthCheck?.cancel()
                             healthCheck = nil
@@ -610,6 +613,7 @@ final class Computer: Identifiable {
                     client.onReceiptTimeout = { [weak self, weak client] hadKeys in
                         guard let self, let client, bridge === client, token == generation else { return }
                         if hadKeys { health.stalledInput += 1 } else { health.stalledScroll += 1 }
+                        record(hadKeys ? .inputTimeout : .scrollTimeout)
                     }
                     client.onWriteFailure = { [weak self] affected, _ in
                         guard let self, token == generation else { return }
@@ -650,6 +654,7 @@ final class Computer: Identifiable {
                         try client.watchSidebar(onRetry: { [weak self, weak client] in
                             guard let self, let client, bridge === client, token == generation else { return }
                             health.listRetries += 1
+                            record(.listRetry)
                         }) { [weak self, weak client] result in
                             guard let self, let client, client === bridge, token == generation else { return }
                             switch result {
@@ -699,6 +704,8 @@ final class Computer: Identifiable {
                 let liveFor = liveSince?.duration(to: .now)
                 if wasLive {
                     health.lostLink(error, silenceMs: bridge?.lastResponseGapMs)
+                    record(error as? BridgeFailure == .timeout ? .linkTimeout : .linkClosed,
+                           duration: bridge?.lastResponseGapMs)
                     // Bridge.close invalidates the stream before run returns.
                     // Measure only a previously visible, completed screen.
                     if showing && !background, let terminal = selectedTerminal, terminal.live != nil,
@@ -1080,7 +1087,10 @@ final class Computer: Identifiable {
         guard waitingForGrid == id, showing, id == selected, !background, online else { return }
         waitingForGrid = nil
         firstGridMs = Self.elapsed(since: started)
-        if let lostAt, lostAt.id == id { lastRecoveryMs = Self.elapsed(since: lostAt.time) }
+        if let lostAt, lostAt.id == id {
+            lastRecoveryMs = Self.elapsed(since: lostAt.time)
+            record(.gridReady, duration: lastRecoveryMs)
+        }
         lostAt = nil
     }
 
@@ -1336,6 +1346,7 @@ final class Computer: Identifiable {
         connectionID = UUID()
         earlyScreen?.detach()
         earlyScreen = nil
+        checkingSince = nil
         checking = false
         healthCheck?.cancel()
         healthCheck = nil
@@ -1384,6 +1395,7 @@ final class Computer: Identifiable {
             healthCheck = nil
             activeProbe?.cancel()
             activeProbe = nil
+            checkingSince = nil
             checking = false
             bridge?.pauseHeartbeat()
             focusChanged()
@@ -1409,6 +1421,8 @@ final class Computer: Identifiable {
     private func verifyPath() {
         guard !background, online, !checking, bridge?.ready == true || ssh != nil else { return }
         let current = connectionID
+        checkingSince = .now
+        record(.verifying)
         checking = true
         if let bridge, bridge.ready {
             bridge.probe(fresh: true)
@@ -1425,6 +1439,8 @@ final class Computer: Identifiable {
                     roundTrips.add(ms)
                     healthCheck?.cancel()
                     healthCheck = nil
+                    record(.verified, duration: Self.elapsed(since: checkingSince))
+                    checkingSince = nil
                     checking = false
                     startPendingShells()
                     reconcile()
@@ -1436,6 +1452,7 @@ final class Computer: Identifiable {
         healthCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(grace))
             guard !Task.isCancelled, let self, current == connectionID, checking else { return }
+            record(.verificationFailed, duration: Self.elapsed(since: checkingSince))
             if let bridge { bridge.close(BridgeFailure.timeout) } else { ssh?.close() }
         }
     }

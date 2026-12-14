@@ -24,6 +24,7 @@ enum Panel: Identifiable {
     case floating(UUID)
     case overview
     case files(UUID, TerminalID)
+    case project(UUID, TerminalID)
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)
     case workspaces(UUID, TerminalID)

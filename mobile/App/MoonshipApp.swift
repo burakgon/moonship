@@ -354,6 +354,9 @@ struct PanelContent: View {
             } else {
                 unavailable
             }
+        case .project(let h, let id):
+            if let c = host(h), let t = c.terminals[id] { ProjectPicker(host: c, terminal: t, standalone: true) }
+            else { unavailable }
         case .files(let h, let id):
             if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
         case .workspaces(let h, let id):

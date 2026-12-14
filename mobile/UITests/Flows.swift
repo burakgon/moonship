@@ -1281,6 +1281,149 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("Record page").exists)
     }
 
+    private func openProjectFile(_ path: String, query: String) throws -> XCUIElement {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1" else {
+            throw XCTSkip("Run with the isolated project files fixture.")
+        }
+        button("terminal-menu").tap()
+        visibleButton("project-open").tap()
+        let search = app.textFields["project-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Project files")
+        search.tap()
+        search.typeText(query)
+        let file = app.buttons["project-file-" + path].firstMatch
+        XCTAssertTrue(file.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        capture("Project file matches")
+        file.tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)
+        return source
+    }
+
+    func testProjectFilesSearchEditAndAsk() throws {
+        try start()
+        let source = try openProjectFile("Sources/Views/Orbit.swift", query: "orb:3")
+        let position = app.staticTexts["project-position"].firstMatch
+        XCTAssertTrue(position.wait(for: \.label, toEqual: "Ln 3, Col 1", timeout: 4), app.debugDescription)
+        capture("Project source")
+        let original = try XCTUnwrap(source.value as? String)
+        source.tap()
+        source.typeText(" // local")
+        let edited = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(edited.contains("// local") && original != edited)
+        let save = button("project-save")
+        XCTAssertTrue(save.isEnabled, app.debugDescription)
+        capture("Project edited")
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["project-unsaved"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(source.value as? String, edited)
+        source.tap()
+        source.typeText(" new")
+        button("project-ask").tap()
+        let agent = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 6), app.debugDescription)
+        let question = try XCTUnwrap(agent.value as? String)
+        XCTAssertTrue(question.contains("Unsaved draft · Sources/Views/Orbit.swift:") && question.contains("new"))
+        capture("Ask about source")
+    }
+
+    func testProjectFilesTurkishAccessibility() throws {
+        try start(turkish: true, large: true)
+        let source = try openProjectFile("Docs/İçerik.md", query: "icerik")
+        XCTAssertTrue(source.isHittable)
+        source.tap()
+        source.typeText("Taslak")
+        XCTAssertTrue(button("project-save").isHittable, app.debugDescription)
+        let ask = button("project-ask")
+        let hide = button("project-hide")
+        let undo = button("project-undo")
+        XCTAssertTrue(ask.isHittable && hide.isHittable && undo.isHittable, app.debugDescription)
+        XCTAssertLessThanOrEqual(ask.frame.maxX, hide.frame.minX, app.debugDescription)
+        XCTAssertLessThanOrEqual(undo.frame.maxX, ask.frame.minX, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(ask.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(ask.frame.height, 44)
+        capture("Project Turkish draft")
+        button("project-ask").tap()
+        let agent = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 5), app.debugDescription)
+        let question = try XCTUnwrap(agent.value as? String)
+        XCTAssertTrue(question.contains("Taslak") && question.contains("Docs/İçerik.md:1"))
+    }
+
+    func testProjectFilesOverDirect() throws {
+        try useDirectOnly()
+        let source = try openProjectFile("Field.txt", query: "fiel")
+        XCTAssertEqual(source.value as? String, "The first line\nThe second line\n")
+        source.tap()
+        source.typeText("Direct ")
+        let expected = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(expected.contains("Direct"))
+        button("project-hide").tap()
+        let save = button("project-save")
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        button("project-editor-actions").tap()
+        button("project-check-menu").tap()
+        XCTAssertTrue(app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(source.value as? String, expected)
+        capture("Direct project file")
+    }
+
+    func testProjectFileConflictDoesNotOverwriteOrLoseEdits() throws {
+        try start()
+        let source = try openProjectFile("Conflict.txt", query: "conf")
+        source.tap()
+        source.typeText("local edit ")
+        let edited = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(edited.contains("local edit"))
+        button("project-hide").tap()
+        capture("Other writer")
+        button("project-save").tap()
+        let check = button("project-check")
+        XCTAssertTrue(check.isHittable, app.debugDescription)
+        XCTAssertEqual(source.value as? String, edited)
+        capture("Project conflict")
+        check.tap()
+        let disk = app.textViews["project-disk"].firstMatch
+        XCTAssertTrue(disk.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(disk.value as? String, "Edited on the computer\n")
+        capture("Project comparison")
+        button("project-keep").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertEqual(source.value as? String, edited)
+        XCTAssertTrue(button("project-save").isEnabled)
+        button("project-save").tap()
+        XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 5), app.debugDescription)
+        button("project-editor-actions").tap()
+        button("project-check-menu").tap()
+        XCTAssertTrue(app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(source.value as? String, edited)
+    }
+
+    func testWorkingSourceFromPatch() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Changes").tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
+            .firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        file.tap()
+        let addition = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Moonship Duo'")
+        ).firstMatch
+        XCTAssertTrue(addition.waitForExistence(timeout: 6), app.debugDescription)
+        addition.tap()
+        let open = button("patch-open-file")
+        XCTAssertTrue(open.isHittable, app.debugDescription)
+        capture("Open from a change")
+        open.tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(source.value as? String, "let title = \"Moonship Duo\"\n")
+    }
+
     func testEditRemoteFile() throws {
         try start()
         try editRemoteFile()

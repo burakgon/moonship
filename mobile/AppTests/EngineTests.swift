@@ -667,6 +667,28 @@ struct EngineTests {
         #expect(!fleet.openActivity(locked))
     }
 
+    @Test func connectionHistoryIsBoundedMonotonicAndClearedOnDisconnect() {
+        let host = sample()
+        let origin = ContinuousClock.now - .seconds(40)
+        for i in 0..<19 {
+            let instant = origin + .seconds(i)
+            host.health.record(.viewerClosed, .ssh, now: instant)
+            host.health.record(.viewerClosed, .ssh, now: instant + .milliseconds(100))
+        }
+        host.health.record(.verified, .direct, duration: 158, now: origin + .seconds(20))
+        let events = host.health.events
+        #expect(events.count == 16)
+        #expect(events.first?.id == 5 && events.last?.id == 20)
+        #expect(events.first?.age(at: origin + .seconds(30)) == 26)
+        #expect(events.last?.summary(at: origin + .seconds(31)) == "-11s • Direct • verified • 158 ms")
+        #expect(Diagnostics.report([host]).contains("Direct • verified • 158 ms"))
+        host.disconnect(permanent: false)
+        #expect(host.health.events.count == 16)
+        host.disconnect()
+        #expect(host.health.events.isEmpty)
+        #expect(!Diagnostics.report([host]).contains("Recent connection events"))
+    }
+
     @Test func timingReportUsesBoundedSamplesAndOmitsIdentity() throws {
         var samples = TimingSamples()
         #expect(samples.percentile(50) == nil)
@@ -690,6 +712,8 @@ struct EngineTests {
         host.health.lostLink(BridgeFailure.timeout, silenceMs: 738)
         host.health.lostView(BridgeFailure.remote("secret hostname"))
         host.health.stalledInput = 1
+        host.record(.inputTimeout)
+        host.record(.linkClosed, duration: 175)
         let report = Diagnostics.report([host])
         #expect(report.contains("quiet before last link loss 738 ms") && report.contains("link timeouts=1"))
         #expect(report.contains("receipt timeouts • scroll=0 • input=1"))
@@ -1536,6 +1560,8 @@ struct EngineTests {
         try await f.until { f.terminal.canType }
         #expect(try f.views(2) == [right])
         #expect(f.host.health.viewerClosures == 1 && f.host.health.repairedViews == 1)
+        #expect(f.host.health.events.map(\.kind) == [.viewerClosed, .viewerRepaired])
+        #expect((f.host.health.events.last?.duration ?? -1) >= 50)
         #expect(other.live === previous && other.canType && f.bridge.unacknowledgedWrites == 1)
         let report = Diagnostics.report([f.host])
         #expect(report.contains("view closed=1") && report.contains("recovered=1"))

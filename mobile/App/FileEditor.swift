@@ -45,7 +45,7 @@ struct FileEditor: View {
                     .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .background(.orange.opacity(0.12))
             }
-            SourceEditor(draft: draft, view: $textView, line: $line, column: $column)
+            SourceEditor(text: $draft.text, editable: !draft.saving, view: $textView, line: $line, column: $column)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 4) {
                 Button("Indent", systemImage: "increase.indent") { textView?.insertText("    ") }
@@ -169,15 +169,18 @@ struct FileEditor: View {
     }
 }
 
-private struct EditorTool: ButtonStyle {
+struct EditorTool: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(minWidth: 41, minHeight: 44).contentShape(.rect)
+        configuration.label.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
             .opacity(configuration.isPressed ? 0.5 : 1)
     }
 }
 
-private struct SourceEditor: UIViewRepresentable {
-    let draft: FileDraft
+struct SourceEditor: UIViewRepresentable {
+    @Binding var text: String
+    let editable: Bool
+    var initialSelection: NSRange?
+    var remember: ((NSRange) -> Void)?
     @Binding var view: UITextView?
     @Binding var line: Int
     @Binding var column: Int
@@ -201,23 +204,41 @@ private struct SourceEditor: UIViewRepresentable {
         editor.keyboardDismissMode = .interactive
         editor.alwaysBounceVertical = true
         editor.textContainerInset = .init(top: 16, left: 10, bottom: 28, right: 10)
-        editor.text = draft.text
-        Task { @MainActor [weak editor] in view = editor }
+        editor.text = text
+        if let range = initialSelection, Range(range, in: text) != nil {
+            editor.selectedRange = range
+        }
+        Task { @MainActor [weak editor] in
+            guard let editor else { return }
+            view = editor
+            if initialSelection != nil {
+                editor.layoutIfNeeded()
+                editor.scrollRangeToVisible(editor.selectedRange)
+                context.coordinator.textViewDidChangeSelection(editor)
+            }
+        }
         return editor
     }
     func updateUIView(_ editor: UITextView, context: Context) {
         context.coordinator.parent = self
-        editor.font = preferences.type.font()
-        editor.textColor = UIColor(rgb: theme.foreground)
-        editor.isEditable = !draft.saving
+        let settings = preferences.type
+        let base = settings.font().withSize(max(15, settings.size))
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: base, maximumPointSize: max(25, settings.size),
+            compatibleWith: editor.traitCollection)
+        if editor.font != font { editor.font = font }
+        let foreground = UIColor(rgb: theme.foreground)
+        if editor.textColor != foreground { editor.textColor = foreground }
+        if editor.isEditable != editable { editor.isEditable = editable }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: SourceEditor
         private var work: Task<Void, Never>?
         init(_ parent: SourceEditor) { self.parent = parent }
-        func textViewDidChange(_ textView: UITextView) { parent.draft.text = textView.text }
+        func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
         func textViewDidChangeSelection(_ textView: UITextView) {
+            parent.remember?(textView.selectedRange)
             work?.cancel()
             work = Task { @MainActor [weak self, weak textView] in
                 try? await Task.sleep(for: .milliseconds(90))

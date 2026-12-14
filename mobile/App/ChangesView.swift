@@ -246,6 +246,17 @@ private struct PatchView: View {
         }
         .navigationTitle((file.path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !terminal.raw && !repo.readOnly && version == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        ProjectPicker(host: host, terminal: terminal,
+                            initial: ProjectTarget(path: file.path, root: repo.root, folder: folder,
+                                                   line: selected.flatMap { patch?.lines[$0].after } ?? 1))
+                    } label: {
+                        Label("Open working file", systemImage: "doc.text")
+                    }.disabled(busy).accessibilityIdentifier("patch-open-file")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 ReviewNotesLink(host: host, terminal: terminal, folder: folder)
             }

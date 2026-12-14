@@ -124,6 +124,9 @@ extension Fleet {
         }
         bind(String(localized: "Files"), "o") { self.panel = .files(host.id, terminal.id) }
         if !terminal.raw {
+            bind(String(localized: "Open file"), "o", [.command, .shift]) {
+                self.panel = .project(host.id, terminal.id)
+            }
             bind(String(localized: "Workspaces"), "j", [.command, .alternate]) {
                 self.panel = .workspaces(host.id, terminal.id)
             }

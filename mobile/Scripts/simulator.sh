@@ -56,6 +56,14 @@ git -c user.name=Test -c user.email=fixture@example.invalid commit -qam 'Review 
 printf 'let title = "Moonship"\n' >Window.swift
 git add Window.swift
 printf 'let title = "Moonship Duo"\n' >Window.swift
+if [[ "${MS_TEST_PROJECT_FILES:-}" == 1 ]]; then
+    mkdir -p Sources/Views Tests Docs Config Sources/Utilities
+    printf 'struct Orbit {\n    let title = "Moonship"\n    let moons = 7\n}\n' >Sources/Views/Orbit.swift
+    printf 'A draft on the device\n' >Conflict.txt
+    printf 'The first line\nThe second line\n' >Field.txt
+    touch Sources/Views/Search.swift Sources/Utilities/Path.swift Tests/OrbitTests.swift Config/build.yml
+    touch Docs/Roadmap.md Docs/İçerik.md .env
+fi
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     first=$("$MS_TEST_BIN" open --tab -- "$(command -v python3)" -I -B -u "$codex_script" "$MS_TEST_DIR" "$codex_cli")
 elif [[ -n "${MS_TEST_LOAD:-}" ]]; then

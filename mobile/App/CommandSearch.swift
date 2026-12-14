@@ -10,7 +10,7 @@ struct CommandSearch {
         query = Self.normalize(text.trimmingCharacters(in: .whitespacesAndNewlines))
         terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
     }
-    private static func normalize(_ text: String) -> String {
+    static func normalize(_ text: String) -> String {
         text.folding(
             options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive],
             locale: Locale(identifier: "en_US_POSIX")
@@ -149,6 +149,7 @@ extension WorkspaceKey {
         case "⇧⌘E": "square.and.pencil"
         case "⇧⌘B", "⌥⌘B": "globe"
         case "⌘O": "folder"
+        case "⇧⌘O": "doc.text.magnifyingglass"
         case "⇧⌘G": "arrow.triangle.branch"
         case "⌘J": "bubble.left.and.bubble.right"
         case "⇧⌘J": "hand.raised"
@@ -191,6 +192,7 @@ extension WorkspaceKey {
         case "⌥⇧⌘↑", "⌥⇧⌘↓": "prompt shell OSC 133 history komut istemi geçmiş"
         case "⇧⌘G": "git diff stage"
         case "⌘O": "sftp file"
+        case "⇧⌘O": "open project file quick find line source code edit search dosya proje satır kod düzenle"
         case "⌘,": "preferences font theme appearance renk"
         default: ""
         }

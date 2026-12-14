@@ -139,6 +139,8 @@ final class Terminal: Identifiable {
     @ObservationIgnored let recovery = DraftWriter()
     var draft = "" { didSet { scheduleDraft(.command) } }
     var fileDraft: FileDraft?
+    var projectDrafts = [ProjectDraft]()
+    var recentFiles = RecentProjectFiles()
     var rawPipe: (any TerminalPipe)?
     var roaming: MoshPipe? { rawPipe as? MoshPipe }
     var shellIssue: String?
@@ -166,7 +168,16 @@ final class Terminal: Identifiable {
 
     @ObservationIgnored weak var inputOwner: TerminalInput?
     enum InputIssue { case unsent, unconfirmed }
-    var inputIssue: InputIssue?
+    var inputIssue: InputIssue? {
+        didSet {
+            guard inputIssue != oldValue else { return }
+            switch inputIssue {
+            case .unsent: host?.record(.unsent)
+            case .unconfirmed: host?.record(.uncertain)
+            case nil: host?.record(.resumed)
+            }
+        }
+    }
     var inputRejected: Bool { inputIssue != nil }
     var drawing = false
 
@@ -300,6 +311,7 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var lastOpened: ContinuousClock.Instant?
     @ObservationIgnored private var finishedScreen = false
     @ObservationIgnored private var repairingView = false
+    @ObservationIgnored private var repairStart: ContinuousClock.Instant?
     private(set) var needsScreenRefresh = false
 
     private func stopRetry() {
@@ -307,6 +319,7 @@ final class Terminal: Identifiable {
         retry = nil
         retryCount = 0
         repairingView = false
+        repairStart = nil
         lastOpened = nil
         needsScreenRefresh = false
     }
@@ -339,6 +352,12 @@ final class Terminal: Identifiable {
         releaseViewer()
         guard stillVisible(on: bridge) else { return }
         host?.health.lostView(error)
+        switch error as? BridgeFailure {
+        case .timeout: host?.record(.viewerStalled)
+        case .ended, .disconnected: host?.record(.viewerClosed)
+        default: host?.record(.viewerError)
+        }
+        if repairStart == nil { repairStart = .now }
         repairingView = true
         if let lastOpened, .now - lastOpened > .seconds(5) { retryCount = 0 }
         lastOpened = nil
@@ -369,6 +388,8 @@ final class Terminal: Identifiable {
         guard let bridge = host?.bridge, stillVisible(on: bridge), !ready else { return }
         stopRetry()
         host?.health.manualRefreshes += 1
+        host?.record(.manualRefresh)
+        repairStart = .now
         repairingView = true
         releaseViewer()
         attach()
@@ -547,6 +568,11 @@ final class Terminal: Identifiable {
         if repairingView {
             repairingView = false
             host?.health.repairedViews += 1
+            let elapsed = repairStart.map { ($0.duration(to: .now)).components }
+            host?.record(.viewerRepaired, duration: elapsed.map {
+                Int($0.seconds * 1000 + $0.attoseconds / 1_000_000_000_000_000)
+            })
+            repairStart = nil
         }
         host?.receivedGrid(id)
         selection = nil

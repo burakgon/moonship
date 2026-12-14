@@ -25,7 +25,69 @@ struct TimingSamples {
     }
 }
 
-/// Session counters only, cleared on disconnect. Do not retain errors,
+/// Diagnostic snapshots contain no connection identifiers, addresses,
+/// user text or OS errors. The monotonic time stays in memory and only
+/// relative ages are shown or copied.
+struct ConnectionEvent: Identifiable {
+    enum Transport: String {
+        case direct = "Direct"
+        case ssh = "SSH"
+        case mosh = "Mosh"
+    }
+    enum Kind: String {
+        case verifying, verified, verificationFailed, linkClosed, linkTimeout, gridReady
+        case viewerClosed, viewerStalled, viewerError, viewerRepaired, manualRefresh
+        case listRetry, scrollTimeout, inputTimeout, unsent, uncertain, resumed
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .verifying: "Checking after return"
+            case .verified: "Connection verified"
+            case .verificationFailed: "Return check timed out"
+            case .linkClosed: "Connection interrupted"
+            case .linkTimeout: "Connection timed out"
+            case .gridReady: "Terminal ready again"
+            case .viewerClosed: "Screen stream ended"
+            case .viewerStalled: "Screen update timed out"
+            case .viewerError: "Screen update failed"
+            case .viewerRepaired: "Screen restored"
+            case .manualRefresh: "Screen refresh requested"
+            case .listRetry: "Requesting terminal list again"
+            case .scrollTimeout: "Scroll response timed out"
+            case .inputTimeout: "Input response timed out"
+            case .unsent: "Input wasn’t sent"
+            case .uncertain: "Input confirmation lost"
+            case .resumed: "Typing resumed"
+            }
+        }
+    }
+
+    let id: Int
+    let instant: ContinuousClock.Instant
+    let kind: Kind
+    let transport: Transport
+    let duration: Int?
+
+    func age(at now: ContinuousClock.Instant) -> Int {
+        max(0, Int((now - instant).components.seconds))
+    }
+
+    func summary(at now: ContinuousClock.Instant) -> String {
+        let value = duration.map { " • \($0) ms" } ?? ""
+        return "-\(age(at: now))s • \(transport.rawValue) • \(kind.rawValue)" + value
+    }
+}
+
+@MainActor
+extension Computer {
+    func record(_ kind: ConnectionEvent.Kind, duration: Int? = nil) {
+        let transport: ConnectionEvent.Transport =
+            directDestination != nil ? .direct : profile.usesMosh ? .mosh : .ssh
+        health.record(kind, transport, duration: duration)
+    }
+}
+
+/// Session measurements, cleared on disconnect. Do not retain errors,
 /// terminal IDs or addresses, even for a transient failure.
 struct ConnectionHealth {
     private(set) var timedOut = 0
@@ -39,6 +101,28 @@ struct ConnectionHealth {
     var manualRefreshes = 0
     var stalledScroll = 0
     var stalledInput = 0
+    private(set) var events: [ConnectionEvent] = []
+    private var serial = 0
+
+    mutating func record(
+        _ kind: ConnectionEvent.Kind, _ transport: ConnectionEvent.Transport,
+        duration: Int? = nil, now: ContinuousClock.Instant = .now
+    ) {
+        // A single failed connection can close many adjacent screens.
+        // Keep the incident in order without filling the list with copies.
+        if let last = events.last,
+            last.kind == kind && last.transport == transport
+                && now - last.instant < .milliseconds(250)
+        {
+            return
+        }
+        if events.count == 16 { events.removeFirst() }
+        serial &+= 1
+        events.append(
+            ConnectionEvent(
+                id: serial, instant: now, kind: kind,
+                transport: transport, duration: duration))
+    }
 
     mutating func lostLink(_ error: Error, silenceMs: Int?) {
         if error as? BridgeFailure == .timeout { timedOut += 1 } else { closed += 1 }
@@ -106,6 +190,11 @@ struct Diagnostics {
                 )
             }
             if let ms = host.lastRecoveryMs { lines.append("loss to fresh grid \(ms) ms") }
+            if !health.events.isEmpty {
+                let now = ContinuousClock.now
+                lines.append("Recent connection events")
+                lines.append(contentsOf: health.events.map { $0.summary(at: now) })
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -174,6 +263,13 @@ struct DiagnosticsView: View {
                     if health.stalledInput > 0 {
                         LabeledContent("Input timeouts", value: String(health.stalledInput))
                     }
+                    if !health.events.isEmpty {
+                        NavigationLink {
+                            ConnectionHistory(host: host)
+                        } label: {
+                            Label("Connection history", systemImage: "clock.arrow.circlepath")
+                        }.accessibilityIdentifier("connection-history")
+                    }
                     if host.profile.usesStandby {
                         LabeledContent("Standby connection", value: host.standby.status.label)
                         LabeledContent("Standby switches", value: String(host.standby.switches))
@@ -205,5 +301,45 @@ struct DiagnosticsView: View {
             }
         }
         .navigationTitle("Diagnostics").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ConnectionHistory: View {
+    let host: Computer
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let now = ContinuousClock.now
+            List {
+                Section {
+                    ForEach(host.health.events.reversed()) { event in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(event.kind.title)
+                                Text(verbatim: event.transport.rawValue)
+                                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 2)
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(Duration.seconds(event.age(at: now)), format: .time(pattern: .minuteSecond))
+                                    .font(.subheadline.monospacedDigit())
+                                    .accessibilityLabel(Text("Seconds ago: \(event.age(at: now))"))
+                                if let elapsed = event.duration {
+                                    Text(verbatim: "\(elapsed) ms")
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.accessibilityElement(children: .combine).padding(.vertical, 3)
+                    }
+                } header: {
+                    Text("Time since each event")
+                } footer: {
+                    Text(
+                        "The last 16 events stay on this device until you disconnect. No terminal contents are recorded."
+                    )
+                }
+            }
+        }
+        .navigationTitle("Connection history").navigationBarTitleDisplayMode(.inline)
     }
 }

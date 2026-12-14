@@ -336,6 +336,28 @@ Terminali kapattığında klasör ve dal silinmez.
 Bilgisayarda en az Moonship 0.10.0 gerekir. İşlem sırasında bağlantı
 kesilirse yeniden denemeden önce listede yeni klasörü kontrol et.
 
+## Dosya bul, düzenle ve satır hakkında soru sor
+
+1. Terminal menüsünde **Dosya aç**’a dokun veya ⇧⌘O tuşlarına bas.
+   Dosyanın adından birkaç harf yaz. `ekran:42` yazarak doğrudan 42. satıra
+   gidebilirsin. Arama seçili terminalin projesiyle sınırlıdır.
+2. **Değişiklikler** içinde de bir satır seçip **Çalışma dosyasını aç**’a
+   dokunabilirsin. Açılan dosya bilgisayardaki güncel kopyadır.
+3. Metin seç veya imleci bir satıra getir. **Ajana sor**, seçimi dosya yolu
+   ve satır numarasıyla birlikte taslağa ekler. Sorunu yazıp alıcıyı kontrol
+   ettikten sonra gönder. Bilgisayardaki dosya bu sırada değişmez.
+4. Düzenledikten sonra **Kaydet**’e dokun. Başka biri dosyayı değiştirdiyse
+   **Dosyayı denetle** ile iki sürüme bak. **Taslağımı tut**’u seçsen de
+   bilgisayara yazmak için tekrar **Kaydet**’e dokunman gerekir.
+   Bağlantı kaydetme sırasında kesilirse de önce dosyayı denetle.
+
+Bilgisayarda en az Moonship 0.14.0 gerekir. Git projelerinde arama izlenen
+dosyaları ve Git’in dışlamadığı görünür kaynakları kapsar. Diğer klasörlerde
+yalnızca o klasördeki görünür dosyalar aranır. UTF-8 metinler için sınır
+512 KiB. Diğer dosyaları aktarmak için **Dosyalar**’ı aç. Üzerinde çalıştığın
+taslaklar terminal açıkken uygulama belleğinde kalır. Terminali kapatmadan
+ve uygulamadan çıkmadan önce kaydet.
+
 ## Ajanı yeni sekmede aç
 
 1. Terminali seç. **Asistanlar** veya **Ajan gelen kutusu** içinde
@@ -403,10 +425,16 @@ vermek için **Asistanlar** içindeki **Sor** veya **Görev** seçeneğini kulla
 | ⇧⌘M · ⇧⌘E | Yüzen terminal · Yaz |
 | ⌘J | Moonship’te Asistanlar, SSH’ta Oturumlar ve sekmeler |
 | ⇧⌘J | Sıradaki yanıt bekleyen ajana geç veya Etkinlik’i aç |
+| ⇧⌘O · ⌘S | Projede dosya aç · Açık dosyayı kaydet |
 | ⌘O · ⇧⌘G · ⇧⌘B | Dosyalar · Değişiklikler · Tarayıcı |
 | ⇧⌘A | Etkinlik |
 
 ## Ağ değiştiğinde
+
+Bir kesinti kendiliğinden düzeldiyse **Tanılama** ekranından **Bağlantı
+geçmişi**’ne bak. Ekran akışı, terminal listesi, kaydırma ve tuş onayları
+ayrı izlenir. Son 16 olay bellekte kalır. Bilgisayarla bağlantıyı kendin
+kapattığında geçmiş silinir. Komutlar ve ekran metni rapora eklenmez.
 
 iOS bir ağ değişikliği bildirdiğinde veya klavye açılıp ekran boyutu
 değiştiğinde aynı oturumda yazmayı sürdürebilirsin. Bağlantı gerçekten

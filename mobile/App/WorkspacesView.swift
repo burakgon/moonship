@@ -6,6 +6,7 @@ private typealias Checkout = MoonshipBridge.Workspace
 /// Routes carry immutable IDs, never positions in a possibly changing list.
 private enum WorkspaceRoute: Hashable {
     case create
+    case files
     case sessions(Data)
     case folders
 }
@@ -64,6 +65,10 @@ struct WorkspacesView: View {
             .toolbar {
                 if !noRepo {
                     ToolbarItem(placement: .primaryAction) {
+                        Button("Open file", systemImage: "doc.text.magnifyingglass") { path.append(.files) }
+                            .accessibilityIdentifier("workspace-open-file")
+                    }
+                    ToolbarItem(placement: .primaryAction) {
                         Button("Open folder", systemImage: "folder") { path.append(.folders) }
                             .accessibilityIdentifier("workspace-folders")
                     }
@@ -71,6 +76,8 @@ struct WorkspacesView: View {
             }
             .navigationDestination(for: WorkspaceRoute.self) { route in
                 switch route {
+                case .files:
+                    ProjectPicker(host: host, terminal: terminal)
                 case .create:
                     if let project {
                         WorkspaceForm(

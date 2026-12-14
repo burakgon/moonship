@@ -63,6 +63,9 @@ struct KeyStrip: View {
                         fleet.panel = .files(host.id, terminal.id)
                     }
                     if !terminal.raw {
+                        Button("Open file", systemImage: "doc.text.magnifyingglass") {
+                            fleet.panel = .project(host.id, terminal.id)
+                        }
                         Button("Workspaces", systemImage: "square.stack.3d.up") {
                             fleet.panel = .workspaces(host.id, terminal.id)
                         }

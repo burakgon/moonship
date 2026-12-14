@@ -271,6 +271,13 @@ struct WorkspaceTools: View {
             tile("Floating terminal", "pip")
         }
         .accessibilityIdentifier("floating-picker")
+        if !terminal.raw {
+            Button {
+                fleet.panel = .project(host.id, terminal.id)
+            } label: {
+                tile("Open file", "doc.text.magnifyingglass")
+            }.accessibilityIdentifier("project-open")
+        }
         Button {
             fleet.panel = .files(host.id, terminal.id)
         } label: {
