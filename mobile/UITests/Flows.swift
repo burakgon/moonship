@@ -2438,7 +2438,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["SSH only"].exists)
         capture("Verified QR connection")
-        app.navigationBars["Direct"].buttons.firstMatch.tap()
+        // On the Duo cover, the system places Back in the side controls.
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        try XCTUnwrap(back, app.debugDescription).tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         visibleButton("Close").tap()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8))
         try reviewPatchInDraft()
