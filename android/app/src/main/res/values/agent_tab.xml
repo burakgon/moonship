@@ -4,6 +4,9 @@
     <string name="agent_tab_permissions">Access for this tab</string>
     <string name="agent_tab_browser">Share browser pages</string>
     <string name="agent_tab_browser_note">The agent can read and control this terminal’s browser pages, including sites where you’re signed in.</string>
+    <string name="agent_tab_git">Allow Git review</string>
+    <string name="agent_tab_git_note">Share changes, diffs, history and worktree names for the project in this folder. These tools are read-only and limited to this tab.</string>
+    <string name="agent_tab_git_upgrade">Git review needs a newer version of Moonship on the computer. Check the terminal list and update Moonship before trying again.</string>
     <string name="agent_tab_questions">Show agent questions</string>
     <string name="agent_tab_questions_note">Send filtered question text to Moonship when the agent needs your input.</string>
     <string name="agent_tab_codex">The local Codex hook also receives your prompts. Moonship doesn’t store the prompt text.</string>

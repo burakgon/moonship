@@ -171,13 +171,29 @@ class CoreIntegrationTest {
                     }
                 }
             }
-            verifyGrants(supported.getOrThrow(), "Interactive codex B1 Q1")
+            verifyGrants(supported.getOrThrow(), "Interactive codex B1 Q1 R0")
+            val gitExpected = System.getenv("MOONSHIP_TEST_REVIEW")?.toBooleanStrictOrNull()
+            val review = first.copy(gitReview = true).attempt()
+            val granted = runCatching { review.open(bridge::request) }
+            if (gitExpected != null) assertEquals(gitExpected, granted.isSuccess)
+            if (granted.isSuccess) {
+                val id = granted.getOrThrow()
+                verifyGrants(id, "Interactive codex B1 Q1 R1")
+                val changed = TabAttempt(first, review.key)
+                val reused = runCatching { changed.open(bridge::request) }.exceptionOrNull() as LinkException
+                assertEquals(Failure.Remote, reused.failure)
+                bridge.request(Request.close(id, emptyList()))
+            } else {
+                val error = (granted.exceptionOrNull() as LinkException).failure
+                assertTrue(error in setOf(Failure.Unsupported, Failure.Ended))
+                assertTrue(bridge.ping() >= 0)
+            }
             for (program in AgentProgram.entries) {
                 val questions = program != AgentProgram.OpenCode
-                val tab = first.copy(program = program, browser = false, questions = questions)
+                val tab = first.copy(program = program, browser = false, questions = questions, gitReview = granted.isSuccess)
                 val attempt = tab.attempt()
                 val id = attempt.open(bridge::request)
-                verifyGrants(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0}")
+                verifyGrants(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0} R${if (tab.gitReview) 1 else 0}")
                 assertEquals(id, attempt.open(bridge::request))
                 val changedGrants = TabAttempt(tab.copy(browser = true), attempt.key)
                 val failure = runCatching { changedGrants.open(bridge::request) }.exceptionOrNull() as LinkException

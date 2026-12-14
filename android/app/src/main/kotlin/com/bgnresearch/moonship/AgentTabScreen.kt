@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +23,13 @@ import com.bgnresearch.moonship.bridge.AgentTab
 
 @Composable
 internal fun AgentTabScreen(fleet: Fleet, page: AgentTabPage) {
+    key(page.sent, page.problem) {
+        AgentTabContent(fleet, page)
+    }
+}
+
+@Composable
+private fun AgentTabContent(fleet: Fleet, page: AgentTabPage) {
     val context = LocalContext.current
     val tab = page.tab
     Page(t(R.string.agent_tab_new), fleet::back, page.profile.name, tools = {
@@ -33,7 +41,13 @@ internal fun AgentTabScreen(fleet: Fleet, page: AgentTabPage) {
         if (page.problem != null) ErrorNote(page.problem?.let { t(it) })
         if (page.sent) {
             if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else Action(t(R.string.all_terminals), icon = G.List) { page.showList(fleet) }
+            else {
+                Action(t(R.string.all_terminals), icon = G.List) { page.showList(fleet) }
+                if (page.current && tab != null) {
+                    Section(tab.program.label)
+                    GrantSummary(tab)
+                }
+            }
         } else {
             Section(t(R.string.agent_choose))
             if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -43,11 +57,14 @@ internal fun AgentTabScreen(fleet: Fleet, page: AgentTabPage) {
                 Section(t(R.string.agent_tab_permissions))
                 Group {
                     Grant("browser", G.Globe, R.string.agent_tab_browser, t(R.string.agent_tab_browser_note),
-                        tab.browser, page.editable) { page.grants(it, tab.questions) }
+                        tab.browser, page.editable) { page.grants(it, tab.questions, tab.gitReview) }
+                    Rule()
+                    Grant("git", G.GitBranch, R.string.agent_tab_git, t(R.string.agent_tab_git_note),
+                        tab.gitReview, page.editable) { page.grants(tab.browser, tab.questions, it) }
                     Rule()
                     val supported = tab.program != AgentProgram.OpenCode
                     Grant("questions", G.MessageCircleQuestionMark, R.string.agent_tab_questions, tab.questionNote(),
-                        tab.questions, page.editable && supported) { page.grants(tab.browser, it) }
+                        tab.questions, page.editable && supported) { page.grants(tab.browser, it, tab.gitReview) }
                 }
                 Action(t(R.string.agent_tab_review), Modifier.testTag("tab-review"), G.ShieldCheck,
                     enabled = page.editable && tab.valid && tab.program in page.installed, onClick = page::prepare)
@@ -66,11 +83,7 @@ internal fun AgentTabScreen(fleet: Fleet, page: AgentTabPage) {
     page.review?.let { selection ->
         Sheet(t(R.string.agent_tab_confirm, selection.program.label), page::cancel) {
             Source(page)
-            Group {
-                GrantReview(R.string.agent_tab_browser, selection.browser, t(R.string.agent_tab_browser_note))
-                Rule()
-                GrantReview(R.string.agent_tab_questions, selection.questions, selection.questionNote())
-            }
+            GrantSummary(selection)
             if (!page.current) ErrorNote(t(R.string.agent_tab_stale))
             Action(t(R.string.start), Modifier.testTag("tab-start"), G.Play,
                 enabled = page.current && !page.busy && selection.program in page.installed) {
@@ -132,6 +145,17 @@ private fun Grant(
     Detail(t(label), Modifier.testTag("tab-$name").toggleable(granted, enabled, Role.Switch, onValueChange = change),
         subtitle = note, icon = icon, enabled = enabled,
         end = { Switch(granted, onCheckedChange = null, enabled = enabled) })
+}
+
+@Composable
+private fun GrantSummary(selection: AgentTab) {
+    Group {
+        GrantReview(R.string.agent_tab_browser, selection.browser, t(R.string.agent_tab_browser_note))
+        Rule()
+        GrantReview(R.string.agent_tab_git, selection.gitReview, t(R.string.agent_tab_git_note))
+        Rule()
+        GrantReview(R.string.agent_tab_questions, selection.questions, selection.questionNote())
+    }
 }
 
 @Composable
