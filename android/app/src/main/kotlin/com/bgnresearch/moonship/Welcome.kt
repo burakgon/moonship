@@ -183,8 +183,7 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
             else Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
         }) {
-            MailboxTool(fleet)
-            ActivityTool(fleet)
+            ActivityTool(fleet, onlyWaiting = true)
             Tool(G.Settings, t(R.string.settings)) { fleet.open(Panel.Settings) }
             Tool(G.Plus, t(R.string.add_computer)) { fleet.open(Panel.Add) }
         }
@@ -193,6 +192,13 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                QuickTool(G.MessagesSquare, R.string.inbox, "all-mail") { fleet.open(Mailbox(fleet)) }
+                QuickTool(G.Activity, R.string.activity, "all-activity") { fleet.open(Panel.Activity) }
+                QuickTool(G.Server, R.string.servers, "all-servers", enabled = fleet.saved.any { it.canReadServices }) {
+                    allow { fleet.open(ServicesPage()) }
+                }
+            }
             if (fleet.saved.size > 2) Field(query, t(R.string.search), icon = G.Search) { query = it }
             if (shown.isEmpty()) CopyText(t(if (fleet.saved.isEmpty()) R.string.no_computers else R.string.no_results))
             for (host in shown) key(host.id) {
@@ -292,6 +298,12 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                     Rule()
                     Detail(t(R.string.forget_direct), icon = G.Trash, danger = true) { host.revoke(true) }
                 }
+            }
+        }
+        if (host.canReadServices) Group {
+            Detail(t(R.string.web_apps), Modifier.testTag("manage-servers"),
+                subtitle = if (host.interactive) null else t(R.string.web_tunnel_private), icon = G.Server) {
+                allow { fleet.open(ServicesPage(host)) }
             }
         }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)

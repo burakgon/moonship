@@ -42,6 +42,7 @@ import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.flow.map
 
 internal val LocalFold = compositionLocalOf<FoldingFeature?> { null }
+internal val LocalFleet = staticCompositionLocalOf<Fleet> { error("Window not attached") }
 
 class MainActivity : ComponentActivity() {
     private val fleet by viewModels<Fleet>()
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     onDispose { }
                 }
-                CompositionLocalProvider(LocalFold provides fold) {
+                CompositionLocalProvider(LocalFold provides fold, LocalFleet provides fleet) {
                     Root(fleet, ::authenticate)
                 }
             }
@@ -180,6 +181,9 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is ReviewPage -> ReviewScreen(fleet, page)
                             is AgentPage -> AgentScreen(fleet, page)
                             is Mailbox -> MailboxScreen(page)
+                            is BrowserPage -> BrowserScreen(fleet, page)
+                            is ServicesPage -> ServicesScreen(fleet, page)
+                            is PortsPage -> PortsScreen(fleet, page)
                             is AgentLibrary -> AgentLibraryScreen(fleet, page)
                         }
                     }

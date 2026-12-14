@@ -71,8 +71,7 @@ internal fun UsageView(report: UsageReport, program: AgentProgram) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val caption = when {
                     sample != null -> atTime(sample.time)
-                    samples.size == 1 -> t(R.string.usage_one)
-                    else -> t(R.string.usage_total, samples.size)
+                    else -> androidx.compose.ui.res.pluralStringResource(R.plurals.usage_total, samples.size, samples.size)
                 }
                 CopyText(caption)
                 Text(count.format(summary.sumOf { it.total }), fontSize = 32.sp, fontWeight = FontWeight.SemiBold,

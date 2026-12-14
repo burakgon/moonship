@@ -93,6 +93,7 @@ internal class Computer(
         private set
     val sessions = mutableStateMapOf<Int, Session>()
     val agents = AgentBook(this)
+    val browser = WebBrowser(this)
     val facts = mutableStateMapOf<Int, Facts>()
     var floating by mutableStateOf<Int?>(null)
         private set
@@ -303,6 +304,7 @@ internal class Computer(
 
     private fun established() {
         phase = Phase.Online
+        browser.resume()
         connectedBefore = true
         health = health.copy(listed = elapsed())
         liveSince = now()
@@ -489,6 +491,7 @@ internal class Computer(
         background = !value
         probe?.cancel()
         if (!value) {
+            browser.pause()
             closeQueue.keys.toList().forEach(::undoClose)
             if (link == null) connection?.cancel()
             selectedSession?.cancelInput()
@@ -508,6 +511,7 @@ internal class Computer(
                 if (current.bridge != null) current.bridge.ping() else current.login?.ssh?.check()
                 if (!background && link === current && liveSince != null) {
                     phase = Phase.Online
+                    browser.resume()
                     reconcile()
                 }
             } catch (cancelled: CancellationException) {
@@ -728,7 +732,7 @@ internal class Computer(
             try {
                 if (!localOnly) Direct.revoke(service(), access.ticket)
                 if (profile.access != access) return@launch
-                if (link?.direct != null) disconnect()
+                if (link?.direct != null) disconnect() else browser.clearDirect()
                 persist(profile.copy(direct = null, route = Route.SSH, preferDirect = false))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -749,6 +753,7 @@ internal class Computer(
 
     private fun teardown() {
         connectionId++
+        browser.pause()
         borrowed.toList().forEach(BytePipe::close)
         borrowed.clear()
         connection?.cancel()
@@ -785,6 +790,7 @@ internal class Computer(
         wantsConnection = false
         failure = null
         phase = Phase.Idle
+        browser.close()
         teardown()
         lostAt = null
         temporary = null

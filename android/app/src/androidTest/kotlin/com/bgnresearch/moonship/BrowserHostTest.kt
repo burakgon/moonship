@@ -1,0 +1,291 @@
+package com.bgnresearch.moonship
+
+import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import org.json.JSONArray
+import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+internal class BrowserHostTest : EmulatorClient() {
+    private fun press(tag: String) {
+        ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun openServer(stopped: Boolean = false): BrowserPage {
+        val device = ui.runOnUiThread { host }
+        if (stopped) {
+            ui.runOnUiThread { device.disconnect(); fleet.home() }
+            waitFor("stopped computer can list paired services") { device.canReadServices && device.phase == Phase.Idle }
+            capture("paired-computers")
+            press("quick-all-servers")
+        } else {
+            openTerminal()
+            ui.onNodeWithTag("workspace-tools").performClick()
+            click("quick-servers")
+        }
+        waitFor("approved development listeners") {
+            (fleet.panel as? ServicesPage)?.reports?.get(device.id)?.values?.size == 2
+        }
+        ui.onNodeWithTag("server-search").performTextInput("guest 4173")
+        waitFor("account and port search") { (fleet.panel as? ServicesPage)?.query == "guest 4173" }
+        press("server-${device.id}-4173")
+        waitFor("review before dialing") { (fleet.panel as? ServicesPage)?.choice?.service?.runtime == "Vite" }
+        assertTrue(ui.runOnUiThread { device.browser.ports.isEmpty() && device.browser.tabs.isEmpty() })
+        capture("web-confirm")
+        press("preview-start")
+        waitFor("interactive WebView over the authenticated tunnel", 25_000) {
+            val tab = (fleet.panel as? BrowserPage)?.tab
+            tab?.loadedPage == true && tab.title.contains("Atlas")
+        }
+        val page = ui.runOnUiThread { fleet.panel as BrowserPage }
+        assertTrue(ui.runOnUiThread {
+            val tab = page.tab!!
+            tab.port?.remote == 4173 && tab.address.authority == "localhost:4173" &&
+                !tab.address.url.contains(tab.port.link.localHost) &&
+                tab.view?.settings?.allowFileAccess == false && tab.view?.settings?.allowContentAccess == false
+        })
+        return page
+    }
+
+    private fun script(tab: WebTab, code: String): String {
+        val response = AtomicReference<String?>()
+        ui.runOnUiThread { tab.view!!.evaluateJavascript(code) { response.set(it) } }
+        ui.waitUntil(5000) { response.get() != null }
+        return response.get()!!
+    }
+
+    private fun tap(tab: WebTab, selector: String) {
+        val point = JSONArray(script(tab, """(() => {
+            const r = document.querySelector('$selector').getBoundingClientRect()
+            return [(r.left+r.width/2)/window.innerWidth, (r.top+r.height/2)/window.innerHeight]
+        })()"""))
+        ui.onNodeWithTag("browser-view").performTouchInput {
+            click(Offset(width * point.getDouble(0).toFloat(), height * point.getDouble(1).toFloat()))
+        }
+    }
+
+    private fun validatePage(page: BrowserPage) {
+        val tab = ui.runOnUiThread { page.tab!! }
+        ui.waitUntil(8_000) { script(tab, "document.querySelector('#distance')?.textContent").contains("Ferry") }
+        tap(tab, "#visit")
+        ui.waitUntil(8_000) { script(tab, "document.querySelector('#visit')?.textContent") == "\"Trip saved\"" }
+        capture(if (tab.port?.direct == true) "direct-web" else "ssh-web")
+        tap(tab, "a")
+        waitFor("forward navigation under the original address") {
+            tab.title == "Evening plan" && tab.back && tab.address.url == "http://localhost:4173/evening"
+        }
+        press("web-back")
+        waitFor("back navigation") { tab.title.contains("Atlas") && tab.next && tab.loadedPage }
+        press("web-find")
+        ui.onNodeWithTag("browser-find").performTextInput("lighthouse")
+        waitFor("find on page") { tab.matches == 1 }
+        press("close-find")
+        press("web-full")
+        waitFor("full screen") { page.full }
+        ui.onNodeWithTag("web-show-controls").performClick()
+        waitFor("controls restored") { !page.full }
+    }
+
+    @Test fun directStoppedComputerServesOnePrivateTabWithoutStartingTerminal() {
+        loginDirect()
+        val device = ui.runOnUiThread { host }
+        val page = openServer(stopped = true)
+        val port = ui.runOnUiThread { page.tab!!.port!! }
+        assertTrue(ui.runOnUiThread {
+            device.phase == Phase.Idle && device.link == null && !device.wantsConnection &&
+                device.browser.tabs.isEmpty() && page.browser.privateSession && device.browser.saved.isEmpty()
+        })
+        validatePage(page)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertTrue(ui.runOnUiThread { port.link.closed && page.departed && page.browser.tabs.isEmpty() })
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("private preview ended") { fleet.panel !== page && !device.wantsConnection }
+    }
+
+    @Test fun sshDevelopmentServerBrowser() {
+        loginSSH()
+        val page = openServer()
+        validatePage(page)
+        resume(page)
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun directDevelopmentServerBrowser() {
+        loginDirect()
+        val page = openServer()
+        validatePage(page)
+        resume(page)
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    private fun resume(page: BrowserPage) {
+        val tab = ui.runOnUiThread { page.tab!! }
+        val port = ui.runOnUiThread { tab.port!! }
+        val local = port.local
+        val link = ui.runOnUiThread { host.connectionId }
+        val revision = ui.runOnUiThread { tab.revision }
+        ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Offline)) }
+        waitFor("verified computer reconnected", 25_000) {
+            host.connectionId != link && host.interactive && port.active && page.tab === tab
+        }
+        assertEquals(local, port.local)
+        assertEquals(revision, ui.runOnUiThread { tab.revision })
+        assertEquals("\"Coastal trail · 4.2 km · Ferry at 18:00\"", script(tab, "document.querySelector('#distance').textContent"))
+        press("browser-reload")
+        waitFor("manual reload on resumed tunnel") {
+            tab.revision > revision && tab.loadedPage && tab.title.contains("Atlas")
+        }
+        ui.activityRule.scenario.recreate()
+        waitFor("page survived recreation") { page.tab === tab && tab.loadedPage && tab.view?.isAttachedToWindow == true }
+    }
+
+    @Test fun sshTerminalLinkAddressAndHardwareShortcuts() {
+        loginSSH()
+        openTerminal()
+        val address = "http://localhost:4173/evening?view=private#notes"
+        submit("printf 'http://localhost:%s/ev%s?view=private#notes\\n' 4173 ening")
+        waitFor("terminal URL") { session.screen?.text?.contains(address) == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-browser")
+        waitFor("browser landing page") { fleet.panel is BrowserPage }
+        val page = ui.runOnUiThread { fleet.panel as BrowserPage }
+        press("suggested-web-${R.string.web_terminal_links}-0")
+        waitFor("review terminal URL") { page.edit == address }
+        press("web-go")
+        waitFor("unopened listener") { page.request?.sites?.singleOrNull()?.url == address && page.browser.ports.isEmpty() }
+        press("preview-start")
+        waitFor("evening plan") { page.tab?.loadedPage == true && page.tab?.title == "Evening plan" }
+        val tab = ui.runOnUiThread { checkNotNull(page.tab) }
+        fun key(code: Int, meta: Int = KeyEvent.META_CTRL_ON) {
+            ui.runOnUiThread {
+                for (event in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    ui.activity.dispatchKeyEvent(KeyEvent(0L, 0L, event, code, 0, meta))
+                }
+            }
+        }
+        key(KeyEvent.KEYCODE_D)
+        waitFor("bookmark shortcut") { page.tool == BrowserTool.Save }
+        press("web-save")
+        waitFor("private parameters excluded by default") {
+            val entry = page.browser.saved.singleOrNull()
+            entry?.pages?.singleOrNull()?.url == "http://localhost:4173/evening"
+        }
+        key(KeyEvent.KEYCODE_L)
+        waitFor("address shortcut") { page.replace === tab && page.edit == address }
+        ui.onNodeWithTag("web-address").performTextReplacement("http://localhost:4173/")
+        waitFor("edit address") { page.edit == "http://localhost:4173/" }
+        press("web-go")
+        waitFor("same authorized origin") { page.tab === tab && tab.title.contains("Atlas") && tab.loadedPage }
+        key(KeyEvent.KEYCODE_W)
+        waitFor("closed with shortcut") { tab.port!!.link.closed && page.browser.tabs.isEmpty() }
+        key(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        waitFor("reopen requires approval") { page.request?.sites?.singleOrNull()?.port == 4173 }
+        ui.runOnUiThread { page.request = null; host.disconnect() }
+    }
+
+    @Test fun sshForwardSearchAndCloseUsesTheExactItem() {
+        loginSSH()
+        openTerminal()
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-ports")
+        waitFor("ports page") { fleet.panel is PortsPage }
+        val page = ui.runOnUiThread { fleet.panel as PortsPage }
+        press("port-new")
+        ui.onNodeWithTag("port-remote").performTextInput("4173")
+        press("port-review")
+        waitFor("explicit approval") { page.creating?.remote == 4173 && host.browser.ports.isEmpty() }
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("manual port") { !page.adding && host.browser.ports.singleOrNull()?.active == true }
+        val port = ui.runOnUiThread { host.browser.ports.single() }
+        assertFalse(port.preview)
+        Socket("127.0.0.1", port.local).use { socket ->
+            socket.soTimeout = 6_000
+            socket.getOutputStream().write("GET /detail HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray())
+            assertTrue(socket.getInputStream().readBytes().decodeToString().contains("Ferry"))
+        }
+        ui.onNodeWithTag("port-query").performTextInput(port.local.toString())
+        waitFor("local port filter") { page.query == port.local.toString() }
+        capture("ssh-ports")
+        press("port-close-4173")
+        waitFor("closure pending") { page.removing === port && port.active }
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("only selected port closed") { port.link.closed && host.browser.ports.isEmpty() }
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun directTabsGroupsAndDisplaySettingsStayInTheSelectedAccount() {
+        loginDirect()
+        val page = openServer()
+        val browser = page.browser
+        val first = ui.runOnUiThread { checkNotNull(page.tab) }
+        press("browser-options")
+        press("web-settings")
+        click("web-width-390")
+        press("web-larger")
+        press("web-settings-close")
+        waitFor("display settings") { first.zoom > 1f && first.viewport == 390 && page.tool == null }
+        press("web-tabs")
+        press("web-duplicate")
+        waitFor("second preview pending approval") { page.request?.sites?.size == 1 && browser.tabs.size == 1 }
+        press("preview-start")
+        waitFor("duplicate with separate tunnel") {
+            page.tab !== first && browser.ports.size == 2 && page.tab?.loadedPage == true &&
+                page.tab?.viewport == 390 && page.tab?.port?.local != first.port?.local
+        }
+        val second = ui.runOnUiThread { checkNotNull(page.tab) }
+        press("web-tabs")
+        press("web-tab-before")
+        waitFor("reordered") { browser.tabs.first() === second }
+        press("tabs-save")
+        ui.onNodeWithTag("web-save-name").performTextInput("Atlas")
+        waitFor("valid name") { page.tool == BrowserTool.Save }
+        press("web-save")
+        waitFor("saved group") { browser.saved.singleOrNull()?.pages?.size == 2 && page.tool == null }
+        assertTrue(ui.runOnUiThread {
+            val group = browser.saved.single()
+            group.selected == 0 && group.pages.all { it.viewport == 390 && it.url.startsWith("http://localhost:4173") } &&
+                !host.profile.storage().toString().contains(first.port!!.link.localHost)
+        })
+        capture("direct-tabs")
+        press("browser-options")
+        press("web-mark")
+        press("web-save")
+        waitFor("saved bookmark") { browser.saved.count { it.bookmark } == 1 }
+        press("web-tabs")
+        press("web-keep")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("kept one tab") { browser.tabs.singleOrNull() === second && first.port!!.link.closed }
+        press("browser-options")
+        press("group-open")
+        press("saved-web-false-0")
+        waitFor("group approval lists every port") {
+            page.request?.sites?.map { it.port } == listOf(4173, 4173) && browser.tabs.size == 1
+        }
+        press("preview-start")
+        waitFor("verified group opened") { browser.tabs.size == 3 && browser.ports.size == 3 && page.tab?.loadedPage == true }
+        val last = ui.runOnUiThread { checkNotNull(page.tab) }
+        press("browser-options")
+        press("web-close")
+        waitFor("tab closed") { browser.tabs.size == 2 && last.port!!.link.closed }
+        press("web-tabs")
+        press("web-reopen")
+        press("preview-start")
+        waitFor("reopened with new tunnel") {
+            browser.tabs.size == 3 && page.tab?.loadedPage == true && page.tab?.port !== last.port
+        }
+        ui.runOnUiThread {
+            host.disconnect()
+            assertTrue(browser.tabs.isEmpty() && browser.ports.isEmpty())
+        }
+    }
+}

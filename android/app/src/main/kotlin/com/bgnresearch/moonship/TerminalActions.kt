@@ -350,10 +350,20 @@ private fun LinkReview(link: LinkTarget, close: () -> Unit) = WebReview(link.tar
 @Composable
 internal fun WebReview(host: Computer, url: String, close: () -> Unit) {
     val context = LocalContext.current
+    val fleet = LocalFleet.current
+    val site = remember(url) { WebAddress.parse(url, typed = false) }
     Sheet(t(R.string.terminal_link), close) {
         CopyText(t(R.string.terminal_link_review))
         SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, color = ink.tint) }
-        if (webLink(url)) Action(t(R.string.terminal_link_here), icon = G.ExternalLink) {
+        if (site != null && (site.local || site.tls)) Action(t(R.string.web_in_app), Modifier.testTag("web-in-app"), G.Globe) {
+            close()
+            if (host in fleet.saved) {
+                val page = BrowserPage(host)
+                fleet.open(page)
+                page.visit(site.url)
+            }
+        }
+        if (webLink(url) && site?.local == false) Action(t(R.string.terminal_link_here), icon = G.ExternalLink, secondary = true) {
             val intent = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
             try {
                 context.startActivity(intent)

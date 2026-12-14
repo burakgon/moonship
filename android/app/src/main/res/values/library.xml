@@ -54,8 +54,10 @@
     <string name="usage_source">Reported samples from one session. Billing and account totals can differ.</string>
     <string name="usage_failed">Couldn’t read token counts. Check Python 3 and your agent’s local files.</string>
     <string name="usage_empty">No recent token samples for %1$s.</string>
-    <string name="usage_total">Tokens in %1$d samples</string>
-    <string name="usage_one">Tokens in one sample</string>
+    <plurals name="usage_total">
+        <item quantity="one">Tokens in %1$d sample</item>
+        <item quantity="other">Tokens in %1$d samples</item>
+    </plurals>
     <string name="usage_input">Input</string>
     <string name="usage_cached">Cached input</string>
     <string name="usage_output">Output</string>

@@ -24,7 +24,7 @@
         tools:targetApi="33"
         android:supportsRtl="true"
         android:theme="@style/Theme.Moonship"
-        android:usesCleartextTraffic="false">
+        android:networkSecurityConfig="@xml/browsing_network">
         <provider
             android:name=".ShareProvider"
             android:authorities="${applicationId}.exports"

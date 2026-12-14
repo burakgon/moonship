@@ -24,7 +24,7 @@
     <string name="saved_uncertain">Terminal açılmış olabilir. Yeniden devam etmeden önce terminallerinizi kontrol edin.</string>
     <string name="saved_partial">Bu sohbetin son bölümü gösteriliyor.</string>
     <string name="saved_latest">Son iletiye git</string>
-    <string name="setup_intro">Bu bilgisayarda her ajan için Moonship entegrasyon dosyalarını kontrol edin. Uygulamadan önce değişiklikleri tek tek inceleyin.</string>
+    <string name="setup_intro">Bu bilgisayarda her ajan için Moonship entegrasyon dosyalarını kontrol edin. Uygulamadan önce her değişikliği inceleyin.</string>
     <string name="setup_check">Entegrasyonları kontrol et</string>
     <string name="setup_ready">Entegrasyon hazır</string>
     <string name="setup_review">Değişiklikleri incele</string>
@@ -54,8 +54,10 @@
     <string name="usage_source">Tek bir oturumdan bildirilen örnekler. Fatura ve hesap toplamları farklı olabilir.</string>
     <string name="usage_failed">Belirteç sayıları okunamadı. Python 3 ve ajanınızın yerel dosyalarını kontrol edin.</string>
     <string name="usage_empty">%1$s için yakın tarihli belirteç örneği yok.</string>
-    <string name="usage_total">%1$d örnekteki belirteçler</string>
-    <string name="usage_one">Bir örnekteki belirteçler</string>
+    <plurals name="usage_total">
+        <item quantity="one">%1$d örnekteki belirteçler</item>
+        <item quantity="other">%1$d örnekteki belirteçler</item>
+    </plurals>
     <string name="usage_input">Girdi</string>
     <string name="usage_cached">Önbellekten</string>
     <string name="usage_output">Çıktı</string>

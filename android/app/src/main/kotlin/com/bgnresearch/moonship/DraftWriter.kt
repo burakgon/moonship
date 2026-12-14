@@ -18,6 +18,8 @@ internal class DraftCenter(app: MoonshipApp, val scope: CoroutineScope) {
     val enabled get() = generation != null
     val pending = mutableSetOf<DraftWriter>()
 
+    // KTX edit(commit = true) discards the boolean required to confirm recovery is enabled.
+    @android.annotation.SuppressLint("UseKtx")
     fun configure(enabled: Boolean) {
         if (busy) return
         busy = true

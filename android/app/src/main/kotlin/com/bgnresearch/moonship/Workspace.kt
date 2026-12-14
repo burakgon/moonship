@@ -69,6 +69,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         if (!command) return false
         when (code) {
             KeyEvent.KEYCODE_F -> finding = Target(terminal)
+            KeyEvent.KEYCODE_L -> fleet.open(BrowserPage(host).apply { address(true) })
             KeyEvent.KEYCODE_P -> actions = Target(terminal)
             KeyEvent.KEYCODE_B -> fleet.open(Panel.Terminals(host))
             KeyEvent.KEYCODE_T -> if (host.interactive) host.newTerminal()

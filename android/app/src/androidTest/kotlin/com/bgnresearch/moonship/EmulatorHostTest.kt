@@ -2,7 +2,6 @@ package com.bgnresearch.moonship
 
 import android.graphics.Bitmap
 import android.os.Build
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,7 +13,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import com.bgnresearch.moonship.bridge.RemoteFiles
 import com.bgnresearch.moonship.bridge.DevelopmentServer
 import com.bgnresearch.moonship.bridge.ForwardRoute
 import com.bgnresearch.moonship.bridge.PortForward
@@ -31,9 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Request
@@ -47,102 +43,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Opt-in only. The Linux test host is a separate process with a disposable
- * HOME and a one-time SSH login and pairing card. No saved profiles allowed. */
 @RunWith(AndroidJUnit4::class)
-class EmulatorHostTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
-    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
-    private val options get() = InstrumentationRegistry.getArguments()
-    private val context get() = instrumentation.targetContext
-    private val fleet get() = ViewModelProvider(ui.activity)[Fleet::class.java]
-    private val host get() = checkNotNull(fleet.selected)
-    private val session get() = checkNotNull(host.selectedSession)
-    private var project = ""
-
-    private fun fixture(): JSONObject {
-        assumeTrue(BuildConfig.DEBUG && options.getString("fixture") == "yes" &&
-            Build.FINGERPRINT.contains("sdk_gphone"))
-        waitFor("loaded profile registry") { fleet.loaded }
-        assertTrue(ui.runOnUiThread { fleet.saved.isEmpty() })
-        return JSONObject(File(context.cacheDir, "test-access").readText()).also { project = it.optString("project") }
-    }
-
-    private fun waitFor(label: String, timeout: Long = 15_000, predicate: () -> Boolean) {
-        try {
-            ui.waitUntil(timeout) { ui.runOnUiThread(predicate) }
-        } catch (error: Throwable) {
-            val stage = ui.runOnUiThread {
-                val current = fleet.selected
-                val issue = (fleet.panel as? TaskPanel)?.problem?.let { context.resources.getResourceEntryName(it) }
-                "phase=${current?.phase} failure=${current?.failure} panel=${fleet.panel?.javaClass?.simpleName} " +
-                    "problem=$issue count=${current?.sessions?.size} ready=${current?.selectedSession?.ready}"
-            }
-            throw AssertionError("Failed to reach $label ($stage)", error)
-        }
-    }
-
-    private fun click(tag: String) { ui.onNodeWithTag(tag).performScrollTo().performClick() }
-
-    private fun capture(name: String) {
-        if (options.getString("capture") != "yes") return
-        ui.waitForIdle()
-        // Wait for framework windows such as AlertDialog to finish leaving the compositor.
-        try { instrumentation.uiAutomation.waitForIdle(180, 1_500) } catch (_: java.util.concurrent.TimeoutException) {}
-        val image = instrumentation.uiAutomation.takeScreenshot() ?: return
-        File(context.cacheDir, "test-$name.png").outputStream().use { output ->
-            image.compress(Bitmap.CompressFormat.PNG, 100, output)
-        }
-        image.recycle()
-    }
-
-    private fun loginSSH() {
-        val auth = fixture()
-        click("sign-in-ssh")
-        ui.onNodeWithTag("ssh-host").performTextInput("10.0.2.2")
-        ui.onNodeWithTag("ssh-user").performTextInput("guest")
-        ui.onNodeWithTag("ssh-port").performTextReplacement(auth.getInt("port").toString())
-        click("probe-host")
-        waitFor("review host key") { (fleet.panel as? Address)?.review != null }
-        assertTrue(ui.runOnUiThread {
-            (fleet.panel as Address).review?.endpoint?.fingerprints == listOf(auth.getString("pin"))
-        })
-        click("trust-host")
-        ui.onNodeWithTag("ssh-password").performTextInput(auth.getString("password"))
-        click("login")
-        waitFor("signed in") { fleet.selected?.online == true }
-        assertTrue(ui.runOnUiThread { host.profile.login == null && host.link?.login != null })
-    }
-
-    private fun loginDirect() {
-        val auth = fixture()
-        click("paste-card")
-        ui.onNodeWithTag("pairing-text").performTextInput(auth.getJSONObject("direct").toString())
-        click("review-card")
-        waitFor("review invite") { (fleet.panel as? Pairing)?.card != null }
-        click("approve-pair")
-        waitFor("paired") { fleet.selected?.online == true }
-        assertTrue(ui.runOnUiThread { host.profile.directOnly && host.link?.direct != null })
-    }
-
-    private fun openTerminal() {
-        val before = ui.runOnUiThread { host.selected }
-        ui.runOnUiThread { host.newTerminal() }
-        waitFor("live terminal") {
-            host.selected != before && host.selectedSession?.ready == true &&
-                session.view?.inputEnabled == true && session.screen?.text?.isNotBlank() == true
-        }
-    }
-
-    private fun submit(text: String) {
-        ui.runOnUiThread {
-            assertTrue(session.view?.paste(text, enter = true) == true)
-        }
-    }
-
-    private fun <T> remoteFiles(block: suspend (RemoteFiles) -> T): T =
-        runBlocking(Dispatchers.Main) { block(host.files()) }
-
+internal class EmulatorHostTest : EmulatorClient() {
     private fun library(section: LibrarySection): AgentLibrary {
         ui.onNodeWithTag("workspace-tools").performClick()
         click("quick-${section.name.lowercase()}")
