@@ -127,7 +127,13 @@ impl Changes {
             stage_w,
             px(32.),
         );
-        let draft = box_at(stage.x - gap - ask_w, stage.y, ask_w, stage.height);
+        let has_stage = !self.call.historical() || g.narrow;
+        let draft = box_at(
+            (if has_stage { stage.x - gap } else { end(stage) }) - ask_w,
+            stage.y,
+            ask_w,
+            stage.height,
+        );
         let comment = box_at(draft.x - gap - note_w, stage.y, note_w, stage.height);
         let count = self.review.notes.len();
         let ask = if count > 0 && (tiny || count >= 10) {
@@ -150,7 +156,16 @@ impl Changes {
             (false, true) => "Stage…",
             (false, false) => "Stage file…",
         };
-        c.button(Stage, stage, stage_label, false);
+        if self.call.historical() && g.narrow {
+            c.button(
+                Current,
+                stage,
+                if small { "Current" } else { "Working tree" },
+                false,
+            );
+        } else if has_stage {
+            c.button(Stage, stage, stage_label, false);
+        }
         c.button(
             Comment,
             comment,

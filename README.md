@@ -115,6 +115,10 @@ Open **Changes** above the terminal or choose **File → Review Changes…**
 (⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Choose **Staged** to see what
 would go into a commit. Choose **Unstaged** for the remaining edits.
 
+- Open **History** to see the last 100 commits or compare your current
+  branch with another branch. The comparison starts at their common
+  ancestor and ends at your latest commit. These views are read-only.
+  Choose **Working tree** to return to local edits.
 - Pick a file and press ⌘F on Mac or Ctrl+F on Linux to search its patch.
   **All files** extends the search to the filtered list. Return and
   Shift+Return move between matches. Press Escape to keep reading.

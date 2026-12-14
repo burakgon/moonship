@@ -1,6 +1,7 @@
 use super::{Action, Changes, Kind, Modal, diff::visible};
 mod annotations;
 mod find;
+mod history;
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -128,6 +129,7 @@ impl Scene {
         for (action, rect) in &self.hits {
             let (label, n) = match *action {
                 Action::File(i) => ("change-file", i.to_string()),
+                Action::Revision(i) => ("change-revision", i.to_string()),
                 Action::Line(i) => ("change-line", i.to_string()),
                 Action::Agent(i) => ("change-agent", i.to_string()),
                 Action::Edit(i) => ("change-edit", i.to_string()),
@@ -245,6 +247,13 @@ impl Canvas<'_> {
 
 impl Changes {
     pub(super) fn fit(&mut self, g: Geometry) {
+        if self.modal == Modal::History {
+            let h = g.history(self.history.rows());
+            self.history.scroll = self.history.scroll.clamp(
+                0.,
+                (self.history.filtered.len() as f64 - h.list.height as f64 / h.row as f64).max(0.),
+            );
+        }
         if g.code.width > 0 {
             self.prepare(g.columns);
             self.reveal_match(g)
@@ -314,6 +323,21 @@ impl Changes {
             );
         }
         let back = g.narrow && self.detail;
+        if !self.busy() && (!back || panel.width >= px(522.)) {
+            let w = px(if panel.width < px(406.) { 65. } else { 87. });
+            let b = box_at(title_end - px(6.) - w, control_y, w, refresh.height);
+            title_end = b.x;
+            c.button(
+                Action::History,
+                b,
+                if panel.width < px(406.) {
+                    "History"
+                } else {
+                    "History  ▾"
+                },
+                self.call.historical(),
+            );
+        }
         let name_x = if back {
             c.button(
                 Action::Files,
@@ -337,7 +361,18 @@ impl Changes {
             px(22.),
         );
         let searching_file = self.file.as_ref().filter(|_| self.find.open);
-        let label = searching_file.map_or("Changes".to_string(), |f| {
+        let default = if self.call.historical() {
+            if self.history.comparing && name.width < px(145.) {
+                "Branch"
+            } else if self.history.comparing {
+                "Branch changes"
+            } else {
+                "Commit"
+            }
+        } else {
+            "Changes"
+        };
+        let label = searching_file.map_or(default.to_string(), |f| {
             visible(f.path.rsplit('/').next().unwrap_or(""))
         });
         c.p.text(
@@ -368,7 +403,9 @@ impl Changes {
             && let Some(summary) = self.find.progress()
         {
             location = summary;
-        } else if let Some(f) = searching_file {
+        } else if let Some(f) = searching_file
+            && !self.call.historical()
+        {
             location = format!(
                 "{}  ·  {location}",
                 if f.staged { "Staged" } else { "Unstaged" }
@@ -448,11 +485,28 @@ impl Changes {
                     )
                 }
                 if g.list.y > top + px(60.) {
-                    self.scopes(&mut c, g, filter);
+                    if self.call.historical() {
+                        c.button(
+                            Action::Current,
+                            Rect {
+                                y: filter.y + px(40.),
+                                height: px(28.),
+                                ..filter
+                            },
+                            "‹  Working tree",
+                            false,
+                        );
+                    } else {
+                        self.scopes(&mut c, g, filter);
+                    }
                 }
                 if self.filtered.is_empty() {
                     let labels = if list.files.is_empty() {
-                        ("No changes", "Your working tree is clean.")
+                        if self.call.historical() {
+                            ("No differences", "No files changed in this comparison.")
+                        } else {
+                            ("No changes", "Your working tree is clean.")
+                        }
                     } else if self.scope.is_some() && self.filter.value.is_empty() {
                         (
                             if self.scope == Some(true) {
@@ -471,6 +525,13 @@ impl Changes {
                 }
                 let count = self.filtered.len();
                 let summary = self.find.progress().unwrap_or_else(|| {
+                    if self.call.historical() {
+                        return format!(
+                            "{} file{}  ·  Read only",
+                            count,
+                            if count == 1 { "" } else { "s" }
+                        );
+                    }
                     format!(
                         "{count} {}  ·  {} staged",
                         if count == 1 { "change" } else { "changes" },
@@ -504,6 +565,7 @@ impl Changes {
             scene.cursor = None;
             c.p.fill(g.panel, card::RADIUS, [0, 0, 0, 98]);
             match self.modal {
+                Modal::History => scene.cursor = self.history_panel(&mut c, g),
                 Modal::Notes => self.notes_dialog(&mut c, g),
                 Modal::Edit => scene.cursor = self.edit_dialog(&mut c, g),
                 _ => self.dialog(&mut c, g),
@@ -552,7 +614,11 @@ impl Changes {
             let count = if self.find.open && self.find.all {
                 self.find.count(at)
             } else {
-                self.review.notes.iter().filter(|n| n.file == *path).count()
+                self.review
+                    .notes
+                    .iter()
+                    .filter(|n| n.file == *path && n.source == self.call)
+                    .count()
             };
             if count > 0 {
                 let chip = box_at(end(r) - px(31.), y + px(7.), px(23.), px(17.));
@@ -572,7 +638,14 @@ impl Changes {
                 px(20.),
             );
             let (folder, name) = path.path.rsplit_once('/').unwrap_or(("", &path.path));
-            let stage = if path.staged {
+            let stage = if self.call.historical() {
+                match path.status {
+                    'R' => "Renamed",
+                    'A' => "Added",
+                    'D' => "Deleted",
+                    _ => "Modified",
+                }
+            } else if path.staged {
                 "Staged"
             } else if path.status == '?' {
                 "New file"

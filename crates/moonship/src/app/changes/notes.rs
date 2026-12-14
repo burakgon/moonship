@@ -7,6 +7,7 @@ use crate::consult::QUESTION;
 pub(super) struct Note {
     pub file: File,
     pub digest: [u8; 32],
+    pub source: super::Call,
     pub start: usize,
     pub end: usize,
     pub title: String,
@@ -145,10 +146,28 @@ impl Changes {
             (h, h)
         });
         let whole = self.selected.is_none() || d.lines[start].kind == Kind::Hunk;
-        let (title, quote) = d.selection(start, end, whole)?;
+        let (mut title, mut quote) = d.selection(start, end, whole)?;
+        if let Some(rev) = &self.history.current {
+            let scope = if self.history.comparing {
+                format!(
+                    "{} since {}",
+                    self.list.as_ref().map_or("HEAD", |l| l
+                        .branch
+                        .rsplit(" → ")
+                        .next()
+                        .unwrap_or("HEAD")),
+                    super::diff::visible(&rev.name)
+                )
+            } else {
+                format!("Commit {}", rev.short)
+            };
+            title = title.trim_end_matches("  ·  Unstaged").to_string() + "  ·  " + &scope;
+            quote = scope + quote.trim_start_matches("Unstaged");
+        }
         Ok(Note {
             file: d.patch.file.clone(),
             digest: d.patch.digest,
+            source: self.call,
             start,
             end,
             title,
@@ -179,7 +198,8 @@ impl Changes {
                 }
             };
             let index = self.review.notes.iter().position(|saved| {
-                saved.digest == n.digest
+                saved.source == n.source
+                    && saved.digest == n.digest
                     && saved.file == n.file
                     && saved.start == n.start
                     && saved.end == n.end
@@ -257,7 +277,11 @@ impl Changes {
     pub(super) fn note_at(&self, line: usize) -> Option<usize> {
         let d = self.diff.as_ref()?;
         self.review.notes.iter().position(|n| {
-            n.start <= line && line <= n.end && n.digest == d.patch.digest && n.file == d.patch.file
+            n.start <= line
+                && line <= n.end
+                && n.source == self.call
+                && n.digest == d.patch.digest
+                && n.file == d.patch.file
         })
     }
 }

@@ -114,6 +114,11 @@ note. Change a file on disk and refresh. Its old note must still show
 the original excerpt and must never mark the new line as reviewed.
 Open the draft, cancel, and verify that neither terminal received text.
 
+Open History with local edits pending. Compare two branches and search
+a commit by author. Check a root commit and a renamed file. The index,
+working tree and HEAD should be unchanged. Move a branch before opening
+a file. The reader should ask you to choose the revision again.
+
 ## Verify what changed
 
 Use the smallest supported phone, a regular phone, both Duo displays, a

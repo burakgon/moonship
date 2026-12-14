@@ -208,6 +208,75 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
     assert_eq!(repo.git(&["diff", "--cached"]), "");
     assert_eq!(run_on_host(file.confirm(p.digest)), Ok(Answer::Updated));
     assert_eq!(repo.git(&["show", ":private review.txt"]), "one\n");
+    repo.git(&["commit", "-qm", "Review the contract"]);
+    repo.git(&["branch", "main"]);
+    repo.save("private review.txt", "two\n");
+    repo.git(&["commit", "-qam", "New feature"]);
+    let Answer::Catalog(menu) = run_on_host(main.catalog()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(menu.commits.len(), 2);
+    assert_eq!(menu.branches.len(), 1);
+    assert_eq!(menu.branches[0].name, "main");
+    for (rev, expected) in [
+        (&menu.commits[0], "+two"),
+        (&menu.commits[1], "+one"),
+        (&menu.branches[0], "+two"),
+    ] {
+        let compare = main.compare(rev.key);
+        let Answer::Files(list) = run_on_host(compare).unwrap() else {
+            panic!()
+        };
+        let request = compare.select(&list, &list.files[0]);
+        let Answer::Preview(p) = run_on_host(request).unwrap() else {
+            panic!()
+        };
+        assert!(p.text.contains(expected));
+        let invalid = Request::Review(request.confirm(p.digest)).encode();
+        assert!(Request::decode(&invalid[4..]).is_none());
+    }
+    assert!(repo.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn history_resolves_a_merge_base_and_never_mixes_in_worktree_or_index_edits() {
+    let repo = Repo::new();
+    let root = repo.0.to_str().unwrap();
+    assert_eq!(history::catalog(root), Err(history::NO_HISTORY));
+    repo.save("one", "base\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    repo.git(&["checkout", "-qb", "main"]);
+    repo.save("independent", "only on main");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "progress"]);
+    repo.git(&["checkout", "-q", "topic"]);
+    repo.git(&["mv", "one", "İş alanı"]);
+    repo.git(&["commit", "-qm", "Rename"]);
+    repo.save("İş alanı", "staged");
+    repo.git(&["add", "."]);
+    repo.save("İş alanı", "edited");
+    let catalog = history::catalog(root).unwrap();
+    let key = catalog.branches[0].key;
+    let branch = history::Comparison::resolve(root, key).unwrap();
+    assert_eq!(branch.list.files.len(), 1);
+    let path = &branch.list.files[0];
+    assert_eq!(path.from.as_deref(), Some("one"));
+    assert_eq!(path.path, "İş alanı");
+    let p = branch.preview(path).unwrap();
+    assert!(p.text.contains("rename from one"));
+    assert!(!p.text.contains("edited") && !p.text.contains("staged"));
+    assert_eq!(repo.git(&["show", ":İş alanı"]), "staged");
+    repo.git(&["branch", "-f", "main", "HEAD"]);
+    assert!(matches!(
+        history::Comparison::resolve(root, key),
+        Err(history::MISSING)
+    ));
+    assert!(history::Comparison::resolve(root, [0; 32]).is_err());
+    assert_eq!(
+        fs::read_to_string(repo.0.join("İş alanı")).unwrap(),
+        "edited"
+    );
 }
 
 #[test]

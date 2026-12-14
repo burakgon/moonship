@@ -2,6 +2,7 @@
 //! another computer has a terminal with the same number.
 mod diff;
 mod find;
+mod history;
 mod input;
 mod layout;
 mod notes;
@@ -29,6 +30,13 @@ enum Action {
     NextMatch,
     PrevMatch,
     Clear,
+    History,
+    Current,
+    Branches,
+    Commits,
+    Revision(usize),
+    HistoryFilter,
+    ClearHistory,
     File(usize),
     Line(usize),
     Extend(usize),
@@ -59,6 +67,7 @@ enum Modal {
     Agent,
     Notes,
     Edit,
+    History,
 }
 
 pub enum Outcome {
@@ -84,6 +93,7 @@ pub struct Changes {
     pub folder: String,
     pub connection: Connection,
     call: Call,
+    history: history::History,
     list: Option<List>,
     filtered: Vec<usize>,
     filter: TextField,
@@ -122,6 +132,7 @@ impl Changes {
         Self {
             id,
             call: Call::list(id, &folder),
+            history: history::History::default(),
             folder,
             connection,
             list: None,
@@ -176,6 +187,9 @@ impl Changes {
                         .map_err(|_| "Computer unavailable. Refresh to try again.")?;
                     match review::run(stream, connection.remote(), call)? {
                         Answer::Files(l) => Ok(Page::List(l)),
+                        Answer::Catalog(_) => {
+                            Err("Unexpected history response. Refresh the changes.")
+                        }
                         Answer::Preview(p) => Diff::read(p).map(Page::Patch),
                         Answer::Updated => Ok(Page::Updated),
                     }
@@ -218,6 +232,7 @@ impl Changes {
     }
 
     pub fn wake(&mut self, view: View) {
+        self.poll_history(view);
         self.find_wake(view);
         let Some(p) = &self.pending else { return };
         let result = match p.receiver.try_recv() {
@@ -369,7 +384,8 @@ impl Changes {
         }
         if matches!(
             action,
-            Search
+            History
+                | Search
                 | Clear
                 | Files
                 | Scope(_)
@@ -395,6 +411,15 @@ impl Changes {
                 self.searching = false;
                 self.modal = Modal::None;
             }
+            History => self.open_history(view),
+            Current => self.change_source(view, None),
+            Branches | Commits => {
+                self.history.branches = action == Branches;
+                self.history.clear_query();
+            }
+            Revision(i) => self.change_source(view, Some(i)),
+            HistoryFilter => self.history.query.select_all(),
+            ClearHistory => self.history.clear_query(),
             Refresh => self.refresh(view),
             Find => self.start_find(view),
             AllFiles => {
@@ -492,14 +517,18 @@ impl Changes {
                     );
                 }
             }
-            Stage if self.diff.is_some() => {
+            Stage if self.diff.is_some() && !self.call.historical() => {
                 self.modal = Modal::Confirm;
                 self.searching = false;
             }
             Cancel if self.modal == Modal::Edit => self.end_edit(),
+            Cancel if self.modal == Modal::History => {
+                self.modal = Modal::None;
+                self.history.pending = None;
+            }
             Cancel if self.modal == Modal::Agent && self.from_notes => self.modal = Modal::Notes,
             Cancel => self.modal = Modal::None,
-            Confirm if self.modal == Modal::Confirm => {
+            Confirm if self.modal == Modal::Confirm && !self.call.historical() => {
                 self.modal = Modal::None;
                 if let (Some(d), Some(list)) = (&self.diff, &self.list) {
                     self.request(

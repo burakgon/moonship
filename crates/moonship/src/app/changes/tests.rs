@@ -136,6 +136,7 @@ fn every_control_fits_the_smallest_window_and_hits_its_own_center() {
                     Modal::None,
                     Modal::Edit,
                     Modal::Notes,
+                    Modal::History,
                     Modal::Confirm,
                     Modal::Agent,
                 ] {

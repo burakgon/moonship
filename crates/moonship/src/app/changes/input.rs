@@ -119,6 +119,11 @@ impl Changes {
         let ctrl = held & modifiers::CONTROL != 0;
         let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
+        if self.modal == Modal::History {
+            return self
+                .history
+                .key(view, key, g.history(self.history.rows()).page);
+        }
         if self.modal == Modal::Notes {
             if key.composing {
                 return None;
@@ -274,7 +279,13 @@ impl Changes {
                 "]" => return Some(Next),
                 "c" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Comment),
                 "n" if !self.review.notes.is_empty() => return Some(Notes),
-                "s" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Stage),
+                "h" => return Some(History),
+                "s" if self.diff.is_some()
+                    && !self.call.historical()
+                    && (!g.narrow || self.detail) =>
+                {
+                    return Some(Stage);
+                }
                 "a" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Draft),
                 "r" => return Some(Refresh),
                 "/" => return Some(Search),
@@ -301,7 +312,7 @@ impl Changes {
         match m.kind {
             MouseKind::Moved => {
                 window::set_pointer(match hit {
-                    Some(Search | Find | Body) => Pointer::Text,
+                    Some(Search | Find | HistoryFilter | Body) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
                 });
@@ -425,6 +436,29 @@ impl Changes {
         }
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => action = self.key(view, key, g),
+            Event::Text(t) | Event::Paste(t) if self.modal == Modal::History => {
+                self.history.insert(t, matches!(event, Event::Paste(_)))
+            }
+            Event::Marked { text, selected } if self.modal == Modal::History => {
+                self.history.query.composing = text.clone();
+                self.history.query.composing_cursor = *selected;
+            }
+            Event::Copy if self.modal == Modal::History => {
+                if let Some(t) = self.history.query.selected_text() {
+                    let _ = view.set_pasteboard_text(t);
+                }
+            }
+            Event::Scroll(s) if self.modal == Modal::History => {
+                let h = g.history(self.history.rows());
+                if h.list.contains(s.x, s.y) {
+                    self.history.scroll -= if s.precise {
+                        s.dy * g.scale / h.row as f64
+                    } else {
+                        s.dy
+                    };
+                    self.hovering = None;
+                }
+            }
             Event::Text(t) | Event::Paste(t) if self.modal == Modal::None && !self.busy() => {
                 self.text(view, t, matches!(event, Event::Paste(_)))
             }
@@ -461,6 +495,9 @@ impl Changes {
             }
             Event::Command(n) => match Command::numbered(*n) {
                 Some(Command::CloseTerminal | Command::Review) => action = Some(Close),
+                Some(Command::SelectAll | Command::Find) if self.modal == Modal::History => {
+                    self.history.query.select_all()
+                }
                 Some(Command::Find) if self.modal == Modal::None => {
                     action = Some(self.focus_search(g))
                 }
