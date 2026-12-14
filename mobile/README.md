@@ -397,7 +397,10 @@ again. Moonship won't automatically repeat the launch.
   its full path. Choose an installed client or **Other** for MCP instructions.
   Question reporting and browser tools are optional per tab. A prompt hook in
   Codex also receives the prompts locally. Moonship stores no prompt text.
-  Requires Moonship 0.12.0 or later on that computer.
+  Requires Moonship 0.12.0 or later on that computer. On 0.13.0 or later,
+  **Share Git changes** also lets the agent [review the current project](../docs/agent-tools.md#git-review).
+  For a custom client, **Other** updates the command as you choose tools.
+  Saving that command in your client keeps those options for future launches.
 - Open **Agent Inbox** from **Activity** or the tray in **Agents**, or
   press ⌥⌘I. Choose **Needs you** to see questions and approvals across
   connected computers. Open a managed question to review the request and

@@ -225,6 +225,20 @@ Bu vakada hem görevlendirme yolu hem takip disiplini eksikti. Bir dış aracın
 | J11 | P1 | Çok fazla araç arasından yanlış seçim | Metinle, komutla ve standart araç çağrısıyla aynı tarayıcı örneğini tamamla. Hedef bilgisayar, sayfa ve sonraki adım anlaşılır kalsın. |
 | J12 | P0 | İzin kapsamının sessizce değişmesi | Bir araç yanıt verdikten sonra ana görev değişsin. Bir sonraki adımda kapsam yeniden doğrulansın. Başka bir görevin yetkisiyle yazma, yanıt verme veya işlemi tekrar başlatma mümkün olmasın. |
 
+### J09 ve J12 için proje incelemesi
+
+Moonship 0.13 ile **Git değişikliklerini paylaş** seçimi, tarayıcı ve soru bildirimlerinden bağımsız olarak yeni ajan sekmesinde yapılır. Özel istemcilerde **Diğer** bölümündeki komut bu seçime göre değişir. İstemci komutu kaydederse sonraki başlatmalarda da aynı seçenekleri kullanır. Bu seçim MCP listesini belirler. Ajanın kendi kabuk erişimi ve ayarları ayrı kalır.
+
+| Sınama | Beklenen sonuç |
+|---|---|
+| Proje klasöründe ilgisiz bir süreç terminal numarasını taklit eder. | Dış süreç özel araçları göremez. Kullanıcının seçtiği başka bir sekmeye yönlendirme yapılmaz. |
+| Sekme aynı adla farklı bir depo açar veya yardımcı yeni bir iş alır. | Açık kalan istemci yeni depoya ya da göreve geçemez. Önceki isteğin cevabı yeni göreve teslim edilmez. |
+| Aynı dosya hem çalışma dizininde hem Git dizininde değişmiştir. | Her fark kendi anahtarıyla okunur. Geçmiş sürümün anahtarı güncel dosyayı açmaz. |
+| Kullanıcı sayfalar arasında değişiklik yapar. | Geçersiz sayfa reddedilir. Birbirinden farklı iki sürüm tek yama olarak birleştirilmez. |
+| Sadece Git seçiliyken eski bilgisayara bağlanılır. | Güncelleme gereksinimi görünür. Seçim değişmez, başka kipte kendiliğinden yeniden gönderim olmaz. |
+
+[İstemci kılavuzu](agent-tools.md#git-review) · [Klasör ve görev denetimi](../crates/moonship/src/core/conversations.rs) · [Gerçek sekme sınamaları](../crates/moonship/tests/consultations/mcp.rs) · [Sayfalama ve Git sınamaları](../crates/moonship/src/review/tools/tests.rs)
+
 ## Uygulama ve yayın sırası
 
 | Sıra | Kullanıcının elde ettiği sonuç | Bağımlılık ve ölçü |

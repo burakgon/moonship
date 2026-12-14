@@ -115,7 +115,8 @@ without the browser. A package you build yourself updates by hand.
 cargo build --release --locked -p moonship
 sh tools/bundle-linux.sh
 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked --workspace -- --test-threads=4
-archive=target/linux-0.11.0/Moonship-0.11.0-linux-x86_64.tar.xz
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+archive=target/linux-$version/Moonship-$version-linux-x86_64.tar.xz
 python3 -I tools/test-linux-install.py "$archive"
 test_dir=$(mktemp -d)
 tar -xf "$archive" -C "$test_dir"
@@ -127,7 +128,7 @@ python3 -I tools/test-linux-web-input.py "$client"
 MOONSHIP_TEST_BROWSER_WINDOWS=1 xvfb-run -a dbus-run-session -- python3 -I tools/test-chromium.py "$client"
 ```
 
-The X11 tests use Xvfb and xdotool. The desktop test also needs xclip.
+The X11 tests use Xvfb, xdotool and setxkbmap. The desktop test also needs xclip.
 The Wayland smoke test starts a private virtual KWin session. Use a disposable
 display for the extension windows. The web input test checks the renderers'
 seccomp filters, PID namespaces and the App's listening sockets. The

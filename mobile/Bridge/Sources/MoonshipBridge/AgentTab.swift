@@ -6,12 +6,12 @@ public struct AgentTab: Sendable {
     public let parent: TerminalID
     public let folder: String
     public let agent: AgentSetup.Program
-    public let browser, questions: Bool
+    public let browser, questions, review: Bool
     public let key: String
 
     public init(
         parent: TerminalID, folder: String, agent: AgentSetup.Program,
-        browser: Bool = false, questions: Bool = false,
+        browser: Bool = false, questions: Bool = false, review: Bool = false,
         key: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     ) {
         self.parent = parent
@@ -19,6 +19,7 @@ public struct AgentTab: Sendable {
         self.agent = agent
         self.browser = browser
         self.questions = questions
+        self.review = review
         self.key = key
     }
 
@@ -33,7 +34,8 @@ public struct AgentTab: Sendable {
         writer.tag(54, parent)
         writer.string(folder)
         writer.string(agent.rawValue)
-        writer.u32((browser ? 1 : 0) | (questions ? 2 : 0))
+        let flags: UInt32 = (browser ? 1 : 0) | (questions ? 2 : 0) | (review ? 4 : 0)
+        writer.u32(flags)
         writer.string(key)
     }
 

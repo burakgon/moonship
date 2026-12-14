@@ -3865,9 +3865,9 @@ final class Flows: XCTestCase {
         func toggle(_ key: String) -> XCUIElement {
             let element = app.switches[key].firstMatch
             let confirm = app.buttons["agent-tab-open"].firstMatch
-            for _ in 0..<6 {
+            for _ in 0..<8 {
                 if element.exists, element.isHittable,
-                    !confirm.exists || element.frame.midY < confirm.frame.minY - 20
+                    !confirm.exists || !confirm.isHittable || element.frame.maxY <= confirm.frame.minY - 26
                 {
                     break
                 }
@@ -3876,12 +3876,21 @@ final class Flows: XCTestCase {
             XCTAssertTrue(element.isHittable, app.debugDescription)
             return element
         }
+        let browserOption = app.switches["agent-tab-browser"].firstMatch
+        let primaryAction = app.buttons["agent-tab-open"].firstMatch
+        if !large && primaryAction.exists && primaryAction.isHittable && app.frame.height >= 630 {
+            XCTAssertLessThanOrEqual(browserOption.frame.maxY, primaryAction.frame.minY - 26, app.debugDescription)
+        }
+        let review = toggle("agent-tab-review")
+        XCTAssertEqual(review.value as? String, "0")
+        review.tap()
+        waitForValue("1", of: review)
         let browser = toggle("agent-tab-browser")
         capture(turkish ? "Sekme izinleri" : "Tab options")
         XCTAssertTrue(browser.isHittable, app.debugDescription)
         if !large, app.buttons["agent-tab-open"].firstMatch.exists {
             XCTAssertLessThan(
-                browser.frame.midY, app.buttons["agent-tab-open"].firstMatch.frame.minY, app.debugDescription)
+                browser.frame.maxY, app.buttons["agent-tab-open"].firstMatch.frame.minY - 25, app.debugDescription)
         }
         XCTAssertEqual(browser.value as? String, "0")
         browser.tap()
@@ -3891,11 +3900,23 @@ final class Flows: XCTestCase {
         for _ in 0..<5 where !other.isHittable { presentedContent().swipeDown() }
         XCTAssertTrue(other.isHittable, app.debugDescription)
         other.tap()
-        _ = visibleButton("agent-tab-copy")
+        let customReview = toggle("agent-tab-review")
+        XCTAssertEqual(customReview.value as? String, "0")
+        customReview.tap()
+        waitForValue("1", of: customReview)
+        XCTAssertEqual(toggle("agent-tab-browser").value as? String, "0")
+        let copy = visibleButton("agent-tab-copy")
+        let command = app.staticTexts["agent-tab-command"].firstMatch
+        XCTAssertEqual(command.label, "moonship mcp --review")
+        XCTAssertTrue(copy.isHittable)
         capture(turkish ? "Diğer ajanlar" : "Other agents")
         for _ in 0..<6 where !codex.isHittable { presentedContent().swipeDown() }
         XCTAssertTrue(codex.isHittable, app.debugDescription)
         codex.tap()
+        let git = toggle("agent-tab-review")
+        XCTAssertEqual(git.value as? String, "0")
+        git.tap()
+        waitForValue("1", of: git)
         XCTAssertEqual(toggle("agent-tab-browser").value as? String, "0")
         let questions = app.switches["agent-tab-questions"].firstMatch
         for _ in 0..<4 where !questions.isHittable { presentedContent().swipeDown() }

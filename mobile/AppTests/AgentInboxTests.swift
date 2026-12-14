@@ -318,13 +318,18 @@ extension AgentInboxTests {
         #expect(selection.begin(in: fleet) == nil)
         selection.choose(.codex)
         selection.browser = true
+        selection.review = true
         selection.questions = true
+        #expect(selection.command == "moonship mcp --browser --review")
         selection.choose(.opencode)
-        #expect(!selection.browser && !selection.questions)
+        #expect(!selection.browser && !selection.questions && !selection.review)
+        #expect(selection.command == "moonship mcp")
         selection.questions = true
+        selection.review = true
+        #expect(selection.command == "moonship mcp --review")
         let sentCandidate = selection.begin(in: fleet)
         let sent = try #require(sentCandidate)
-        #expect(!sent.questions && !sent.browser && sent.agent == .opencode)
+        #expect(!sent.questions && !sent.browser && sent.review && sent.agent == .opencode)
         selection.choose(.claude)
         selection.browser = true
         let retryCandidate = selection.begin(in: fleet)
@@ -344,7 +349,7 @@ extension AgentInboxTests {
         selection.choose(.pi)
         let replacementCandidate = selection.begin(in: fleet)
         let replacement = try #require(replacementCandidate)
-        #expect(replacement.key != sent.key && replacement.agent == .pi && !replacement.browser)
+        #expect(replacement.key != sent.key && replacement.agent == .pi && !replacement.browser && !replacement.review)
         first.terminals[1] = Terminal(id: 1, host: first)
         #expect(!selection.current(fleet))
     }

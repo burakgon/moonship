@@ -81,10 +81,10 @@ import Testing
     w.tag(54, 7)
     w.string("/tmp/örnek")
     w.string("pi")
-    w.u32(3)
+    w.u32(7)
     w.string(key)
     let tab = AgentTab(
-        parent: 7, folder: "/tmp/örnek", agent: .pi, browser: true, questions: true, key: key)
+        parent: 7, folder: "/tmp/örnek", agent: .pi, browser: true, questions: true, review: true, key: key)
     #expect(try Request.agentTab(tab).encode() == Data(little: UInt32(w.data.count)) + w.data)
     for item in [
         AgentTab(parent: 7, folder: "/tmp", agent: .opencode, questions: true),
@@ -97,7 +97,15 @@ import Testing
         #expect(throws: BridgeFailure.self) { try Request.agentTab(item).encode() }
     }
     let fresh = AgentTab(parent: 7, folder: "/tmp", agent: .codex)
-    #expect(!fresh.browser && !fresh.questions && fresh.key.count == 32)
+    #expect(!fresh.browser && !fresh.questions && !fresh.review && fresh.key.count == 32)
+    var onlyGit = Writer()
+    onlyGit.tag(54, 7)
+    onlyGit.string("/repo")
+    onlyGit.string("opencode")
+    onlyGit.u32(4)
+    onlyGit.string(key)
+    let review = AgentTab(parent: 7, folder: "/repo", agent: .opencode, review: true, key: key)
+    #expect(try Request.agentTab(review).encode() == Data(little: UInt32(onlyGit.data.count)) + onlyGit.data)
     #expect(try Request.agentTab(fresh).encode() == Request.agentTab(fresh).encode())
     #expect(AgentTab(parent: 7, folder: "/tmp", agent: .codex).key != fresh.key)
     let installed = try AgentTab.installed("other\tavailable\ncodex\tavailable\nclaude\tconfig-only\npi\tmissing\n")
