@@ -34,7 +34,7 @@ use super::close_card::{CloseCard, CloseControl};
 use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
-use super::changes::{Changes, Outcome};
+use super::changes::{Changes, Notebooks, Outcome};
 use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use super::connection::Connection;
@@ -452,6 +452,7 @@ fn open(
         hooking: None,
         computers: None,
         changes: None,
+        notebooks: Notebooks::default(),
         foregrounds: Arc::default(),
         copied: Arc::default(),
         opened: None,
@@ -1059,6 +1060,7 @@ struct Viewer {
     hooking: Option<HookCard>,
     computers: Option<super::computers::Map>,
     changes: Option<Changes>,
+    notebooks: Notebooks,
     foregrounds: pane::Foregrounds,
     app: App,
     control: bool,
@@ -1177,9 +1179,18 @@ impl Viewer {
     fn open_changes(&mut self, view: View, id: u32) {
         let Some(bar) = &self.bar else { return };
         let folder = bar.works_in(id).unwrap_or_default().to_owned();
-        self.changes = Some(Changes::open(view, id, folder, self.connection.clone()));
+        self.put_away_changes();
+        let mut changes = Changes::open(view, id, folder, self.connection.clone());
+        self.notebooks.restore(&mut changes);
+        self.changes = Some(changes);
         self.pressed = None;
         view.request_frame();
+    }
+
+    fn put_away_changes(&mut self) {
+        if let Some(changes) = self.changes.take() {
+            self.notebooks.store(changes);
+        }
     }
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
@@ -1189,13 +1200,13 @@ impl Viewer {
                 bar.ids().contains(&changes.id) && bar.works_in(changes.id).unwrap_or_default() == changes.folder
             });
         if !current || self.connection.disconnected() {
-            self.changes = None;
+            self.put_away_changes();
             view.request_frame();
             return matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. });
         }
         match event {
             Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Review | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
-                self.changes = None;
+                self.put_away_changes();
                 view.request_frame();
                 return false;
             }
@@ -1209,13 +1220,14 @@ impl Viewer {
         }
         match changes.input(view, event, self.size, self.glyphs.scale, &self.theme) {
             Outcome::Stay => {}
-            Outcome::Close => self.changes = None,
+            Outcome::Close => self.put_away_changes(),
             Outcome::Draft(provider, text) => {
                 let mut prompt = Prompt::provider(changes.id, provider, &changes.folder);
+                prompt.review = Some(changes.origin());
                 prompt.type_in(&text);
                 let waker = view.waker();
                 prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
-                self.changes = None;
+                self.put_away_changes();
                 self.renaming = Some(prompt);
             }
         }
@@ -1744,6 +1756,12 @@ impl Viewer {
                 pane.find_text(view, text);
             }
             Event::Text(text) => self.type_in(view, text.into_bytes()),
+            Event::Marked { text, selected } if let Some(prompt) = &mut self.renaming
+                && prompt.message.is_some() => {
+                prompt.draft.field.composing = text;
+                prompt.draft.field.composing_cursor = selected;
+                view.request_frame();
+            }
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
                 view.request_frame();
@@ -1752,10 +1770,18 @@ impl Viewer {
             Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
             // A click away from the card that names a Terminal puts it away,
             // the name as it was, as a click away from the switcher does.
-            Event::Mouse(mouse) if let Some(message) = self.renaming.as_mut().and_then(|r| r.message.as_mut()) => {
+            Event::Mouse(mouse) if let Some(prompt) = self.renaming.as_mut()
+                && let Some(message) = prompt.message.as_mut() => {
                 if message.waiting.is_some() { return; }
                 let card = composer::Card::new(self.size, self.glyphs.scale, message);
+                if !message.picking() && prompt.draft.mouse(&mouse, card.field, self.glyphs.scale) {
+                    view.request_frame();
+                    return;
+                }
                 let hit = card.hit(mouse.x, mouse.y);
+                if mouse.kind == MouseKind::Moved {
+                    native::set_pointer(if hit.is_some() { Pointer::Link } else if !message.picking() && card.field.contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
+                }
                 if message.point(hit) { view.request_frame(); }
                 if mouse.kind == MouseKind::Down && mouse.button == 0 && let Some(action) = hit {
                     match action {
@@ -2142,9 +2168,15 @@ impl Viewer {
                 }
             }
             Event::Scroll(scroll) if self.renaming.is_some() => {
-                if let Some(m) = self.renaming.as_mut().and_then(|r| r.message.as_mut())
-                    && scroll.dy != 0. && m.step(if scroll.dy > 0. { -1 } else { 1 }) {
-                    view.request_frame();
+                if let Some(prompt) = self.renaming.as_mut()
+                    && let Some(m) = prompt.message.as_mut() && scroll.dy != 0. {
+                    let field = composer::Card::new(self.size, self.glyphs.scale, m).field;
+                    if !m.picking() && field.contains(scroll.x, scroll.y) {
+                        prompt.draft.scroll(scroll.dy, scroll.precise, field, self.glyphs.scale);
+                        view.request_frame();
+                    } else if m.step(if scroll.dy > 0. { -1 } else { 1 }) {
+                        view.request_frame();
+                    }
                 }
             }
             Event::Scroll(scroll) => {
@@ -2626,6 +2658,9 @@ impl Viewer {
         if let Some(update) = self.bar.as_mut().and_then(Bar::take) {
             if let Some(bar) = &mut self.bar {
                 bar.sync_browser_agents(view);
+            }
+            if let Some(bar) = &self.bar {
+                self.notebooks.prune(&self.connection, |id| bar.has_terminal(id));
             }
             // A Terminal gone while the card asked about it needs no asking.
             if let Some(card) = &self.closing
@@ -3663,6 +3698,9 @@ impl Viewer {
         match result {
             Ok((_, Reply::Opened { id })) => {
                 self.connection.remember_model(&message.provider.agent,message.selection());
+                if let Some(origin) = self.renaming.as_ref().and_then(|p| p.review.as_ref()) {
+                    self.notebooks.sent(origin);
+                }
                 self.renaming = None;
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
@@ -3675,14 +3713,21 @@ impl Viewer {
     fn send_message(&mut self) {
         let Some(renaming) = &mut self.renaming else { return };
         let Some(message) = &mut renaming.message else { return };
-        if !message.ready() || renaming.text.trim().is_empty() { return; }
+        if !message.ready() || renaming.draft.field.value.trim().is_empty() { return; }
+        if let Some(origin) = &renaming.review
+            && (self.connection.stale() || !self.bar.as_ref().is_some_and(|bar|
+                bar.has_terminal(renaming.id) && origin.matches(&self.connection, renaming.id, bar.works_in(renaming.id).unwrap_or_default())))
+        {
+            message.error = "The review folder or connection changed. Reopen Changes.".into();
+            return;
+        }
         let (_, mut cwd, env) = self.connection.shell(&self.settings);
         // The host chooses the actual folder before starting a Helper.
         if self.connection.remote() {
             cwd = "/".into();
         }
         let question = crate::consult::Question {
-            parent: renaming.id, agent: message.provider.agent.clone(), model: message.selection(), task: message.task, text: renaming.text.trim().into(),
+            parent: renaming.id, agent: message.provider.agent.clone(), model: message.selection(), task: message.task, text: renaming.draft.field.value.trim().into(),
             cwd, key: crate::consult::receipt().unwrap_or_default()
         };
         if let Err(reason) = question.check() {
@@ -3719,22 +3764,34 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        if renaming.message.as_mut().is_some_and(|m| m.key(key.code, &typed)) {
-            view.request_frame();
-            return;
+        if let Some(message) = &mut renaming.message {
+            let alt = key.modifiers & modifiers::OPTION != 0;
+            if (message.picking() || alt && matches!(key.code, 0x7d | 0x7e)) && message.key(key.code, &typed) {
+                view.request_frame();
+                return;
+            }
+            if !matches!(key.code, ESCAPE | RETURN | ENTER | 0x30) {
+                let field = composer::Card::new(self.size, self.glyphs.scale, message).field;
+                message.error.clear();
+                if !renaming.draft.key(view, key, field, self.glyphs.scale) {
+                    message.error = "This text exceeds the 16 KB draft limit.".into();
+                }
+                view.request_frame();
+                return;
+            }
         }
         match key.code {
             ESCAPE => self.renaming = None,
             0x30 if let Some(message) = &mut renaming.message => message.task = !message.task,
             RETURN | ENTER if renaming.message.is_some() && key.modifiers & modifiers::SHIFT != 0 => renaming.type_in("\n"),
-            RETURN | ENTER if renaming.message.is_some() => self.send_message(),
+            RETURN | ENTER if renaming.message.is_some() => {if !key.repeat {self.send_message()}},
             RETURN | ENTER => {
                 if let Some((id, name)) = self.renaming.take().and_then(|field| field.name()) {
                     let _ = self.requests.send((Request::Rename { id, name }, None));
                 }
             }
             DELETE => renaming.delete(key.modifiers & modifiers::OPTION != 0, key.modifiers & modifiers::COMMAND != 0),
-            LEFT | RIGHT => renaming.arrow(key.code == RIGHT, key.modifiers & modifiers::OPTION != 0, key.modifiers & modifiers::COMMAND != 0),
+            LEFT | RIGHT => renaming.deselect(),
             _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => renaming.type_in(&typed),
             _ => return,
         }
@@ -4045,7 +4102,7 @@ impl Viewer {
                 let composer = composer::Card::new(self.size, self.glyphs.scale, message);
                 over.push(super::card::filled(super::sidebar::Rect { x:0, y:0, width:self.size.0 as i32, height:self.size.1 as i32 },
                     0., self.glyphs.scale, [0, 0, 0, if self.theme.is_dark() { 96 } else { 42 }]));
-                composer.draw(message, (&text, renaming.cursor + self.marked.0.len(), selected), &self.theme, &mut self.glyphs, &mut over)
+                composer.draw(message, &renaming.draft, &self.theme, &mut self.glyphs, &mut over)
             } else {
                 let (_, room) = card.text_room();
                 let (text,width) = self.glyphs.tail(&text, Style::Heading, room.max(0) as usize);

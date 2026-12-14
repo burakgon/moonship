@@ -3,6 +3,9 @@
 mod diff;
 mod input;
 mod layout;
+mod notes;
+#[cfg(test)]
+mod tests;
 use super::{connection::Connection, search::fold, text_field::TextField};
 use crate::{
     directory::Provider,
@@ -10,6 +13,7 @@ use crate::{
 };
 use desktop::window::View;
 use diff::{Diff, Kind, Row};
+pub use notes::{Notebooks, Origin};
 use std::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +25,16 @@ enum Action {
     Clear,
     File(usize),
     Line(usize),
+    Extend(usize),
+    Comment,
+    CommentAt(usize),
+    Edit(usize),
+    Remove(usize),
+    Notes,
+    Save,
+    Undo,
+    Body,
+    Scope(Option<bool>),
     Previous,
     Next,
     Copy,
@@ -37,6 +51,8 @@ enum Modal {
     None,
     Confirm,
     Agent,
+    Notes,
+    Edit,
 }
 
 pub enum Outcome {
@@ -69,6 +85,11 @@ pub struct Changes {
     diff: Option<Diff>,
     file: Option<File>,
     selected: Option<usize>,
+    anchor: Option<usize>,
+    dragging: bool,
+    scope: Option<bool>,
+    review: notes::Review,
+    from_notes: bool,
     rows: Vec<Row>,
     columns: usize,
     scroll: f64,
@@ -86,7 +107,12 @@ pub struct Changes {
 
 impl Changes {
     pub fn open(view: View, id: u32, folder: String, connection: Connection) -> Self {
-        let mut ui = Self {
+        let mut ui = Self::new(id, folder, connection);
+        ui.refresh(view);
+        ui
+    }
+    fn new(id: u32, folder: String, connection: Connection) -> Self {
+        Self {
             id,
             call: Call::list(id, &folder),
             folder,
@@ -98,6 +124,11 @@ impl Changes {
             diff: None,
             file: None,
             selected: None,
+            anchor: None,
+            dragging: false,
+            scope: None,
+            review: notes::Review::default(),
+            from_notes: false,
             rows: vec![],
             columns: 0,
             scroll: 0.,
@@ -111,9 +142,7 @@ impl Changes {
             detail: false,
             problem: None,
             notice: None,
-        };
-        ui.refresh(view);
-        ui
+        }
     }
 
     fn busy(&self) -> bool {
@@ -172,6 +201,8 @@ impl Changes {
     fn clear_diff(&mut self) {
         self.diff = None;
         self.selected = None;
+        self.dragging = false;
+        self.anchor = None;
         self.rows.clear();
         self.scroll = 0.;
         self.columns = 0;
@@ -247,6 +278,9 @@ impl Changes {
             .iter()
             .enumerate()
             .filter(|(_, f)| {
+                if self.scope.is_some_and(|staged| staged != f.staged) {
+                    return false;
+                }
                 if query.is_empty() {
                     return true;
                 }
@@ -304,19 +338,7 @@ impl Changes {
     }
 
     fn quote(&self) -> Result<String, &'static str> {
-        let d = self.diff.as_ref().ok_or("Open a patch first.")?;
-        let line = self
-            .selected
-            .or_else(|| {
-                let visible = self.rows.get(self.scroll.floor() as usize)?.line;
-                d.hunks.iter().copied().rev().find(|&at| at <= visible)
-            })
-            .or_else(|| d.hunks.first().copied())
-            .unwrap_or(0);
-        d.excerpt(
-            line,
-            self.selected.is_none() || d.lines[line].kind == Kind::Hunk,
-        )
+        self.snapshot().map(|n| n.quote)
     }
     fn activate(&mut self, view: View, action: Action) -> Outcome {
         use Action::*;
@@ -345,15 +367,31 @@ impl Changes {
                 self.filter_changed(view)
             }
             File(at) => self.choose(view, at, true),
-            Line(i) => {
-                self.selected = if self.selected == Some(i) {
-                    None
-                } else {
-                    Some(i)
-                };
-                self.detail = true;
+            Scope(which) => {
+                if self.scope != which {
+                    self.scope = which;
+                    self.filter_changed(view)
+                }
+            }
+            Line(i) if self.span() == Some((i, i)) => {
+                self.selected = None;
+                self.anchor = None;
+            }
+            Line(i) => self.select(i, false),
+            Extend(i) => self.select(i, true),
+            Comment => self.edit(None),
+            CommentAt(i) => {
+                self.select(i, false);
+                self.edit(None)
+            }
+            Notes => {
+                self.modal = Modal::Notes;
                 self.searching = false;
             }
+            Save if self.modal == Modal::Edit => self.save_note(),
+            Edit(i) => self.edit(Some(i)),
+            Remove(i) if self.modal == Modal::Notes => self.remove_note(i),
+            Undo => self.undo_remove(),
             Previous | Next => {
                 if let Some(d) = &self.diff
                     && !d.hunks.is_empty()
@@ -378,7 +416,7 @@ impl Changes {
                             .unwrap_or(*d.hunks.last().unwrap())
                     };
                     self.scroll = self.rows.partition_point(|r| r.line < h) as f64;
-                    self.selected = Some(h);
+                    self.select(h, false);
                     self.searching = false;
                 }
             }
@@ -410,6 +448,8 @@ impl Changes {
                 self.modal = Modal::Confirm;
                 self.searching = false;
             }
+            Cancel if self.modal == Modal::Edit => self.end_edit(),
+            Cancel if self.modal == Modal::Agent && self.from_notes => self.modal = Modal::Notes,
             Cancel => self.modal = Modal::None,
             Confirm if self.modal == Modal::Confirm => {
                 self.modal = Modal::None;
@@ -423,17 +463,18 @@ impl Changes {
                 }
             }
             Draft => {
-                if let Err(e) = self.quote() {
+                if let Err(e) = self.draft() {
                     self.notice = Some(e.to_string())
                 } else {
                     self.agents = Provider::choices(self.connection.programs());
                     self.agent = 0;
                     self.searching = false;
+                    self.from_notes = self.modal == Modal::Notes;
                     self.modal = Modal::Agent;
                 }
             }
             Agent(at) if self.modal == Modal::Agent => {
-                if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.quote()) {
+                if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.draft()) {
                     return Outcome::Draft(provider.clone(), format!("{quote}\n"));
                 }
             }

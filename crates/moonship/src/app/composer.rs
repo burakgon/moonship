@@ -173,6 +173,8 @@ impl FirstMessage {
         p.at = p.at.saturating_add_signed(by).min(last);
         true
     }
+    pub fn picking(&self) -> bool { self.picker.is_some() }
+
     pub fn key(&mut self, code: u16, typed: &str) -> bool {
         if self.picker.is_none() {
             match code {
@@ -245,7 +247,7 @@ impl FirstMessage {
 pub struct Card {
     scale: f64,
     pub(super) panel: Rect,
-    field: Rect,
+    pub(super) field: Rect,
     controls: Vec<(Action, Rect)>,
     options: Vec<(usize, String, String)>,
     count: usize,
@@ -272,7 +274,8 @@ impl Card {
         let matches = m.matches();
         let visible = ((available - px(92.)) / px(35.)).clamp(1, 8) as usize;
         let n = visible.min(matches.len().max(1));
-        let height = if m.picker.is_some() { px(92.) + n as i32 * px(35.) } else { top + bottom + px(88.) }.min(available);
+        let writing = (available * 36 / 100).clamp(px(105.), px(320.));
+        let height = if m.picker.is_some() { px(92.) + n as i32 * px(35.) } else { top + bottom + writing }.min(available);
         let panel = Rect { x: (w - width) / 2, y: ((h - height) / 3).max(0), width, height };
         let (x, y) = (panel.x + pad, panel.y);
         let field = Rect { x, y: y + top, width: room, height: (height - top - bottom).max(0) };
@@ -318,6 +321,9 @@ impl Card {
     }
     pub fn describe(&self, m: &FirstMessage) -> String {
         let mut text = format!("composer panel {} {} {}\n", self.panel, m.provider.agent, m.selection());
+        if !m.picking() {
+            text += &format!("composer field {}\n", self.field);
+        }
         if let Some(login) = &m.login {
             text += &format!("composer login {} {login}\n", self.panel);
         }
@@ -335,61 +341,16 @@ impl Card {
     }
 }
 
-// Measure only a bounded neighbourhood of the caret, even for a long paste.
-// Row offsets and the insertion point always fall on UTF-8 boundaries.
-fn lines(text: &str, cursor: usize, glyphs: &mut Glyphs, width: i32, count: usize) -> (Vec<String>, usize, i32) {
-    let room = (width as f64 / glyphs.scale - 2.).max(1.);
-    let start = text[..cursor].char_indices().rev().nth(640).map_or(0, |(i, _)| i);
-    let end = text[cursor..].char_indices().nth(400).map_or(text.len(), |(i, _)| cursor + i);
-    let shown = text[start..end].replace('\t', "    ");
-    let cursor = cursor - start + text[start..cursor].matches('\t').count() * 3;
-    let mut offsets = vec![0];
-    let mut at = 0;
-    let mut size = 0.;
-    for word in shown.split_inclusive(char::is_whitespace) {
-        let part = word.trim_end_matches('\n');
-        let n = glyphs.width(part, Style::Entry);
-        if size + n > room && size > 0. {
-            offsets.push(at);
-            size = 0.;
-        }
-        if n > room {
-            for (i, ch) in part.char_indices() {
-                let w = glyphs.width(&part[i..i + ch.len_utf8()], Style::Entry);
-                if size + w > room && size > 0. {
-                    offsets.push(at + i);
-                    size = 0.;
-                }
-                size += w;
-            }
-        } else {
-            size += n;
-        }
-        at += word.len();
-        if word.ends_with('\n') {
-            offsets.push(at);
-            size = 0.;
-        }
-    }
-    let row = offsets.partition_point(|&i| i <= cursor) - 1;
-    let x = (glyphs.width(&shown[offsets[row]..cursor], Style::Entry) * glyphs.scale).round() as i32;
-    let first = (row + 1).saturating_sub(count);
-    offsets.push(shown.len());
-    let rows = offsets[first..].windows(2).take(count).map(|w| shown[w[0]..w[1]].trim_end_matches('\n').to_owned()).collect();
-    (rows, row - first, x.min(width.max(0)))
-}
-
 impl Card {
     pub fn draw(
         &self,
         m: &FirstMessage,
-        draft: (&str, usize, bool),
+        draft: &super::multiline::Editor,
         theme: &Theme,
         glyphs: &mut Glyphs,
         marks: &mut Vec<Mark<'_>>,
     ) -> Rect {
         use card::{Paint, tint};
-        let (text, cursor, selected) = draft;
         let (panel, field) = (self.panel, self.field);
         let scale = self.scale;
         let px = |n: f64| (n * scale).round() as i32;
@@ -439,29 +400,8 @@ impl Card {
             p.text(location, &path, Style::Note, Align::Start, muted);
             p.fill(field, 10., c.edge);
             p.fill(p.inset(field, 1., 1.), 9., tint(if theme.is_dark() { theme.background } else { c.window }, 255));
-            let inner = p.inset(field, 13., if field.height < px(42.) { 5. } else { 10. });
-            let mut line = Rect { height: px(21.), ..inner };
-            let count = (inner.height / line.height).max(1) as usize;
-            let (rows, caret_row, offset) = lines(text, cursor, glyphs, inner.width, count);
-            for (index, row) in rows.iter().enumerate() {
-                line.y = inner.y + line.height * index as i32;
-                let (s, width) = glyphs.tail(row, Style::Entry, inner.width.max(0) as usize);
-                if selected && !s.is_empty() {
-                    p.fill(Rect { width, ..line }, 2., tint(theme.selection, 255));
-                }
-                p.text(line, &s, Style::Entry, Align::Start, c.label);
-                if index == caret_row {
-                    caret.x = line.x + offset;
-                    caret.y = line.y + (line.height - caret.height) / 2;
-                }
-            }
-            if text.is_empty() {
-                let example = if m.task { "Describe the change to make in this folder…" } else { "Ask about this project…" };
-                p.text(Rect { x: inner.x + px(3.), ..line }, example, Style::Entry, Align::Start, muted);
-            }
-            if !selected || text.is_empty() {
-                p.fill(caret, 1., tint(accent, 255));
-            }
+            let example = if m.task { "Describe the change to make in this folder…" } else { "Ask about this project…" };
+            caret = draft.draw(&mut p, field, theme, example);
             let (hint, color) = if let Some(login) = &m.login {
                 (login.as_str(), c.label)
             } else if !m.error.is_empty() {
@@ -538,7 +478,7 @@ impl Card {
                     }
                 }
                 Action::Send => {
-                    let enabled = !text.trim().is_empty() && m.ready();
+                    let enabled = !draft.field.value.trim().is_empty() && m.ready();
                     p.fill(r, 8., if enabled { tint(c.label, if hot { 215 } else { 255 }) } else { c.focus });
                     let title = if m.waiting.is_some() {
                         "Sending…"

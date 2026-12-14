@@ -51,7 +51,7 @@ impl Changes {
         self.choose(view, at, false)
     }
 
-    fn move_line(&mut self, g: Geometry, direction: isize) {
+    fn move_line(&mut self, g: Geometry, direction: isize, extend: bool) {
         let Some(d) = &self.diff else { return };
         let start = self
             .rows
@@ -61,8 +61,10 @@ impl Changes {
             .selected
             .map_or(start, |i| i.saturating_add_signed(direction))
             .min(d.lines.len() - 1);
-        self.selected = Some(line);
-        let row = self.rows.partition_point(|r| r.line < line);
+        self.select(line, extend);
+        let row = self
+            .rows
+            .partition_point(|r| r.line < self.selected.unwrap_or(line));
         self.scroll = self.scroll.clamp(
             (row as f64 + 1. - g.page(false).max(1.)).max(0.),
             row as f64,
@@ -86,6 +88,28 @@ impl Changes {
         let ctrl = held & modifiers::CONTROL != 0;
         let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
+        if self.modal == Modal::Notes {
+            if key.composing {
+                return None;
+            }
+            let r = &mut self.review;
+            return match key.code {
+                0x35 => Some(Cancel),
+                0x7e => {
+                    r.at = r.at.saturating_sub(1);
+                    None
+                }
+                0x7d => {
+                    r.at = (r.at + 1).min(r.notes.len().saturating_sub(1));
+                    None
+                }
+                0x24 | 0x4c if !key.repeat && primary && !r.notes.is_empty() => Some(Draft),
+                0x24 | 0x4c if !key.repeat && !r.notes.is_empty() => Some(Edit(r.at)),
+                0x33 | 0x75 if !key.repeat && !r.notes.is_empty() => Some(Remove(r.at)),
+                _ if primary && key.base.eq_ignore_ascii_case("z") => Some(Undo),
+                _ => None,
+            };
+        }
         if key.composing {
             if self.modal == Modal::None {
                 self.text(view, &key.text, false)
@@ -184,7 +208,7 @@ impl Changes {
             0x7b if self.detail => return Some(Files),
             0x30 if self.detail => return Some(Files),
             0x30 => return self.current().map(File),
-            0x7e | 0x7d if self.detail => self.move_line(g, by),
+            0x7e | 0x7d if self.detail => self.move_line(g, by, shift),
             0x7e | 0x7d => self.change_file(view, g, by),
             0x74 | 0x79 if self.detail => self.scroll += by as f64 * (g.page(false) - 1.).max(1.),
             0x74 | 0x79 => {
@@ -200,6 +224,8 @@ impl Changes {
             _ if !key.repeat => match base.as_str() {
                 "[" => return Some(Previous),
                 "]" => return Some(Next),
+                "c" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Comment),
+                "n" if !self.review.notes.is_empty() => return Some(Notes),
                 "s" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Stage),
                 "a" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Draft),
                 "r" => return Some(Refresh),
@@ -220,6 +246,64 @@ impl Changes {
         scene.hit(x, y)
     }
 
+    fn pointer(&mut self, view: View, m: &window::Mouse, g: Geometry, theme: &Theme) -> Outcome {
+        use Action::*;
+        let hit = self.hit(g, theme, m.x, m.y);
+        let mut action = None;
+        match m.kind {
+            MouseKind::Moved => {
+                window::set_pointer(match hit {
+                    Some(Search | Body) => Pointer::Text,
+                    Some(_) => Pointer::Link,
+                    None => Pointer::Arrow,
+                });
+                if self.hovering == hit {
+                    return Outcome::Stay;
+                }
+                self.hovering = hit;
+            }
+            MouseKind::Down if m.button == 0 => {
+                self.dragging = false;
+                self.pressed = hit;
+                if hit.is_none() && !g.panel.contains(m.x, m.y) {
+                    action = Some(if self.modal == Modal::None {
+                        Close
+                    } else {
+                        Cancel
+                    })
+                }
+            }
+            MouseKind::Dragged
+                if m.button == 0
+                    && let Some(Line(first)) = self.pressed
+                    && let Some(Line(to) | CommentAt(to)) = hit =>
+            {
+                if first != to || self.dragging {
+                    if !self.dragging {
+                        self.select(first, m.modifiers & modifiers::SHIFT != 0);
+                    }
+                    self.dragging = true;
+                    self.select(to, true);
+                }
+            }
+            MouseKind::Up if m.button == 0 => {
+                let same = self.pressed.take() == hit;
+                if same && !self.dragging {
+                    action = match hit {
+                        Some(Line(i)) if m.clicks == 2 => Some(CommentAt(i)),
+                        Some(Line(i)) if m.modifiers & modifiers::SHIFT != 0 => Some(Extend(i)),
+                        _ if m.clicks == 1 => hit,
+                        _ => None,
+                    };
+                }
+                self.dragging = false;
+            }
+            _ => {}
+        }
+        let result = action.map_or(Outcome::Stay, |a| self.activate(view, a));
+        view.request_frame();
+        result
+    }
     pub fn input(
         &mut self,
         view: View,
@@ -232,6 +316,64 @@ impl Changes {
         let g = self.geometry(size, scale);
         self.fit(g);
         let mut action = None;
+        if self.modal == Modal::Edit
+            && let Some(e) = &mut self.review.editor
+        {
+            let field = g.edit().body;
+            let too_long = Some("This text exceeds the 16 KB draft limit.");
+            match event {
+                Event::Key(k) if k.kind == Some(KeyKind::Down) => {
+                    if !k.composing && k.code == 0x35 {
+                        self.end_edit();
+                    } else if !k.composing
+                        && matches!(k.code, 0x24 | 0x4c)
+                        && k.modifiers & modifiers::SHIFT == 0
+                    {
+                        if !k.repeat {
+                            self.save_note();
+                        }
+                    } else {
+                        e.problem = if e.body.key(view, k, field, scale) {
+                            None
+                        } else {
+                            too_long
+                        };
+                    }
+                }
+                Event::Text(s) | Event::Paste(s) => {
+                    e.problem = if e.body.insert(s) { None } else { too_long }
+                }
+                Event::Marked { text, selected } => {
+                    e.body.field.composing = text.clone();
+                    e.body.field.composing_cursor = *selected;
+                }
+                Event::Scroll(s) if field.contains(s.x, s.y) => {
+                    e.body.scroll(s.dy, s.precise, field, scale)
+                }
+                Event::Command(n) if Command::numbered(*n) == Some(Command::SelectAll) => {
+                    e.body.select_all()
+                }
+                Event::Copy => {
+                    if let Some(s) = e.body.field.selected_text() {
+                        let _ = view.set_pasteboard_text(s);
+                    }
+                }
+                Event::Mouse(m) if !e.body.mouse(m, field, scale) => {
+                    return self.pointer(view, m, g, theme);
+                }
+                Event::Command(n)
+                    if matches!(
+                        Command::numbered(*n),
+                        Some(Command::CloseTerminal | Command::Review)
+                    ) =>
+                {
+                    return Outcome::Close;
+                }
+                _ => {}
+            }
+            view.request_frame();
+            return Outcome::Stay;
+        }
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => action = self.key(view, key, g),
             Event::Text(t) | Event::Paste(t) if self.modal == Modal::None && !self.busy() => {
@@ -240,6 +382,14 @@ impl Changes {
             Event::Marked { text, selected } if self.modal == Modal::None && self.searching => {
                 self.filter.composing = text.clone();
                 self.filter.composing_cursor = *selected;
+            }
+            Event::Scroll(s) if self.modal == Modal::Notes && s.dy != 0. => {
+                let count = self.review.notes.len();
+                self.review.at = self
+                    .review
+                    .at
+                    .saturating_add_signed(if s.dy < 0. { 1 } else { -1 })
+                    .min(count.saturating_sub(1));
             }
             Event::Scroll(s) if self.modal == Modal::None && !self.busy() => {
                 let files = g.list.contains(s.x, s.y);
@@ -263,39 +413,11 @@ impl Changes {
                 Some(Command::SelectAll) if self.searching => self.filter.select_all(),
                 _ => {}
             },
-            Event::Mouse(m) => {
-                let hit = self.hit(g, theme, m.x, m.y);
-                match m.kind {
-                    MouseKind::Moved => {
-                        window::set_pointer(match hit {
-                            Some(Search) => Pointer::Text,
-                            Some(_) => Pointer::Link,
-                            None => Pointer::Arrow,
-                        });
-                        if self.hovering == hit {
-                            return Outcome::Stay;
-                        }
-                        self.hovering = hit;
-                    }
-                    MouseKind::Down if m.button == 0 => {
-                        self.pressed = hit;
-                        if hit.is_none() && !g.panel.contains(m.x, m.y) {
-                            action = Some(if self.modal == Modal::None {
-                                Close
-                            } else {
-                                Cancel
-                            })
-                        }
-                    }
-                    MouseKind::Up if m.button == 0 && self.pressed.take() == hit && m.clicks == 1 => {
-                        action = hit;
-                    }
-                    _ => {}
-                }
-            }
+            Event::Mouse(m) => return self.pointer(view, m, g, theme),
             Event::Left => {
                 self.hovering = None;
                 self.pressed = None;
+                self.dragging = false;
             }
             Event::Copy if self.searching => {
                 if let Some(text) = self.filter.selected_text() {
