@@ -311,8 +311,18 @@ func openSession(ctx context.Context, client *ssh.Client, r request) (*transport
 		}
 		return -1
 	})
+	// A short command can finish before the client sends SSH_MSG_CHANNEL_EOF.
+	// Only that final half-close is idempotent. Preserve all data errors and
+	// the independently collected process status.
+	finish := func() error {
+		err := in.Close()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
 	keep = true
-	return &transport{read: out, write: in, stop: closeSession, eof: in.Close, wait: wait, resize: s.WindowChange}, nil
+	return &transport{read: out, write: in, stop: closeSession, eof: finish, wait: wait, resize: s.WindowChange}, nil
 }
 
 // A subsystem does not start Session's stderr drain and exit-status

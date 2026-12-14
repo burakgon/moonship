@@ -75,7 +75,10 @@ func sshFixture(t *testing.T) (request, *atomic.Int32) {
 								}
 							case "exec", "shell", "subsystem":
 								_ = r.Reply(true, nil)
-								_, _ = io.Copy(channel, channel)
+								var payload struct{ Text string }
+								if r.Type != "exec" || ssh.Unmarshal(r.Payload, &payload) != nil || payload.Text != "immediate" {
+									_, _ = io.Copy(channel, channel)
+								}
 								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 7})
 								return
 							default:
@@ -178,6 +181,32 @@ func TestSSHChannelsAreIndependent(t *testing.T) {
 				t.Fatal("closed handle was reused")
 			}
 		})
+	}
+}
+
+func TestFastCommandExitBeforeLocalEOF(t *testing.T) {
+	r, _ := sshFixture(t)
+	parent := reserve()
+	defer release(parent)
+	if err := lookup(parent).execute(r, &result{}); err != nil {
+		t.Fatal(err)
+	}
+	id := reserve()
+	defer release(id)
+	channel := lookup(id)
+	cmd := request{Op: "exec", Command: "immediate", Parent: parent, Timeout: 3000}
+	if err := channel.execute(cmd, &result{}); err != nil {
+		t.Fatal(err)
+	}
+	if read(id, make([]byte, 10)) != 0 {
+		t.Fatal("expected end of command output")
+	}
+	var exit result
+	if err := channel.execute(request{Op: "wait"}, &exit); err != nil || exit.Status != 7 {
+		t.Fatal("lost remote status", err, exit.Status)
+	}
+	if err := channel.execute(request{Op: "eof"}, &result{}); err != nil {
+		t.Fatal("already closed stdin reported a link error", err)
 	}
 }
 
