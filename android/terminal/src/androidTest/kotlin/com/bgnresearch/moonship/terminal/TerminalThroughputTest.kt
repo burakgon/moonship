@@ -63,13 +63,18 @@ class TerminalThroughputTest {
             measureWindow(dense = false)
             measureWindow(dense = true, rolling = true)
             measureWindow(dense = false, rolling = true)
+            measureWindow(dense = true, repaint = true)
         }
     }
 
-    private fun measureWindow(dense: Boolean, rolling: Boolean = false) {
+    private fun measureWindow(dense: Boolean, rolling: Boolean = false, repaint: Boolean = false) {
         val limit = if (metrics) 150 else 12
-        val label = (if (rolling) "rolling" else "window") + if (dense) " dense" else " mixed"
-        val updates = Array(limit) {
+        val label = when {
+            repaint -> "repaint dense"
+            rolling -> if (dense) "rolling dense" else "rolling mixed"
+            else -> if (dense) "window dense" else "window mixed"
+        }
+        val updates = if (repaint) arrayOf(payload(32, true, 25), payload(32, true)) else Array(limit) {
             if (rolling) line(it, dense) else "\u001b[15;1H\u001b[2Kprogress $it 東京".encodeToByteArray()
         }
         val done = CountDownLatch(1)
@@ -109,7 +114,7 @@ class TerminalThroughputTest {
                             done.countDown()
                             return
                         }
-                        screen.feed(updates[completed++])
+                        screen.feed(updates[completed++ % updates.size])
                         view.postOnAnimation(this)
                     }
                 })
@@ -117,7 +122,11 @@ class TerminalThroughputTest {
             assertTrue(done.await(20, TimeUnit.SECONDS))
             scenario.onActivity {
                 it.window.removeOnFrameMetricsAvailableListener(listener)
-                if (rolling) {
+                if (repaint) {
+                    val frame = requireNotNull(it.top.screen).frame
+                    assertEquals(3072, frame.runCount)
+                    assertEquals(16, frame.runs[TerminalFrame.FG] and 255)
+                } else if (rolling) {
                     assertEquals(limit.toLong(), requireNotNull(it.top.screen).first)
                     assertTrue(it.top.visibleText.lineSequence().last().startsWith("row ${limit - 1} "))
                 } else assertTrue(it.top.visibleText.contains("progress ${limit - 1}"))

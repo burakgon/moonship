@@ -233,35 +233,86 @@ class TerminalWindowTest {
         }
     }
 
+    private fun ActivityScenario<TerminalTestActivity>.captureTop(
+        update: (TerminalView) -> Unit,
+    ): Pair<Bitmap, GridProjection> {
+        val ready = CountDownLatch(1)
+        lateinit var pixels: Bitmap
+        lateinit var grid: GridProjection
+        var status = -1
+        onActivity { activity ->
+            val view = activity.top
+            update(view)
+            // Two display callbacks let the submitted frame reach the window.
+            view.postOnAnimation {
+                view.postOnAnimation {
+                    val location = IntArray(2)
+                    view.getLocationInWindow(location)
+                    grid = requireNotNull(view.projection)
+                    pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    val src = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+                    PixelCopy.request(activity.window, src, pixels, {
+                        status = it
+                        ready.countDown()
+                    }, Handler(Looper.getMainLooper()))
+                }
+            }
+        }
+        assertTrue(ready.await(5, TimeUnit.SECONDS))
+        assertEquals(PixelCopy.SUCCESS, status)
+        return pixels to grid
+    }
+
+    @Test fun denseForegroundColorsAndGlyphsMatchTheDirectPainter() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
+        ActivityScenario.launch<TerminalTestActivity>(intent).use { scenario ->
+            scenario.awaitWindow()
+            for ((width, height) in listOf(40 to 10, 96 to 25, 96 to 32, 120 to 32, 168 to 44, 80 to 24)) {
+                val output = buildString {
+                    append("\u001b[?25l\u001b[H\u001b[2J")
+                    repeat(height) { row ->
+                        if (row != 0) append("\r\n")
+                        repeat(width) { col ->
+                            append("\u001b[38;5;").append((row * 43 + col * 17) % 216 + 16).append('m')
+                            if (height == 32 || height == 44 || height == 24)
+                                append(('a'.code + col % 26).toChar())
+                            else append(('!'.code + (row * width + col) % 94).toChar())
+                        }
+                    }
+                    append("\u001b[0m")
+                }.encodeToByteArray()
+                val (direct, grid) = scenario.captureTop { view ->
+                    view.previewOnly = true
+                    val screen = requireNotNull(view.screen)
+                    screen.resize(width, height)
+                    screen.feed(output)
+                    assertEquals(width * height, screen.frame.runCount)
+                }
+                val (cached, active) = scenario.captureTop { it.previewOnly = false }
+                assertEquals(grid, active)
+                val line = IntArray(direct.width)
+                var ink = 0
+                for (y in 0 until direct.height) {
+                    direct.getPixels(line, 0, direct.width, 0, y, direct.width, 1)
+                    ink += line.count { it and 0xffffff != TerminalTheme.Dark.background }
+                }
+                assertTrue(ink > width * height)
+                assertTrue("width=$width scale=" + grid.scale + " ink=$ink", direct.sameAs(cached))
+                direct.recycle()
+                cached.recycle()
+            }
+        }
+    }
+
     @Test fun denseHardwareRowsPreserveNeighborsAcrossEditsEmptyLinesAndColorChanges() {
         ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
             fun checkGrid(output: String, expected: (Int, Int) -> Int) {
-                val ready = CountDownLatch(1)
-                lateinit var pixels: Bitmap
-                lateinit var grid: GridProjection
-                var status = -1
-                scenario.onActivity { activity ->
-                    val view = activity.top
+                val (pixels, grid) = scenario.captureTop { view ->
                     val s = requireNotNull(view.screen)
                     s.feed(output.encodeToByteArray())
                     assertTrue(s.frame.runCount >= 256)
-                    // Two display callbacks let the submitted frame reach the window.
-                    view.postOnAnimation {
-                        view.postOnAnimation {
-                            val location = IntArray(2)
-                            view.getLocationInWindow(location)
-                            grid = requireNotNull(view.projection)
-                            pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                            val src = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
-                            PixelCopy.request(activity.window, src, pixels, {
-                                status = it
-                                ready.countDown()
-                            }, Handler(Looper.getMainLooper()))
-                        }
-                    }
                 }
-                assertTrue(ready.await(5, TimeUnit.SECONDS))
-                assertEquals(PixelCopy.SUCCESS, status)
                 for (row in 0 until grid.rows) for (col in 0 until grid.columns) {
                     val x = (grid.left + grid.colWidth * (col + 0.5f)).toInt()
                     val y = (grid.top + grid.rowHeight * (row + 0.5f)).toInt()

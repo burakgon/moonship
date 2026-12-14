@@ -7,9 +7,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.util.DisplayMetrics
 import android.util.SparseArray
 import android.util.TypedValue
+import androidx.annotation.RequiresApi
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -51,6 +53,7 @@ internal class GridPainter(
     val background = opaque(theme.background)
     val cursor = opaque(theme.cursor)
     private val images = TerminalImages(redraw)
+    private var indexed: AsciiGlyphs? = null
 
     init {
         // Snap the advance once. Adjacent backgrounds and box-drawing masks
@@ -83,7 +86,9 @@ internal class GridPainter(
         if (frame.imageCount != 0) images.draw(canvas, screen, frame, cellWidth, cellHeight, behind = false)
     }
 
-    fun drawRuns(canvas: Canvas, frame: TerminalFrame, start: Int, end: Int, blink: Boolean) {
+    fun drawRuns(
+        canvas: Canvas, frame: TerminalFrame, start: Int, end: Int, blink: Boolean, cacheAscii: Boolean = false,
+    ) {
         val base = base(frame)
         val r = frame.runs
         val chars = frame.chars
@@ -108,10 +113,7 @@ internal class GridPainter(
                 canvas.drawRect(left, top, right, bottom, paperFill)
             }
             if (flags and TerminalFrame.HIDDEN != 0 || !blink && flags and TerminalFrame.BLINK != 0) continue
-            if (style.improveContrast && foreground != backdrop) {
-                val luminance = luma(paper)
-                if (abs(luma(ink) - luminance) < 64) ink = if (luminance < 128) Color.WHITE else Color.BLACK
-            }
+            if (foreground != backdrop) ink = contrast(ink, paper)
             if (flags and TerminalFrame.DIM != 0) ink = alpha(ink, 158)
             val offset = r[i + TerminalFrame.OFFSET]
             val length = r[i + TerminalFrame.LENGTH]
@@ -130,7 +132,10 @@ internal class GridPainter(
                         val measured = font.measureText(chars, offset, length)
                         if (measured > width) font.textScaleX = advance * width / measured
                     }
-                    canvas.drawTextRun(chars, offset, length, offset, length, left, top + baseline, false, font)
+                    val cached = Build.VERSION.SDK_INT >= 31 && cacheAscii && length == 1 &&
+                        chars[offset] in '!'..'~' && font === fonts[0] && style.typeface === Typeface.MONOSPACE &&
+                        ascii().drawOne(canvas, chars[offset], left, top + baseline)
+                    if (!cached) canvas.drawTextRun(chars, offset, length, offset, length, left, top + baseline, false, font)
                     if (font.textScaleX != advance) font.textScaleX = advance
                 }
             }
@@ -146,6 +151,24 @@ internal class GridPainter(
                 canvas.drawRect(left, top, right, top + stroke, fill)
             }
         }
+    }
+
+    private fun contrast(ink: Int, paper: Int): Int {
+        if (!style.improveContrast) return ink
+        val luminance = luma(paper)
+        if (abs(luma(ink) - luminance) >= 64) return ink
+        return if (luminance < 128) Color.WHITE else Color.BLACK
+    }
+
+    @RequiresApi(31)
+    private fun ascii() = indexed ?: AsciiGlyphs(
+        fonts[0], cellWidth, cellHeight, baseline, IntArray(256) { contrast(colors[it], background) },
+    ).also { indexed = it }
+
+    fun drawIndexed(canvas: Canvas, frame: TerminalFrame): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || frame.reverse || style.typeface !== Typeface.MONOSPACE ||
+            style.lineSpacing < 1f || frame.runCount < maxOf(384, frame.rows * 24)) return false
+        return ascii().drawGrid(canvas, frame)
     }
 
     private fun underline(canvas: Canvas, left: Float, right: Float, bottom: Float, kind: Int, color: Int) {

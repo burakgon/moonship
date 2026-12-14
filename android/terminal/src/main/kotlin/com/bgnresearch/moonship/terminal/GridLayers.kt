@@ -14,7 +14,7 @@ internal class GridLayers {
 
     fun draw(
         canvas: Canvas, painter: GridPainter, screen: TerminalScreen, frame: TerminalFrame,
-        blink: Boolean, snapshot: Boolean, preview: Boolean,
+        blink: Boolean, snapshot: Boolean, preview: Boolean, scale: Float,
     ) {
         if (!snapshot && live != null && frame.runCount < 128) {
             live?.clear()
@@ -31,6 +31,9 @@ internal class GridLayers {
             // Drawing cost follows styled runs and fallback glyphs. A wide
             // terminal can have an expensive left column and empty space.
             if (!preview && !snapshot && frame.runCount >= maxOf(256, frame.rows * 8) && frame.rows <= 128) {
+                // Below half size neighboring masks can overlap several
+                // logical pixels. Keep their original paint order.
+                if (scale >= 0.5f && painter.drawIndexed(canvas, frame)) return
                 val rows = live ?: LiveRows(frame, painter).also { live = it }
                 rows.draw(canvas, painter, frame)
                 return
@@ -167,7 +170,7 @@ internal class GridLayers {
                     val recording = node.beginRecording()
                     try {
                         recording.translate(0f, -top.toFloat())
-                        painter.drawRuns(recording, frame, first, end, true)
+                        painter.drawRuns(recording, frame, first, end, true, cacheAscii = true)
                     } finally {
                         node.endRecording()
                     }
