@@ -54,7 +54,8 @@ AllowAgentForwarding no
 AllowTcpForwarding local
 PermitOpen 127.0.0.1:* [::1]:*
 X11Forwarding no
-Subsystem sftp internal-sftp
+# The SFTP subsystem chooses its own start directory, independently of HOME.
+Subsystem sftp internal-sftp -d "$dir"
 EOF
 # sshd accepts the first SetEnv block only.
 printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_SETTINGS=%s/config/settings MOONSHIP_RESTORE=%s/state/restore' \

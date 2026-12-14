@@ -943,6 +943,13 @@ private func credentials() throws -> (Endpoint, Credential) {
         let session = try await SSHSession.connect(to: endpoint, using: credential)
         defer { session.close() }
         let dir = try #require(env["MS_TEST_DIR"])
+        let (home, _) = try await session.files(in: ".")
+        try #require(home == dir)
+        let preview = Data("Isolated preview".utf8)
+        let uploaded = try await session.upload(preview, name: "Preview.png")
+        #expect(uploaded.hasPrefix(dir + "/.moonship-uploads/"))
+        #expect(uploaded.hasSuffix("-Preview.png"))
+        #expect(try await session.download(uploaded) == preview)
         let name = "Duo's 🛰️ file.bin"
         let bytes = Data((0..<(1_048_576 + 91)).map { UInt8(truncatingIfNeeded: $0) })
         let path = try await session.upload(bytes, name: name, folder: dir)
