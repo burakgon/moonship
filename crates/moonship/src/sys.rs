@@ -21,6 +21,8 @@ mod os;
 #[path = "sys/linux.rs"]
 mod os;
 pub use os::*;
+#[path = "sys/document.rs"]
+pub mod document;
 use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTTY, TIOCSWINSZ, Termios};
 
 pub type Pid = i32;

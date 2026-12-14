@@ -1,6 +1,6 @@
 //! Show the index and the worktree separately. The only input to
 //! git apply is a patch produced here and checked against the preview.
-//! No arguments, patch bytes or replacement file come from the viewer.
+//! Project files use a separate service and a checked document revision.
 use crate::sys;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
 mod transport;
@@ -104,6 +105,7 @@ fn git_with_limit(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| FAILED)?;
+    let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
     let mut output = Vec::new();
     let mut bytes = input.unwrap_or_default();
     let mut receive = || -> Result<()> {
@@ -143,7 +145,7 @@ fn git_with_limit(
                     }
                 }
                 Ok(n) => {
-                    if output.len() + n > LIMIT {
+                    if output.len() + n > cap {
                         return Err(if args.first() == Some(&"status") {
                             MANY
                         } else {

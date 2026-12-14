@@ -1022,6 +1022,7 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
+            Request::Document(_) => Reply::Failed { reason: "project files are served by the host".into() },
             Request::Workspace(_) => Reply::Failed { reason: "workspaces are served by the host".into() },
             Request::Review(_) => Reply::Failed { reason: "review is served by the host".into() },
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },

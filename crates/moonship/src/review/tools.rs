@@ -51,14 +51,14 @@ fn folder(client: &ToolClient) -> Result<PathBuf> {
 /// worktree and repository, including a linked checkout's private Git dir.
 /// A new checkout under the same pathname is a different project.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Project([u8; 32]);
+pub struct Project(pub(super) [u8; 32]);
 
 impl Project {
     pub fn open(client: &ToolClient) -> Result<Self> {
         Self::at(&folder(client)?)
     }
 
-    fn at(folder: &Path) -> Result<Self> {
+    pub(super) fn at(folder: &Path) -> Result<Self> {
         use std::os::unix::fs::MetadataExt;
         let data = git(
             folder,

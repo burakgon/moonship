@@ -294,3 +294,27 @@ before retrying. If Moonship reports an identity change, check the host
 and its settings before using `remove` and `add` to pair anew. Removing
 a Bridge deletes its route and pin on this computer. It leaves the
 other computer alone. If the remote Keeper was replaced, click the computer heading again to choose the new session.
+
+## Project files
+
+Open File uses one fresh stream per request (tag 47) on the same
+authenticated connection as the terminal. The host resolves the terminal
+and checks its folder fingerprint against the current sidebar. A project
+catalog gives the client relative names and an opaque checkout identifier.
+The client filters names locally. Only opening an entry requests its text.
+
+The host checks membership again on open and save. Git candidates are
+tracked and non-ignored untracked names. Hidden components are excluded
+apart from common project files such as `.gitignore`, `.editorconfig`,
+`.env.example` and `.github`. The catalog is bounded to 100,000 names
+and 8 MiB of names. Outside Git the catalog is limited to one directory.
+These filters help discovery. A terminal user already has shell access
+under the account on the host.
+
+The editor accepts single-link regular UTF-8 files up to 512 KiB. Saves
+recheck the checkout, file identity, mode and original content, preserve
+a UTF-8 BOM and uniform CRLF, and exchange a private sibling atomically.
+Links, special files, mixed line endings and unsafe replacements are
+refused. Linux refuses a replacement that could discard extended metadata.
+If the save response is lost, inspect the disk copy before retrying.
+Other clients can keep using their own streams.

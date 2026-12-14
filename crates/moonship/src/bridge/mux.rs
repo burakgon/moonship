@@ -683,12 +683,13 @@ impl Link<'_> {
                                     return Ok(());
                                 }
                                 // Resolve the Terminal on the socket already pinned to this
-                                // Keeper. Git work has its own one-shot stream, never the
-                                // interactive request queue. No upload or shell arguments.
+                                // Keeper. Repository and file work use one-shot streams,
+                                // outside the interactive queue. No shell arguments.
                                 if first && ch.partial.is_empty()
                                     && matches!((frame.first(), frame.len()),
-                                        (Some(&Request::REVIEW_TAG), ..=256) | (Some(&Request::WORKSPACE_TAG), ..=4608))
-                                    && let Some(operation @ (Request::Review(_) | Request::Workspace(_))) = Request::decode(&frame)
+                                        (Some(&Request::REVIEW_TAG), ..=256) | (Some(&Request::WORKSPACE_TAG), ..=4608)
+                                        | (Some(&Request::DOCUMENT_TAG), ..=crate::review::files::REQUEST_LIMIT))
+                                    && let Some(operation @ (Request::Review(_) | Request::Workspace(_) | Request::Document(_))) = Request::decode(&frame)
                                 {
                                     self.pending = self.pending - before + ch.ready.len();
                                     let core = ch.socket.try_clone();
@@ -702,6 +703,7 @@ impl Link<'_> {
                                     match operation {
                                         Request::Review(call) => crate::review::serve(core, write, call),
                                         Request::Workspace(call) => crate::review::workspaces::serve(core, write, call),
+                                        Request::Document(call) => crate::review::files::serve(core, write, *call),
                                         _ => unreachable!(),
                                     }
                                     return Ok(());
@@ -925,7 +927,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
-        Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Workspace(_) => return Err(invalid()),
+        Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Workspace(_) | Request::Document(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),
