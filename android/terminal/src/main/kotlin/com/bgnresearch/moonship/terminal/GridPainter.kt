@@ -167,7 +167,7 @@ internal class GridPainter(
 
     @RequiresApi(31)
     private fun ascii() = indexed ?: AsciiGlyphs(
-        fonts[0], cellWidth, cellHeight, baseline, IntArray(256) { contrast(colors[it], background) },
+        fonts[0], cellWidth, cellHeight, baseline, IntArray(256) { contrast(colors[it], background) }, fg,
     ).also { indexed = it }
 
     fun drawIndexed(canvas: Canvas, frame: TerminalFrame): Boolean {

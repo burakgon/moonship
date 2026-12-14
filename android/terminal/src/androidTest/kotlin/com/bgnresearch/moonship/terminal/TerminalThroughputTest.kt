@@ -95,6 +95,8 @@ class TerminalThroughputTest {
         val intervals = mutableListOf<Long>()
         val totals = mutableListOf<Long>()
         val gpu = mutableListOf<Long>()
+        val deadlines = mutableListOf<Long>()
+        var late = 0
         var missedReports = 0
         var completed = 0
         var previousVsync = 0L
@@ -109,6 +111,11 @@ class TerminalThroughputTest {
                 totals.add(frame.getMetric(FrameMetrics.TOTAL_DURATION))
                 if (Build.VERSION.SDK_INT >= 31) {
                     frame.getMetric(FrameMetrics.GPU_DURATION).takeIf { it > 0 }?.let { gpu.add(it) }
+                    val budget = frame.getMetric(FrameMetrics.DEADLINE)
+                    if (budget > 0) {
+                        deadlines.add(budget)
+                        if (totals.last() > budget) late++
+                    }
                 }
             }
         }
@@ -164,6 +171,10 @@ class TerminalThroughputTest {
                 report("$label vsync intervals above 25 ms: " + intervals.count { time -> time > 25_000_000L } +
                     "/" + intervals.size)
                 summarize("$label GPU", gpu.toLongArray())
+                if (deadlines.isNotEmpty()) {
+                    summarize("$label deadline", deadlines.toLongArray())
+                    report("$label beyond deadline: " + late + "/" + deadlines.size)
+                }
             }
         }
     }

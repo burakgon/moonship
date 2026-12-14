@@ -348,6 +348,46 @@ class TerminalWindowTest {
         }
     }
 
+    @Test fun scaledPaletteWrapsPreserveTouchingGlyphsAndPlainRowLabels() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
+        ActivityScenario.launch<TerminalTestActivity>(intent).use { scenario ->
+            scenario.awaitWindow()
+            scenario.onActivity { assertTrue(it.bottom.requestFocus()) }
+            // The palette wraps at a different pair of letters on each row.
+            // Fractional scales can make both letters cover one display pixel.
+            for ((width, height) in listOf(100 to 31, 105 to 32, 92 to 29, 84 to 37)) {
+                for (labelled in listOf(false, true)) {
+                    val bytes = buildString {
+                        append("\u001b[?25l\u001b[H\u001b[2J")
+                        repeat(height) { row ->
+                            if (row != 0) append("\u001b[0m\r\n")
+                            val prefix = if (labelled) "row $row " else ""
+                            append(prefix)
+                            repeat(width - prefix.length) { col ->
+                                append("\u001b[38;5;").append((row * 7 + col) % 216 + 16).append('m')
+                                append(('a'.code + (row + col) % 26).toChar())
+                            }
+                        }
+                        append("\u001b[0m")
+                    }.encodeToByteArray()
+                    val (direct, grid) = scenario.captureTop { pane ->
+                        pane.previewOnly = true
+                        val screen = checkNotNull(pane.screen)
+                        screen.resize(width, height)
+                        screen.feed(bytes)
+                        assertTrue(screen.frame.runCount >= (width - 7) * height)
+                    }
+                    val (active, _) = scenario.captureTop { it.previewOnly = false }
+                    val match = direct.sameAs(active)
+                    direct.recycle()
+                    active.recycle()
+                    assertTrue("width=$width scale=" + grid.scale + " labelled=$labelled", match)
+                }
+            }
+        }
+    }
+
     @Test fun programAndHistorySnapshotsPreserveThePixelsOfADenseLiveGrid() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = android.content.Intent(context, TerminalTestActivity::class.java).putExtra("stableWindow", true)
