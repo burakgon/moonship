@@ -146,7 +146,7 @@ fn checkout_key(root: &str, path: &str, branch: &str, head: &str) -> Key {
     id(&["workspace", root, path, branch, head])
 }
 
-fn checkouts(root: &str) -> Result<(String, Vec<Checkout>)> {
+pub(super) fn checkouts(root: &str) -> Result<(String, Vec<Checkout>)> {
     let data = git(
         Path::new(root),
         &["worktree", "list", "--porcelain", "-z"],

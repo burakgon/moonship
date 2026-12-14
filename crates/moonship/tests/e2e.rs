@@ -14407,7 +14407,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v9.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v10.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15852,9 +15852,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v9.md");
+    let latest = include_str!("../skills/moonship-v10.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "9");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "10");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15888,7 +15888,7 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 9", "version 10"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 10", "version 11"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

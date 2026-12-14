@@ -889,6 +889,10 @@ impl Core {
                 Ok(id) => Reply::Opened { id },
                 Err(reason) => Reply::Failed { reason },
             },
+            Request::ToolFolder { terminal, turn } => match self.tool_folder(client, terminal, &turn) {
+                Ok(text) => Reply::Text { text },
+                Err(reason) => Reply::Failed { reason: reason.into() },
+            },
             Request::ToolContext { .. } | Request::Capabilities => {
                 let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid))
                     .filter(|&id| match &request {

@@ -189,7 +189,7 @@ fn read_file(r: &mut Reader) -> Option<File> {
         from: (!from.is_empty()).then_some(from),
     })
 }
-fn key(list: &List, file: &File) -> [u8; 32] {
+pub(super) fn key(list: &List, file: &File) -> [u8; 32] {
     let mut w = Writer::default();
     w.tag(1).str(&list.root).str(&list.branch);
     write_file(&mut w, file);

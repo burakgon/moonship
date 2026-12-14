@@ -12,7 +12,7 @@ fn notifications_do_not_invoke_tools_and_errors_preserve_the_next_frame() {
 "#,
     );
     let mut out = vec![];
-    serve(bytes.as_slice(), &mut out, false).unwrap();
+    serve(bytes.as_slice(), &mut out, Access::default()).unwrap();
     let reply = String::from_utf8(out).unwrap();
     assert_eq!(reply.lines().count(), 5);
     assert_eq!(reply.matches("-32700").count(), 3);

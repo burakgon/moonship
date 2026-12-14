@@ -2,9 +2,9 @@ use super::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct Repo(PathBuf);
+pub(super) struct Repo(pub(super) PathBuf);
 impl Repo {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "ms-review-{}-{}",
@@ -19,7 +19,7 @@ impl Repo {
         repo.git(&["config", "commit.gpgsign", "false"]);
         repo
     }
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("/usr/bin/git")
             .current_dir(&self.0)
             .args(args)
@@ -33,13 +33,13 @@ impl Repo {
         );
         String::from_utf8(out.stdout).unwrap()
     }
-    fn save(&self, name: &str, text: impl AsRef<[u8]>) {
+    pub(super) fn save(&self, name: &str, text: impl AsRef<[u8]>) {
         fs::write(self.0.join(name), text).unwrap()
     }
     fn open(&self) -> List {
         list(&self.0).unwrap()
     }
-    fn patch(&self, path: &str, staged: bool) -> Patch {
+    pub(super) fn patch(&self, path: &str, staged: bool) -> Patch {
         let file = self
             .open()
             .files

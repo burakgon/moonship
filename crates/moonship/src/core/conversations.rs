@@ -41,6 +41,25 @@ impl Core {
         self.consult_as(fd, call, pid, Some(terminal))
     }
 
+    /// Project tools do not accept a path or trust MOONSHIP_TERMINAL.
+    /// Bind them to the process that owns this socket and its live turn.
+    /// Never substitute the foreground selection or a folder from OSC 7.
+    pub(super) fn tool_folder(&self, fd: RawFd, terminal: u32, turn: &str) -> Result<String, &'static str> {
+        let pid = sys::peer_pid(fd).ok_or("cannot verify the calling process")? as Pid;
+        let book = &self.layout.consultations;
+        if self.owner_of(pid) != Some(terminal) || !self.live(terminal) || !book.matches_turn(terminal, turn) {
+            return Err("open the review from your own active Terminal");
+        }
+        let changed = "the project folder changed. Start the review again from the current project";
+        let folder = sys::folder(self.terminals[&terminal].pid).ok_or(changed)?;
+        if !folder.starts_with('/') || folder.len() > 16_384 || folder.chars().any(char::is_control)
+            || self.layout.folder(terminal) != Some(folder.as_str())
+            || book.current(terminal).is_some_and(|t| t.question.cwd != folder) {
+            return Err(changed);
+        }
+        Ok(folder)
+    }
+
     pub(super) fn consult(&mut self, fd: RawFd, call: Call) -> Result<Option<Reply>, String> {
         let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
         let owner = self.owner_of(pid);

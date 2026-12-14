@@ -15,7 +15,9 @@ pub struct Tab {
 
 impl Tab {
     pub fn write(&self, w: &mut Writer) {
-        let bits = u32::from(self.options.browser) | (u32::from(self.options.questions) << 1);
+        let bits = u32::from(self.options.browser)
+            | (u32::from(self.options.questions) << 1)
+            | (u32::from(self.options.review) << 2);
         w.u32(self.parent)
             .str(&self.folder)
             .str(self.agent.name())
@@ -32,12 +34,13 @@ impl Tab {
         let options = Options {
             browser: flags & 1 != 0,
             questions: flags & 2 != 0,
+            review: flags & 4 != 0,
         };
         if parent == 0
             || !folder.starts_with('/')
             || folder.len() > 16_384
             || folder.chars().any(char::is_control)
-            || flags & !3 != 0
+            || flags & !7 != 0
             || (options.questions && agent == Agent::OpenCode)
             || !valid(&key)
         {
@@ -140,6 +143,9 @@ mod tests {
         assert_eq!(recent.lookup(&tab(1)), Ok(None));
         assert_eq!(recent.lookup(&tab(2)), Ok(Some(3)));
         let mut retry = tab(2);
+        retry.options.review = true;
+        assert!(recent.lookup(&retry).is_err());
+        retry.options.review = false;
         retry.options.questions = true;
         assert!(recent.lookup(&retry).is_err());
         let mut w = Writer::default();
