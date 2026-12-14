@@ -71,6 +71,10 @@ The iPhone Duo keeps the Terminal on screen while you unfold it. Switch
 to [OpenScreens or a shared window](mobile/README.md#remote-desktop-and-live-windows)
 for a desktop, browser or simulator. See the [Turkish guide](mobile/KULLANIM.md).
 
+### Android source preview
+
+You can [build the Android client](android/README.md) and try Direct or SSH, terminal tabs, agent questions, the local browser and screen annotations. Check the [Android and iPhone comparison](android/PARITY.md) for supported workflows and gaps. Android is under development. This release includes the source and tests, with no signed APK.
+
 ## Terminal benchmarks
 
 These measurements compare Moonship 0.1.5, before Chromium was included, with Ghostty and Terminal.app on the same Mac.<sup>[1](#measured)</sup>
