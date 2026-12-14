@@ -290,7 +290,7 @@ class ProtocolTest {
     }
 
     @Test fun completeTerminalCanIdleForeverButAResizeNeedsItsOwnBytes() {
-        val progress = ViewerProgress(0)
+        val progress = ReadProgress(0)
         assertFalse(progress.stalled(1_999, 2_000))
         assertTrue(progress.stalled(2_000, 2_000))
         progress.received(2_010)
@@ -392,5 +392,103 @@ class ProtocolTest {
             assertArrayEquals(request.frame, frame.body)
         }
         assertEquals(0, q.available)
+    }
+
+    @Test fun missingSidebarAndLatePartialFramesRecoverWithoutDiscardingReceipts() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, resumed = 9, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val grids = mutableListOf<Failure>()
+        val failures = mutableListOf<Failure>()
+        var retries = 0
+        var layouts = 0
+        var losses = 0
+        bridge.onLostInput = { losses++ }
+        bridge.watchSidebar({ retries++ }) {
+            if (it.getOrNull() is Reply.Layout) layouts++
+            (it.exceptionOrNull() as? LinkException)?.let { error -> failures += error.failure }
+        }
+        bridge.subscribe(Request.attach(9)) {
+            (it.exceptionOrNull() as? LinkException)?.let { error -> grids += error.failure }
+        }
+        bridge.start()
+        suspend fun feed(data: ByteArray) {
+            val target = bridge.receivedBytes + data.size
+            pipe.feed(data)
+            withTimeout(1_500) { while (bridge.receivedBytes < target) kotlinx.coroutines.delay(1) }
+        }
+        val layout = Writer().apply { tag(13, 0, 0, 0, 0, 0) }.frame()
+        val grid = Writer().apply { tag(8, 80 shl 16 or 24); long(0) }.frame()
+        val done = Writer().apply { tag(3) }.frame()
+        val output = Writer().apply { tag(6); blob(byteArrayOf(65)) }.frame()
+        try {
+            feed(Packet.make(6, 1) + Packet.make(2, 2, grid))
+            now = 2_001
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 2) + Packet.make(2, 2, output))
+            withTimeout(2_000) { while (retries == 0) kotlinx.coroutines.delay(5) }
+            assertTrue(grids.isEmpty())
+            assertEquals(0, layouts)
+            assertTrue(bridge.write(9, byteArrayOf(70)))
+            // Late stream 1 cannot deliver. A complete list and completed
+            // grid both stall on the beginning of the following update.
+            feed(Packet.make(2, 1, layout) + Packet.make(2, 3, layout + layout.copyOf(2)) +
+                Packet.make(2, 2, output + output.copyOf(6)))
+            assertEquals(1, layouts)
+            now = 4_002
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 3))
+            withTimeout(2_000) { while (retries < 2 || grids.isEmpty()) kotlinx.coroutines.delay(5) }
+            assertEquals(listOf(Failure.Timeout), grids)
+            assertTrue(bridge.active && bridge.awaitingInput)
+            feed(Packet.make(2, 4, done) + Packet.make(2, 5, layout))
+            assertEquals(2, layouts)
+            assertFalse(bridge.awaitingInput)
+            assertEquals(0, losses)
+            assertTrue(failures.isEmpty())
+            // Bound recovery on a repeated close.
+            feed(Packet.make(3, 5))
+            assertEquals(2, retries)
+            assertEquals(listOf(Failure.Ended), failures)
+            assertTrue(bridge.active)
+        } finally { bridge.close() }
+    }
+
+    @Test fun sidebarBudgetRenewsButCancellationAndMalformedEventsNeverRetry() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        var retries = 0
+        val failures = mutableListOf<Failure>()
+        fun watch() = bridge.watchSidebar({ retries++ }) {
+            (it.exceptionOrNull() as? LinkException)?.let { error -> failures += error.failure }
+        }
+        val first = watch()
+        bridge.start()
+        suspend fun feed(data: ByteArray) {
+            val target = bridge.receivedBytes + data.size
+            pipe.feed(data)
+            withTimeout(1_500) { while (bridge.receivedBytes < target) kotlinx.coroutines.delay(1) }
+        }
+        try {
+            feed(Packet.make(6, 1) + Packet.make(3, 1) + Packet.make(3, 2))
+            assertEquals(2, retries)
+            now = 25_000
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 2) + Packet.make(3, 3))
+            assertEquals(3, retries)
+            first.close()
+            feed(Packet.make(3, 4))
+            assertTrue(failures.isEmpty())
+            watch()
+            feed(Packet.make(2, 5, Writer().apply { tag(3) }.frame()) + Packet.make(3, 5))
+            watch()
+            feed(Packet.make(2, 6, byteArrayOf(-1, -1, -1, -1)) + Packet.make(3, 6))
+            assertEquals(listOf(Failure.Invalid, Failure.Invalid), failures)
+            assertEquals(3, retries)
+            assertTrue(bridge.active)
+        } finally { bridge.close() }
     }
 }

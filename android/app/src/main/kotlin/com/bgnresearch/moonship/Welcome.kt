@@ -356,6 +356,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
             Detail(t(R.string.interruptions), icon = G.WifiOff, end = { Text(health.interruptions.toString()) })
             for ((label, count) in listOf(
                 R.string.restored_views to health.restoredViews,
+                R.string.restored_lists to health.restoredLists,
                 R.string.stalled_input to health.stalledInput,
                 R.string.stalled_scroll to health.stalledScroll,
             )) if (count > 0) {

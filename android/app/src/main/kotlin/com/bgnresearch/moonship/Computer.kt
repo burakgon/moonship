@@ -59,7 +59,7 @@ internal class Retry {
 internal data class Health(
     val authenticated: Long? = null, val listed: Long? = null, val firstGrid: Long? = null,
     val latency: Double? = null, val interruptions: Int = 0, val recovered: Long? = null,
-    val restoredViews: Int = 0, val stalledInput: Int = 0, val stalledScroll: Int = 0,
+    val restoredViews: Int = 0, val restoredLists: Int = 0, val stalledInput: Int = 0, val stalledScroll: Int = 0,
 )
 
 internal class Computer(
@@ -291,12 +291,14 @@ internal class Computer(
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
         client.onSizeError = { if (bridge === client) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
-        client.subscribe(Request.sidebar()) { result ->
-            if (bridge !== client || !client.active) return@subscribe
+        client.watchSidebar(onRetry = {
+            if (bridge === client) health = health.copy(restoredLists = health.restoredLists + 1)
+        }) { result ->
+            if (bridge !== client || !client.active) return@watchSidebar
             when (val reply = result.getOrNull()) {
                 is Reply.Layout -> accept(reply.sidebar)
                 is Reply.Info -> update(reply.facts)
-                else -> client.stop(LinkException(Failure.Ended))
+                else -> client.stop(result.exceptionOrNull() as? LinkException ?: LinkException(Failure.Invalid))
             }
         }
         if (visible && !background && verified) selected?.let { id ->
