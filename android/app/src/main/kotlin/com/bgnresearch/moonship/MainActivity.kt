@@ -144,6 +144,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val messages = remember(page, host, fleet.locked) { SnackbarHostState() }
     var showing by remember(messages) { mutableStateOf<String?>(null) }
     val notice = fleet.notice ?: host?.notice
+    val undoVisible = fleet.saved.any { it.pendingClose != null }
     val error by fleet.app.storageError.collectAsStateWithLifecycle()
     val message = notice?.let { t(it) }
     LaunchedEffect(notice, message, messages) {
@@ -153,6 +154,11 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
             if (fleet.notice == notice) fleet.notice = null
             if (host?.notice == notice) host.notice = null
         }
+    }
+    // A previous warning can outlive a fresh confirmation. It must never
+    // sit over Undo or Close now on a compact display.
+    LaunchedEffect(undoVisible, notice) {
+        if (undoVisible && notice == null) showing = null
     }
     LaunchedEffect(showing, messages) {
         showing?.let {
@@ -206,7 +212,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                 }
             }
         }
-        if (!fleet.locked) {
+        if (!fleet.locked && !undoVisible) {
             val aboveTools = page is FileBrowser || page is ProjectFilesPage || page is ReviewPage || page is WorkspacePage || (page == null && host != null)
             SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
         }

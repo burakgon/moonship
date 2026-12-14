@@ -56,7 +56,7 @@ internal class SessionListTest : EmulatorClient() {
         ui.onNodeWithTag("select-${child.id}").assertIsDisplayed()
         ui.onNodeWithTag("select-${terminal.id}").assertDoesNotExist()
         capture("session-filter")
-        field.performTextReplacement("ISIK sabitlenmis")
+        field.performTextReplacement("ISIK sabitlenmis #${terminal.id}")
         ui.onNodeWithTag("select-${terminal.id}").assertIsDisplayed()
         ui.onNodeWithTag("select-${child.id}").assertDoesNotExist()
         press("terminal-filter-clear")
@@ -96,7 +96,9 @@ internal class SessionListTest : EmulatorClient() {
         row("list-close-${terminal.id}")
         press("confirm-action")
         waitFor("new confirmation includes both") { unreviewed.closing && child.closing && terminal.closing }
+        ui.onNodeWithText(context.getString(R.string.target_changed)).assertDoesNotExist()
         press("finish-close-${terminal.id}")
+        waitFor("immediate close action received", 1_000) { host.pendingClose == null }
         waitFor("only the confirmed group closed") {
             terminal.id !in host.sessions && child.id !in host.sessions && unreviewed.id !in host.sessions
         }
