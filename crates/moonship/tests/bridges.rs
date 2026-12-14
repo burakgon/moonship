@@ -2881,3 +2881,74 @@ fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
     assert!(pair.there.ok(&["read",id.trim()]).trim().is_empty());
 }
+
+#[test]
+fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
+    let pair = Pair::new();
+    let path = pair.here.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "theme = dark\nsounds = on\n").unwrap();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("settings");
+    let [x, y, w, h] = rect_of(&app.scene(), "setting appearance-light ");
+    let point = format!("0 {} {}", x + w / 2, y + h / 2);
+    app.ask(&format!("mouse down {point}"));
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 offline"));
+    app.ask(&format!("mouse up {point}"));
+    assert!(app.scene().contains("setting light-next "));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("theme = light"));
+    let [x, y, w, h] = rect_of(&app.scene(), "setting sounds-off ");
+    let point = format!("0 {} {}", x + w / 2, y + h / 2);
+    app.ask(&format!("mouse down {point}"));
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(app.scene().contains("setting card "));
+    app.ask(&format!("mouse up {point}"));
+    assert!(app.scene().contains("setting card "));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("sounds = off"));
+    app.click("setting command");
+    app.ask("commit private-draft");
+    assert!(app.scene().contains("private-draft"));
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    assert!(!pair.there.ok(&["read", id.trim()]).contains("private-draft"));
+}
+
+#[test]
+fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() {
+    let pair = Pair::new();
+    let path = pair.here.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "theme = oled\nsounds = on\n").unwrap();
+    let id = pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    let point = |app: &mut App, name: &str| {
+        let [x, y, w, h] = rect_of(&app.scene(), &format!("setting {name} "));
+        format!("{} {}", x + w / 2, y + h / 2)
+    };
+    let off = point(&mut app, "sounds-off");
+    let on = point(&mut app, "sounds-on");
+    for step in [format!("down 0 {off}"), format!("drag 0 {on}"), format!("up 0 {on}"),
+                 format!("down 1 {off}"), format!("up 1 {off}")] {
+        app.ask(&format!("mouse {step}"));
+    }
+    assert!(app.scene().contains("setting card "));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = oled\nsounds = on\n");
+    for name in ["sounds-off", "appearance-light", "size-up", "command", "done"] {
+        let pos = point(&mut app, name);
+        app.ask(&format!("mouse down 0 {pos}"));
+        pair.here.ok(&["write", id.trim(), "output\r"]);
+        app.ask(&format!("mouse move 0 {pos}"));
+        assert!(app.scene().contains("setting card "));
+        app.ask(&format!("mouse up 0 {pos}"));
+        if name == "command" {
+            assert!(app.scene().contains("field command "));
+        }
+    }
+    assert!(!app.scene().contains("setting card "));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nsounds = off\nfont-size = 14\n");
+}

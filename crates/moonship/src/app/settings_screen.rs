@@ -6,6 +6,10 @@
 //! the setting as it was, as the card that names a Terminal does. A
 //! change that was not kept is told under the rows, with why.
 
+mod interaction;
+
+pub(crate) use interaction::Action;
+use interaction::Hit;
 use crate::app::updater::Mode;
 use std::borrow::Cow;
 
@@ -84,6 +88,7 @@ pub enum Control {
     Command,
     Folder,
     OpenFile,
+    Done,
 }
 
 impl Control {
@@ -109,6 +114,7 @@ impl Control {
             Control::Command => "command",
             Control::Folder => "folder",
             Control::OpenFile => "open-file",
+            Control::Done => "done",
         })
     }
 
@@ -206,6 +212,8 @@ pub struct SettingsScreen {
     /// field said or what a control chose, until another is begun.
     typing: Option<Typing>,
     refused: Option<String>,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
 }
 
 impl SettingsScreen {
@@ -223,6 +231,8 @@ impl SettingsScreen {
             shown: (true, true),
             typing: None,
             refused: None,
+            hover: None,
+            pressed: None,
         }
     }
 
@@ -504,7 +514,15 @@ impl SettingsScreen {
         }
         let link = Rect { y: self.foot.y + px(size::FOOT_BASE) - px(15.0), height: px(20.0), width: px(170.0).min(self.foot.width), ..self.foot };
         controls.push((Control::OpenFile, link));
+        controls.push((Control::Done, self.done()));
+
         controls
+    }
+
+    fn done(&self) -> Rect {
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let width = px(62.).min(self.foot.width.max(0));
+        Rect { x: self.foot.x + self.foot.width - width, y: self.card.y + px(8.), width, height: px(28.) }
     }
 
     /// Whether a row can be changed: a theme's not while the other kind
@@ -580,7 +598,7 @@ impl SettingsScreen {
                 let next = if control == Control::OptionNext { (now + 1) % count } else { (now + count - 1) % count };
                 Some(("option", settings::OPTION_KEYS[next].1.to_owned()))
             }
-            Control::Command | Control::Folder | Control::OpenFile => None,
+            Control::Command | Control::Folder | Control::OpenFile | Control::Done => None,
         }
     }
 
@@ -622,6 +640,9 @@ impl SettingsScreen {
         marks.push(label(Cow::Borrowed("Settings"), Style::Heading, left, card.y + px(size::TITLE_BASE), card.width - 2 * px(size::PAD), Align::Start, chrome.label));
         let [r, g, b] = chrome.chosen;
         let chosen_color = [r, g, b, 255];
+        let done = self.done();
+        marks.push(filled(done, size::CONTROL_RADIUS, chrome.rule));
+        marks.push(label(Cow::Borrowed("Done"), Style::Entry, done.x, card.y + px(size::TITLE_BASE), done.width, Align::Center, chrome.status[1]));
         let mut typed = typed;
         for (name, place, row) in &self.rows {
             let shown = self.is_shown(name);
@@ -689,6 +710,14 @@ impl SettingsScreen {
                     }
                 }
             }
+        }
+        if let Some(Hit::Button(hover)) = self.hover
+            && !hover.is_field()
+            && let Some((_, area)) = self.controls().into_iter().find(|(control, _)| *control == hover)
+        {
+            let [r, g, b] = chrome.status[1];
+            let opacity = if self.pressed == self.hover { 57 } else { 25 };
+            marks.push(filled(area, size::CONTROL_RADIUS, [r, g, b, opacity]));
         }
         for (_, place, text) in &self.problems {
             marks.push(label(Cow::Borrowed(text), Style::Note, place.x, place.y + px(size::PROBLEM_BASE), place.width, Align::Start, chrome.status[4]));

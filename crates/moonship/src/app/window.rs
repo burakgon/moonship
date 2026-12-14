@@ -43,7 +43,7 @@ use super::trail::Trail;
 use super::connection::Connection;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
-use super::settings_screen::{Control, Kept, SettingsScreen, Typed};
+use super::settings_screen::{Action as SettingAction, Control, Kept, SettingsScreen, Typed};
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
@@ -1406,6 +1406,38 @@ impl Viewer {
                 _ => {}
             }
         }
+        // A local dialog owns its pointer sequence even if the selected
+        // terminal disconnects or a machine refresh changes the sidebar.
+        if let Some(screen) = &mut self.screen {
+            match &event {
+                Event::Mouse(mouse) => {
+                    let action = screen.mouse(mouse);
+                    self.pointed = Some((mouse.x, mouse.y));
+                    self.point(mouse.x, mouse.y);
+                    match action {
+                        SettingAction::None => {}
+                        SettingAction::Redraw => view.request_frame(),
+                        SettingAction::Reflow => {
+                            self.lay_out_settings();
+                            view.request_frame();
+                        }
+                        SettingAction::Dismiss => self.toggle_settings(view),
+                        SettingAction::Use(control) => {
+                            self.lay_out_settings();
+                            self.use_setting(view, control);
+                            view.request_frame();
+                        }
+                    }
+                    return;
+                }
+                Event::Left | Event::Focus(false) => {
+                    if screen.unpoint(matches!(event, Event::Focus(false))) {
+                        view.request_frame();
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.connection.disconnected() {
             if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
                 self.pressed = None;
@@ -2184,23 +2216,7 @@ impl Viewer {
                             }
                         }
                     }
-                    // A control is used when let go of over it; and a
-                    // click anywhere but on the field being typed in
-                    // leaves that field, its setting as it was. Only once
-                    // it is known what was let go of, as the rows may move
-                    // when what was told of the field is told no more.
-                    Some(Pressed::Setting(pressed)) => {
-                        if mouse.kind == MouseKind::Up {
-                            let used = pressed.filter(|control| self.screen.as_ref().and_then(|screen| screen.control_at(mouse.x, mouse.y)) == Some(*control));
-                            if self.screen.as_mut().is_some_and(|screen| screen.click(pressed)) {
-                                self.lay_out_settings();
-                                view.request_frame();
-                            }
-                            if let Some(control) = used {
-                                self.use_setting(view, control);
-                            }
-                        }
-                    }
+                    Some(Pressed::Setting(_)) => {} // Handled by the local settings card.
                     Some(Pressed::Dismiss(id)) => {
                         if mouse.kind == MouseKind::Up && mouse.button == 0
                             && matches!(self.target(mouse.x, mouse.y), Some(Pressed::Dismiss(now)) if now == id)
@@ -2214,8 +2230,6 @@ impl Viewer {
                                 self.put_away_hook(view);
                             } else if self.closing.is_some() {
                                 self.put_away_closing(view);
-                            } else {
-                                self.toggle_settings(view);
                             }
                         }
                     }
@@ -2567,6 +2581,9 @@ impl Viewer {
 
     /// Shows the settings screen, or puts it away.
     fn toggle_settings(&mut self, view: View) {
+        self.pressed = None;
+        self.context = None;
+        if let Some(bar) = &mut self.bar { bar.cancel_drag(); }
         self.screen = match self.screen {
             Some(_) => None,
             None => Some(SettingsScreen::new(self.remembered)),
@@ -2580,10 +2597,13 @@ impl Viewer {
     /// it changes to the file, and applies it at once; opens a field, to be
     /// typed in; or opens the file.
     fn use_setting(&mut self, view: View, control: Control) {
-        let Some(path) = settings::path() else { return };
+        let Some(path) = settings::path() else {
+            self.setting_failed(view, "No home directory for settings".into());
+            return;
+        };
         if control == Control::OpenFile {
             if let Err(reason) = settings::make(&path, &self.settings) {
-                eprintln!("moonship: {reason}");
+                self.setting_failed(view, reason.briefly());
                 return;
             }
             if self.control {
@@ -2598,7 +2618,7 @@ impl Viewer {
                 match editor.arg(&path).spawn() {
                     // Waited for, so that it leaves nothing behind.
                     Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
-                    Err(e) => eprintln!("moonship: cannot open {}: {e}", path.display()),
+                    Err(e) => self.setting_failed(view, format!("Could not open settings ({e})")),
                 }
             }
             return;
@@ -2613,9 +2633,13 @@ impl Viewer {
         }
         let Some((name, value)) = self.screen.as_mut().and_then(|screen| screen.change(control, &self.settings)) else { return };
         // What the file could not be written with is told under the rows.
-        if let Err(why) = self.write_setting(view, &path, name, &value)
-            && let Some(screen) = &mut self.screen
-        {
+        if let Err(why) = self.write_setting(view, &path, name, &value) {
+            self.setting_failed(view, why);
+        }
+    }
+
+    fn setting_failed(&mut self, view: View, why: String) {
+        if let Some(screen) = &mut self.screen {
             screen.refuse(why);
             self.lay_out_settings();
             view.request_frame();
