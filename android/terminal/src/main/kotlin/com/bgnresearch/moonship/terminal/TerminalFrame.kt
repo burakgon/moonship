@@ -6,6 +6,8 @@ package com.bgnresearch.moonship.terminal
  * UTF-16 indices suitable for Canvas.drawText(char[], ...), never byte offsets.
  */
 internal class TerminalFrame {
+    // Identifies the viewer without retaining its reusable render buffers.
+    val identity = Any()
     private val meta = LongArray(14)
     var runs = IntArray(0)
         private set
@@ -45,16 +47,41 @@ internal class TerminalFrame {
         }
     }
 
-    /** Half of a double-width glyph is still the entire glyph. */
-    fun cellAt(row: Int, col: Int): Int {
-        for (i in 0 until runCount) {
-            val base = i * RUN
-            if (runs[base + ROW] > row) break
-            if (runs[base + ROW] == row && runs[base + COL] == col - 1 &&
-                runs[base + WIDTH] == 2 && chars[runs[base + OFFSET]].code > 127
-            ) return col - 1
+    fun asciiRun(base: Int): Boolean {
+        val n = runs[base + LENGTH]
+        if (n != runs[base + WIDTH] || n == 0) return false
+        val start = runs[base + OFFSET]
+        // A digit followed by an emoji variation selector can start with ASCII.
+        return chars[start].code <= 127 && (n == 1 || chars[start + 1].code <= 127)
+    }
+
+    private fun wideAt(row: Int, col: Int): Boolean {
+        if (col < 0 || col + 1 >= columns) return false
+        val target = row * columns + col
+        var low = 0
+        var high = runCount - 1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val base = mid * RUN
+            val cell = runs[base + ROW] * columns + runs[base + COL]
+            when {
+                cell < target -> low = mid + 1
+                cell > target -> high = mid - 1
+                else -> return runs[base + WIDTH] == 2 && !asciiRun(base)
+            }
         }
-        return col
+        return false
+    }
+
+    /** A tap on either half selects the whole glyph. */
+    fun cellAt(row: Int, col: Int): Int = if (wideAt(row, col - 1)) col - 1 else col
+
+    fun highlightColumns(range: TerminalSelection, row: Int): IntRange {
+        val span = range.columnsAt(first + row, columns)
+        if (span.isEmpty()) return span
+        val left = cellAt(row, span.first)
+        val right = if (wideAt(row, span.last)) span.last + 1 else span.last
+        return left..right
     }
 
     private fun capacity(count: Int): Int = maxOf(16, count + count / 4)

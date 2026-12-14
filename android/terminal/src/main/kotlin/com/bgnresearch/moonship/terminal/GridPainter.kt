@@ -117,7 +117,7 @@ internal class GridPainter(
                     val advance = font.textScaleX
                     // Fallback fonts may be much wider than the engine's one
                     // or two cells. A ZWJ cluster stays a single shaping run.
-                    if (chars[offset].code > 127) {
+                    if (!frame.asciiRun(i)) {
                         val measured = font.measureText(chars, offset, length)
                         if (measured > width) font.textScaleX = advance * width / measured
                     }
@@ -190,12 +190,14 @@ internal class GridPainter(
         return mask
     }
 
-    fun highlight(canvas: Canvas, first: Long, columns: Int, rows: Int, range: TerminalSelection, search: Boolean) {
+    fun highlight(canvas: Canvas, frame: TerminalFrame, range: TerminalSelection, search: Boolean) {
+        val first = frame.first
+        val rows = frame.rows
         fill.color = if (search) 0x78ff9500 else alpha(cursor, 94)
         val start = (minOf(range.first.row, range.last.row) - first).coerceIn(0L, rows.toLong()).toInt()
         val end = (maxOf(range.first.row, range.last.row) - first).coerceIn(-1L, rows.toLong() - 1).toInt()
         for (row in start..end) {
-            val span = range.columnsAt(first + row, columns)
+            val span = frame.highlightColumns(range, row)
             if (!span.isEmpty()) canvas.drawRect((span.first * cellWidth).toFloat(), (row * cellHeight).toFloat(),
                 ((span.last + 1) * cellWidth).toFloat(), ((row + 1) * cellHeight).toFloat(), fill)
         }

@@ -310,8 +310,8 @@ class TerminalView @JvmOverloads constructor(
             if (!touch.drawProgram(canvas, page, f)) {
                 layers.draw(canvas, painter, page, f, blink || noMotion, page !== live)
             }
-            searchRange?.let { painter.highlight(canvas, f.first, f.columns, f.rows, it, search = true) }
-            selection?.let { painter.highlight(canvas, f.first, f.columns, f.rows, it, search = false) }
+            searchRange?.let { painter.highlight(canvas, f, it, search = true) }
+            selection?.let { painter.highlight(canvas, f, it, search = false) }
             canvas.restoreToCount(save)
         }
         val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !touch.programMoving
@@ -341,6 +341,7 @@ class TerminalView @JvmOverloads constructor(
         match = null
         layers.clear()
         painter.clear()
+        access.detach()
         removeCallbacks(forceFrame)
         removeCallbacks(blinkTick)
         waitingForSync = false
@@ -356,7 +357,6 @@ class TerminalView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         discardState()
-        access.detach()
         lastSize = null
         super.onDetachedFromWindow()
     }
@@ -581,5 +581,5 @@ class TerminalView @JvmOverloads constructor(
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
-        access.perform(action, arguments) || super.performAccessibilityAction(action, arguments)
+        access.perform(action, arguments) ?: super.performAccessibilityAction(action, arguments)
 }

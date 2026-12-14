@@ -5,4 +5,5 @@
     <item type="id" name="terminal_next_prompt" />
     <item type="id" name="terminal_show_keyboard" />
     <item type="id" name="terminal_clear_selection" />
+    <item type="id" name="terminal_open_link" />
 </resources>
