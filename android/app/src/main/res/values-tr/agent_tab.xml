@@ -4,6 +4,9 @@
     <string name="agent_tab_permissions">Bu sekmenin izinleri</string>
     <string name="agent_tab_browser">Tarayıcı sayfalarını paylaş</string>
     <string name="agent_tab_browser_note">Ajan bu terminalde açık tarayıcı sayfalarını okuyup yönetebilir. Oturum açtığınız siteler de buna dahildir.</string>
+    <string name="agent_tab_git">Git incelemesine izin ver</string>
+    <string name="agent_tab_git_note">Bu klasördeki projenin değişikliklerini, farklarını, geçmişini ve çalışma ağacı adlarını paylaşın. Bu araçlar yalnızca bu sekmede okuma izni verir.</string>
+    <string name="agent_tab_git_upgrade">Git incelemesi için bilgisayarda daha yeni bir Moonship sürümü gerekir. Tekrar denemeden önce terminal listesini kontrol edip Moonship’i güncelleyin.</string>
     <string name="agent_tab_questions">Ajan sorularını göster</string>
     <string name="agent_tab_questions_note">Ajan bir yanıt beklerken filtrelenmiş soru metnini Moonship’e iletin.</string>
     <string name="agent_tab_codex">Yerel Codex kancası yazdığınız istemleri de alır. Moonship istem metnini saklamaz.</string>
