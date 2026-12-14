@@ -58,7 +58,7 @@ private fun SessionList(
 ) {
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
-        Top(t(R.string.start_sessions), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
+        Top(t(R.string.start_sessions), null, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
             ActivityTool(fleet, onlyWaiting = true)
             Tool(G.LayoutGrid, t(R.string.terminal_overview)) { fleet.show(host); host.overview(true) }
         }

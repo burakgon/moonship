@@ -57,9 +57,14 @@ internal fun Destinations(fleet: Fleet, host: Computer, point: LaunchPoint) {
             }
             if (bridge) {
                 Destination(t(R.string.agents), prefix + "agents", if (symbols) G.Bot else null,
-                    featured = true, waiting = waiting) { fleet.openAgents(host) }
+                    waiting = waiting) { fleet.openAgents(host) }
             }
-            if (project) {
+            if (host.canUseFiles && host.interactive) {
+                Destination(t(R.string.files), prefix + "files", if (symbols) G.Folder else null) {
+                    if (fleet.selected !== host) fleet.show(host)
+                    fleet.open(FileBrowser(host, active))
+                }
+            } else if (project) {
                 Destination(t(R.string.doc_open), prefix + "project", if (symbols) G.TextSearch else null) {
                     if (active.active && host.sessions[active.id] === active) {
                         if (fleet.selected !== host) fleet.show(host)
@@ -67,8 +72,7 @@ internal fun Destinations(fleet: Fleet, host: Computer, point: LaunchPoint) {
                     }
                 }
             } else if (host.canUseFiles) {
-                Destination(t(R.string.files), prefix + "files", if (symbols) G.Folder else null,
-                    enabled = host.interactive) { fleet.open(FileBrowser(host, active)) }
+                Destination(t(R.string.files), prefix + "files", if (symbols) G.Folder else null, enabled = false) {}
             }
             if (wide && point == LaunchPoint.Workspace) {
                 if (project) {
@@ -85,21 +89,19 @@ internal fun Destinations(fleet: Fleet, host: Computer, point: LaunchPoint) {
 @Composable
 private fun RowScope.Destination(
     text: String, tag: String, icon: G?, enabled: Boolean = true,
-    featured: Boolean = false, waiting: Boolean = false, click: () -> Unit,
+    waiting: Boolean = false, click: () -> Unit,
 ) {
-    val color = if (!enabled) ink.quiet else if (featured) ink.tint else ink.text
+    val color = if (!enabled) ink.quiet else if (waiting) ink.warning else ink.text
     Row(
         Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
             .testTag(tag).clickable(enabled, role = Role.Button, onClick = click)
-            .padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (featured) ink.tint.copy(alpha = 0.13f) else ink.raised)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 3.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Glyph(icon, tint = color, size = 17.dp)
+        if (icon != null) Glyph(icon, tint = if (enabled && !waiting) ink.tint else color, size = 17.dp)
         Text(text, Modifier.weight(1f, fill = false), color = color, fontSize = 13.sp, lineHeight = 17.sp,
-            fontWeight = if (featured) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center)
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         if (waiting) {
             val hint = t(R.string.agent_waiting_badge)
             Spacer(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(ink.warning)

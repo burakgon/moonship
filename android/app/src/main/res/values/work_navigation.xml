@@ -1,0 +1,5 @@
+<resources>
+    <string name="nav_project">Project</string>
+    <string name="nav_window">Layout</string>
+    <string name="nav_search_project">Find a file in this project</string>
+</resources>

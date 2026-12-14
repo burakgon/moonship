@@ -1,0 +1,27 @@
+<resources>
+    <string name="prompt_ask">Ask a question</string>
+    <string name="prompt_task">Assign a task</string>
+    <string name="prompt_ask_hint">Ask a question</string>
+    <string name="prompt_task_hint">Describe the task</string>
+    <string name="prompt_ask_guide">The agent can read your files. Assign a task to allow edits.</string>
+    <string name="prompt_task_guide">The agent can edit files in this folder. Review the task before sending.</string>
+    <string name="prompt_read_note">Ask a question. The agent can read your project files.</string>
+    <string name="prompt_task_note">Assign a task. You will confirm before the agent can edit your files.</string>
+    <string name="prompt_review">Review task</string>
+    <string name="prompt_agent">Agent and model</string>
+    <string name="prompt_no_models">This agent uses its own default model.</string>
+    <string name="prompt_new">What would you like to know?</string>
+    <string name="prompt_start">Write to an agent</string>
+    <string name="prompt_setup">Set up an agent</string>
+    <string name="prompt_prepare">Start a terminal to choose the folder your agent can work in.</string>
+    <string name="prompt_create">Open terminal and write</string>
+    <string name="prompt_empty_note">The terminal will open in your home folder. Nothing is sent until you choose to send it.</string>
+    <string name="prompt_terminal">Run an interactive agent</string>
+    <string name="prompt_activity">Recent work</string>
+    <string name="prompt_selection">Choose a working folder</string>
+    <string name="prompt_folder_note">Each terminal keeps its own draft.</string>
+    <string name="prompt_reselect">The folder or connection changed. Check where you want to send your message.</string>
+    <string name="prompt_current">Working in %1$s</string>
+    <string name="prompt_layout">Show the reply in a separate terminal tab</string>
+    <string name="prompt_send_question">Send question</string>
+</resources>

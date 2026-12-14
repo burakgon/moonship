@@ -26,7 +26,7 @@ internal class SimulatorHostTest : EmulatorClient() {
     private fun openDevice(android: Boolean): SimulatorPage {
         loginSSH()
         openTerminal()
-        press("workspace-tools")
+        computerTools()
         press("sim-open")
         waitFor("Xcode only") {
             (fleet.panel as? SimulatorPage)?.let { !it.busy && it.apple.size == 1 && !it.androidRequested } == true

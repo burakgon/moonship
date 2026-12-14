@@ -73,7 +73,7 @@ private fun Brand(short: Boolean, compact: Boolean = false) {
             lineHeight = if (largeText || compact) 38.sp else 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.25).sp)
         Spacer(Modifier.height(if (compact) 4.dp else 9.dp))
         Text(
-            t(R.string.welcome_tag), Modifier.widthIn(max = 306.dp).padding(horizontal = 8.dp),
+            t(R.string.start_pair), Modifier.widthIn(max = 328.dp).padding(horizontal = 8.dp),
             color = ink.muted, fontSize = if (compact) 15.sp else 17.sp,
             lineHeight = if (compact) 20.sp else 24.sp, textAlign = TextAlign.Center,
         )
@@ -81,28 +81,22 @@ private fun Brand(short: Boolean, compact: Boolean = false) {
 }
 
 @Composable
-private fun NewConnection(fleet: Fleet, primary: Boolean, compact: Boolean = false) {
-    val scan = { fleet.open(Pairing(scanner = true)) }
-    if (primary) {
-        CopyText(t(R.string.start_pair), Modifier.padding(horizontal = 4.dp))
-        Action(t(R.string.pair_scan), icon = G.ScanQrCode, modifier = Modifier.testTag("welcome-pair"), onClick = scan)
+private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
+    Action(t(R.string.pair_scan), icon = G.ScanQrCode, modifier = Modifier.testTag("welcome-pair")) {
+        fleet.open(Pairing(scanner = true))
     }
     Group {
-        if (!primary) {
-            Detail(t(R.string.pair_scan), subtitle = t(R.string.pair_hint), icon = G.ScanQrCode, onClick = scan)
-            Rule()
-        }
         Detail(t(R.string.pair_paste), icon = G.ClipboardPaste, modifier = Modifier.testTag("paste-card")) {
             fleet.open(Pairing())
-        }
-        Rule()
-        Detail(t(R.string.sign_in_ssh), subtitle = if (compact) null else t(R.string.ssh_hint), icon = G.KeyRound, modifier = Modifier.testTag("sign-in-ssh")) {
-            fleet.open(Address())
         }
         Rule()
         Detail(t(R.string.discover_title), Modifier.testTag("welcome-discover"),
             subtitle = if (compact) null else t(R.string.discover_hint), icon = G.Wifi,
         ) { fleet.open(DiscoveryPage(fleet)) }
+        Rule()
+        Detail(t(R.string.sign_in_ssh), icon = G.KeyRound, modifier = Modifier.testTag("sign-in-ssh")) {
+            fleet.open(Address())
+        }
     }
 }
 
@@ -127,7 +121,7 @@ internal fun Welcome(fleet: Fleet) {
                 ) {
                     Box(Modifier.weight(1f)) { Brand(height < 460.dp) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                        NewConnection(fleet, primary = true)
+                        NewConnection(fleet)
                     }
                 }
             } else {
@@ -137,9 +131,9 @@ internal fun Welcome(fleet: Fleet) {
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Brand(short, compact)
-                    Spacer(Modifier.height(if (compact) 14.dp else if (short) 28.dp else 52.dp))
+                    Spacer(Modifier.height(if (compact) 14.dp else if (short) 28.dp else 30.dp))
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
-                        NewConnection(fleet, primary = true, compact = compact)
+                        NewConnection(fleet, compact = compact)
                     }
                 }
             }
@@ -154,7 +148,7 @@ internal fun Add(fleet: Fleet) {
     Page(t(R.string.add_computer), fleet::back) {
         Section("Moonship Direct")
         CopyText(t(R.string.pair_direct_hint))
-        NewConnection(fleet, primary = true)
+        NewConnection(fleet)
     }
 }
 
@@ -196,43 +190,34 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickTool(G.MessagesSquare, R.string.inbox, "all-mail") { fleet.open(Mailbox(fleet)) }
-                QuickTool(G.Activity, R.string.activity, "all-activity") { fleet.open(Panel.Activity) }
-                QuickTool(G.Server, R.string.servers, "all-servers", enabled = fleet.saved.any { it.canReadServices }) {
-                    allow { fleet.open(ServicesPage()) }
-                }
-            }
             if (fleet.saved.size > 2 || query.isNotEmpty()) Field(query, t(R.string.search), Modifier.testTag("computer-filter"), icon = G.Search) { query = it }
             if (shown.isEmpty()) CopyText(t(if (fleet.saved.isEmpty()) R.string.no_computers else R.string.no_results))
             for (host in shown) key(host.id) {
                 val p = host.profile
+                val count = host.sidebar.ordered.size
+                val route = host.link?.label?.substringBefore(" · ")
+                val subtitle = listOfNotNull(
+                    host.status(),
+                    if (count == 0) route else androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_count, count, count),
+                    p.endpoint.account.takeIf { fleet.saved.size > 1 || !host.online },
+                ).joinToString(" · ")
                 Group {
                     Detail(
-                        p.name, Modifier.testTag("computer-${host.id}"), subtitle = p.endpoint.account,
+                        p.name, Modifier.testTag("computer-${host.id}"), subtitle = subtitle,
                         icon = G.Laptop, tone = host.indicator(),
-                        end = { Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("options-${host.id}")) { fleet.open(Panel.Manage(host)) } },
+                        end = {
+                            Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("options-${host.id}")) {
+                                fleet.open(Panel.Manage(host))
+                            }
+                        },
                     ) {
-                        if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
-                        else fleet.connect(host)
-                    }
-                    Rule()
-                    val count = host.sidebar.ordered.size
-                    Detail(host.status(), subtitle = host.link?.let { link ->
-                        listOfNotNull(link.label, host.health.latency?.roundToLong()?.let { t(R.string.time_ms, it) })
-                            .joinToString(" · ")
-                    }, icon = G.CircleDot, tone = host.indicator(), end = if (count == 0) null else ({
-                        TextButton(onClick = { fleet.open(Panel.Terminals(host)) }) {
-                            Text(androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_count, count, count))
-                        }
-                    })) {
                         if (host.phase == Phase.Stopped && host.failure == Failure.Keeper) fleet.show(host)
-                        else if (p.needsLan() && !host.online) allow { fleet.connect(host) }
+                        else if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
                         else fleet.connect(host)
                     }
                     if (host.interactive && host.profile.isBridge) {
+                        Rule()
                         Destinations(fleet, host, LaunchPoint.Computer)
-                        Spacer(Modifier.height(5.dp))
                     }
                     if (host.canReadVideo) {
                         Rule()
@@ -242,7 +227,21 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                     }
                 }
             }
-            Action(t(R.string.add_computer), icon = G.Plus, secondary = true) { fleet.open(Panel.Add) }
+            Group {
+                Detail(t(R.string.inbox), Modifier.testTag("quick-all-mail"), icon = G.MessagesSquare) {
+                    fleet.open(Mailbox(fleet))
+                }
+                Rule()
+                Detail(t(R.string.activity), Modifier.testTag("quick-all-activity"), icon = G.Activity) {
+                    fleet.open(Panel.Activity)
+                }
+                if (fleet.saved.any { it.canReadServices }) {
+                    Rule()
+                    Detail(t(R.string.servers), Modifier.testTag("quick-all-servers"), icon = G.Server) {
+                        allow { fleet.open(ServicesPage()) }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
     }

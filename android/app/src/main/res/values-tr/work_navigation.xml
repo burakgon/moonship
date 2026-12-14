@@ -1,0 +1,5 @@
+<resources>
+    <string name="nav_project">Proje</string>
+    <string name="nav_window">Düzen</string>
+    <string name="nav_search_project">Projede dosya ara</string>
+</resources>

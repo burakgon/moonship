@@ -35,7 +35,7 @@ internal class AgentTabHostTest : EmulatorClient() {
         waitFor("current working folder and four interactive test agents") {
             session.facts.folder == expected && AgentProgram.entries.all { it.command in host.programs }
         }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("agent-tab-new")
         waitFor("current source") { (fleet.panel as? AgentTabPage)?.current == true }
         return ui.runOnUiThread { fleet.panel as AgentTabPage }
@@ -96,7 +96,7 @@ internal class AgentTabHostTest : EmulatorClient() {
         ui.onNodeWithTag("tab-review").assertDoesNotExist()
         capture("tab-changed")
         ui.runOnUiThread { fleet.back() }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("agent-tab-new")
         click("tab-select-opencode")
         click("tab-review")

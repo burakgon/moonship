@@ -295,8 +295,8 @@ private fun FileList(
             }
         }
         HorizontalDivider(color = ink.hairline)
-        Row(Modifier.fillMaxWidth().padding(6.dp).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly, itemVerticalAlignment = Alignment.CenterVertically) {
             Tool(G.FolderPlus, t(R.string.folder_new), Modifier.testTag("new-folder"), enabled = enabled && folder != null) {
                 newFolder = true
             }
@@ -305,10 +305,12 @@ private fun FileList(
             }
             Tool(G.Image, t(R.string.file_photo), enabled = enabled, onClick = photo)
             Tool(G.ClipboardPaste, t(R.string.file_paste), enabled = enabled, onClick = paste)
-            FilledTonalButton(onClick = select, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            FilledTonalButton(onClick = select, enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("file-upload"),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)) {
                 Glyph(G.Upload, size = 18.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(t(R.string.file_upload))
+                Spacer(Modifier.width(6.dp))
+                Text(t(R.string.file_upload), fontSize = 14.sp)
             }
         }
     }

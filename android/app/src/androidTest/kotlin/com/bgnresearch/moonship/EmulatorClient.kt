@@ -59,6 +59,16 @@ internal abstract class EmulatorClient {
         }
     }
 
+    protected fun projectTools() {
+        ui.onNodeWithTag("workspace-tools").performClick()
+        ui.onNodeWithTag("tools-project").performClick()
+    }
+
+    protected fun computerTools() {
+        ui.onNodeWithTag("workspace-tools").performClick()
+        ui.onNodeWithTag("tools-computer").performClick()
+    }
+
     protected fun click(tag: String) { ui.onNodeWithTag(tag).performScrollTo().performClick() }
 
     protected fun capture(name: String) {

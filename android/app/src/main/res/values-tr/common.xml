@@ -45,7 +45,6 @@
     <string name="computer">Bilgisayar</string>
     <string name="computers">Bilgisayarlar</string>
     <string name="terminal">Terminal</string>
-    <string name="terminals">Terminaller</string>
     <string name="all_terminals">Tüm terminaller</string>
     <string name="new_terminal">Yeni terminal</string>
     <string name="activity">Etkinlik</string>
@@ -60,7 +59,7 @@
     <string name="simulators">Simülatörler</string>
     <string name="desktop_tabs">Masaüstü sekmeleri</string>
     <string name="agents">Ajanlar</string>
-    <string name="compose">Mesaj yaz</string>
+    <string name="compose">Komut yaz</string>
     <string name="folder">Klasör</string>
     <string name="name">Ad</string>
     <string name="options">Seçenekler</string>

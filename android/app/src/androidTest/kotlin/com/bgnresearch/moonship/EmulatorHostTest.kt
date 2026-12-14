@@ -46,7 +46,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 internal class EmulatorHostTest : EmulatorClient() {
     private fun library(section: LibrarySection): AgentLibrary {
-        ui.onNodeWithTag("workspace-tools").performClick()
+        computerTools()
         click("quick-${section.name.lowercase()}")
         waitFor("private tools") { (fleet.panel as? AgentLibrary)?.section == section }
         return ui.runOnUiThread { fleet.panel as AgentLibrary }
@@ -185,7 +185,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         assumeTrue(project.startsWith("/home/guest/Orbit-"))
         openTerminal()
         waitFor("terminal folder") { session.facts.folder == "/home/guest" }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("quick-workspaces")
         waitFor("choose project") { (fleet.panel as? WorkspacePage)?.status == R.string.project_no_repo }
         val picker = ui.runOnUiThread { fleet.panel as WorkspacePage }
@@ -198,7 +198,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         ui.onNodeWithTag("open-project-folder").performClick()
         waitFor("opened in project") { fleet.panel == null && session.facts.folder == project && session.ready }
         val origin = ui.runOnUiThread { session }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("quick-changes")
         waitFor("change list") { (fleet.panel as? ReviewPage)?.repo?.changes?.size == 2 }
         val review = ui.runOnUiThread { fleet.panel as ReviewPage }
@@ -249,7 +249,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         waitFor("working tree") { review.repo?.readOnly == false && !review.busy }
         ui.runOnUiThread { fleet.back() }
         waitFor("terminal return") { origin.view?.inputEnabled == true }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        projectTools()
         click("quick-workspaces")
         waitFor("project loaded") { (fleet.panel as? WorkspacePage)?.project?.workspaces?.size == 1 }
         capture("$route-workspaces")
@@ -321,8 +321,7 @@ internal class EmulatorHostTest : EmulatorClient() {
 
     private fun filesAndEditor(tag: String) {
         openTerminal()
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-files")
+        ui.onNodeWithTag("workspace-files").performClick()
         waitFor("SFTP listing") { (fleet.panel as? FileBrowser)?.listing != null }
         val page = ui.runOnUiThread { fleet.panel as FileBrowser }
         assertTrue(ui.runOnUiThread { host.link?.fileAccess == true || host.link?.login != null })
@@ -414,8 +413,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         openTerminal()
         assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
             context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("writable agent") { (fleet.panel as? AgentPage)?.ready == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-voice").performClick()
@@ -438,8 +436,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         val mic = android.Manifest.permission.RECORD_AUDIO
         val denied = android.content.pm.PackageManager.PERMISSION_DENIED
         assertEquals(denied, context.checkSelfPermission(mic))
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("voice ready") { (fleet.panel as? AgentPage)?.ready == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-voice").performClick()
@@ -499,8 +496,7 @@ internal class EmulatorHostTest : EmulatorClient() {
             click("attachment-paste")
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("attachment-upload").fetchSemanticsNodes().isNotEmpty() }
         }
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("writable agent") { (fleet.panel as? AgentPage)?.ready == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-text").performTextInput("Review")
@@ -553,12 +549,16 @@ internal class EmulatorHostTest : EmulatorClient() {
         loginDirect()
         openTerminal()
         waitFor("synthetic provider") { "orbit" in host.programs }
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("inbox support") { (fleet.panel as? AgentPage)?.modern == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-orbit")
+        ui.waitUntil(6_000) {
+            !ui.onNodeWithTag("agent-model-save").fetchSemanticsNode().config
+                .contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+        }
+        ui.onNodeWithTag("agent-model-save").performClick()
         ui.onNodeWithTag("agent-mode").performClick()
         val id = ui.runOnUiThread { session.id }
         ui.onNodeWithTag("agent-text").performTextInput("Hold to review $id")
@@ -611,8 +611,7 @@ internal class EmulatorHostTest : EmulatorClient() {
             fleet.back()
             terminal.draft = "printf 'pending command'"
         }
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("writable draft") { (fleet.panel as? AgentPage)?.ready == true }
         ui.onNodeWithTag("agent-mode").performClick()
         ui.onNodeWithTag("agent-text").performTextInput("Pending agent draft 🌙")
@@ -650,8 +649,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         val alias = context.packageName + ".draft.$uuid.v1"
         val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         assertTrue(keys.containsAlias(alias))
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("empty compose") { (fleet.panel as? AgentPage)?.ready == true }
         ui.waitUntil(6_000) { ui.onAllNodesWithTag("review-drafts").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("review-drafts").performClick()
@@ -697,21 +695,24 @@ internal class EmulatorHostTest : EmulatorClient() {
         openTerminal()
         val first = ui.runOnUiThread { session }
         waitFor("synthetic CLI registry") { host.programs.containsAll(listOf("orbit", "codex")) }
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("agent page") { (fleet.panel as? AgentPage)?.available == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-codex")
-        waitFor("synthetic catalog") { page.options.models.size == 2 && page.ready }
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("agent-choice-orbit-1").fetchSemanticsNodes().isNotEmpty() }
         capture("$route-agents")
-        ui.onNodeWithTag("agent-model").performClick()
         ui.onNodeWithTag("agent-choice-orbit-1").performClick()
         ui.onNodeWithTag("agent-effort-high").performClick()
         capture("$route-models")
         ui.onNodeWithTag("agent-model-save").performClick()
+        waitFor("synthetic catalog") { page.options.models.size == 2 && page.ready }
         val modern = ui.runOnUiThread { page.modern }
-        if (modern) click("agent-tab")
+        if (modern) {
+            ui.onNodeWithTag("agent-options").performClick()
+            click("agent-tab")
+            ui.runOnUiThread { page.dialog = null }
+        }
         ui.onNodeWithTag("agent-mode").performClick()
         ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
         ui.activityRule.scenario.recreate()
@@ -830,7 +831,7 @@ internal class EmulatorHostTest : EmulatorClient() {
             other.facts.status == "working" && other.facts.openAsyncQuestions == 2
         }
         val query = ask(second, other, "Review the layout", false)
-        ui.onNodeWithTag("workspace-tools").performClick()
+        computerTools()
         click("quick-inbox")
         waitFor("overviews from both computers") {
             fleet.panel is Mailbox && fleet.mailEntries().count {
@@ -940,7 +941,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         }
         assertEquals(Turn.State.Queued, queued.state)
         remoteFiles { it.upload("ok".toByteArray(), "release-${creator.id}", "/home/guest") }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        computerTools()
         click("quick-inbox")
         waitFor("two pending items on one terminal") {
             fleet.panel is Mailbox && fleet.mailEntries().count {
@@ -978,7 +979,7 @@ internal class EmulatorHostTest : EmulatorClient() {
         val id = parent.id
         submit("printf '\\033]7501;state=working:app=pi\\007'; \"${'$'}MOONSHIP_EXE\" signal open f1 2; echo Ready")
         waitFor("working agent with questions") { parent.facts.openAsyncQuestions == 2 && parent.facts.status == "working" }
-        ui.onNodeWithTag("workspace-tools").performClick()
+        computerTools()
         click("quick-activity")
         waitFor("attention") { fleet.activityEntries().firstOrNull { it.session === parent }?.group == ActivityGroup.Waiting }
         capture("direct-activity")
@@ -987,12 +988,16 @@ internal class EmulatorHostTest : EmulatorClient() {
         waitFor("dismissed") { parent.facts.openAsyncQuestions == 0 }
         ui.runOnUiThread { fleet.back() }
         waitFor("original screen unchanged") { parent.view?.inputEnabled == true }
-        ui.onNodeWithTag("workspace-tools").performClick()
-        click("quick-agents")
+        ui.onNodeWithTag("workspace-agents").performClick()
         waitFor("modern app") { (fleet.panel as? AgentPage)?.modern == true }
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-orbit")
+        ui.waitUntil(6_000) {
+            !ui.onNodeWithTag("agent-model-save").fetchSemanticsNode().config
+                .contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+        }
+        ui.onNodeWithTag("agent-model-save").performClick()
         ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
         waitFor("ready to ask") { page.canSend }
         ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)

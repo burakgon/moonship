@@ -44,7 +44,7 @@ internal fun OpenProjectFile(
     available: Boolean = true,
     initial: ExactFile? = null,
 ) {
-    val title = t(if (initial == null) R.string.doc_open else R.string.doc_open_working)
+    val title = t(if (initial == null) R.string.nav_search_project else R.string.doc_open_working)
     val enabled = available && !session.raw && session.active && !session.ended && !session.closing &&
         session.facts.folder.startsWith('/') && (session.host.interactive || session.projectDrafts.isNotEmpty())
     val launch = {

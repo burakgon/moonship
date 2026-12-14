@@ -16,7 +16,7 @@ internal class ProgramHostTest : EmulatorClient() {
             ui.onNodeWithTag("session-list").performScrollToNode(hasTestTag(name))
             ui.onNodeWithTag(name).performClick()
         } else {
-            ui.onNodeWithTag("workspace-tools").performClick()
+            projectTools()
             click("open-program")
         }
         waitFor("launch form") { (fleet.panel as? OpenProgram)?.editable == true }

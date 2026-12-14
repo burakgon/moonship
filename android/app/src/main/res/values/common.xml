@@ -45,7 +45,6 @@
     <string name="computer">Computer</string>
     <string name="computers">Computers</string>
     <string name="terminal">Terminal</string>
-    <string name="terminals">Terminals</string>
     <string name="all_terminals">All terminals</string>
     <string name="new_terminal">New terminal</string>
     <string name="activity">Activity</string>
@@ -60,7 +59,7 @@
     <string name="simulators">Simulators</string>
     <string name="desktop_tabs">Desktop tabs</string>
     <string name="agents">Agents</string>
-    <string name="compose">Compose</string>
+    <string name="compose">Write a command</string>
     <string name="folder">Folder</string>
     <string name="name">Name</string>
     <string name="options">Options</string>

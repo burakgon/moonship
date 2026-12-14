@@ -23,7 +23,7 @@ internal class DesktopHostTest : EmulatorClient() {
         openTerminal()
         val source = ui.runOnUiThread { session }
         val count = ui.runOnUiThread { host.sessions.size }
-        press("workspace-tools")
+        computerTools()
         press("desktop-tabs")
         waitFor("invitation only") { fleet.panel is DesktopPage }
         val page = ui.runOnUiThread { fleet.panel as DesktopPage }

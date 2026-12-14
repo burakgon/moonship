@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal enum class AgentStart { Chat, Tab, Resume }
+internal enum class AgentStart { Chat, Tab }
 
 internal fun Session.usableForAgent() = !raw && !ended && !closing && facts.exitStatus == null &&
     facts.folder.startsWith('/') && host.sessions[id] === this
@@ -75,7 +75,7 @@ internal class AgentCenter(val host: Computer) : TaskPanel(), PrivatePanel {
             return
         }
         if (source == null) {
-            if (intent != AgentStart.Resume) choice = FirstTerminalChoice(intent, link, host.selectedSession)
+            choice = FirstTerminalChoice(intent, link, host.selectedSession)
         } else show(fleet, source, intent)
     }
 
@@ -86,8 +86,10 @@ internal class AgentCenter(val host: Computer) : TaskPanel(), PrivatePanel {
         }
         val origin = source.session
         when (intent) {
-            AgentStart.Chat -> fleet.open(AgentPage(host, origin, forceNew = true))
-            AgentStart.Resume -> if (origin.facts.conversation) fleet.open(AgentPage(host, origin))
+            AgentStart.Chat -> {
+                fleet.back()
+                fleet.open(AgentPage(host, origin, forceNew = true, launch = source))
+            }
             AgentStart.Tab -> fleet.open(AgentTabPage(origin))
         }
     }
@@ -136,5 +138,7 @@ internal class AgentCenter(val host: Computer) : TaskPanel(), PrivatePanel {
 internal fun Fleet.openAgents(host: Computer) {
     if (locked || lookup(host.id) !== host || !host.profile.isBridge) return
     if (selected !== host) show(host)
-    open(AgentCenter(host))
+    val origin = host.selectedSession?.takeIf { host.interactive && it.usableForAgent() }
+    if (origin != null) open(AgentPage(host, origin, forceNew = true, launch = AgentFolder(origin)))
+    else open(AgentCenter(host))
 }

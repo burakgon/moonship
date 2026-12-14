@@ -30,8 +30,6 @@
     <string name="agent_reasoning">Reasoning</string>
     <string name="agent_task">Task</string>
     <string name="agent_ask">Ask</string>
-    <string name="agent_ask_title">Ask about this project</string>
-    <string name="agent_ask_hint">The agent runs on your computer. Choose Task to allow file edits.</string>
     <string name="agent_task_title">What should change?</string>
     <string name="agent_task_hint">Task lets this agent edit project files. Review the destination and instructions.</string>
     <string name="agent_custom_hint">Custom agents use the permissions set by their author. Check the program before sending sensitive information.</string>
@@ -50,7 +48,6 @@
     <string name="agent_reply">Reply</string>
     <string name="agent_reply_task">Reply to task</string>
     <string name="agent_draft">Draft</string>
-    <string name="agent_message">Message</string>
     <string name="agent_search">Search messages</string>
     <string name="agent_history_index">Messages</string>
     <string name="agent_reply_stale">A question changed while you were writing. Your draft is safe.</string>

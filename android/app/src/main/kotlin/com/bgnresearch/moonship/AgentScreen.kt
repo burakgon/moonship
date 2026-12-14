@@ -9,33 +9,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.open
 import com.bgnresearch.moonship.bridge.pending
@@ -75,7 +66,7 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
             }
             ConversationSearch(entries, back) { page.jumping = it; back() }
         }
-        page.dialog == AgentDialog.Models -> AgentModels(page, back)
+        page.dialog == AgentDialog.Models -> AgentModels(fleet, page, back)
         page.dialog == AgentDialog.Expand -> ExpandedMessage(page, back)
         else -> TwoPanes(
             showDetail = !page.inbox,
@@ -192,12 +183,17 @@ private fun AgentStatus(page: AgentPage) {
     val host = page.host
     val issue = when {
         !host.interactive -> t(if (host.connecting) R.string.reconnecting else R.string.offline)
+        page.sourceChanged -> t(R.string.prompt_reselect)
         page.problem != null -> page.problem?.let { t(it) }
         page.draft.uncertain -> t(R.string.agent_uncertain)
         page.isNew && page.options.signIn -> t(R.string.agent_sign_in)
         else -> null
     }
-    if (issue != null) ErrorNote(issue, if (host.interactive && !page.busy) page::refresh else null)
+    if (issue != null) ErrorNote(issue, when {
+        !host.interactive || page.busy -> null
+        page.sourceChanged -> { { page.dialog = AgentDialog.Folder } }
+        else -> page::refresh
+    })
 }
 
 @Composable
@@ -226,16 +222,20 @@ private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, w
             else -> false
         }
     }) {
-        Top(title, host.profile.name + owner, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
-            if (!wide) Tool(G.MessagesSquare, t(R.string.inbox), Modifier.testTag("agent-inbox")) {
-                focus.clearFocus()
-                page.inbox = true
+        if (page.isNew && page.origin != null) {
+            NewMessageHeader(page, back, wide)
+        } else {
+            Top(title, host.profile.name + owner, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
+                if (!wide) Tool(G.MessagesSquare, t(R.string.inbox), Modifier.testTag("agent-inbox")) {
+                    focus.clearFocus()
+                    page.inbox = true
+                }
+                Tool(G.Search, t(R.string.agent_search), Modifier.testTag("agent-search")) {
+                    focus.clearFocus()
+                    page.dialog = AgentDialog.Search
+                }
+                Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("agent-options")) { page.dialog = AgentDialog.More }
             }
-            if (!page.isNew) Tool(G.Search, t(R.string.agent_search), Modifier.testTag("agent-search")) {
-                focus.clearFocus()
-                page.dialog = AgentDialog.Search
-            }
-            Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("agent-options")) { page.dialog = AgentDialog.More }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
             val short = maxHeight < 340.dp
@@ -281,11 +281,13 @@ private fun ConversationHistory(page: AgentPage, compact: Boolean) {
         ) {
             if (compact) item { AgentStatus(page) }
             if (rows.isEmpty() && !page.loading) item {
-                if (page.isNew) AgentIntro(page) else CopyText(t(R.string.agent_no_history))
+                if (page.isNew) AgentIntro(page, compact) else CopyText(t(R.string.agent_no_history))
             }
             items(rows, key = { it.id }) { turn -> TurnView(page, turn) }
         }
-        if (!followed && state.canScrollForward) {
+        // The intro scrolls at large font sizes but has no recent turn.
+        // A floating jump button here would intercept its final action.
+        if (rows.isNotEmpty() && !followed && state.canScrollForward) {
             Tool(G.ArrowDown, t(R.string.agent_jump_recent),
                 Modifier.align(Alignment.BottomCenter).padding(8.dp).clip(CircleShape).background(ink.layer)) {
                 scope.launch {
@@ -344,167 +346,6 @@ private fun TurnView(page: AgentPage, turn: Turn) {
             } else if (!turn.open && turn.unread) {
                 TextButton({ page.plan(TurnAction.Collect, turn) }, Modifier.testTag("agent-collect-${turn.number}"),
                     enabled = page.available) { Text(t(R.string.agent_collect)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AgentIntro(page: AgentPage) {
-    val draft = page.draft
-    val folder = page.folder
-    var showPath by remember(folder) { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(73.dp, 46.dp).wrapContentSize(unbounded = true).requiredSize(73.dp))
-            if (folder.isNotEmpty()) TextButton({ showPath = !showPath }, Modifier.weight(1f, false)) {
-                Text(folder.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Glyph(if (showPath) G.ChevronUp else G.ChevronDown, size = 16.dp)
-            }
-        }
-        if (showPath) SelectionContainer { CopyText(folder) }
-        Text(t(if (draft.task) R.string.agent_task_title else R.string.agent_ask_title),
-            Modifier.semantics { heading() }, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
-        CopyText(t(if (draft.task) R.string.agent_task_hint else R.string.agent_ask_hint))
-        if (page.program.isNotBlank() && page.program !in listOf("claude", "codex", "opencode", "pi", "agy")) {
-            CopyText(t(R.string.agent_custom_hint), color = ink.warning)
-        }
-        if (page.host.programs.isEmpty()) {
-            ErrorNote(t(R.string.agent_no_programs), page::refresh)
-        }
-        if (page.modelError) Detail(t(R.string.agent_models_retry), icon = G.RefreshCw, subtitle = t(R.string.agent_model_missing),
-            onClick = page::models)
-        if (!draft.task && draft.text.isEmpty()) Group {
-            for ((index, entry) in listOf(
-                Triple(G.GitPullRequest, R.string.agent_hint_review, R.string.agent_prompt_review),
-                Triple(G.BookOpen, R.string.agent_hint_explain, R.string.agent_prompt_explain),
-                Triple(G.ListChecks, R.string.agent_hint_test, R.string.agent_prompt_test),
-            ).withIndex()) {
-                val prompt = t(entry.third)
-                if (index > 0) Rule()
-                Detail(t(entry.second), icon = entry.first, hint = false, end = { Glyph(G.ArrowUpRight, size = 17.dp) }) {
-                    draft.change(prompt)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
-    val draft = page.draft
-    val waiting = page.waiting
-    val stale = draft.stale(waiting)
-    val editable = draft.editable && !page.busy && !stale
-    val task = waiting?.task ?: draft.task
-    val title = t(when {
-        waiting != null && task -> R.string.agent_reply_task
-        waiting != null -> R.string.agent_reply
-        task -> R.string.agent_task
-        else -> R.string.agent_ask
-    })
-    val prompt = t(if (waiting == null) R.string.agent_message else R.string.agent_reply)
-    val allowed = page.envelope(start = draft.uncertain && draft.start) != null
-    Column(Modifier.fillMaxWidth().background(ink.layer).padding(horizontal = 11.dp, vertical = 7.dp)) {
-        if (draft.uncertain || stale) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (stale && !short) CopyText(t(R.string.agent_reply_stale), Modifier.weight(1f), color = ink.warning)
-                TextButton({ page.dialog = if (draft.uncertain) AgentDialog.Discard else AgentDialog.Readdress }) {
-                    Text(t(if (draft.uncertain) R.string.agent_discard else R.string.agent_readdress))
-                }
-            }
-        } else if (draft.recalled != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ draft.recalled?.let(draft::restore) }, Modifier.weight(1f),
-                enabled = draft.text.isEmpty() && waiting == null && editable) { Text(t(R.string.agent_recalled)) }
-            Tool(G.Trash, t(R.string.agent_discard), color = ink.danger) { page.dialog = AgentDialog.DiscardRecall }
-        }
-        @Composable fun AgentPermissions() {
-            fun select(task: Boolean) {
-                if (page.draft === draft && draft.editable && !page.busy && page.waiting == null && !draft.stale(null)) {
-                    draft.task = task
-                }
-            }
-            if (waiting != null) {
-                FilterChip(task, {}, { Text(title) }, enabled = false,
-                    leadingIcon = { Glyph(if (task) G.Pencil else G.CircleQuestionMark,
-                        tint = if (task) ink.warning else ink.tint, size = 16.dp) })
-            } else {
-                FilterChip(!task, { select(false) }, { Text(t(R.string.agent_ask)) },
-                    Modifier.testTag("agent-ask"), enabled = editable,
-                    leadingIcon = { Glyph(G.CircleQuestionMark, size = 16.dp) })
-                FilterChip(task, { select(true) }, { Text(t(R.string.agent_task)) },
-                    Modifier.testTag("agent-mode"), enabled = editable,
-                    leadingIcon = { Glyph(G.Pencil, tint = if (task) ink.warning else ink.tint, size = 16.dp) })
-            }
-            if (page.isNew && page.modern) FilterChip(draft.tab, { draft.tab = !draft.tab },
-                { Text(t(R.string.agent_tab)) }, Modifier.testTag("agent-tab"), enabled = editable,
-                leadingIcon = { Glyph(G.PanelsTopLeft, size = 15.dp) })
-        }
-        @Composable fun ProviderChoice() {
-            if (page.isNew) {
-                AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle().ifEmpty { t(R.string.agent_choose) }) },
-                    Modifier.testTag("agent-program"), enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-                if (page.fetching) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                else if (page.options.models.isNotEmpty()) {
-                    val model = page.model?.title ?: t(R.string.agent_model)
-                    val label = listOf(model, draft.model.effort).filter(String::isNotEmpty).joinToString(" · ")
-                    AssistChip({ page.dialog = AgentDialog.Models }, { Text(label) }, Modifier.testTag("agent-model"),
-                        enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-                }
-            } else {
-                AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle() + " · #${page.destination}") },
-                    Modifier.testTag("agent-program"), enabled = !draft.sending, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-            }
-        }
-        if (!short || !page.isNew || !page.wide) {
-            val split = page.isNew && !short
-            if (split) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ProviderChoice()
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AgentPermissions()
-                if (!split) ProviderChoice()
-            }
-        }
-        References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
-        val size = draft.size
-        if (size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            DraftReview(draft.recovery, draft.text.isEmpty() && page.ready) {
-                if (draft === page.draft && draft.editable && draft.text.isEmpty() && page.ready) {
-                    draft.review(it)
-                    true
-                } else false
-            }
-            Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("agent-add"), enabled = editable) { page.dialog = AgentDialog.Insert }
-            if (!short || draft.text.isEmpty()) Tool(G.Mic, t(R.string.voice), Modifier.testTag("agent-voice"),
-                enabled = editable && page.ready) { page.dialog = AgentDialog.Voice }
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(ink.base).padding(13.dp, 12.dp)) {
-                if (draft.text.isEmpty()) Text(prompt, maxLines = 1, color = ink.quiet, fontSize = 16.sp)
-                BasicTextField(
-                    draft.input, Modifier.fillMaxWidth().testTag("agent-text").semantics { contentDescription = prompt },
-                    readOnly = !editable, inputTransformation = InputTransformation.maxLengthReject(AgentMessage.MAX_BYTES * 2),
-                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (short) 2 else 6), cursorBrush = SolidColor(ink.tint),
-                    textStyle = LocalTextStyle.current.copy(color = ink.text, fontSize = 16.sp, lineHeight = 22.sp),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
-                )
-            }
-            if (draft.text.contains('\n') || draft.text.length > 80) Tool(G.Expand, t(R.string.agent_draft_full),
-                enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
-            val label = t(if (draft.uncertain) R.string.agent_retry else R.string.agent_send)
-            IconButton(
-                send, Modifier.size(48.dp).testTag("agent-send").semantics { contentDescription = label }, enabled = allowed,
-            ) {
-                val tone = if (allowed) ink.tint else ink.raised
-                Box(Modifier.size(38.dp).clip(CircleShape).background(tone), contentAlignment = Alignment.Center) {
-                    if (draft.sending) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                    else Glyph(if (draft.uncertain) G.RefreshCw else G.ArrowUp, tint = if (allowed) ink.onTint else ink.quiet, size = 21.dp)
-                }
             }
         }
     }
