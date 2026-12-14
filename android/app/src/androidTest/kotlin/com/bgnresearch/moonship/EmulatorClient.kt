@@ -51,7 +51,9 @@ internal abstract class EmulatorClient {
                 val web = (fleet.panel as? BrowserPage)?.tab
                 val webIssue = web?.problem?.let { context.resources.getResourceEntryName(it) }
                 "web=${web?.progress} loaded=${web?.loadedPage} hasTitle=${!web?.title.isNullOrEmpty()} rev=${web?.revision} webIssue=$webIssue back=${web?.back} history=${web?.view?.copyBackForwardList()?.size} phase=${current?.phase} failure=${current?.failure} panel=${fleet.panel?.javaClass?.simpleName} " +
-                    "problem=$issue count=${current?.sessions?.size} ready=${current?.selectedSession?.ready}"
+                    "problem=$issue count=${current?.sessions?.size} ready=${current?.selectedSession?.ready} " +
+                    "views=${current?.health?.restoredViews} lists=${current?.health?.restoredLists} " +
+                    "pending=${current?.bridge?.awaitingInput} typing=${current?.selectedSession?.issue}"
             }
             throw AssertionError("Failed to reach $label ($stage)", error)
         }

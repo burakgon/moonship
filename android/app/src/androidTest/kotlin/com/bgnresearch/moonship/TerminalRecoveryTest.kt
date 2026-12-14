@@ -237,4 +237,59 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         waitFor("prompt still usable") { owner.screen?.text?.contains("Enter 1") == true }
         assertFalse("mark" in events("prompt-events-${owner.id}"))
     }
+
+    @Test fun directPartialSidebarAndOutputRestoreOnlyTheAffectedRead() {
+        exerciseTruncatedUpdates(true)
+    }
+
+    @Test fun sshPartialSidebarAndOutputRestoreOnlyTheAffectedRead() {
+        exerciseTruncatedUpdates(false)
+    }
+
+    private fun exerciseTruncatedUpdates(direct: Boolean) {
+        val owner = open(direct)
+        val original = ui.runOnUiThread { host.bridge!! }
+        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", "/home/guest") }
+        ui.runOnUiThread {
+            original.stop(com.bgnresearch.moonship.bridge.LinkException(Failure.Ended))
+        }
+        waitFor("initial list is retried on the new live connection") {
+            host.interactive && host.bridge !== original && host.health.restoredLists == 1 &&
+                owner === session && owner.ready && owner.view?.inputEnabled == true &&
+                owner.screen?.text?.contains("Choose a profile") == true
+        }
+        val stable = ui.runOnUiThread { host.bridge!! }
+        val before = events("trace-${owner.id}")
+        marker("hold", owner)
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("pending key reached the prompt") {
+            stable.awaitingInput && owner.screen!!.text.contains("Mark 1")
+        }
+        marker("list-tail", owner)
+        waitFor("partial list update restores the original request") { host.health.restoredLists == 2 }
+        assertTrue(ui.runOnUiThread {
+            stable.awaitingInput && host.bridge === stable && owner.ready && owner.issue == null
+        })
+        assertEquals(before, events("trace-${owner.id}"))
+        marker("release", owner)
+        waitFor("real receipt completes on the original writer") { !stable.awaitingInput }
+        val first = ui.runOnUiThread { owner.screen }
+        marker("tail", owner)
+        waitFor("partial output after a complete grid is replaced") {
+            host.health.restoredViews == 1 && owner.screen !== first && owner.ready && owner.view?.inputEnabled == true
+        }
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertTrue(ui.runOnUiThread {
+            host.bridge === stable && host.health.interruptions == 1 && owner === session &&
+                owner.issue == null && owner.arrows && owner.screen!!.text.contains("Mark 1")
+        })
+        assertEquals(listOf("attach"), events("trace-${owner.id}").drop(before.size))
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        assertPromptKeys(owner)
+        capture("restored-sidebar")
+        ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
+        ui.onNodeWithText(ui.activity.getString(R.string.restored_lists)).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
+        capture("restored-sidebar-diagnostics")
+    }
 }

@@ -137,6 +137,7 @@ def relay(core):
     send(1, start)
     queues = {0: bytearray(), source: bytearray()}
     views = {}
+    sidebars = set()
     muted = set()
     remaining = {}
     held = {}
@@ -157,6 +158,14 @@ def relay(core):
     def client(kind, stream, data, raw):
         if kind == 3:
             views.pop(stream, None)
+            sidebars.discard(stream)
+        if kind == 2 and data == frame(bytes([19])):
+            sidebars.add(stream)
+            if trigger("list-start", 0):
+                # The first list never finishes. The other streams and
+                # the transport heartbeat still have the real Core.
+                muted.add(stream)
+                send(1, packet(2, stream, frame(bytes([13]))[:2]))
         if kind == 2 and len(data) >= 9:
             tag, terminal = struct.unpack_from("<BI", data, 4)
             if tag == 9 and len(data) == 9:
@@ -178,6 +187,7 @@ def relay(core):
             return
         if kind == 3:
             views.pop(stream, None)
+            sidebars.discard(stream)
         if kind == 2 and stream in held:
             held[stream][1].extend(raw)
             return
@@ -210,6 +220,13 @@ def relay(core):
         for stream, terminal in list(views.items()):
             if stream in muted:
                 continue
+            for sidebar in sidebars - muted:
+                if trigger("list-tail", terminal):
+                    muted.add(sidebar)
+                    send(1, packet(2, sidebar, frame(struct.pack("<BIIIII", 13, 0, 0, 0, 0, 0))[:9]))
+            if trigger("tail", terminal):
+                muted.add(stream)
+                send(1, packet(2, stream, frame(struct.pack("<BI", 6, 1) + b"X")[:3]))
             if trigger("exhaust", terminal):
                 remaining[terminal] = 6
             if remaining.get(terminal, 0) > 0:

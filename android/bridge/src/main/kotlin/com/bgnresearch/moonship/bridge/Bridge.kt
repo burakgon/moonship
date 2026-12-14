@@ -19,29 +19,31 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private typealias Delivery = (Result<Reply>) -> Unit
 
-/** The first grid and every replacement have a per-view progress clock.
- * A finished terminal can remain perfectly still while the link is busy. */
-internal class ViewerProgress(start: Long) {
+/** A sidebar and each grid need their own evidence of progress. A finished
+ * view can stay idle forever, until even one byte of the next frame arrives. */
+internal class ReadProgress(start: Long, val sidebar: Boolean = false) {
     private var lastByte: Long? = start
-    private var remaining = 0L
+    // null until a sidebar layout or terminal snapshot header arrives.
+    private var remaining: Long? = null
 
     fun received(now: Long) {
         if (lastByte != null) lastByte = now
     }
 
     fun observe(reply: Reply, now: Long) {
-        when (reply) {
-            is Reply.Attached -> {
-                remaining = reply.length
-                lastByte = if (remaining == 0L) null else now
-            }
-            is Reply.Output -> if (remaining > 0) {
-                remaining -= reply.data.size
-                if (remaining <= 0) lastByte = null
-            }
-            is Reply.Exited, Reply.Done -> lastByte = null
+        if (sidebar) {
+            if (reply is Reply.Layout) remaining = 0
+        } else when (reply) {
+            is Reply.Attached -> remaining = reply.length
+            is Reply.Output -> remaining = remaining?.let { (it - reply.data.size).coerceAtLeast(0L) }
+            is Reply.Exited, Reply.Done -> remaining = 0
             else -> Unit
         }
+        finishPacket(false, now)
+    }
+
+    fun finishPacket(partial: Boolean, now: Long) {
+        lastByte = if (partial || remaining != 0L) now else null
     }
 
     fun stalled(now: Long, budget: Long) = lastByte?.let { now - it >= budget } == true
@@ -53,7 +55,7 @@ private class Subscription(
     val blocksRecovery: Boolean,
     val expires: Long?,
     val deliver: Delivery,
-    val viewer: ViewerProgress? = null,
+    val progress: ReadProgress? = null,
 ) {
     val tail = ByteQueue()
     var received = 0
@@ -219,7 +221,7 @@ class Bridge private constructor(
         streams[id] = Subscription(
             single, request.project, single && request.blocksRecovery,
             if (single) clock() + request.timeout else null, receive,
-            if (!single && request.tag == 9) ViewerProgress(clock()) else null,
+            if (!single && (request.tag == 9 || request.tag == 19)) ReadProgress(clock(), request.tag == 19) else null,
         )
         if (offered == null) send(Packet.request(request, id))
         return id
@@ -230,6 +232,43 @@ class Bridge private constructor(
         // An old subscription can close after a pane switch. Stream ids are
         // never reused within this Bridge.
         return Closeable { discard(id) }
+    }
+
+    /** Reopen only an ended or stalled list. Never repeat a mutation or
+     * treat malformed input, a service error or a dead link as a slow read. */
+    fun watchSidebar(onRetry: () -> Unit, receive: Delivery): Closeable {
+        var since = clock()
+        var attempts = 0
+        var current: Closeable? = null
+        fun listen() {
+            current = subscribe(Request.sidebar()) { result ->
+                val error = result.exceptionOrNull() as? LinkException
+                if (active && (error?.failure == Failure.Ended || error?.failure == Failure.Timeout)) {
+                    val now = clock()
+                    if (now - since > 20_000) attempts = 0
+                    if (attempts < 2) {
+                        if (attempts++ == 0) since = now
+                        try {
+                            listen()
+                        } catch (failure: LinkException) {
+                            receive(Result.failure(failure))
+                            return@subscribe
+                        }
+                        if (active) onRetry()
+                        return@subscribe
+                    }
+                }
+                when (result.getOrNull()) {
+                    is Reply.Layout, is Reply.Info -> receive(result)
+                    else -> {
+                        current?.close()
+                        receive(Result.failure(error ?: LinkException(Failure.Invalid)))
+                    }
+                }
+            }
+        }
+        listen()
+        return Closeable { current?.close() }
     }
 
     /** Use for UI operations that want an immediate, ordered send. */
@@ -261,13 +300,13 @@ class Bridge private constructor(
             val stream = streams[id] ?: return // reply crossed a close
             pending += packet.body.size
             verify(pending <= 80 * MIB, Failure.Overflow)
-            stream.viewer?.received(lastProgress)
+            stream.progress?.received(lastProgress)
             stream.tail.append(packet.body)
             while (streams[id] === stream) {
                 val frame = try {
                     stream.tail.frame(if (stream.project) 6 * MIB else 64 * MIB) ?: break
                 } catch (error: LinkException) {
-                    if (!stream.project && stream.viewer == null && id != writer) throw error
+                    if (!stream.project && stream.progress == null && id != writer) throw error
                     discard(id)
                     stream.deliver(Result.failure(error))
                     return
@@ -276,17 +315,18 @@ class Bridge private constructor(
                 val reply = try {
                     if (stream.project) Reply.Project(frame) else Reply.decode(frame)
                 } catch (error: LinkException) {
-                    if (stream.viewer == null && id != writer) throw error
+                    if (stream.progress == null && id != writer) throw error
                     discard(id)
                     stream.deliver(Result.failure(error))
                     return
                 }
-                stream.viewer?.observe(reply, lastProgress)
+                stream.progress?.observe(reply, lastProgress)
                 if (stream.single) discard(id)
                 if (reply is Reply.Failed) {
                     stream.deliver(Result.failure(LinkException(Failure.Remote, reply.reason)))
                 } else stream.deliver(Result.success(reply))
             }
+            stream.progress?.finishPacket(stream.tail.available != 0, lastProgress)
             stream.received += packet.body.size
             if (stream.received >= 128 shl 10 && id in streams) {
                 send(Packet.make(4, id, Writer(4).apply { int(stream.received) }.data()))
@@ -400,7 +440,7 @@ class Bridge private constructor(
             returning = paused
             if (paused) {
                 val resume = clock()
-                for (stream in streams.values) stream.viewer?.received(resume)
+                for (stream in streams.values) stream.progress?.received(resume)
                 receipts.progress(resume)
             }
             paused = false
@@ -457,7 +497,7 @@ class Bridge private constructor(
         }
         val budget = maxOf(2_000L, minOf(1_000L, latency?.toLong() ?: 0L) * 6)
         val expired = streams.filterValues {
-            it.viewer?.stalled(now, budget) == true || it.expires?.let { end -> now >= end } == true
+            it.progress?.stalled(now, budget) == true || it.expires?.let { end -> now >= end } == true
         }.keys
         for (id in expired) {
             val stream = streams[id] ?: continue
