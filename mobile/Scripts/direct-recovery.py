@@ -96,24 +96,37 @@ async def check_routes(args, gates, report, fixture, first):
 
     await preview()
     for index in range(args.count):
-        await asyncio.sleep(.75)
+        await asyncio.sleep((args.hold if args.hold is not None else 750) / 1000)
         before, after = gates if index % 2 == 0 else reversed(gates)
         if not args.restore and not before.sessions:
             raise RuntimeError("The selected path was not in use")
         start = time.monotonic()
         before.block = True
         before.interrupt()
+        # Leave only the unrelated TCP tunnel reachable. It must still
+        # serve the original page while both terminal paths are silent.
+        if args.outage:
+            until = start + args.outage
+            while time.monotonic() < until:
+                await preview()
+                await asyncio.sleep(.1)
         after.block = False
-        if args.restore:
-            # QUIC becomes available while the original SSH terminal is
-            # still usable. A fresh login or an error must fail this test.
-            while time.monotonic() - start < 14:
+        if args.outage:
+            # Automatic can legitimately serve the terminal over SSH
+            # during the cut. After UDP returns, require Direct as well.
+            start = time.monotonic()
+        if args.restore or args.outage:
+            # Restore starts on a working SSH connection. Switch starts
+            # on a Direct terminal and must observe a new verified draw.
+            while time.monotonic() - start < (35 if args.outage else 14):
                 row = json.loads(report.read_text())
                 if fixture.returncode is not None or row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
                     raise RuntimeError("The app or the selected terminal changed during upgrade")
-                if row["errors"] != first["errors"]:
+                if args.restore and row["errors"] != first["errors"]:
                     raise RuntimeError("The app tore down the fallback to change routes")
-                if row["direct"]:
+                if row["local"] != first["local"]:
+                    raise RuntimeError("Lost the original preview during fallback")
+                if row["direct"] and (args.restore or row["errors"] > previous["errors"]):
                     break
                 await preview()
                 await asyncio.sleep(.05)
@@ -123,11 +136,13 @@ async def check_routes(args, gates, report, fixture, first):
             row = await base["frame"](report, fixture, previous)
         samples.append((time.monotonic() - start) * 1000)
         if not after.sessions or not row["direct"] or row["local"] != first["local"]:
-            raise RuntimeError("The new route did not preserve the terminal and preview")
+            raise RuntimeError(f"Change {index + 1}: path={bool(after.sessions)} direct={row['direct']} "
+                               f"same preview={row['local'] == first['local']}")
         await preview()
         previous = row
     print("Verified the same terminal and HTTP origin • responses", checks, "• path changes", len(samples))
-    print("Direct ready", base["quantiles"](samples))
+    label = "UDP restored to Direct ready" if args.outage else "Direct ready"
+    print(label, base["quantiles"](samples))
     return previous
 
 
@@ -152,7 +167,7 @@ async def video_cuts(args, gate, report, pid):
               *(first.get(name, "-") for name in ("renderer", "path", "header", "picture", "attached", "first")), flush=True)
     observed = []
     for index in range(args.count):
-        await asyncio.sleep(args.hold / 1000)
+        await asyncio.sleep((args.hold if args.hold is not None else 350) / 1000)
         if not gate.sessions or json.loads(report.read_text())["opens"] != index + 1:
             raise RuntimeError("Unexpected capture change before interruption")
         start = time.monotonic()
@@ -257,12 +272,43 @@ async def run(args):
             if args.fallback:
                 gate.block = True
             start = time.monotonic()
-            gate.interrupt()
+            if args.restart_listener:
+                # Restart only this fixture's localhost QUIC listener.
+                # The independent TCP preview must not need a new login.
+                # With an outage, let the listener's close reach the app
+                # but prevent a new QUIC handshake until the fallback ran.
+                gate.block = bool(args.outage)
+                settings["directory"] = not settings.get("directory", False)
+                temporary = home / "Direct" / "exercise-reset.tmp"
+                temporary.write_text(json.dumps(settings))
+                temporary.chmod(0o600)
+                temporary.replace(home / "Direct" / "settings.json")
+            else:
+                gate.interrupt()
             if args.background:
                 await asyncio.sleep(args.background)
                 start = time.monotonic()
                 await base["activate"](sim, app)
             current = await frame(report, fixture, previous, returning=bool(args.background))
+            if args.restart_listener and args.outage:
+                if current["direct"] or current["local"] != first["local"]:
+                    raise RuntimeError("Missing SSH fallback or its original preview")
+                while time.monotonic() - start < args.outage:
+                    await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+                    await asyncio.sleep(.1)
+                gate.block = False
+                start = time.monotonic()
+                while time.monotonic() - start < 35:
+                    row = json.loads(report.read_text())
+                    if row["pid"] != first["pid"] or row["terminal"] != first["terminal"]:
+                        raise RuntimeError("App or selection changed after fallback")
+                    if row["local"] != first["local"] or row["errors"] != current["errors"]:
+                        raise RuntimeError("Reopening Direct interrupted the fallback")
+                    if row["direct"]:
+                        current = row
+                        break
+                    await asyncio.wait_for(base["check_forward"](first["local"]), 5)
+                    await asyncio.sleep(.05)
             if bool(current["direct"]) == args.fallback:
                 raise RuntimeError("Unexpected restored transport")
             current["observed"] = (time.monotonic()-start)*1000
@@ -305,13 +351,15 @@ if __name__ == "__main__":
     parser.add_argument("--background", type=int, default=0)
     parser.add_argument("--forward", action="store_true", help="verify a WebKit origin kept on the same SSH session")
     parser.add_argument("--selection-delay", type=int, default=0, help="ms to wait before choosing a test window")
-    parser.add_argument("--outage", type=float, default=0, help="seconds to block new video routes after each cut")
-    parser.add_argument("--hold", type=int, default=350, help="ms to hold each test window before a cut")
+    parser.add_argument("--outage", type=float, default=0, help="seconds to block UDP while testing a video, path change or listener restart")
+    parser.add_argument("--hold", type=int, help="ms before each cut on --video (350) or --switch (750)")
     parser.add_argument("--stream", action="store_true", help="keep terminal output running across address changes")
     mode = parser.add_mutually_exclusive_group()
     parser.add_argument("--drop-every", type=int, default=0, help="drop every Nth datagram during --load")
     mode.add_argument("--load", type=int, default=0, help="seconds of synthetic terminal output over one Direct path")
     mode.add_argument("--video", choices=["sample-web", "sample-sim", "sample-mac"])
+    mode.add_argument("--restart-listener", action="store_true",
+                      help="restart the fixture listener and require the original HTTP preview")
     mode.add_argument("--fallback", action="store_true")
     mode.add_argument("--block", action="store_true")
     mode.add_argument("--restore", action="store_true", help="restore QUIC on the second address after SSH fallback")
@@ -321,10 +369,13 @@ if __name__ == "__main__":
         parser.error("Bad repeat count or timing")
     if not 0 <= options.selection_delay <= 3000 or (options.selection_delay and not options.video):
         parser.error("A selection delay needs --video and a duration between 0 and 3000 ms")
-    if not 0 <= options.outage <= 120 or (options.outage and not options.video):
-        parser.error("An outage needs --video and a duration between 0 and 120 seconds")
-    if options.video and (options.forward or options.background or not 100 <= options.hold <= 60000):
-        parser.error("Use --video alone with --hold between 100 and 60000 ms")
+    if not 0 <= options.outage <= 120 or (options.outage and not (
+            options.video or options.switch or options.restart_listener)):
+        parser.error("Use --video, --switch or --restart-listener with an outage up to 120 seconds")
+    if options.hold is not None and (not (options.video or options.switch) or not 100 <= options.hold <= 60000):
+        parser.error("Use --video or --switch with --hold between 100 and 60000 ms")
+    if options.video and (options.forward or options.background):
+        parser.error("Use --video alone")
     if options.stream and not (options.restore or options.switch):
         parser.error("Use --stream with --restore or --switch")
     if options.drop_every and (not options.load or not 10 <= options.drop_every <= 1000):
@@ -333,6 +384,10 @@ if __name__ == "__main__":
         if not 20 <= options.load <= 3600 or options.background:
             parser.error("Use --load for 20 to 3600 seconds with a visible workspace")
         options.stream = options.forward = True
+    if options.restart_listener:
+        if options.background:
+            parser.error("Restart the listener with a visible workspace")
+        options.forward = True
     if options.restore or options.switch:
         if options.background:
             parser.error("Use the address changes with a visible workspace")

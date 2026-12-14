@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import MoonshipBridge
 import MoonshipLink
+import Network
 
 /// Stored inside the device-only Keychain profile, never in a pairing
 /// card, an activity, a Watch message or a diagnostics export.
@@ -102,11 +103,26 @@ struct DirectRetry {
     private var failures = 0
     private var last: ContinuousClock.Instant?
     private var earliest: ContinuousClock.Instant?
+    private var shortLived = false
+
+    // Give the first interruption a quick return. Two consecutive short
+    // connections are evidence of a flapping path. A sustained session
+    // earns a fresh retry budget, even after a long spell on SSH.
+    mutating func lost(after liveFor: Duration, at now: ContinuousClock.Instant = .now, conserving: Bool) {
+        guard liveFor < .seconds(10) else {
+            self = Self()
+            return
+        }
+        let delay: Duration = shortLived || conserving ? .seconds(15) : .seconds(3)
+        shortLived = true
+        earliest = max(earliest ?? now, now + delay)
+    }
 
     mutating func pathChanged(at now: ContinuousClock.Instant = .now) {
         // Multiple VPN updates for one route must not start a dial loop.
         if let last, now - last < .seconds(3) { return }
         failures = 0
+        shortLived = false
         earliest = now
     }
 
@@ -129,6 +145,19 @@ struct DirectConnection: Sendable {
     let route: Endpoint
     let destination: DirectDestination
     let started: ContinuousClock.Instant
+
+    /// The SSH session for files and previews has independent liveness.
+    /// Only a transport loss can keep it open through the next dial.
+    static func interrupted(_ error: any Error) -> Bool {
+        if let fault = error as? BridgeFailure {
+            return fault == .timeout || fault == .disconnected || fault == .ended
+        }
+        if let fault = error as? LinkFailure {
+            return fault == .timeout || fault == .disconnected
+        }
+        if let fault = error as? NWError, case .posix = fault { return true }
+        return false
+    }
 
     /// Keep the complete handshake budget without a backup. With an
     /// authenticated SSH channel a short delay suffices on a fast LAN.

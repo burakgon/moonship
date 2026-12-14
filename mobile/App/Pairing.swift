@@ -394,7 +394,7 @@ struct SignIn: View {
             if computer.profile.name != computer.profile.endpoint.host {
                 Text(verbatim: computer.profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
             }
-            Text(verbatim: computer.profile.endpoint.user + "@" + computer.profile.endpoint.host)
+            Text(verbatim: computer.profile.accountLabel)
                 .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.textSelection(.enabled)

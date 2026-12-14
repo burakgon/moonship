@@ -426,6 +426,10 @@ public final class SSHSession: Sendable {
     private let jump: SSHSession?
     public struct Account: Equatable, Sendable {
         let user, fingerprint: String
+
+        public func matches(_ endpoint: Endpoint) -> Bool {
+            user == endpoint.user && endpoint.fingerprints.contains(fingerprint)
+        }
     }
     // A speculative switch must not interrupt a concurrent SFTP transfer,
     // forwarded request, remote command or a connection using us as a jump.

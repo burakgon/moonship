@@ -1205,6 +1205,7 @@
 "Saved screen logins for %@ on this port will also be removed. Verify the new fingerprint before signing in." = "%@ için bu bağlantı noktasında kaydedilen ekran girişleri de kaldırılacak. Oturum açmadan önce yeni parmak izini doğrula.";
 "Scaling" = "Ölçekleme";
 "Scan Moonship code" = "Moonship kodunu tara";
+"Scan code" = "Kod tara";
 "Scan pairing code" = "Eşleme kodunu tara";
 "Screen" = "Ekran";
 "Screen Panning" = "Ekran kaydırma";
@@ -1244,6 +1245,7 @@
 "Sends which key you pressed, as Apple’s Screen Sharing does, and the remote Mac’s keyboard layout decides what it types." = "Apple’ın Ekran Paylaşımı gibi bastığın tuşu gönderir. Yazılacak karakteri uzaktaki Mac’in klavye düzeni belirler.";
 "Sends which key you pressed, as a keyboard plugged into the computer would, and Windows’s keyboard layout decides what it types. Games need this." = "Fiziksel bir klavye gibi bastığın tuşu gönderir. Yazılacak karakteri Windows klavye düzeni belirler. Oyunlar için bu seçenek gerekir.";
 "Server protocol version not supported" = "Sunucunun protokol sürümü desteklenmiyor";
+"Servers" = "Sunucular";
 "Session" = "Oturum";
 "Session Ended" = "Oturum sona erdi";
 "Session detached." = "Oturumdan ayrıldın.";

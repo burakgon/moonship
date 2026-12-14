@@ -208,6 +208,20 @@ import Testing
         #expect(throws: LinkFailure.overflow) { try DevelopmentServer.localListeners(in: Data(count: (256 << 10) + 1)) }
     }
 
+    @Test func onlyATransportLossCanKeepAnIndependentPreviewAlive() {
+        for error in [BridgeFailure.disconnected, .ended, .timeout] {
+            #expect(DirectConnection.interrupted(error))
+        }
+        for error in [BridgeFailure.changedDevice, .changedKeeper, .authentication, .malformed, .hostKey("changed")] {
+            #expect(!DirectConnection.interrupted(error))
+        }
+        #expect(DirectConnection.interrupted(LinkFailure.disconnected))
+        for error in [LinkFailure.rejected, .untrusted, .changedKeeper, .changedHost, .expired, .invalid] {
+            #expect(!DirectConnection.interrupted(error))
+        }
+        #expect(!DirectConnection.interrupted(CancellationError()))
+    }
+
     @Test func aFasterBackupNeverShortensTheOnlyAvailableRoute() {
         for mode in [DirectAccess.Mode.direct, .automatic] {
             #expect(DirectConnection.handshakeBudget(for: mode, rtt: 1, hasLogin: false, ready: false) == .seconds(3))
@@ -253,6 +267,25 @@ import Testing
         #expect(attempt(at: start + .seconds(22), conserving: true))
         retry.deferRetry(until: start + .seconds(70))
         #expect(!attempt(at: start + .seconds(60), conserving: true))
+    }
+
+    @Test func aBriefLossDoesNotSpendTheRestOfTheSessionInBackoff() {
+        let start = ContinuousClock.now
+        var retry = DirectRetry()
+        func attempt(at date: ContinuousClock.Instant, conserving: Bool) -> Bool {
+            retry.begin(at: date, conserving: conserving)
+        }
+        retry.lost(after: .seconds(2), at: start, conserving: false)
+        #expect(!attempt(at: start + .seconds(2), conserving: false))
+        #expect(attempt(at: start + .seconds(3), conserving: false))
+        retry.lost(after: .seconds(1), at: start + .seconds(5), conserving: false)
+        #expect(!attempt(at: start + .seconds(15), conserving: false))
+        #expect(attempt(at: start + .seconds(20), conserving: false))
+        retry.lost(after: .seconds(90), at: start + .seconds(111), conserving: false)
+        #expect(attempt(at: start + .seconds(112), conserving: false))
+        retry.lost(after: .seconds(1), at: start + .seconds(114), conserving: true)
+        #expect(!attempt(at: start + .seconds(120), conserving: true))
+        #expect(attempt(at: start + .seconds(129), conserving: true))
     }
 
     @Test func choosingAnAdvertisementDoesNotGrantTrust() {

@@ -30,6 +30,12 @@ struct CommandSearch {
 
     var isEmpty: Bool { terms.isEmpty }
 
+    func matches(_ profile: Profile) -> Bool {
+        // Match the visible account, including a nonstandard port. Do
+        // not inspect saved keys, sessions, forwarded ports or bookmarks.
+        isEmpty || score(profile.name, profile.accountLabel + " " + profile.mode.rawValue) != nil
+    }
+
     // Match only the sidebar metadata already on this device. No transcript,
     // input buffer or remote request is needed to find a waiting agent.
     @MainActor func score(_ facts: Facts, on host: Computer) -> Int? {

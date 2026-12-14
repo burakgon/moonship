@@ -6,6 +6,18 @@ import Testing
 private let hello = Data("MOONBR01".utf8) + Data(0..<28)
 private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)) + payload }
 
+@Test func aRetainedLoginNeedsBothTheSameUserAndAPinnedKey() {
+    let account = SSHSession.Account(user: "dev", fingerprint: "verified")
+    var route = Endpoint(host: "localhost", user: "dev")
+    #expect(!account.matches(route))
+    route.fingerprints = ["other"]
+    #expect(!account.matches(route))
+    route.fingerprints.append("verified")
+    #expect(account.matches(route))
+    route.user = "different"
+    #expect(!account.matches(route))
+}
+
 @Test func newFilePatchesMatchExactLinesAndValidateBothPaths() throws {
     #expect(try Repository.newFilePatch(Data()) == "")
     #expect(try Repository.newFilePatch(Data("a\r\n\r\nb\n".utf8)) == "+a\r\n+\r\n+b\n")
@@ -319,6 +331,7 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(240), standby: true) == .milliseconds(720))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(400), standby: true) == nil)
     #expect(Bridge.quietDelay(roundTrip: nil) == nil)
+    #expect(Bridge.quietDelay(roundTrip: nil, standby: true) == .milliseconds(750))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(6)) == .milliseconds(500))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(110)) == .milliseconds(880))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(400)) == nil)
@@ -338,6 +351,30 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     }
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), standby: true) == .milliseconds(825))
     #expect(Bridge.quietDelay(roundTrip: .milliseconds(275), returning: true) == nil)
+}
+
+@Test @MainActor func cutBeforeFirstPingDoesNotStrandAnAuthenticatedWorkspace() async throws {
+    var attempts = Set<Int>()
+    let links = try (0..<6).map { i in
+        let bridge = Bridge(send: { _ in }, stop: {})
+        bridge.hasStandby = { i != 1 }
+        bridge.onQuiet = { attempts.insert(i) }
+        try bridge.receive(hello) { _ in
+            try bridge.subscribe(.programs, single: true) { _ in }
+        }
+        return bridge
+    }
+    defer { for link in links { link.close() } }
+    try links[2].write(to: 1, Data([13]))
+    try links[3].subscribe(.open(["cat"], ""), single: true) { _ in }
+    try links[4].receive(Packet.make(6, 1))
+    links[5].interactive = false
+    let history = Task { try? await links[0].request(.scroll(1, 5)) }
+    defer { history.cancel() }
+    for _ in 0..<150 where attempts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(attempts == [0])
+    #expect(links.allSatisfy { $0.ready })
+    #expect(!links[0].allowsUpgrade)
 }
 
 @Test @MainActor func onlyQuietForegroundLinksMayPrepareAnotherRoute() async throws {
@@ -360,7 +397,7 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     links[2].interactive = false
     try links[3].receive(Packet.make(6, 2))
     try links[4].write(to: 1, Data([0x61]))
-    try links[5].subscribe(.programs, single: true) { _ in }
+    try links[5].subscribe(.open([], ""), single: true) { _ in }
     for _ in 0..<100 where started.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     #expect(started == [0])
     try links[0].receive(Packet.make(6, 2))
@@ -381,7 +418,7 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         try b.receive(hello)
         try b.receive(Packet.make(6, 1))
         if index == 1 { try b.write(to: 1, Data([0x62])) }
-        if index == 2 { try b.subscribe(.programs, single: true) { _ in } }
+        if index == 2 { try b.subscribe(.rename(7, "build"), single: true) { _ in } }
         b.pauseHeartbeat()
         b.probe(fresh: true)
         return b

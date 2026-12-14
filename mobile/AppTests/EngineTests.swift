@@ -57,6 +57,63 @@ struct EngineTests {
         #expect(FileManager.default.fileExists(atPath: location.path) && fleet.computers.count == 2)
     }
 
+    @Test func computerSearchKeepsDifferentAccountsAndPortsDistinct() {
+        var profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
+        profile.alternate = "100.64.0.4"
+        profile.bookmarks = [URL(filePath: "/recipient")]
+        profile.endpoint.fingerprints = ["SHA256:private"]
+        #expect(profile.accountLabel == "build@atlas.local:2244")
+        #expect(CommandSearch("istanbul build 2244").matches(profile))
+        #expect(CommandSearch("atlas.local:2244").matches(profile))
+        #expect(!CommandSearch("atlas:2233").matches(profile))
+        #expect(!CommandSearch("private").matches(profile))
+        #expect(!CommandSearch("recipient").matches(profile))
+        #expect(!CommandSearch("100.64.0.4").matches(profile))
+        profile.endpoint.port = 2233
+        #expect(!CommandSearch("istanbul build 2244").matches(profile))
+        profile.endpoint.port = 22
+        #expect(profile.accountLabel == "build@atlas.local")
+        for host in ["2001:db8::3", "[2001:db8::3]"] {
+            profile.endpoint = .init(host: host, port: 2202, user: "dev")
+            #expect(profile.accountLabel == "dev@[2001:db8::3]:2202")
+            #expect(CommandSearch("2001:db8 2202").matches(profile))
+        }
+    }
+
+    @Test func explicitConnectOpensOnlyTheIntendedAccountAndDoesNotRetryAChangedHost() {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        defer { fleet.shutdown() }
+        let studio = Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test"))
+        let first = fleet.add(studio)
+        let other = fleet.add(Profile(name: "Studio", endpoint: .init(host: "other.invalid", user: "test")))
+        first.state = .online
+        fleet.panel = .connections
+        fleet.connect(first)
+        #expect(fleet.panel == nil)
+        #expect(first.online)
+        let before = first.connectionID
+        other.detail = "Previous connection failed"
+        other.disconnect()
+        #expect(other.detail == nil)
+        other.state = .login
+        fleet.connect(other)
+        if case .login(let id) = fleet.panel { #expect(id == other.id) } else { Issue.record("Missing login") }
+        #expect(fleet.current === other)
+        other.state = .verify("pending")
+        fleet.connect(other)
+        if case .connections = fleet.panel {} else { Issue.record("Must review identity") }
+        #expect(other.state == .verify("pending"))
+        #expect(first.connectionID == before)
+        // A tap already in flight cannot select a newly created replacement.
+        fleet.computers.removeAll { $0 === other }
+        fleet.show(first)
+        fleet.connect(other)
+        #expect(fleet.current === first)
+        #expect(first.connectionID == before)
+    }
+
     @Test func firstBreakIsImmediateAndUnstableLinksBackOff() {
         var retry = ConnectionRetry()
         #expect(retry.delay(liveFor: .milliseconds(50), jitter: 0) == .zero)

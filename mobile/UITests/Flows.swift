@@ -335,22 +335,29 @@ final class Flows: XCTestCase {
         try start()
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        let keyboard = app.keyboards.firstMatch
-        let backspace = keyboard.keys["delete"].firstMatch
-        guard backspace.waitForExistence(timeout: 3), !backspace.frame.isEmpty,
-            app.frame.contains(backspace.frame)
-        else {
-            throw XCTSkip("This check requires the on-screen iOS keyboard.")
-        }
+        // The split keyboard on a Duo can publish a key for each display.
+        // Only the key under a real touch on the active screen is useful.
+        let keys = app.keyboards.keys.matching(identifier: "delete")
+        _ = keys.firstMatch.waitForExistence(timeout: 4)
+        let bounds = app.windows.firstMatch.frame
+        let backspace = try XCTUnwrap(
+            keys.allElementsBoundByIndex.first(where: { key in
+                let rect = key.frame
+                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && key.isHittable
+            }),
+            "Need a visible delete key in \(bounds). Keys \(keys.allElementsBoundByIndex.map(\.frame)). \(app.debugDescription)"
+        )
         // A harmless shell comment keeps the fixture clean for the next
         // launch. A marker after release detects lingering repeats.
         app.typeText(": #q" + String(repeating: "z", count: 24))
         // typeText temporarily attaches a hardware keyboard. Wait for
         // the key to return on screen before sending an actual touch.
-        let onscreen = NSPredicate { [frame = app.frame] element, _ in
+        let onscreen = NSPredicate { element, _ in
             guard let key = element as? XCUIElement else { return false }
             return MainActor.assumeIsolated {
-                key.exists && !key.frame.isEmpty && frame.contains(key.frame)
+                guard key.exists && key.isHittable else { return false }
+                let rect = key.frame
+                return !rect.isEmpty && bounds.contains(CGPoint(x: rect.midX, y: rect.midY))
             }
         }
         wait(for: [expectation(for: onscreen, evaluatedWith: backspace)], timeout: 5)
@@ -1018,6 +1025,98 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
+    func testSavedComputersWithSimilarNames() throws {
+        try startWithSavedComputers(large: false)
+        capture("Saved computers", fold: false)
+        let filter = button("computers-filter")
+        filter.tap()
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("missing")
+        XCTAssertTrue(app.staticTexts["No matching computers"].waitForExistence(timeout: 4))
+        button("computers-clear").tap()
+        field.typeText("build atlas 2244\n")
+        let account = "build@atlas.local:2244"
+        let host = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2244'")).firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2233'")).firstMatch.exists)
+        capture("Saved computer search", fold: false)
+        let options = button("Computer options")
+        options.tap()
+        XCTAssertTrue(app.buttons["direct-settings"].firstMatch.waitForExistence(timeout: 5))
+        capture("Saved computer controls", fold: false)
+        button("Connect").tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[account].exists, app.debugDescription)
+        capture("Saved computer sign in", fold: false)
+    }
+
+    func testSavedComputerLargeText() throws {
+        try startWithSavedComputers(large: true)
+        capture("Saved computers AX TR", fold: false)
+        button("computers-filter").tap()
+        let field = app.descendants(matching: .any)["computers-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.typeText("istanbul 2244\n")
+        let connect = visibleButton("Bağlan")
+        capture("Saved computer AX TR", fold: false)
+        XCTAssertGreaterThanOrEqual(connect.frame.height, 48)
+        connect.tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        capture("Saved computer sign in AX TR", fold: false)
+    }
+
+    private func startWithSavedComputers(large: Bool) throws {
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestComputers", "-AppleLanguages", large ? "(tr)" : "(en)",
+            "-AppleLocale", large ? "tr_TR" : "en_US",
+        ]
+        if large {
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
+            ]
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.navigationBars[large ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
+    }
+
+    func testSavedComputerQuickActions() throws { try checkSavedComputer(turkish: false) }
+
+    func testSavedComputerQuickActionsInTurkish() throws { try checkSavedComputer(turkish: true) }
+
+    private func checkSavedComputer(turkish: Bool) throws {
+        try start(turkish: turkish)
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        let title = app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let suffix = turkish ? " TR" : ""
+        capture("Saved computer" + suffix, fold: false)
+        let disconnect = visibleButton(turkish ? "Bağlantıyı kes" : "Disconnect")
+        disconnect.tap()
+        let connect = app.buttons[turkish ? "Bağlan" : "Connect"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), app.debugDescription)
+        button(turkish ? "Kapat" : "Close").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        connectSimulatedKeyboard()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        capture("Connect again" + suffix, fold: false)
+        for action in [connect, app.buttons["computer-pair"].firstMatch, app.buttons["discover-computers"].firstMatch] {
+            XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 3), action.description)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+        }
+        connect.tap()
+        // The fixture signs in once without saving its SSH identity.
+        // Connecting after a deliberate disconnect must present the form.
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Studio"].exists)
+        XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
+    }
+
     private func directSettings(turkish: Bool = false) {
         let settings = app.buttons["direct-settings"].firstMatch
         for _ in 0..<4 where !settings.exists || !settings.isHittable { presentedContent().swipeUp() }
@@ -1274,8 +1373,13 @@ final class Flows: XCTestCase {
             app.buttons["Disconnected, Read only"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
         app.typeKey("k", modifierFlags: [.command, .shift])
-        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("After paired preview", fold: false)
+        let connect = app.buttons["Connect"].firstMatch
+        XCTAssertTrue(connect.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Disconnect"].firstMatch.exists)
+        connect.tap()
+        XCTAssertTrue(app.buttons["keyboard"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"))
     }
 
     private func useDirectOnly(turkish: Bool = false) throws {
@@ -1345,7 +1449,9 @@ final class Flows: XCTestCase {
         let bar = app.buttons["Disconnected, Read only"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
         bar.tap()
-        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("After remote desktop", fold: false)
+        XCTAssertTrue(
+            app.buttons["Connect"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }
 
     func testLiveOptionsDuringFrameUpdates() throws {
@@ -2511,8 +2617,19 @@ final class Flows: XCTestCase {
         XCTAssertTrue(option.isHittable)
         capture("Move submenu with changing titles", fold: false)
         XCTAssertTrue(option.isHittable)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.05, dy: 0.07)).tap()
-        if app.buttons["terminal-actions"].exists { button("Close").tap() }
+        // A native submenu and its parent can dismiss separately on a
+        // regular-width display. Do not tap through the menu into the sheet.
+        let tools = app.buttons["terminal-actions"].firstMatch
+        let close = app.buttons["Close"].firstMatch
+        let heading = app.navigationBars["Workspace tools"].firstMatch
+        for _ in 0..<2 where tools.exists && !close.isHittable {
+            heading.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        }
+        if tools.exists {
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 3), app.debugDescription)
+            close.tap()
+            XCTAssertTrue(tools.waitForNonExistence(timeout: 4))
+        }
         button("terminal-overview").tap()
         button("overview-terminal-" + id).tap()
         endTestTerminal(producer)
