@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MoonshipBridge
 
@@ -15,6 +16,7 @@ struct ReviewPatch: Sendable {
     }
 
     let original: String
+    let fingerprint: Data
     private(set) var lines = [Line]()
     private(set) var ranges = [Int]()
     private(set) var additions = 0
@@ -36,6 +38,7 @@ struct ReviewPatch: Sendable {
 
     init(_ text: String, untracked: Bool) throws {
         original = text
+        fingerprint = Data(SHA256.hash(data: Data(text.utf8)))
         var old = 0
         var new = 1
         var inside = untracked
@@ -109,18 +112,51 @@ struct ReviewPatch: Sendable {
         original.utf8.elementsEqual(candidate.utf8)
     }
 
-    func excerpt(at index: Int, file: String, staged: Bool, wholeChange: Bool) throws -> String {
+    @concurrent func matches(in query: String) async throws -> [Int] {
+        guard !query.isEmpty else { return [] }
+        var hits = [Int]()
+        for line in lines {
+            if line.id.isMultiple(of: 256) { try Task.checkCancellation() }
+            if line.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+                hits.append(line.id)
+            }
+        }
+        return hits
+    }
+
+    func selection(_ first: Int, through last: Int) throws -> ClosedRange<Int> {
+        let span = min(first, last)...max(first, last)
+        guard lines.indices.contains(first), lines.indices.contains(last), lines[first].number != nil,
+            lines[last].number != nil
+        else { throw BridgeFailure.malformed }
+        guard !ranges.contains(where: { $0 > span.lowerBound && span.contains($0) }) else {
+            throw BridgeFailure.remote(String(localized: "Select lines within one change."))
+        }
+        return span
+    }
+
+    func excerpt(
+        at index: Int, file: String, staged: Bool, wholeChange: Bool, through last: Int? = nil,
+        revision: String? = nil
+    ) throws -> String {
         guard lines.indices.contains(index), let number = lines[index].number else { throw BridgeFailure.malformed }
         let line = lines[index]
-        let lower = wholeChange ? ranges.last(where: { $0 <= index }) ?? index : index
-        let upper = wholeChange ? ranges.first(where: { $0 > index }) ?? lines.endIndex : index + 1
+        let span = try selection(index, through: last ?? index)
+        let lower = wholeChange ? ranges.last(where: { $0 <= index }) ?? index : span.lowerBound
+        let upper = wholeChange ? ranges.first(where: { $0 > index }) ?? lines.endIndex : span.upperBound + 1
+        func label(_ row: Line) -> String {
+            let value = row.number ?? number
+            return row.kind == .deletion
+                ? String(localized: "Original line \(value)") : String(localized: "Line \(value)")
+        }
         let location =
-            line.kind == .deletion ? String(localized: "Original line \(number)") : String(localized: "Line \(number)")
-        let area = staged ? String(localized: "Staged") : String(localized: "Working tree")
-        var message = file + " · " + area + " · " + location + "\n"
+            wholeChange || span.lowerBound == span.upperBound
+            ? label(line) : label(lines[lower]) + " → " + label(lines[upper - 1])
+        let area = revision ?? (staged ? String(localized: "Staged") : String(localized: "Working tree"))
+        var message = ReviewSource.visible(file) + " · " + ReviewSource.visible(area) + " · " + location + "\n"
         // Quote every source line, including Markdown fences and blank lines.
         for row in lines[lower..<upper] {
-            guard message.utf8.count + row.text.utf8.count + 4 <= 16_384 else {
+            guard message.utf8.count + row.text.utf8.count + 5 <= 16_384 else {
                 throw BridgeFailure.remote(String(localized: "This change is too long. Choose a single line."))
             }
             message += "\n    " + row.text

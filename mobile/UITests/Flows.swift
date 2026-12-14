@@ -504,6 +504,94 @@ final class Flows: XCTestCase {
         capture("Device key")
     }
 
+    func testReviewHistoryAndRangeNotes() throws {
+        try start()
+        button("terminal-menu").tap()
+        button("Changes").tap()
+        button("review-history").tap()
+        let choose = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Review workflows'")
+        ).firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Review history")
+        choose.tap()
+        let guide = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Guide.md'"))
+            .firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 6), app.debugDescription)
+        guide.tap()
+        let line = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Review together'")
+        ).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Stage file"].exists)
+        capture("Historical patch")
+        line.tap()
+        button("review-add").tap()
+        let field = app.descendants(matching: .any)["review-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        field.tap()
+        field.typeText("Explain the guide")
+        button("review-save").tap()
+        _ = button("review-notes")
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        try XCTUnwrap(back).tap()
+        button("review-working").tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
+            .firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 6), app.debugDescription)
+        file.tap()
+        button("patch-search").tap()
+        let query = app.textFields["patch-query"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 4))
+        query.tap()
+        query.typeText("title")
+        let next = button("patch-next")
+        wait(for: [expectation(for: NSPredicate(format: "enabled == YES"), evaluatedWith: next)], timeout: 6)
+        next.tap()
+        capture("Find in patch")
+        button("patch-search").tap()
+        let added = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS 'Moonship Duo'")
+        ).firstMatch
+        let removed = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'diff-row-' AND label CONTAINS '-let title'")
+        ).firstMatch
+        XCTAssertTrue(removed.waitForExistence(timeout: 4), app.debugDescription)
+        removed.tap()
+        button("review-extend").tap()
+        added.tap()
+        capture("Line selection")
+        button("review-add").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("Check this rename")
+        capture("Write a note")
+        button("review-save").tap()
+        button("review-notes").tap()
+        button("Remove").tap()
+        button("review-restore").tap()
+        capture("Two review notes")
+        button("review-draft").tap()
+        let agent = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 5), app.debugDescription)
+        let body = try XCTUnwrap(agent.value as? String)
+        for item in [
+            "Guide.md", "Review workflows", "Explain the guide", "Window.swift", "-let title",
+            "Moonship Duo", "Check this rename",
+        ] {
+            XCTAssertTrue(body.contains(item), body)
+        }
+        capture("Draft with original lines")
+        button("expand-agent-message").tap()
+        let editor = app.textViews["expanded-agent-message"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, body)
+        capture("Expanded draft")
+        button("collapse-agent-message").tap()
+        XCTAssertTrue(agent.waitForExistence(timeout: 5))
+        XCTAssertEqual(agent.value as? String, body)
+    }
+
     func testReviewPatchInDraft() throws {
         try start()
         try reviewPatchInDraft()

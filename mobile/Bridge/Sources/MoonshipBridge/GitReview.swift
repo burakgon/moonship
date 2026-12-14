@@ -1,12 +1,31 @@
 import CryptoKit
 import Foundation
 
+public struct ReviewRevision: Sendable, Identifiable, Hashable {
+    public let id: Data
+    public let name: String
+    public let detail: String
+    public let short: String
+    public let isBranch: Bool
+}
+
+public struct ReviewHistory: Sendable {
+    public let branches: [ReviewRevision]
+    public let commits: [ReviewRevision]
+}
+
 /// A repository is tied to one terminal and one incarnation of the
 /// computer's Keeper. Only the host resolves file paths or runs Git.
 public struct GitReview: Sendable {
     let greeting: Greeting
     let terminal: TerminalID
     let folder: Data
+    enum Source: Sendable, Equatable {
+        case working
+        case history
+        case revision(Data)
+    }
+    var source = Source.working
     var selection: Data?
     var digest: Data?
 
@@ -20,8 +39,17 @@ public struct GitReview: Sendable {
     func encode(into w: inout Writer) {
         w.tag(45, terminal)
         w.blob(folder)
+        switch source {
+        case .working: break
+        case .history:
+            w.blob(Data([1]))
+            return
+        case .revision(let id):
+            w.blob(Data([2]))
+            w.blob(id)
+        }
         if let selection { w.blob(selection) }
-        if let digest { w.blob(digest) }
+        if source == .working, let digest { w.blob(digest) }
     }
 
     static func hash(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
@@ -65,6 +93,13 @@ public struct GitReview: Sendable {
             let reason = try r.string()
             guard r.available == 0 else { throw BridgeFailure.malformed }
             switch reason {
+            case "The branch or commit moved. Open History and choose it again.":
+                throw BridgeFailure.remote(String(localized: "The branch or commit moved. Choose it again in History."))
+            case "These branches have no shared history. Choose another base.":
+                throw BridgeFailure.remote(
+                    String(localized: "These branches have no shared history. Choose another branch."))
+            case "No commits yet. Make the first commit to see history.":
+                throw BridgeFailure.remote(String(localized: "No commits yet. Make the first commit to see history."))
             case "The change has moved on. Refresh to review it again.":
                 throw BridgeFailure.remote(String(localized: "The file changed. Review the latest version first."))
             case "No Git repository in this terminal’s folder.":
@@ -84,6 +119,29 @@ public struct GitReview: Sendable {
         case expected: return r
         default: throw BridgeFailure.malformed
         }
+    }
+
+    @concurrent func catalog(_ bytes: Data) async throws -> ReviewHistory {
+        var r = try response(bytes, 4)
+        var keys = Set<Data>()
+        func read(_ branch: Bool, limit: Int) throws -> [ReviewRevision] {
+            let count = try r.count(limit: limit, stride: 48)
+            var rows = [ReviewRevision]()
+            for _ in 0..<count {
+                let id = try r.blob()
+                let name = try r.string()
+                let detail = try r.string()
+                let short = try r.string()
+                guard id.count == 32, keys.insert(id).inserted, name.utf8.count <= 2048,
+                    detail.utf8.count <= 1280, short.utf8.count == 9, short.allSatisfy(\.isHexDigit)
+                else { throw BridgeFailure.malformed }
+                rows.append(ReviewRevision(id: id, name: name, detail: detail, short: short, isBranch: branch))
+            }
+            return rows
+        }
+        let value = try ReviewHistory(branches: read(true, limit: 200), commits: read(false, limit: 100))
+        guard r.available == 0 else { throw BridgeFailure.malformed }
+        return value
     }
 
     @concurrent func list(_ bytes: Data) async throws -> Repository {
@@ -116,7 +174,7 @@ public struct GitReview: Sendable {
             hash == Self.hash(Data(repo.root.utf8) + Data([0, file.staged ? 1 : 0]) + Data(text.utf8))
         else { throw BridgeFailure.malformed }
         var approval = self
-        approval.digest = hash
+        if source == .working { approval.digest = hash }
         return ReviewedChange(text: text, approval: approval)
     }
 }
@@ -138,6 +196,9 @@ extension Bridge {
                 throw BridgeFailure.remote(String(localized: "Update not confirmed. Refresh before trying again."))
             }
             if case BridgeFailure.ended = error {
+                if call.source != .working {
+                    throw BridgeFailure.remote(String(localized: "Update Moonship on the computer to compare changes."))
+                }
                 throw BridgeFailure.remote(
                     String(localized: "Update Moonship on the computer to review changes over Direct."))
             }
@@ -151,6 +212,21 @@ extension Bridge {
         return try await call.list(sendReview(call))
     }
 
+    public func history(terminal: TerminalID, in folder: String) async throws -> ReviewHistory {
+        guard let greeting else { throw BridgeFailure.disconnected }
+        var call = try GitReview(terminal, folder: folder, greeting: greeting)
+        call.source = .history
+        return try await call.catalog(sendReview(call))
+    }
+
+    public func compare(_ revision: ReviewRevision, terminal: TerminalID, in folder: String) async throws -> Repository
+    {
+        guard let greeting else { throw BridgeFailure.disconnected }
+        var call = try GitReview(terminal, folder: folder, greeting: greeting)
+        call.source = .revision(revision.id)
+        return try await call.list(sendReview(call))
+    }
+
     public func preview(_ file: Change, in repo: Repository) async throws -> ReviewedChange {
         guard var call = repo.review, let key = file.selector, repo.changes.contains(file) else {
             throw BridgeFailure.malformed
@@ -161,7 +237,9 @@ extension Bridge {
 
     public func apply(_ review: ReviewedChange) async throws {
         let call = review.approval
-        guard call.digest != nil, call.selection != nil else { throw BridgeFailure.malformed }
+        guard call.source == .working, call.digest != nil, call.selection != nil else {
+            throw BridgeFailure.malformed
+        }
         let r = try await call.response(sendReview(call), 3)
         guard r.available == 0 else { throw BridgeFailure.malformed }
     }

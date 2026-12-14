@@ -14,9 +14,18 @@ export HOME="$MS_TEST_DIR" SHELL=/bin/sh XDG_CONFIG_HOME="$MS_TEST_DIR/.config"
 fixture() {
     (cd "$MS_TEST_DIR" && "$MS_TEST_BIN" "$@")
 }
-mkdir -p "$MS_TEST_DIR/Projects"
+mkdir -p "$MS_TEST_DIR/Projects" "$MS_TEST_DIR/.local/bin"
+ln -s "$MS_TEST_BIN" "$MS_TEST_DIR/.local/bin/moonship"
 cd "$MS_TEST_DIR/Projects"
 git init -q
+# A root commit and a baseline let the review screen open a real read-only
+# comparison while the original staged and unstaged file stays available.
+printf '# Orbit\n' >Guide.md
+git add Guide.md
+git -c user.name=Test -c user.email=fixture@example.invalid commit -qm 'Start Orbit'
+git branch baseline
+printf 'Review together before merging into the shared working branch.\n' >>Guide.md
+git -c user.name=Test -c user.email=fixture@example.invalid commit -qam 'Review workflows'
 printf 'let title = "Moonship"\n' >Window.swift
 git add Window.swift
 printf 'let title = "Moonship Duo"\n' >Window.swift

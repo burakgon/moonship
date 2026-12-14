@@ -137,8 +137,10 @@ while you were reading it, refresh and review it again.
 
 ![Changes in a connected workspace with a file list and a line-by-line Git diff](docs/images/changes.png)
 
-On iPhone or iPad, open **Changes** and tap a line to include it in a
-draft. In a narrow desktop window, **Files** returns to the list.
+On iPhone or iPad, open **Changes**, tap a line and choose **Add note**.
+Use **Select lines** for a range. Open the note count to collect the
+review in your draft. **History** opens commits and branches on a
+computer running Moonship 0.9 or later.
 
 ## The window
 
