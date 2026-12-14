@@ -7,6 +7,8 @@
 //! change that was not kept is told under the rows, with why.
 
 mod interaction;
+mod choices;
+use choices::{Picker,Values};
 
 pub(crate) use interaction::Action;
 use interaction::Hit;
@@ -89,6 +91,12 @@ pub enum Control {
     Folder,
     OpenFile,
     Done,
+    Values(Values),
+    Pick(usize),
+    Apply,
+    Back,
+    Earlier,
+    Later,
 }
 
 impl Control {
@@ -115,6 +123,12 @@ impl Control {
             Control::Folder => "folder",
             Control::OpenFile => "open-file",
             Control::Done => "done",
+            Control::Apply => "apply",
+            Control::Back => "back",
+            Control::Earlier=>"previous-page",
+            Control::Later=>"next-page",
+            Control::Values(values)=>values.id(),
+            Control::Pick(i)=>return Cow::Owned(format!("choice-{i}")),
         })
     }
 
@@ -214,6 +228,10 @@ pub struct SettingsScreen {
     refused: Option<String>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
+    picker:Option<Picker>,
+    offset:usize,
+    page_len:usize,
+    wheel:f64,
 }
 
 impl SettingsScreen {
@@ -233,6 +251,10 @@ impl SettingsScreen {
             refused: None,
             hover: None,
             pressed: None,
+            picker:None,
+            offset:0,
+            page_len:usize::MAX,
+            wheel:0.,
         }
     }
 
@@ -263,7 +285,8 @@ impl SettingsScreen {
         self.shown = (look != Look::Dark, look != Look::Light);
         self.scale = scale;
         let (width, height) = (size.0 as i32, size.1 as i32);
-        let card_width = px(size::WIDTH).min(width - 2 * px(size::PAD)).max(0);
+        let inset = px(if width<px(432.){7.}else{size::PAD});
+        let card_width = px(size::WIDTH).min(width - 2 * inset).max(0);
         let rows: Vec<(&'static str, Row)> = vec![
             ("Appearance", Row::Segments([(Look::Auto, "Auto"), (Look::Light, "Light"), (Look::Dark, "Dark")].into_iter().map(|(choice, text)| (Control::Look(choice), text, look == choice)).collect())),
             ("Light theme", Row::Value(Control::LightPrevious, self.chosen.0.label().to_owned(), Control::LightNext)),
@@ -296,12 +319,13 @@ impl SettingsScreen {
         told.extend(problems.iter().map(|(line, problem)| (Told::Line(*line), format!("Line {line}: {problem}"))));
         let lines = |count: usize| if count == 0 { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * count.min(size::MOST_PROBLEMS) as i32 };
         let problems_height = lines(told.len());
-        // In a window too short for them, the rows draw closer, as far as
-        // their controls let them: the card is cut only where even that
-        // does not fit.
+        // On short windows keep the title and footer fixed and show full
+        // rows only. Paging and the scroll wheel move through the same list.
         let around = px(size::TITLE) + problems_height + px(size::FOOT);
         let row = px(size::ROW).min((height - around) / rows.len() as i32).max(px(size::CLOSEST));
-        let card_height = around + row * rows.len() as i32;
+        self.page_len=((height-around)/row.max(1)).max(1).min(rows.len() as i32) as usize;
+        self.offset=self.offset.min(rows.len()-self.page_len);
+        let card_height = (around + row * self.page_len as i32).min(height);
         // What was not kept comes and goes as a field is typed in: the
         // card is where it would be without that line, and reaches down
         // for it, so that the rows stay where they are; higher only as
@@ -309,10 +333,11 @@ impl SettingsScreen {
         let calm = card_height - (problems_height - lines(problems.len()));
         let top = ((height - calm) / 2).min(height - card_height).max(0);
         self.card = Rect { x: (width - card_width) / 2, y: top, width: card_width, height: card_height };
-        let left = self.card.x + px(size::PAD);
-        let control_x = left + px(size::LABEL);
-        let control_width = (self.card.x + card_width - px(size::PAD) - control_x).max(0);
-        let mut y = self.card.y + px(size::TITLE);
+        let pad=px(if card_width<px(370.){11.}else{size::PAD});
+        let left = self.card.x + pad;
+        let control_x = left + px(if card_width<px(370.){82.}else{size::LABEL});
+        let control_width = (self.card.x + card_width - pad - control_x).max(0);
+        let mut y = self.card.y + px(size::TITLE)-row*self.offset as i32;
         self.rows = rows
             .into_iter()
             .map(|(label, kind)| {
@@ -321,11 +346,12 @@ impl SettingsScreen {
                 (label, place, kind)
             })
             .collect();
+        y=self.card.y+px(size::TITLE)+row*self.page_len as i32;
         if !told.is_empty() {
             y += px(size::PROBLEMS_GAP);
         }
         let mut place = || {
-            let place = Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::PROBLEM) };
+            let place = Rect { x: left, y, width: (card_width-2*pad).max(0), height: px(size::PROBLEM) };
             y += px(size::PROBLEM);
             place
         };
@@ -335,7 +361,8 @@ impl SettingsScreen {
         if more > 0 {
             self.problems.push((Told::More, place(), format!("And {more} more: the file tells them all.")));
         }
-        self.foot = Rect { x: left, y, width: card_width - 2 * px(size::PAD), height: px(size::FOOT) };
+        self.foot = Rect { x: left, y, width:(card_width-2*pad).max(0), height: px(size::FOOT) };
+        self.reveal_field();
     }
 
     /// Opens a field, to be typed in: what its setting says, all of it
@@ -352,6 +379,7 @@ impl SettingsScreen {
             _ => return,
         };
         self.typing = Some(Typing { field, text: text.clone(), selected: true });
+        self.reveal_field();
         self.refused = None;
     }
 
@@ -491,8 +519,9 @@ impl SettingsScreen {
     /// Every control, and its place: a segment, a button, the link.
     fn controls(&self) -> Vec<(Control, Rect)> {
         let px = |points: f64| (points * self.scale).round() as i32;
+        if self.picker.is_some(){return self.picker_controls();}
         let mut controls = Vec::new();
-        for (label, place, row) in &self.rows {
+        for (label, place, row) in self.rows.iter().skip(self.offset).take(self.page_len) {
             if !self.is_shown(label) {
                 continue;
             }
@@ -507,14 +536,18 @@ impl SettingsScreen {
                 Row::Value(before, _, after) => {
                     let button = px(size::BUTTON).min(place.width / 3);
                     controls.push((*before, Rect { width: button, ..*place }));
+                    if let Some(kind)=Values::for_row(*before){
+                        controls.push((Control::Values(kind),Rect{x:place.x+button,width:place.width-button*2,..*place}));
+                    }
                     controls.push((*after, Rect { x: place.x + place.width - button, width: button, ..*place }));
                 }
                 Row::Field(field, ..) => controls.push((*field, *place)),
             }
         }
-        let link = Rect { y: self.foot.y + px(size::FOOT_BASE) - px(15.0), height: px(20.0), width: px(170.0).min(self.foot.width), ..self.foot };
+        let link = Rect { y: self.foot.y + px(size::FOOT_BASE) - px(15.0), height: px(20.0), width: px(170.0).min(self.foot.width/2), ..self.foot };
         controls.push((Control::OpenFile, link));
         controls.push((Control::Done, self.done()));
+        self.page_controls(&mut controls);
 
         controls
     }
@@ -550,6 +583,12 @@ impl SettingsScreen {
     pub fn change(&mut self, control: Control, settings: &Settings) -> Option<(&'static str, String)> {
         let look = Self::look(settings);
         let size = |size: f64| Some(("font-size", size.clamp(6.0, 72.0).to_string()));
+        if let Some(kind @ (Values::Light | Values::Dark)) = Values::for_row(control)
+            && theme::every().iter().filter(|t| t.is_dark() == (kind == Values::Dark)).count() == 1
+        {
+            self.open_values(kind, settings);
+            return None;
+        }
         // The theme of a kind before or after the one chosen, round.
         let step = |now: Theme, dark: bool, on: bool| {
             let themes: Vec<Theme> = theme::every().into_iter().filter(|theme| theme.is_dark() == dark).collect();
@@ -578,12 +617,11 @@ impl SettingsScreen {
                 }))
             }
             Control::FontPrevious | Control::FontNext => {
-                let fonts = self.fonts.get_or_insert_with(|| {
-                    let mut fonts = desktop::font::monospaced_families().unwrap_or_default();
-                    fonts.retain(|font| !font.eq_ignore_ascii_case(settings::SYSTEM_FONT));
-                    fonts.insert(0, settings::SYSTEM_FONT.to_owned());
-                    fonts
-                });
+                let fonts = self.families();
+                if fonts.len() == 1 {
+                    self.open_values(Values::Font, settings);
+                    return None;
+                }
                 let now = fonts.iter().position(|font| font.eq_ignore_ascii_case(&settings.font)).unwrap_or(0);
                 let next = if control == Control::FontNext { (now + 1) % fonts.len() } else { (now + fonts.len() - 1) % fonts.len() };
                 Some(("font", fonts[next].clone()))
@@ -598,6 +636,11 @@ impl SettingsScreen {
                 let next = if control == Control::OptionNext { (now + 1) % count } else { (now + count - 1) % count };
                 Some(("option", settings::OPTION_KEYS[next].1.to_owned()))
             }
+            Control::Values(v)=>{self.open_values(v,settings);None}
+            Control::Pick(i)=>self.pick(i,settings),
+            Control::Apply => self.pick(self.selected_choice()?, settings),
+            Control::Back => { self.picker = None; None }
+            Control::Earlier | Control::Later=>{self.page(control==Control::Later);None}
             Control::Command | Control::Folder | Control::OpenFile | Control::Done => None,
         }
     }
@@ -611,6 +654,7 @@ impl SettingsScreen {
         for (control, place) in self.controls() {
             text += &format!("setting {} {place}\n", control.name());
         }
+        if self.picker.is_some(){return text;}
         for (of, place, said) in &self.problems {
             match of {
                 Told::Line(line) => text += &format!("problem {line} {place}\n"),
@@ -636,7 +680,8 @@ impl SettingsScreen {
         let label = |text: Cow<'a, str>, style: Style, x: i32, y: i32, width: i32, align: Align, color| Mark::Label { text, style, x, y, width: width.max(0) as u16, align, color };
         let card = self.card;
         super::card::frame(card, self.scale, theme, marks);
-        let left = card.x + px(size::PAD);
+        if self.picker.is_some(){self.draw_picker(theme,marks);return;}
+        let left=self.foot.x;
         marks.push(label(Cow::Borrowed("Settings"), Style::Heading, left, card.y + px(size::TITLE_BASE), card.width - 2 * px(size::PAD), Align::Start, chrome.label));
         let [r, g, b] = chrome.chosen;
         let chosen_color = [r, g, b, 255];
@@ -644,11 +689,16 @@ impl SettingsScreen {
         marks.push(filled(done, size::CONTROL_RADIUS, chrome.rule));
         marks.push(label(Cow::Borrowed("Done"), Style::Entry, done.x, card.y + px(size::TITLE_BASE), done.width, Align::Center, chrome.status[1]));
         let mut typed = typed;
-        for (name, place, row) in &self.rows {
+        for (name, place, row) in self.rows.iter().skip(self.offset).take(self.page_len) {
             let shown = self.is_shown(name);
             let text_color = if shown { chrome.label } else { chrome.secondary };
             let baseline = place.y + px(size::CONTROL_BASE);
-            marks.push(label(Cow::Borrowed(name), Style::Entry, left, baseline, px(size::LABEL) - px(8.0), Align::Start, chrome.secondary));
+            marks.push(label(Cow::Borrowed(name), Style::Entry, left, baseline, place.x-left-px(5.), Align::Start, chrome.secondary));
+            if !shown {
+                let hint = if *name == "Light theme" { "Use Auto or Light" } else { "Use Auto or Dark" };
+                marks.push(label(Cow::Borrowed(hint), Style::Entry, place.x, baseline, place.width, Align::Center, chrome.secondary));
+                continue;
+            }
             let open = matches!(row, Row::Field(field, ..) if self.typing.as_ref().is_some_and(|typing| typing.field == *field));
             if open {
                 // The ring, and the card's face again inside it, under the
@@ -671,6 +721,7 @@ impl SettingsScreen {
                             marks.push(filled(inner, size::CONTROL_RADIUS - size::INSET, chosen_color));
                         }
                         let color = if *chosen && shown { chrome.label } else { chrome.secondary };
+                        let text=if *text=="Automatic" && segment.width<px(71.){"Auto"}else{text};
                         marks.push(label(Cow::Borrowed(text), Style::Entry, segment.x, baseline, segment.width, Align::Center, color));
                     }
                 }
@@ -723,7 +774,9 @@ impl SettingsScreen {
             marks.push(label(Cow::Borrowed(text), Style::Note, place.x, place.y + px(size::PROBLEM_BASE), place.width, Align::Start, chrome.status[4]));
         }
         let foot = self.foot;
-        marks.push(label(Cow::Borrowed("Open the settings file"), Style::Entry, foot.x, foot.y + px(size::FOOT_BASE), foot.width / 2, Align::Start, chrome.status[1]));
+        let link=if foot.width<px(320.){"Settings file"}else{"Open the settings file"};
+        marks.push(label(Cow::Borrowed(link),Style::Entry,foot.x,foot.y+px(size::FOOT_BASE),foot.width/2,Align::Start,chrome.status[1]));
+        if self.rows.len()>self.page_len{self.draw_pages(theme,marks);return;}
         let keys = if self.typing.is_some() { "return keeps · esc leaves" } else { "esc" };
         marks.push(label(Cow::Borrowed(keys), Style::Note, foot.x + foot.width / 2, foot.y + px(size::FOOT_BASE), foot.width / 2, Align::End, chrome.secondary));
     }
@@ -1105,9 +1158,12 @@ mod tests {
         assert_eq!((calm.card.y, calm.card.height), (12, 936));
         assert_eq!((told.card.y, told.card.height), (6, 954));
         assert!(tops(&told).windows(2).all(|pair| pair[1] - pair[0] == 73), "{:?}", tops(&told));
-        // And in one too short for the card at all, it is cut at the
-        // bottom, from the window's top.
-        assert_eq!(refused((1400, 600), 0).card.y, 0);
+        // The shorter window retains the validation line and footer,
+        // and the rest of the settings are accessible on another page.
+        let tiny=refused((1400,600),0);
+        assert!(tiny.foot.y+tiny.foot.height<=600);
+        assert_eq!(tiny.problems[0].0,Told::Refused);
+        assert!(tiny.describe().contains("setting next-page "));
     }
 
     #[test]
@@ -1136,12 +1192,13 @@ mod tests {
         assert!(tops(&short).windows(2).all(|pair| pair[1] - pair[0] == 76), "{:?}", tops(&short));
         assert_eq!((short.card.height, short.card.y), (936, 12));
         // In one shorter yet, they are never closer than 30 points: a
-        // control's 26 and 4 between; the card is cut at the bottom.
+        // control's 26 and 4 between. Only whole rows are visible at the bottom.
         for height in [700, 400, 0] {
             let tiny = screen((1400, height), &settings, 30);
             let rows = tops(&tiny);
             assert!(rows.windows(2).all(|pair| pair[1] - pair[0] == 60), "{rows:?}");
-            assert_eq!((tiny.card.y, tiny.card.height), (0, 88 + 600 + 120 + 88));
+            assert!(tiny.card.y>=0 && tiny.card.y+tiny.card.height<=height as i32);
+            assert!(tiny.page_len<tiny.rows.len());
             assert!(tiny.rows.iter().all(|(_, place, _)| place.height == 52), "a control keeps its height");
         }
     }

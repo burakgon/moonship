@@ -1446,6 +1446,11 @@ impl Viewer {
                     }
                     return;
                 }
+                Event::Scroll(s) => {
+                    screen.scroll(s.dy,s.precise);
+                    view.request_frame();
+                    return;
+                }
                 Event::Left | Event::Focus(false) if screen.unpoint(matches!(event, Event::Focus(false))) => {
                     view.request_frame();
                 }
@@ -1923,7 +1928,7 @@ impl Viewer {
             // in, if one is.
             Event::Text(_) | Event::Paste(_) if self.closing.is_some() || self.hooking.is_some() => {}
             Event::Text(text) | Event::Paste(text) if let Some(screen) = &mut self.screen => {
-                if screen.type_in(&text) {
+                if screen.filter_choices(&text) || screen.type_in(&text) {
                     self.lay_out_settings();
                     view.request_frame();
                 }
@@ -2694,6 +2699,11 @@ impl Viewer {
             return;
         }
         let Some(screen) = &mut self.screen else { return };
+        if let Some(action)=screen.choice_key(key){
+            if let SettingAction::Use(control)=action{self.use_setting(view,control);}
+            view.request_frame();
+            return;
+        }
         let Some(other) = screen.typing().map(|typing| typing.other()) else {
             match key.code {
                 ESCAPE => self.toggle_settings(view),
@@ -3180,6 +3190,7 @@ impl Viewer {
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
             // Over a field of the settings screen, as over any text field.
             Some(Pressed::Setting(Some(control))) if control.is_field() => Pointer::Text,
+            Some(Pressed::Setting(Some(Control::OpenFile | Control::Values(_) | Control::Pick(_)))) => Pointer::Link,
             _ => Pointer::Arrow,
         };
         // AppKit may show the arrow again behind our back: set it each time.

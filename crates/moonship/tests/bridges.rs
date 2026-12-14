@@ -2968,3 +2968,59 @@ fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() 
     assert!(!app.scene().contains("setting card "));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nsounds = off\nfont-size = 14\n");
 }
+
+#[test]
+fn settings_values_are_searchable_and_paged_without_losing_keyboard_focus() {
+    let c=Client::new();
+    let path=c.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path,"theme = dark\nsounds = on\n").unwrap();
+    let id=c.ok(&["open","--","cat"]);
+    let mut app=App::start(&c,&["app","--control"]);
+    app.ask("resize 1112 746");
+    until(||app.scene().contains(&format!("pane {} ",id.trim())));
+    app.click("button nav-settings");
+    until(||app.scene().contains("setting size "));
+    maybe_save_frame(&mut app,&c.0,"settings-main");
+    app.click("setting appearance-auto");
+    app.click("setting light-next");
+    app.ask("commit no_such_theme");
+    assert!(!app.scene().contains("setting apply "));
+    app.click("setting back");
+    app.click("setting appearance-dark");
+    app.click("setting size");
+    until(||app.scene().contains("setting choice-"));
+    app.ask("commit 22");
+    maybe_save_frame(&mut app,&c.0,"settings-size");
+    send_key(&mut app,0x24,0);
+    until(||std::fs::read_to_string(&path).unwrap().contains("font-size = 22"));
+    app.click("setting dark");
+    maybe_save_frame(&mut app,&c.0,"settings-theme");
+    app.click("setting choice-1");
+    until(||std::fs::read_to_string(&path).unwrap().contains("theme = oled"));
+    app.click("setting font");
+    until(||app.scene().contains("setting choice-"));
+    maybe_save_frame(&mut app,&c.0,"settings-fonts");
+    send_key(&mut app,0x35,0);
+    assert!(app.scene().contains("setting size "));
+    app.ask("resize 320 240");
+    maybe_save_frame(&mut app,&c.0,"settings-small");
+    for _ in 0..5 {
+        if app.scene().contains("setting folder "){break}
+        app.click("setting next-page");
+    }
+    maybe_save_frame(&mut app,&c.0,"settings-small-end");
+    app.click("setting option");
+    maybe_save_frame(&mut app,&c.0,"settings-small-options");
+    send_key(&mut app,0x7d,0);
+    app.click("setting apply");
+    until(||std::fs::read_to_string(&path).unwrap().contains("option = characters"));
+    app.click("setting previous-page");
+    send_key(&mut app,0x30,0);
+    assert!(app.scene().contains("setting command "));
+    send_key(&mut app,0x30,0);
+    assert!(app.scene().contains("field folder "));
+    app.click("setting done");
+    assert!(!app.scene().contains("setting card "));
+    assert!(c.ok(&["read",id.trim()]).trim().is_empty());
+}
