@@ -2,12 +2,12 @@
     <string name="agent_tab_new">New agent tab</string>
     <string name="agent_tab_intro">Start an interactive agent in this folder. Moonship adds tools for this session without changing the agent’s settings.</string>
     <string name="agent_tab_permissions">Access for this tab</string>
-    <string name="agent_tab_browser">Share browser pages</string>
+    <string name="agent_tab_browser">Browser access</string>
     <string name="agent_tab_browser_note">The agent can read and control this terminal’s browser pages, including sites where you’re signed in.</string>
-    <string name="agent_tab_git">Allow Git review</string>
-    <string name="agent_tab_git_note">Share changes, diffs, history and worktree names for the project in this folder. These tools are read-only and limited to this tab.</string>
+    <string name="agent_tab_git">Git review</string>
+    <string name="agent_tab_git_note">Read changes, diffs, history, branches and worktree names in this project. These tools are read-only and limited to this tab.</string>
     <string name="agent_tab_git_upgrade">Git review needs a newer version of Moonship on the computer. Check the terminal list and update Moonship before trying again.</string>
-    <string name="agent_tab_questions">Show agent questions</string>
+    <string name="agent_tab_questions">Question alerts</string>
     <string name="agent_tab_questions_note">Send filtered question text to Moonship when the agent needs your input.</string>
     <string name="agent_tab_codex">The local Codex hook also receives your prompts. Moonship doesn’t store the prompt text.</string>
     <string name="agent_tab_unsupported">OpenCode does not support question alerts for one tab yet.</string>
@@ -18,7 +18,12 @@
     <string name="agent_tab_uncertain">The new tab couldn’t be confirmed. Check all terminals before starting again.</string>
     <string name="agent_tab_declined">The computer declined this request. Check the folder and the installed agent, then reopen New agent tab.</string>
     <string name="agent_tab_mcp">Other MCP clients</string>
-    <string name="agent_tab_mcp_note">For another client running in a Moonship terminal, use this command as a local stdio server. Check the client’s tool permissions before connecting.</string>
+    <string name="agent_tab_mcp_note">Choose stdio in your MCP client. Enter each word after moonship as a separate argument if needed.</string>
     <string name="agent_tab_copy">Copy server command</string>
     <string name="agent_tab_stale">The folder, terminal or connection changed. Reopen New agent tab from the intended folder.</string>
+    <string name="agent_tab_other">Other client</string>
+    <string name="agent_tab_custom_help">Run the client in a Moonship terminal. Saving this command applies these options each time you use it.</string>
+    <string name="agent_tab_no_access">No extra access</string>
+    <string name="agent_tab_alerts">Questions</string>
+    <string name="agent_tab_empty">No supported agent was found on this computer. You can still connect another MCP client.</string>
 </resources>

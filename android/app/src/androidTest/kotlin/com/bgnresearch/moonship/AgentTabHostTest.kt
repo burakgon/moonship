@@ -1,15 +1,30 @@
 package com.bgnresearch.moonship
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.Density
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.testing.layout.FoldingFeature as TestFold
+import androidx.window.testing.layout.TestWindowLayoutInfo
+import androidx.window.testing.layout.WindowLayoutInfoPublisherRule
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.bgnresearch.moonship.bridge.AgentProgram
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 internal class AgentTabHostTest : EmulatorClient() {
+    @get:Rule(order = 0) val folding = WindowLayoutInfoPublisherRule()
+
     private fun prepare(inProject: Boolean = false): AgentTabPage {
         openTerminal()
         if (inProject) {
@@ -78,7 +93,7 @@ internal class AgentTabHostTest : EmulatorClient() {
             assertFalse(page.tab!!.questions)
             assertFalse(page.tab!!.gitReview)
         }
-        ui.onNodeWithTag("tab-review").assertIsNotEnabled()
+        ui.onNodeWithTag("tab-review").assertDoesNotExist()
         capture("tab-changed")
         ui.runOnUiThread { fleet.back() }
         ui.onNodeWithTag("workspace-tools").performClick()
@@ -134,5 +149,107 @@ internal class AgentTabHostTest : EmulatorClient() {
         waitFor("legacy explanation, link still usable") { host.interactive && !page.busy && page.problem == R.string.agent_tab_upgrade }
         assertEquals(count, ui.runOnUiThread { host.sessions.size })
         assertEquals(page.id, ui.runOnUiThread { host.selected })
+    }
+
+    @Test fun largeTurkishTextKeepsTheSelectedGrantReadableWhileFolding() {
+        loginDirect()
+        val page = prepare()
+        val source = ui.runOnUiThread { fleet }
+        val activity = ui.activity
+        // Exercise the production form with a local 2x text scale. Never
+        // change global device settings, including the emulator's font size.
+        val postures = WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity)
+        ui.runOnUiThread {
+            activity.setContent {
+                val posture by postures.collectAsState(null)
+                val fold = posture?.displayFeatures?.filterIsInstance<FoldingFeature>()?.firstOrNull()
+                val density = LocalDensity.current.density
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density, 2f), LocalFleet provides source, LocalFold provides fold,
+                ) {
+                    MoonTheme(source.settings) {
+                        Box(Modifier.fillMaxSize().background(ink.base).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                            AgentTabScreen(source, page)
+                        }
+                    }
+                }
+            }
+        }
+        val vertical = ui.runOnUiThread {
+            val root = activity.window.decorView
+            TestFold(activity, root.width / 2, 96, FoldingFeature.State.HALF_OPENED, FoldingFeature.Orientation.VERTICAL)
+        }
+        val horizontal = ui.runOnUiThread {
+            val root = activity.window.decorView
+            TestFold(activity, root.height / 2, 96, FoldingFeature.State.HALF_OPENED, FoldingFeature.Orientation.HORIZONTAL)
+        }
+        fun fold(hinge: FoldingFeature?) {
+            folding.overrideWindowLayoutInfo(TestWindowLayoutInfo(listOfNotNull(hinge)))
+            ui.waitUntil(6000) {
+                val box = ui.onNodeWithTag("tab-form").fetchSemanticsNode().boundsInWindow
+                when (hinge) {
+                    vertical -> box.right <= vertical.bounds.left
+                    horizontal -> box.bottom <= horizontal.bounds.top
+                    else -> box.right > vertical.bounds.right && box.bottom > horizontal.bounds.bottom
+                }
+            }
+            ui.waitForIdle()
+        }
+        click("tab-select-codex")
+        click("tab-git")
+        fun assertVisible(id: String) {
+            val grant = ui.onNodeWithTag(id).fetchSemanticsNode()
+            val form = ui.onNodeWithTag("tab-form").fetchSemanticsNode().boundsInWindow
+            val visible = grant.boundsInWindow.height
+            assertTrue("Grant must be readable", visible + 2 >= minOf(form.height, grant.size.height.toFloat()))
+        }
+        fun assertGitVisible(filename: String) {
+            capture(filename)
+            ui.onNodeWithTag("tab-git").assertIsOn().assertIsDisplayed()
+            assertVisible("tab-git")
+            ui.onNodeWithText("Git incelemesi", useUnmergedTree = true).assertIsDisplayed()
+            ui.onNodeWithTag("tab-questions").assertIsOff()
+            assertTrue(ui.runOnUiThread { page.current && page.gitReview && page.tab?.program == AgentProgram.Codex })
+        }
+        assertGitVisible("grants-open")
+        fold(vertical)
+        assertGitVisible("grants-book")
+        fold(null)
+        assertGitVisible("grants-back")
+        click("tab-browser")
+        fold(horizontal)
+        capture("grants-table")
+        ui.onNodeWithTag("tab-browser").assertIsOn().assertIsDisplayed()
+        assertVisible("tab-browser")
+        ui.onNodeWithTag("tab-git").assertIsOn()
+        fold(null)
+        ui.onNodeWithTag("tab-browser").assertIsOn().assertIsDisplayed()
+        assertVisible("tab-browser")
+        assertTrue(ui.runOnUiThread { page.current && page.gitReview && page.browser })
+    }
+
+    @Test fun customClientCommandContainsOnlySelectedOptions() {
+        loginDirect()
+        val page = prepare()
+        val count = ui.runOnUiThread { host.sessions.size }
+        click("tab-select-pi")
+        click("tab-questions")
+        click("tab-git")
+        click("tab-select-other")
+        ui.onNodeWithTag("tab-questions").assertDoesNotExist()
+        ui.onNodeWithTag("tab-review").assertDoesNotExist()
+        ui.onNodeWithTag("tab-command").assertTextEquals("moonship mcp")
+        click("tab-git")
+        ui.onNodeWithTag("tab-command").assertTextEquals("moonship mcp --review")
+        click("tab-browser")
+        ui.onNodeWithTag("tab-command").assertTextEquals("moonship mcp --browser --review")
+        click("tab-mcp")
+        waitFor("exact stdio command") { context.pasted() == "moonship mcp --browser --review" }
+        capture("grants-mcp")
+        click("tab-git")
+        ui.onNodeWithTag("tab-command").assertTextEquals("moonship mcp --browser")
+        click("tab-select-claude")
+        assertTrue(ui.runOnUiThread { !page.gitReview && !page.browser && page.tab?.questions == false })
+        assertEquals(count, ui.runOnUiThread { host.sessions.size })
     }
 }
