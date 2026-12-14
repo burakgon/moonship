@@ -491,6 +491,9 @@ pub enum Call {
     Ask { question: Question, env: Vec<String> },
     AskTab { question: Question, env: Vec<String> },
     StartTab { question: Question, env: Vec<String> },
+    /// Desktop task bound to the folder shown while writing. The host treats
+    /// cwd exclusively as a precondition, never as a directory to choose.
+    StartIn { question: Question, env: Vec<String>, tab:bool },
     Start { question: Question, env: Vec<String> },
     Get { id: String, history: bool },
     Next,
@@ -519,6 +522,11 @@ impl Call {
                     Self::StartTab { .. } => 17,
                     _ => unreachable!(),
                 });
+                question.write(w);
+                w.strs(env);
+            }
+            Self::StartIn {question,env,tab}=>{
+                w.u32(19).u32((*tab).into());
                 question.write(w);
                 w.strs(env);
             }
@@ -603,6 +611,7 @@ impl Call {
             16 => Self::WaitInbox { parent: r.u32()?, millis: r.u32()? },
             17 => Self::StartTab { question: Question::read(r)?, env: r.strs()? },
             18 => Self::HumanReply { parent: r.u32()?, id: r.str()?, text: r.str()?, key: r.str()? },
+            19 => Self::StartIn { tab:match r.u32()? { 0=>false,1=>true,_=>return None }, question:Question::read(r)?,env:r.strs()? },
             _ => return None,
         })
     }

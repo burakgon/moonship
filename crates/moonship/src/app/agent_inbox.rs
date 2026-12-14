@@ -49,6 +49,8 @@ enum Action {
     Refresh,
     Filter(Filter),
     Row(usize),
+    History,
+    Related(usize),
     Visit,
     Dismiss,
     Discard,
@@ -354,6 +356,9 @@ struct Detail {
     item: Entry,
     epoch: u64,
     full: Option<Turn>,
+    history: Vec<Turn>,
+    fetching_history: Option<Pending>,
+    expanded: bool,
     loading: Option<Pending>,
     offset: f64,
     confirm: bool,
@@ -559,7 +564,7 @@ impl Inbox {
             if self.entries != entries {
                 // Do not lose a click to another terminal's status update. A row
                 // may move, but pressing it must never select a different task.
-                if let Some(Action::Row(i)) = self.pressed
+                if let Some(Action::Row(i) | Action::Related(i)) = self.pressed
                     && self.entries.get(i).map(|e| &e.key) != entries.get(i).map(|e| &e.key)
                 {
                     self.pressed = None;
@@ -578,6 +583,35 @@ impl Inbox {
             view.request_frame();
         }
         if let Some(d) = &mut self.detail {
+            if let Some(result) = d.fetching_history.as_ref().and_then(Pending::take) {
+                d.fetching_history = None;
+                let host = &self.hosts[d.item.key.host];
+                if host.ready() && host.epoch == d.epoch {
+                    match result {
+                        Ok(mut turns) => {
+                            let current = d.item.turn.as_ref().map_or(0, |t| t.number);
+                            // The selected receipt stays authoritative. Later messages,
+                            // even on the same terminal, cannot become its reply target.
+                            turns.retain(|t| {
+                                t.terminal == d.item.key.terminal
+                                    && t.number < current
+                                    && t.id != d.item.key.receipt
+                            });
+                            turns.sort_by_key(|t| std::cmp::Reverse(t.number));
+                            d.history = turns;
+                            if d.history.is_empty() {
+                                d.expanded = false;
+                                self.notice = Some("Earlier messages are unavailable".to_string());
+                            }
+                        }
+                        Err(error) => {
+                            self.notice = Some(error.into());
+                            d.expanded = false;
+                        }
+                    }
+                }
+                view.request_frame();
+            }
             if let Some(result) = d.loading.as_ref().and_then(Pending::take) {
                 d.loading = None;
                 match result {
@@ -758,6 +792,9 @@ impl Inbox {
             epoch: host.epoch,
             loading,
             full: None,
+            history: vec![],
+            fetching_history: None,
+            expanded: false,
             offset: 0.,
             confirm: false,
             lines: Default::default(),
@@ -873,7 +910,21 @@ impl Inbox {
                 self.filter = f;
                 self.edited();
             }
-            Row(i) => {
+            History if self.current() => {
+                if let Some(d) = &mut self.detail {
+                    d.expanded = !d.expanded;
+                    d.offset = 0.;
+                    self.notice = None;
+                    if d.expanded && d.history.is_empty() && d.fetching_history.is_none() {
+                        d.fetching_history = Some(Pending::start(
+                            view,
+                            &self.hosts[d.item.key.host].route,
+                            Job::History(d.item.key.receipt.clone()),
+                        ));
+                    }
+                }
+            }
+            Row(i) | Related(i) => {
                 self.composing = None;
                 self.help = false;
                 self.launcher = None;

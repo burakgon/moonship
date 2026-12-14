@@ -619,3 +619,91 @@ fn draft_cannot_change_directories_between_click_and_send() {
     send_key(&mut app, 0x24, 0);
     assert!(!c.ok(&["layout"]).contains("tab 2"));
 }
+
+#[test]
+fn delegated_work_has_two_way_links_and_reading_history_never_claims_a_result() {
+    let c = Client::new();
+    provider(&c);
+    let owner = interactive(&c, "pi", "Review project navigation");
+    let first = background(&c, &owner, "Review the layout on a phone");
+    until(|| {
+        c.ok(&["inbox", "--parent", &owner, "--json"])
+            .contains("Which platform")
+    });
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1250 750");
+    see(&mut app, "button nav-agents ");
+    app.click("button nav-agents");
+    see(&mut app, &format!("inbox row local {owner} "));
+    app.click(&format!("inbox row local {owner}"));
+    see(&mut app, "inbox related local 2 ");
+    app.click("inbox related local 2");
+    see(&mut app, "inbox answer ");
+    app.ask("commit Tablet");
+    maybe_save_frame(&mut app, &c.0, "linked-question");
+    app.click(&format!("inbox related local {owner}"));
+    maybe_save_frame(&mut app, &c.0, "linked-parent");
+    app.click("inbox related local 2");
+    see(&mut app, "inbox send ");
+    app.click("inbox send");
+    until(|| {
+        c.ok(&["inbox", "--parent", &owner, "--json"])
+            .contains("Tablet layout passed")
+    });
+    see(&mut app, "inbox row local 2 ");
+    app.click("inbox row local 2");
+    see(&mut app, "inbox history ");
+    app.click("inbox history");
+    see(&mut app, "inbox earlier 1");
+    assert!(!app.scene().contains("inbox answer "));
+    maybe_save_frame(&mut app, &c.0, "linked-history");
+    let pending = c.ok(&["inbox", "--parent", &owner, "--json"]);
+    assert!(pending.contains("Tablet layout passed"), "{pending}");
+    assert!(!pending.contains(&first));
+}
+
+#[test]
+fn core_rechecks_the_project_after_submit_even_when_the_sidebar_is_behind() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]).trim().parse::<u32>().unwrap();
+    for tab in [0u32, 1] {
+        let mut stream = UnixStream::connect(c.0.join("r/core.sock")).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        // Consult / StartIn as emitted by a stale UI immediately before
+        // it sees a directory change. No provider should be invoked.
+        let mut payload = vec![40u8];
+        for n in [19, tab, parent] {
+            payload.extend(n.to_le_bytes());
+        }
+        let string = |out: &mut Vec<u8>, s: &str| {
+            out.extend((s.len() as u32).to_le_bytes());
+            out.extend(s.as_bytes());
+        };
+        string(&mut payload, "codex");
+        string(&mut payload, "");
+        payload.extend(1u32.to_le_bytes());
+        for s in ["Edit a file", "receipt-62", "/previous/project"] {
+            string(&mut payload, s);
+        }
+        payload.extend(0u32.to_le_bytes());
+        stream
+            .write_all(&(payload.len() as u32).to_le_bytes())
+            .unwrap();
+        stream.write_all(&payload).unwrap();
+        let mut header = [0u8; 4];
+        stream.read_exact(&mut header).unwrap();
+        let len = u32::from_le_bytes(header) as usize;
+        assert!((6..1024).contains(&len));
+        let mut reply = vec![0; len];
+        stream.read_exact(&mut reply).unwrap();
+        assert_eq!(reply[0], 4);
+        assert!(String::from_utf8_lossy(&reply[5..]).contains("project folder changed"));
+        assert!(!c.ok(&["layout"]).contains("tab 2"));
+        assert!(!c.ok(&["layout"]).contains("helper "));
+    }
+}

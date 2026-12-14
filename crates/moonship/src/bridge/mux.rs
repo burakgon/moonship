@@ -912,6 +912,12 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
             }
             *env = vars;
         }
+        Request::Consult(Call::StartIn { env, .. }) => {
+            // The host's Core compares the expected path with its own live
+            // terminal. A client's shell environment is never forwarded.
+            *env = host_shell().2;
+            env.retain(|v| v.split_once('=').is_some_and(|(k, _)| !crate::core::foreign(k)));
+        }
         Request::Consult(Call::Ask { question, env } | Call::Start { question, env } | Call::AskTab { question, env } | Call::StartTab { question, env })
         | Request::LegacyConsult(Call::Ask { question, env } | Call::Start { question, env }) => {
             // Only the Core on the host knows the opening Terminal's folder.
@@ -961,6 +967,24 @@ mod tests {
             assert!(Request::decode(&[&frame[4..], &[1]].concat()).is_none());
         }
         assert!(Request::decode(&[44, 0, 0, 0, 0]).is_none());
+    }
+    #[test]
+    fn bound_task_forwards_only_the_folder_precondition_and_rebuilds_the_environment() {
+        use crate::consult::{Call,Question};
+        for tab in [true,false] {
+            let frame=Request::Consult(Call::StartIn {
+                question:Question{parent:42,cwd:"/host/source".into(),..Question::default()},
+                env:vec!["CLIENT_PRIVATE=test".into()],tab
+            }).encode();
+            let forwarded=host_request(&frame[4..]).unwrap();
+            let Some(Request::Consult(Call::StartIn{question,env,tab:actual}))=Request::decode(&forwarded[4..])
+                else {panic!("expected project-bound task")};
+            assert_eq!(actual,tab);
+            assert_eq!(question.cwd,"/host/source");
+            assert_eq!(question.parent,42);
+            assert!(!env.iter().any(|v|v=="CLIENT_PRIVATE=test"));
+            assert!(host_request(&Request::LegacyConsult(Call::StartIn{question,env,tab}).encode()[4..]).is_err());
+        }
     }
     #[test]
     fn both_consultation_protocols_use_the_host_environment_and_reject_helper_actions() {

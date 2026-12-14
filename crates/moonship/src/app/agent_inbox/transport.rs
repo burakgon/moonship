@@ -7,6 +7,7 @@ use std::{io, sync::mpsc, time::Duration};
 pub(super) enum Job {
     Overview,
     Read(String),
+    History(String),
     Change(Request),
 }
 pub(super) struct Pending {
@@ -47,6 +48,7 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
     let req = match job {
         Job::Overview => Request::Consult(Call::Overview),
         Job::Read(id) => Request::Consult(Call::Get { id, history: false }),
+        Job::History(id) => Request::Consult(Call::Get { id, history: true }),
         Job::Change(req) => req,
     };
     let current = || !route.stale() && !route.retired() && route.interruptions() == epoch;

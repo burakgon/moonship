@@ -254,6 +254,7 @@ impl Inbox {
         {
             m.submit(
                 task.source.id,
+                Some(&task.source.folder),
                 &task.editor.field.value,
                 connection,
                 settings,

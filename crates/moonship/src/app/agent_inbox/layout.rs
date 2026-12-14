@@ -1,5 +1,6 @@
 mod launcher;
 mod task;
+mod thread;
 mod workspace;
 use super::*;
 use crate::app::{
@@ -47,6 +48,9 @@ impl Scene {
         let mut s = format!("agent-inbox {}\n", self.panel);
         if let Some(d) = &ui.detail {
             let _ = writeln!(s, "inbox questions {}", d.item.questions);
+            if d.expanded && !d.history.is_empty() {
+                let _ = writeln!(s, "inbox earlier {}", d.history.len());
+            }
         }
         if let Some(l) = &ui.launcher {
             if l.grants.questions {
@@ -95,6 +99,14 @@ impl Scene {
                 }
                 Action::Pick(i) => format!("pick {i}"),
                 Action::Choose(agent) => format!("choose {}", agent.name()),
+                Action::Related(i) => {
+                    let e = &ui.entries[i];
+                    format!(
+                        "related {} {}",
+                        ui.hosts[e.key.host].route.name(),
+                        e.key.terminal
+                    )
+                }
                 Action::Row(i) => {
                     let e = &ui.entries[i];
                     if e.activity == Activity::Saved {
@@ -707,7 +719,7 @@ impl Canvas<'_> {
             Align::End,
             status,
         );
-        let top = r.y + header;
+        let top = self.thread_links(r, d, header);
         let buttons = px(if self.tight { 39. } else { 55. });
         let foot = r.y + r.height - buttons;
         let extra = px(if self.tight { 19. } else { 29. });
@@ -968,6 +980,28 @@ impl Detail {
                 },
                 q.text.as_str(),
             ));
+            if self.expanded {
+                for earlier in &self.history {
+                    if !earlier.answer.trim().is_empty() {
+                        entries.push((
+                            if matches!(earlier.state, State::Clarified | State::NeedsInput) {
+                                "Earlier question"
+                            } else {
+                                "Earlier response"
+                            },
+                            earlier.answer.as_str(),
+                        ));
+                    }
+                    entries.push((
+                        if earlier.user {
+                            "Your earlier message"
+                        } else {
+                            "Earlier request"
+                        },
+                        earlier.question.text.as_str(),
+                    ));
+                }
+            }
             if !q.model.is_empty() {
                 entries.push(("Model", q.model.as_str()));
             }

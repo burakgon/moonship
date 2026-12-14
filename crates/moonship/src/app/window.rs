@@ -3918,7 +3918,8 @@ impl Viewer {
                 else { "The review folder or connection changed. Reopen Changes." }.into();
             return;
         }
-        message.submit(renaming.id, &renaming.draft.field.value, &self.connection, &self.settings, &self.requests);
+        let bound = renaming.review.as_ref().or(renaming.source.as_ref()).and_then(|_| self.bar.as_ref()?.works_in(renaming.id));
+        message.submit(renaming.id, bound, &renaming.draft.field.value, &self.connection, &self.settings, &self.requests);
     }
 
     /// A key pressed while the card that names a Terminal shows: return

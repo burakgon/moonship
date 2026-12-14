@@ -14,6 +14,7 @@ impl FirstMessage {
     pub(crate) fn submit(
         &mut self,
         parent: u32,
+        folder: Option<&str>,
         text: &str,
         connection: &Connection,
         settings: &Settings,
@@ -25,7 +26,9 @@ impl FirstMessage {
         self.error.clear();
         let (_, mut cwd, env) = connection.shell(settings);
         // The host chooses the actual folder before starting a Helper.
-        if connection.remote() {
+        if let Some(folder) = folder {
+            cwd = folder.to_owned();
+        } else if connection.remote() {
             cwd = "/".into();
         }
         let question = crate::consult::Question {
@@ -45,7 +48,13 @@ impl FirstMessage {
             }
         };
         {
-            let request = if self.separate {
+            let request = if folder.is_some() {
+                Request::Consult(crate::consult::Call::StartIn {
+                    question,
+                    env,
+                    tab: self.separate,
+                })
+            } else if self.separate {
                 Request::Consult(crate::consult::Call::StartTab { question, env })
             } else {
                 // Old bridge hosts understand the original attached card.
@@ -79,8 +88,8 @@ impl FirstMessage {
                 connection.remember_model(&self.provider.agent, self.selection());
                 return Submission::Sent(id);
             }
-            Ok((_, Reply::Failed { reason })) if self.separate && reason == "malformed request" => {
-                self.error = "Update this computer for new tabs or clear New tab.".into();
+            Ok((_, Reply::Failed { reason })) if reason == "malformed request" => {
+                self.error = "Update Moonship on this computer to start this task.".into();
             }
             Ok((_, Reply::Failed { reason })) => self.error = reason,
             _ => self.error = "Lost the Moonship connection".into(),
