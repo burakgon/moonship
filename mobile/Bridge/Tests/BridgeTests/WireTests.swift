@@ -1016,3 +1016,138 @@ private let unfolded = WindowSize(
     b.tick(now: .now + .seconds(7))
     #expect(!b.ready && alerts == 1 && stalled == 0)
 }
+
+@Test @MainActor func missingFirstListCannotBeHiddenByAHealthyLivePanelOrPongs() throws {
+    var sent = [Data]()
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    var failed = [BridgeFailure]()
+    var updates = 0
+    try b.receive(hello)
+    let first = try b.subscribe(.sidebar) {
+        if case .failure(let error) = $0, let fault = error as? BridgeFailure { failed.append(fault) }
+    }
+    let viewer = try b.subscribe(.attach(7)) { _ in }
+    try b.receive(Packet.make(2, viewer, frame(Data([8, 24, 0, 80, 0] + [UInt8](repeating: 0, count: 8)))))
+    var list = Writer()
+    list.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    try b.receive(Packet.make(2, first, frame(list.data).prefix(5)))
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(5))
+    #expect(failed == [.timeout])
+    #expect(b.ready && sent.contains(Packet.make(3, first)))
+    #expect(!sent.contains(Packet.make(3, viewer)))
+    let next = try b.subscribe(.sidebar) {
+        if case .success(.sidebar) = $0 { updates += 1 }
+        if case .failure(let error) = $0, let fault = error as? BridgeFailure { failed.append(fault) }
+    }
+    try b.receive(Packet.make(2, first, frame(list.data).dropFirst(5)))
+    try b.receive(Packet.make(2, next, frame(list.data)))
+    try b.receive(Packet.make(6, 2))
+    b.tick(now: .now + .seconds(300))
+    #expect(b.ready && updates == 1 && failed == [.timeout])
+    #expect(!sent.contains(Packet.make(3, next)))
+}
+
+@Test @MainActor func partialLiveFramesCannotLeaveAnAlreadyOpenScreenFrozen() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    try b.receive(hello)
+    var failures = [BridgeFailure]()
+    let callback: Bridge.Callback = {
+        if case .failure(let error) = $0, let fault = error as? BridgeFailure { failures.append(fault) }
+    }
+    var list = Writer()
+    list.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    let panel = try b.subscribe(.attach(7), callback)
+    let sidebar = try b.subscribe(.sidebar, callback)
+    let grid = frame(Data([8, 24, 0, 80, 0] + [UInt8](repeating: 0, count: 8)))
+    let text = frame(Data([6, 2, 0, 0, 0, 97, 98]))
+    try b.receive(Packet.make(2, panel, grid + text.prefix(1)))
+    try b.receive(Packet.make(2, sidebar, frame(list.data) + frame(list.data).prefix(2)))
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(6))
+    #expect(b.ready && failures == [.timeout, .timeout])
+}
+
+@Test @MainActor func aLostListRetriesWithoutInterruptingASiblingOrPendingInput() throws {
+    var sent = [Data]()
+    var repaired = 0
+    var failures = 0
+    var updates = 0
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.watchSidebar(
+        onRetry: { repaired += 1 },
+        {
+            switch $0 {
+            case .success(.sidebar): updates += 1
+            case .failure: failures += 1
+            default: break
+            }
+        })
+    let other = try b.subscribe(.attach(7)) { if case .failure = $0 { failures += 1 } }
+    try b.receive(Packet.make(2, other, frame(Data([8, 24, 0, 80, 0] + [UInt8](repeating: 0, count: 8)))))
+    try b.write(to: 7, Data([13]))
+    try b.receive(Packet.make(6, 1))
+    b.tick(now: .now + .seconds(4))
+    #expect(b.ready && b.unacknowledgedWrites == 1 && failures == 0 && repaired == 1)
+    var list = Writer()
+    list.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    try b.receive(Packet.make(2, 1, frame(list.data)) + Packet.make(2, 4, frame(list.data)))
+    #expect(updates == 1 && b.hasPendingKeys)
+    try b.receive(Packet.make(2, 3, frame(Data([3]))))
+    #expect(!b.hasPendingKeys && b.ready)
+    #expect(!sent.contains(Packet.make(3, other)))
+    try b.receive(Packet.make(3, 4) + Packet.make(3, 5) + Packet.make(3, 6))
+    #expect(failures == 1 && repaired == 2)
+    #expect(sent.count(where: { $0.first == 1 }) == 5)
+}
+
+@Test @MainActor func aClosedTransportCannotStartAnotherListRead() throws {
+    var sent = [Data]()
+    var retries = 0
+    var failures = 0
+    let b = Bridge(send: { sent.append($0) }, stop: {})
+    try b.receive(hello)
+    try b.watchSidebar(onRetry: { retries += 1 }, { if case .failure = $0 { failures += 1 } })
+    b.close()
+    #expect(retries == 0 && failures == 1 && sent.count == 2)
+}
+
+@Test @MainActor func terminalActivityChecksAnAvailablePathWithoutExtraIdlePolling() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    b.hasStandby = { true }
+    try b.receive(hello + Packet.make(6, 1))
+    #expect(b.heartbeatInterval(at: .now) == .milliseconds(500))
+    let sidebar = try b.subscribe(.sidebar) { _ in }
+    var list = Writer()
+    list.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    try b.receive(Packet.make(2, sidebar, frame(list.data)))
+    #expect(b.heartbeatInterval(at: .now) == .milliseconds(500))
+    let id = try b.subscribe(.attach(7)) { _ in }
+    try b.receive(Packet.make(2, id, frame(Data([8, 24, 0, 80, 0] + [UInt8](repeating: 0, count: 8)))))
+    #expect(b.heartbeatInterval(at: .now) == .milliseconds(160))
+    #expect(b.heartbeatInterval(at: .now + .seconds(2)) == .milliseconds(500))
+    b.conserving = true
+    #expect(b.heartbeatInterval(at: .now) == .milliseconds(500))
+    b.conserving = false
+    b.interactive = false
+    #expect(b.heartbeatInterval(at: .now) == .seconds(1))
+    b.interactive = true
+    b.hasStandby = { false }
+    #expect(b.heartbeatInterval(at: .now) == .seconds(1))
+    b.hasStandby = { true }
+    b.pauseHeartbeat()
+    #expect(b.heartbeatInterval(at: .now) == .seconds(1))
+}
+
+@Test @MainActor func highLatencyPathsStillHaveTimeToRecoverBeforeTestingAlternatives() {
+    for rtt in [20, 50, 80, 130, 205, 280, 390] {
+        let normal = Bridge.quietDelay(roundTrip: .milliseconds(rtt), standby: true)
+        let hot = Bridge.quietDelay(roundTrip: .milliseconds(rtt), standby: true, active: true)
+        #expect(hot! >= .milliseconds(2 * rtt))
+        #expect(hot! <= normal!)
+    }
+    #expect(Bridge.quietDelay(roundTrip: nil, standby: true, active: true) == .milliseconds(750))
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(400), standby: true, active: true) == nil)
+    #expect(Bridge.quietDelay(roundTrip: .milliseconds(45), active: true) == .milliseconds(500))
+}

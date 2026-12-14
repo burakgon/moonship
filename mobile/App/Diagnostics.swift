@@ -34,6 +34,7 @@ struct ConnectionHealth {
     private(set) var viewerClosures = 0
     private(set) var viewerTimeouts = 0
     private(set) var viewerFailures = 0
+    var listRetries = 0
     var repairedViews = 0
     var manualRefreshes = 0
     var stalledScroll = 0
@@ -88,6 +89,7 @@ struct Diagnostics {
             lines.append(
                 "live views=\(views.count) • ready=\(views.count(where: \.canType)) • awaiting input review=\(views.count(where: \.inputRejected)) • refresh needed=\(views.count(where: \.needsScreenRefresh))"
             )
+            lines.append("list retries=\(health.listRetries)")
             lines.append("live link timeouts=\(health.timedOut) • other link stops=\(health.closed)")
             if let ms = health.lastSilenceMs { lines.append("quiet before last link loss \(ms) ms") }
             lines.append(
@@ -158,6 +160,9 @@ struct DiagnosticsView: View {
                     let health = host.health
                     if let gap = health.lastSilenceMs {
                         LabeledContent("Silence before last interruption", value: "\(gap) ms")
+                    }
+                    if health.listRetries > 0 {
+                        LabeledContent("Terminal list retries", value: String(health.listRetries))
                     }
                     if health.interruptedViews != 0 {
                         LabeledContent("Interrupted terminal views", value: String(health.interruptedViews))

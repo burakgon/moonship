@@ -223,14 +223,17 @@ struct DirectConnection: Sendable {
 
     static func open(
         using access: DirectAccess, destinations endpoints: [Endpoint], keeper: Data?, selected: TerminalID?,
-        budget: Duration
+        budget: Duration, replacingSilentPath: Bool = false
     ) async throws -> Self? {
         let start = ContinuousClock.now
         let timeout = budget
         return try await withThrowingTaskGroup(of: Self?.self) { group in
             for (index, route) in endpoints.prefix(2).enumerated() {
                 group.addTask {
-                    if index > 0 { try await Task.sleep(for: .milliseconds(65)) }
+                    // On a confirmed gap there is no reason to give the
+                    // unresponsive address a head start. Ordinary opens
+                    // still prefer the user's first route.
+                    if index > 0 && !replacingSilentPath { try await Task.sleep(for: .milliseconds(65)) }
                     let host = route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
                     let destination = DirectDestination(host: host, ticket: access.ticket)
                     do {

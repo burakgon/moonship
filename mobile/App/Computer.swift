@@ -158,7 +158,9 @@ final class Computer: Identifiable {
     @ObservationIgnored private var temporaryCredential: Credential?
     @ObservationIgnored private var pendingStorage: Bool?
     @ObservationIgnored private var userStopped = false
-    @ObservationIgnored var constrainedPath = false
+    @ObservationIgnored var constrainedPath = false {
+        didSet { bridge?.conserving = constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled }
+    }
     private var background = false
     @ObservationIgnored private var started: ContinuousClock.Instant?
     @ObservationIgnored private var seenSidebar = false
@@ -442,6 +444,7 @@ final class Computer: Identifiable {
                     }
                     bridge = client
                     client.interactive = showing
+                    client.conserving = constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled
                     if background { client.pauseHeartbeat() }
                     // Only a direct, already pinned Moonship workspace may try
                     // a second path. Keep the original link live until the
@@ -478,7 +481,8 @@ final class Computer: Identifiable {
                                     budget: DirectConnection.handshakeBudget(
                                         for: access.mode, rtt: roundTrips.percentile(90),
                                         hasLogin: credential != nil, ready: tools?.active == true,
-                                        switchingAddress: access.routes(routes).count > 1))
+                                        switchingAddress: access.routes(routes).count > 1),
+                                    replacingSilentPath: true)
                             } catch {
                                 // Do not switch paths on an explicit identity error.
                                 return
@@ -596,6 +600,7 @@ final class Computer: Identifiable {
                                 checkTools(using: credential, proof: proof)
                             }
                         }
+                        client.conserving = constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled
                         if profile.usesStandby, showing, !background, !visible.isEmpty {
                             standby.primaryAnswered()
                         }
@@ -642,12 +647,15 @@ final class Computer: Identifiable {
                         }
                         changed?()
                         seenSidebar = false
-                        try client.subscribe(.sidebar) { [weak self, weak client] result in
+                        try client.watchSidebar(onRetry: { [weak self, weak client] in
+                            guard let self, let client, bridge === client, token == generation else { return }
+                            health.listRetries += 1
+                        }) { [weak self, weak client] result in
                             guard let self, let client, client === bridge, token == generation else { return }
                             switch result {
                             case .success(.sidebar(let update)): accept(update)
                             case .success(.facts(let update)): updateFacts(update)
-                            case .failure: if client.ready { client.close() }
+                            case .failure(let error): if client.ready { client.close(error) }
                             default: break
                             }
                         }

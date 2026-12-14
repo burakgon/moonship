@@ -670,7 +670,16 @@ prevents this early handover. Replacing an SSH login also requires
 that no other channel is active on it. Resizing while folding, reading
 history and fetching the program list do not block recovery. A Direct
 terminal or a verified standby can start the check after 750 ms of
-silence even before the first latency measurement.
+silence even before the first latency measurement. A visible, active
+terminal with a second route can check more often for one second
+after real traffic. Idle, constrained and low power sessions keep their
+usual cadence. When Direct goes silent both paired addresses can start
+their handshakes at once. The first open still prefers the primary.
+
+The session list has its own progress check. A healthy connection
+can retry an interrupted list twice while the open panes keep working.
+Partial frames have a timeout even after the first complete picture.
+An idle, complete list or screen can stay open indefinitely.
 
 When the app returns to the foreground, a responsive Direct route or a
 verified standby can begin

@@ -1971,3 +1971,4 @@
 "Restored terminal views" = "Görüntüsü geri gelen terminal sayısı";
 "Scroll timeouts" = "Kaydırma zaman aşımları";
 "Input timeouts" = "Giriş zaman aşımları";
+"Terminal list retries" = "Terminal listesini yeniden yükleme sayısı";

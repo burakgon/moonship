@@ -88,7 +88,9 @@ public final class Bridge {
         // A complete, idle screen has no deadline. While waiting for the
         // first frame or a resize, only bytes on this subscription count.
         // Unrelated traffic and pongs must not keep a partial grid alive.
-        private var viewer = false
+        private(set) var viewer = false
+        private var sidebar = false
+        private var hasList = false
         private var remaining: UInt64?
         private(set) var screenProgress: ContinuousClock.Instant?
 
@@ -97,6 +99,7 @@ public final class Bridge {
         }
 
         func observe(_ result: Reply) {
+            if sidebar, case .sidebar = result { hasList = true }
             guard viewer else { return }
             switch result {
             case .attached(_, _, let size):
@@ -113,10 +116,23 @@ public final class Bridge {
             }
         }
 
+        func finishPacket() {
+            // A screen can freeze on a later, incomplete update as well as
+            // on the initial snapshot. Complete idle streams have no timer.
+            if !tail.isEmpty && (viewer || sidebar) {
+                screenProgress = .now
+            } else if (viewer && remaining == 0) || hasList {
+                screenProgress = nil
+            }
+        }
+
         init(_ single: Bool, request: Request? = nil, _ receive: @escaping Callback) {
             self.single = single
             if case .attach = request, !single {
                 viewer = true
+                screenProgress = .now
+            } else if case .sidebar = request, !single {
+                sidebar = true
                 screenProgress = .now
             }
             switch request {
@@ -322,6 +338,21 @@ public final class Bridge {
     public var onQuiet: (@MainActor () async -> Void)?
     public var hasStandby: (@MainActor () -> Bool)?
     private var accelerated: Bool { interactive && !paused && hasStandby?() == true }
+    public var conserving = false
+    private var lastActivity: ContinuousClock.Instant?
+
+    private func active(at now: ContinuousClock.Instant) -> Bool {
+        !conserving && lastActivity.map { now - $0 < .seconds(1) } == true
+    }
+
+    func heartbeatInterval(at now: ContinuousClock.Instant) -> Duration {
+        guard accelerated else { return .seconds(1) }
+        guard active(at: now) else { return .milliseconds(500) }
+        // Only a verified alternate can benefit from a quicker check.
+        // Back off for idle terminals, reduced power and slow networks.
+        return min(.milliseconds(500), max(.milliseconds(160), roundTrip ?? .milliseconds(160)))
+    }
+
     private var quietCheck: Task<Void, Never>?
     private var preparing = false
     private var lastAttempt: ContinuousClock.Instant?
@@ -398,7 +429,7 @@ public final class Bridge {
     ) async throws {
         let heartbeat = Task { [weak self] in
             while !Task.isCancelled {
-                let interval: Duration = self?.accelerated == true ? .milliseconds(500) : .seconds(1)
+                let interval = self?.heartbeatInterval(at: .now) ?? .seconds(1)
                 try await Task.sleep(for: interval)
                 self?.tick()
             }
@@ -472,6 +503,7 @@ public final class Bridge {
                 guard let stream = streams[id] else { continue }  // Crossed a close.
                 pendingBytes += body.count
                 guard pendingBytes <= 80 << 20 else { throw BridgeFailure.overflow }
+                if stream.viewer { lastActivity = lastProgress }
                 stream.progress()
                 stream.tail.append(body)
                 while stream.tail.count >= 4 {
@@ -503,6 +535,7 @@ public final class Bridge {
                     }
                     if streams[id] == nil { break }
                 }
+                stream.finishPacket()
                 stream.delivered += body.count
                 if stream.delivered >= 128 << 10, streams[id] != nil {
                     transmit(Packet.make(4, id, Data(little: UInt32(stream.delivered))))
@@ -563,7 +596,9 @@ public final class Bridge {
     /// Keep the normal timeout for slow hosts. A foreground owner can
     /// prepare a replacement on a previously responsive but now silent
     /// route. Any progress immediately cancels the speculative connection.
-    static func quietDelay(roundTrip: Duration?, returning: Bool = false, standby: Bool = false) -> Duration? {
+    static func quietDelay(
+        roundTrip: Duration?, returning: Bool = false, standby: Bool = false, active: Bool = false
+    ) -> Duration? {
         // A verified Direct greeting and screen can precede the first
         // pong. A second cut in that interval has no RTT to scale by.
         guard let roundTrip else { return standby ? .milliseconds(750) : nil }
@@ -571,6 +606,9 @@ public final class Bridge {
         // authenticated replacement answers. Starting after four trips
         // leaves only two for the new handshake before the foreground
         // deadline can tear down healthy preview channels.
+        if active && !returning && standby && roundTrip < .milliseconds(400) {
+            return max(.milliseconds(145), roundTrip * 2 + min(roundTrip, .milliseconds(90)))
+        }
         if returning && standby && roundTrip < .milliseconds(400) {
             return max(.milliseconds(180), roundTrip * 2)
         }
@@ -594,7 +632,8 @@ public final class Bridge {
     private func checkSilence(returning: Bool) {
         cancelQuietCheck()
         guard interactive, let onQuiet,
-            let delay = Self.quietDelay(roundTrip: roundTrip, returning: returning, standby: accelerated),
+            let delay = Self.quietDelay(
+                roundTrip: roundTrip, returning: returning, standby: accelerated, active: active(at: .now)),
             lastAttempt.map({ $0.duration(to: .now) >= .seconds(15) }) != false
         else { return }
         let probe = serial
@@ -676,6 +715,38 @@ public final class Bridge {
         guard streams.count < 192, next < UInt32.max else { throw BridgeFailure.overflow }
         defer { next += 1 }
         return next
+    }
+
+    /// The initial layout is required before a computer can go online.
+    /// A truncated reply on this one channel must not stall a healthy mux
+    /// or cause it to discard the user's other streams and pending keys.
+    public func watchSidebar(onRetry: @escaping () -> Void, _ receive: @escaping Callback) throws {
+        try readSidebar(since: .now, retries: 0, onRetry: onRetry, receive)
+    }
+
+    private func readSidebar(
+        since: ContinuousClock.Instant, retries: Int, onRetry: @escaping () -> Void, _ receive: @escaping Callback
+    ) throws {
+        try subscribe(.sidebar) { [weak self] event in
+            switch event {
+            case .success(.sidebar), .success(.facts):
+                receive(event)
+            case .failure(let error) where error as? BridgeFailure == .ended || error as? BridgeFailure == .timeout:
+                let now = ContinuousClock.now
+                let attempts = now - since > .seconds(20) ? 0 : retries
+                guard let self, ready, attempts < 2 else {
+                    receive(event)
+                    return
+                }
+                do {
+                    try readSidebar(
+                        since: attempts == 0 ? now : since, retries: attempts + 1, onRetry: onRetry, receive)
+                    onRetry()
+                } catch { receive(.failure(error)) }
+            case .failure: receive(event)
+            default: receive(.failure(BridgeFailure.malformed))
+            }
+        }
     }
 
     @discardableResult
@@ -807,6 +878,7 @@ public final class Bridge {
         guard let writer else { throw BridgeFailure.disconnected }
         let sent = ContinuousClock.now
         if !wheel { lastWrite = sent }
+        lastActivity = sent
         if writes.isEmpty { receiptProgress = sent }
         writes.append((wheel ? nil : terminal, bytes.count, sent))
         outstanding += bytes.count
