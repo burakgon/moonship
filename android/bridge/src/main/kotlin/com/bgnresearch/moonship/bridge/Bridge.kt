@@ -19,12 +19,41 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private typealias Delivery = (Result<Reply>) -> Unit
 
+/** The first grid and every replacement have a per-view progress clock.
+ * A finished terminal can remain perfectly still while the link is busy. */
+internal class ViewerProgress(start: Long) {
+    private var lastByte: Long? = start
+    private var remaining = 0L
+
+    fun received(now: Long) {
+        if (lastByte != null) lastByte = now
+    }
+
+    fun observe(reply: Reply, now: Long) {
+        when (reply) {
+            is Reply.Attached -> {
+                remaining = reply.length
+                lastByte = if (remaining == 0L) null else now
+            }
+            is Reply.Output -> if (remaining > 0) {
+                remaining -= reply.data.size
+                if (remaining <= 0) lastByte = null
+            }
+            is Reply.Exited, Reply.Done -> lastByte = null
+            else -> Unit
+        }
+    }
+
+    fun stalled(now: Long, budget: Long) = lastByte?.let { now - it >= budget } == true
+}
+
 private class Subscription(
     val single: Boolean,
     val project: Boolean,
     val blocksRecovery: Boolean,
     val expires: Long?,
     val deliver: Delivery,
+    val viewer: ViewerProgress? = null,
 ) {
     val tail = ByteQueue()
     var received = 0
@@ -78,6 +107,7 @@ class Bridge private constructor(
 
     var onClosed: (LinkException) -> Unit = {}
     var onLostInput: (Set<Int>) -> Unit = {}
+    var onReceiptTimeout: (hadKeys: Boolean) -> Unit = {}
     var onLatency: (Double) -> Unit = {}
     var onQuiet: () -> Unit = {}
     var onProgress: () -> Unit = {}
@@ -189,6 +219,7 @@ class Bridge private constructor(
         streams[id] = Subscription(
             single, request.project, single && request.blocksRecovery,
             if (single) clock() + request.timeout else null, receive,
+            if (!single && request.tag == 9) ViewerProgress(clock()) else null,
         )
         if (offered == null) send(Packet.request(request, id))
         return id
@@ -230,18 +261,27 @@ class Bridge private constructor(
             val stream = streams[id] ?: return // reply crossed a close
             pending += packet.body.size
             verify(pending <= 80 * MIB, Failure.Overflow)
+            stream.viewer?.received(lastProgress)
             stream.tail.append(packet.body)
             while (streams[id] === stream) {
                 val frame = try {
                     stream.tail.frame(if (stream.project) 6 * MIB else 64 * MIB) ?: break
                 } catch (error: LinkException) {
-                    if (!stream.project) throw error
+                    if (!stream.project && stream.viewer == null && id != writer) throw error
                     discard(id)
                     stream.deliver(Result.failure(error))
                     return
                 }
                 pending -= frame.size + 4
-                val reply = if (stream.project) Reply.Project(frame) else Reply.decode(frame)
+                val reply = try {
+                    if (stream.project) Reply.Project(frame) else Reply.decode(frame)
+                } catch (error: LinkException) {
+                    if (stream.viewer == null && id != writer) throw error
+                    discard(id)
+                    stream.deliver(Result.failure(error))
+                    return
+                }
+                stream.viewer?.observe(reply, lastProgress)
                 if (stream.single) discard(id)
                 if (reply is Reply.Failed) {
                     stream.deliver(Result.failure(LinkException(Failure.Remote, reply.reason)))
@@ -267,6 +307,7 @@ class Bridge private constructor(
                     val measured = (now - sent).coerceAtLeast(0).toDouble()
                     pingAt = null
                     pongAt = now
+                    receipts.pong()
                     latency = measured
                     returning = false
                     val waiter = pingResult
@@ -300,7 +341,7 @@ class Bridge private constructor(
     }
 
     private fun written(result: Result<Reply>) {
-        if (result.getOrNull() === Reply.Done && receipts.acknowledge()) return
+        if (result.getOrNull() === Reply.Done && receipts.acknowledge(clock())) return
         writer?.let { discard(it) }
         writer = null
         val lost = receipts.clear()
@@ -357,6 +398,11 @@ class Bridge private constructor(
         if (!active || !started) return
         if (fresh) {
             returning = paused
+            if (paused) {
+                val resume = clock()
+                for (stream in streams.values) stream.viewer?.received(resume)
+                receipts.progress(resume)
+            }
             paused = false
             pingResult?.cancel()
             pingResult = null
@@ -402,7 +448,17 @@ class Bridge private constructor(
                 onQuiet()
             }
         } else if (interactive || now - (pongAt ?: 0) >= 5_000) probe()
-        val expired = streams.filterValues { it.expires?.let { end -> now >= end } == true }.keys
+        if (writer != null && receipts.stalled(now, latency?.toLong() ?: 0L)) {
+            // Close just this stream. Late receipts keep their old stream id.
+            val hadKeys = awaitingInput
+            written(Result.failure(LinkException(Failure.Timeout)))
+            onReceiptTimeout(hadKeys)
+            if (!active) return
+        }
+        val budget = maxOf(2_000L, minOf(1_000L, latency?.toLong() ?: 0L) * 6)
+        val expired = streams.filterValues {
+            it.viewer?.stalled(now, budget) == true || it.expires?.let { end -> now >= end } == true
+        }.keys
         for (id in expired) {
             val stream = streams[id] ?: continue
             discard(id)
@@ -445,6 +501,10 @@ internal class Receipts {
     private val queue = ArrayDeque<Entry>()
     private var bytes = 0
     private var keys = 0
+    private var progressAt = 0L
+    // A pong and a receipt can share a clock millisecond. Remember their
+    // actual ordering, including when we have just resumed from background.
+    private var pongSinceProgress = false
     val awaitingKey get() = keys != 0
     val lastKeyAt get() = queue.lastOrNull { it.terminal != null }?.at
     fun canWrite(size: Int, wheel: Boolean): Boolean {
@@ -452,12 +512,29 @@ internal class Receipts {
         return size in 1..(budget - bytes) && if (wheel) queue.size < 32 else keys < 64
     }
     fun add(id: Int, size: Int, wheel: Boolean, now: Long) {
+        if (queue.isEmpty()) progress(now)
         queue.addLast(Entry(if (wheel) null else id, size, now))
         if (!wheel) keys++
         bytes += size
     }
-    fun acknowledge(): Boolean {
+    fun progress(now: Long) {
+        progressAt = now
+        pongSinceProgress = false
+    }
+    fun pong() { pongSinceProgress = true }
+    fun stalled(now: Long, latency: Long): Boolean {
+        if (!pongSinceProgress || queue.isEmpty()) return false
+        val age = now - progressAt
+        val last = lastKeyAt
+        val limit = maxOf(if (last == null) 2_500L else 6_000L, minOf(1_500L, latency) * 8)
+        if (age < limit) return false
+        // Give a recent key time to return, with a firm cap even if new
+        // writes keep arriving on a stream that no longer acknowledges.
+        return last == null || now - last >= 2_000L || age >= 12_000L
+    }
+    fun acknowledge(now: Long): Boolean {
         val entry = queue.removeFirstOrNull() ?: return false
+        progress(now)
         bytes -= entry.size
         if (entry.terminal != null) keys--
         return true
@@ -465,6 +542,7 @@ internal class Receipts {
     fun clear(): Set<Int> {
         val lost = queue.mapNotNullTo(mutableSetOf()) { it.terminal }
         queue.clear()
+        progress(0)
         keys = 0
         bytes = 0
         return lost

@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Bridge
@@ -68,6 +69,29 @@ internal class Snapshot(private val history: TerminalHistory = TerminalHistory.R
     }
 }
 
+/** Retry only interrupted readers. A new burst gets its own budget
+ * after a completed screen has remained live for at least five seconds. */
+internal class ViewRetries {
+    private var attempt = 0
+    private var opened: Long? = null
+
+    fun reset() { attempt = 0; opened = null }
+    fun ready(now: Long) { if (opened == null) opened = now }
+
+    fun next(error: Failure, now: Long): Long? {
+        val since = opened
+        opened = null
+        if (since != null && now - since >= 5000L) attempt = 0
+        return when (error) {
+            Failure.Ended, Failure.Timeout, Failure.Overflow, Failure.Offline, Failure.Channel ->
+                DELAYS.getOrNull(attempt)?.also { attempt++ }
+            else -> null
+        }
+    }
+
+    private companion object { val DELAYS = longArrayOf(80, 250, 700, 1500, 3000) }
+}
+
 internal enum class InputIssue { Missed, Uncertain }
 
 internal class Session(val host: Computer, val id: Int) : Closeable {
@@ -83,6 +107,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         private set
     var chosen by mutableStateOf(false)
         private set
+    var recovering by mutableStateOf(false)
+        private set
     var error by mutableStateOf<Failure?>(null)
         private set
     var issue by mutableStateOf<InputIssue?>(null)
@@ -94,6 +120,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var modifiers by mutableStateOf(0)
     var locked by mutableStateOf(0)
     var keyboard by mutableStateOf(false)
+    var arrows by mutableStateOf(false)
+    var inputEpoch by mutableLongStateOf(0L)
+        private set
     val references = FileReferences()
     private var textDraft by mutableStateOf("")
     var draft: String
@@ -114,6 +143,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (host.sessions[id] !== this) null else DraftScope.of(host.profile, id, DraftKind.NewAgent)
     })
     private val snapshot = Snapshot()
+    private var retry: Job? = null
+    private val attempts = ViewRetries()
     private var stream: Closeable? = null
     private var generation = 0L
     private var shell: RawShell? = null
@@ -130,7 +161,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     val facts get() = host.facts[id] ?: Facts(id)
     val active get() = host.selected == id
     val attached get() = stream != null || shell != null
-    val eligible get() = host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
+    val retainsView get() = attached || recovering || error != null
+    val eligible get() = !recovering && host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
         issue == null && facts.exitStatus == null && error == null
     val acceptsInput get() = eligible && ready
     val waitingForGrid get() = eligible && !ready && chosen && !raw && attached
@@ -152,6 +184,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun cancelInput() {
+        inputEpoch++
         chosen = false
         val target = view
         target?.inputEnabled = false
@@ -199,7 +232,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     fun historyChanged(value: TerminalHistoryPosition?) {
         history = value
-        if (value == null) fit()
+        if (value == null) fit() else arrows = false
     }
 
     fun historyPage(top: Long, complete: (TerminalPage?) -> Unit) {
@@ -258,42 +291,100 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         claim = false
     }
 
+    private fun stopRetries() {
+        retry?.cancel()
+        retry = null
+        attempts.reset()
+        recovering = false
+        error = null
+    }
+
+    private fun mayRecover(bridge: Bridge) = !raw && !closing && !ended &&
+        facts.exitStatus == null && host.wantsScreen(this, bridge)
+
+    /** The writer, its receipts and all sibling subscriptions remain on
+     * the same authenticated transport. Never move focus on a retry. */
+    private fun interrupted(bridge: Bridge, failure: Failure) {
+        generation++
+        resize?.cancel()
+        claim = false
+        ready = false
+        val sticky = locked
+        cancelInput()
+        if (sticky != 0) { locked = sticky; modifiers = sticky }
+        stream?.close()
+        stream = null
+        snapshot.close()
+        if (!mayRecover(bridge)) {
+            stopRetries()
+            return
+        }
+        val wait = attempts.next(failure, SystemClock.elapsedRealtime())
+        if (wait == null) {
+            recovering = false
+            error = failure
+            return
+        }
+        recovering = true
+        retry = host.scope.launch {
+            delay(wait)
+            retry = null
+            if (mayRecover(bridge) && !attached) attach(bridge)
+            else stopRetries()
+        }
+    }
+
+    fun refreshScreen() {
+        val bridge = host.bridge ?: return
+        if (!mayRecover(bridge) || ready || attached || error == null) return
+        stopRetries()
+        recovering = true
+        attach(bridge)
+    }
+
     fun attach(bridge: Bridge) {
-        if (attached || closing || raw || !bridge.active) return
+        if (attached || retry != null || error != null || ended || closing || raw || !bridge.active) return
         val ticket = ++generation
         ready = false
         ended = false
         error = null
         try {
-            stream = bridge.subscribe(Request.attach(id)) { result ->
+            val reader = bridge.subscribe(Request.attach(id)) { result ->
                 if (ticket != generation || host.bridge !== bridge || !bridge.active) return@subscribe
                 val reply = result.getOrNull()
                 when {
-                    reply == null -> {
-                        val failure = result.exceptionOrNull()?.failure()
-                        detach()
-                        if (!ended && !closing && id in host.sidebar.ordered) error = failure
-                    }
+                    reply == null -> interrupted(bridge, result.exceptionOrNull()?.failure() ?: Failure.Invalid)
                     reply is Reply.Exited || reply == Reply.Done -> {
                         ended = true
                         detach()
                     }
                     else -> {
-                        val next = snapshot.ingest(reply, screen.takeIf { ready }) {
-                            if (!isPreview) clipboard = it
+                        val next = try {
+                            snapshot.ingest(reply, screen.takeIf { ready }) {
+                                if (!isPreview) clipboard = it
+                            }
+                        } catch (error: LinkException) {
+                            interrupted(bridge, error.failure)
+                            return@subscribe
                         }
                         if (next != null) publish(next)
                     }
                 }
             }
-            fit()
+            if (ticket == generation && host.bridge === bridge && bridge.active) {
+                stream = reader
+                fit()
+            } else reader.close()
         } catch (failure: LinkException) {
-            error = failure.failure
+            interrupted(bridge, failure.failure)
         }
     }
 
     private fun publish(next: TerminalScreen) {
         val previous = screen
+        attempts.ready(SystemClock.elapsedRealtime())
+        if (recovering) host.restoredView()
+        recovering = false
         screen = next
         ready = true
         selection = null
@@ -362,6 +453,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun detach() {
+        stopRetries()
         generation++
         cancelInput()
         releaseSize()
@@ -376,7 +468,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun discardGrid() {
-        if (attached || raw || active) return
+        if (retainsView || raw || active) return
         screen?.close()
         screen = null
         selection = null

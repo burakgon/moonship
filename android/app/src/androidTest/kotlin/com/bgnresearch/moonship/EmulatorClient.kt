@@ -3,7 +3,9 @@ package com.bgnresearch.moonship
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import com.bgnresearch.moonship.bridge.RemoteFiles
@@ -82,7 +84,10 @@ internal abstract class EmulatorClient {
         })
         click("trust-host")
         ui.onNodeWithTag("ssh-password").performTextInput(auth.getString("password"))
-        click("login")
+        waitFor("credential entered") { (fleet.panel as? SignIn)?.canContinue == true }
+        // Focus on the secure field starts a window resize. Invoke the
+        // accessible action so the first IME frame cannot swallow a tap.
+        ui.onNodeWithTag("login").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitFor("signed in") { fleet.selected?.online == true }
         assertTrue(ui.runOnUiThread { host.profile.login == null && host.link?.login != null })
     }

@@ -97,7 +97,10 @@ abstract class MobileReaders : DefaultTask() {
         val (projection, history) = blocks("ConversationReader", 2)
         val (database, openCode) = blocks("OpenCodeReader", 2)
         val usage = blocks("AgentUsage", 1).single()
+        val (relay, helper) = blocks("ChromiumTools", 2)
         val scripts = mapOf(
+            "CHROMIUM_RELAY" to relay,
+            "CHROMIUM_HELPER" to helper,
             "USAGE" to discovery + usage,
             "HISTORY" to discovery + projection + history,
             "DATABASE" to database + projection + openCode,
@@ -118,7 +121,7 @@ abstract class MobileReaders : DefaultTask() {
 
 val mobileReaders = tasks.register<MobileReaders>("mobileReaders") {
     val folder = rootDir.resolve("../mobile/Bridge/Sources/MoonshipBridge")
-    source.from(listOf("AgentFiles", "AgentUsage", "ConversationReader", "OpenCodeReader")
+    source.from(listOf("AgentFiles", "AgentUsage", "ConversationReader", "OpenCodeReader", "ChromiumTools")
         .map { folder.resolve("$it.swift") })
     generated.set(layout.buildDirectory.dir("generated/mobileReaders"))
 }

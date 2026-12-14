@@ -155,12 +155,38 @@ class ProtocolTest {
         }
         assertFalse(receipts.canWrite(1, false))
         assertTrue(receipts.awaitingKey)
-        repeat(32) { assertTrue(receipts.acknowledge()) }
+        repeat(32) { assertTrue(receipts.acknowledge(300L + it)) }
         assertEquals(263L, receipts.lastKeyAt)
         assertEquals(setOf(2, 3), receipts.clear())
         assertTrue(receipts.clear().isEmpty())
-        assertFalse(receipts.acknowledge())
+        assertFalse(receipts.acknowledge(350))
         assertFalse(receipts.canWrite(2 * MIB + 1, false))
+    }
+
+    @Test fun stalledWriterNeedsANewerPongAndOnlyAnAckRenewsItsBudget() {
+        val pending = Receipts()
+        pending.pong()
+        pending.add(7, 1, true, 0L)
+        assertFalse(pending.stalled(90_000L, 0))
+        pending.pong()
+        pending.add(7, 1, true, 2_400L)
+        assertFalse(pending.stalled(2_499, 0))
+        assertTrue(pending.stalled(2_500, 0))
+        assertFalse(pending.stalled(7_999, 1_000))
+        assertTrue(pending.stalled(8_000, 1_000))
+        assertTrue(pending.acknowledge(8_000))
+        assertFalse(pending.stalled(90_000, 0))
+        pending.pong()
+        assertFalse(pending.stalled(10_499, 0))
+        pending.add(8, 1, false, 13_900)
+        assertFalse(pending.stalled(14_000, 0)) // recent key
+        assertFalse(pending.stalled(15_899, 0))
+        assertTrue(pending.stalled(15_900, 0))
+        pending.add(9, 1, false, 19_999)
+        assertTrue(pending.stalled(20_000, Long.MAX_VALUE)) // firm cap
+        assertEquals(setOf(8, 9), pending.clear())
+        pending.pong()
+        assertFalse(pending.stalled(1_000_000, 0))
     }
 
     private class Scripted(greeting: Greeting) : BytePipe {
@@ -206,6 +232,149 @@ class ProtocolTest {
         assertEquals(setOf(9), missing)
         assertFalse(bridge.write(5, "x".toByteArray()))
         assertTrue(pipe.closed)
+    }
+
+    @Test fun frozenWriterClearsOnlyThatChannelAndLateReceiptsNeverConfirmNewKeys() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val losses = mutableListOf<Set<Int>>()
+        bridge.onLostInput = { losses += it }
+        bridge.interactive = false
+        var siblingBytes = 0
+        bridge.subscribe(Request.attach(12)) {
+            (it.getOrNull() as? Reply.Output)?.let { data -> siblingBytes += data.data.size }
+        }
+        bridge.start()
+        suspend fun feed(data: ByteArray) {
+            val target = bridge.receivedBytes + data.size
+            pipe.feed(data)
+            withTimeout(1_500) { while (bridge.receivedBytes < target) kotlinx.coroutines.delay(1) }
+        }
+        val complete = Writer().apply { tag(3) }.frame()
+        val output = Writer().apply { tag(6); blob(byteArrayOf(65)) }.frame()
+        val wheel = byteArrayOf(27, 91, 65)
+        try {
+            feed(Packet.make(6, 1) + Packet.make(2, 1, Writer().apply { tag(8, 80 shl 16 or 24); long(0) }.frame()))
+            repeat(32) { assertTrue(bridge.write(7, wheel, wheel = true)) }
+            assertFalse(bridge.write(7, wheel, wheel = true))
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 2))
+            now = 2_500
+            withTimeout(2_000) { while (!bridge.write(7, wheel, wheel = true)) kotlinx.coroutines.delay(5) }
+            assertTrue(losses.isEmpty())
+            repeat(64) { assertTrue(bridge.write(8 + it % 2, byteArrayOf(120))) }
+            assertFalse(bridge.write(10, byteArrayOf(120)))
+            assertTrue(bridge.awaitingInput)
+            bridge.pause()
+            now = 50_000
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 3) + Packet.make(2, 2, complete) + Packet.make(2, 1, output))
+            assertTrue(bridge.awaitingInput)
+            assertTrue(losses.isEmpty())
+            now += 6_000
+            withTimeout(2_000) { while (losses.isEmpty()) kotlinx.coroutines.delay(5) }
+            assertEquals(listOf(setOf(8, 9)), losses)
+            assertFalse(bridge.awaitingInput)
+            assertTrue(bridge.active)
+            assertTrue(bridge.write(12, byteArrayOf(121)))
+            feed(Packet.make(2, 3, complete) + Packet.make(3, 3) + Packet.make(2, 1, output))
+            assertTrue(bridge.awaitingInput)
+            feed(Packet.make(2, 4, complete))
+            assertFalse(bridge.awaitingInput)
+            assertEquals(2, siblingBytes)
+            assertTrue(bridge.active)
+            assertEquals(1, losses.size)
+        } finally { bridge.close() }
+    }
+
+    @Test fun completeTerminalCanIdleForeverButAResizeNeedsItsOwnBytes() {
+        val progress = ViewerProgress(0)
+        assertFalse(progress.stalled(1_999, 2_000))
+        assertTrue(progress.stalled(2_000, 2_000))
+        progress.received(2_010)
+        progress.observe(Reply.Attached(80, 24, 3), 2_010)
+        progress.received(3_010)
+        progress.observe(Reply.Output(byteArrayOf(4)), 3_010)
+        progress.received(4_500) // part of a split output frame
+        assertFalse(progress.stalled(6_499, 2_000))
+        assertTrue(progress.stalled(6_500, 2_000))
+        progress.observe(Reply.Output(byteArrayOf(5, 6)), 6_501)
+        progress.received(7_000)
+        assertFalse(progress.stalled(700_000, 2_000))
+        progress.observe(Reply.Attached(80, 36, 700), 700_005)
+        assertTrue(progress.stalled(706_005, 6_000))
+        progress.observe(Reply.Attached(80, 24, 0), 710_000)
+        assertFalse(progress.stalled(900_000, 2_000))
+    }
+
+    @Test fun pongsAndSiblingOutputCannotKeepInitialOrResumedPartialGridsAlive() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, resumed = 9, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val lost = mutableMapOf<Int, Failure>()
+        var bytes = 0
+        fun watch(id: Int) = bridge.subscribe(Request.attach(id)) { result ->
+            val output = result.getOrNull() as? Reply.Output
+            if (id == 10 && output != null) bytes += output.data.size
+            (result.exceptionOrNull() as? LinkException)?.let { lost[id] = it.failure }
+        }
+        watch(9) // claims the reserved, already-open stream 2
+        watch(10)
+        watch(11)
+        watch(12)
+        bridge.start()
+        suspend fun feed(data: ByteArray) {
+            val target = bridge.receivedBytes + data.size
+            pipe.feed(data)
+            withTimeout(1500) { while (bridge.receivedBytes < target) kotlinx.coroutines.delay(1) }
+        }
+        fun attach(number: Long) = Writer().apply { tag(8, 80 shl 16 or 24); long(number) }.frame()
+        fun output(count: Int) = Writer().apply { tag(6); blob(ByteArray(count)) }.frame()
+        try {
+            feed(Packet.make(6, 1) + Packet.make(2, 2, attach(16) + output(6)) +
+                Packet.make(2, 3, attach(0) + output(2)) + Packet.make(2, 5, attach(1)))
+            // Stream 4 has received nothing. Stream 5 keeps making progress.
+            bridge.pause()
+            now = 30_000
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 2))
+            assertEquals(0.0, bridge.latency!!, 0.0)
+            now = 31_990
+            val last = output(1)
+            feed(Packet.make(2, 5, last.copyOf(3)))
+            now = 32_010
+            bridge.probe(fresh = true)
+            feed(Packet.make(6, 3) + Packet.make(2, 3, output(7)))
+            withTimeout(1_600) { while (lost.size < 2) kotlinx.coroutines.delay(5) }
+            assertEquals(mapOf(9 to Failure.Timeout, 11 to Failure.Timeout), lost)
+            feed(Packet.make(2, 5, last.copyOfRange(3, last.size)) +
+                Packet.make(2, 2, output(10)) + Packet.make(2, 3, output(9)))
+            assertTrue(bridge.active)
+            assertEquals(18, bytes)
+            assertEquals(2, lost.size)
+            assertTrue(bridge.write(10, byteArrayOf(65)))
+        } finally { bridge.close() }
+    }
+
+    @Test fun invalidGridAndScopedEndLeaveAHealthyBridgeAvailable() = runBlocking {
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val failures = mutableListOf<Failure>()
+        for (id in 1..3) bridge.subscribe(Request.attach(id)) {
+            failures += (it.exceptionOrNull() as LinkException).failure
+        }
+        bridge.start()
+        try {
+            val malformed = Writer().apply { tag(8, 80 shl 16); long(0) }.frame()
+            pipe.feed(Packet.make(2, 1, malformed) + Packet.make(3, 2) +
+                Packet.make(2, 3, byteArrayOf(-1, -1, -1, -1)))
+            withTimeout(1_500) { while (failures.size < 3) kotlinx.coroutines.delay(1) }
+            assertEquals(listOf(Failure.Invalid, Failure.Ended, Failure.Invalid), failures)
+            assertTrue(bridge.active)
+        } finally { bridge.close() }
     }
 
     @Test fun resumeOpeningContainsOnlyReadOnlySubscriptions() {

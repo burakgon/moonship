@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Run a temporary, loopback-only SSH + Direct host for the opt-in device tests.
 # Usage: emulator-host.sh /absolute/path/to/moonship /new/private/directory
+# Set MOONSHIP_TEST_XVFB to the absolute path of Xvfb and use a full
+# Linux release archive to run the opt-in desktop Chromium smoke test.
+# MOONSHIP_TEST_AVD_SOCKET can point at a separate, isolated AVD test
+# socket. The test host never connects to a system ADB server.
 # The control directory contains a short-lived credential. Never print it.
 set -euo pipefail
 umask 077
@@ -17,19 +21,43 @@ for tool in codex claude opencode agy pi; do
     install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/$tool"
 done
 install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship/agents/orbit"
+for tool in xcrun devicehubctl adb; do
+    install -m 700 -- "$(dirname "$0")/simulator-fixture.py" "$root/home/bin/$tool"
+done
+lab=()
+if [[ "${MOONSHIP_TEST_VIEWS:-}" == 1 ]]; then
+    install -m 700 -- "$(dirname "$0")/terminal-fixture.py" "$root/home/bin/nav-client"
+    touch "$root/control/test-views"
+fi
+if [[ -n "${MOONSHIP_TEST_AVD_SOCKET:-}" ]]; then
+    [[ "$MOONSHIP_TEST_AVD_SOCKET" = /* && -S "$MOONSHIP_TEST_AVD_SOCKET" ]]
+    lab=(--ro-bind "$MOONSHIP_TEST_AVD_SOCKET" /avd/adb.sock)
+fi
 printf 'guest:x:%s:%s:Guest:/home/guest:/bin/sh\n' "$(id -u)" "$(id -g)" > "$root/passwd"
 printf 'guest:x:%s:\n' "$(id -g)" > "$root/group"
 printf '127.0.0.1 localhost\n' > "$root/hosts"
+desktop=()
+if [[ -n "${MOONSHIP_TEST_XVFB:-}" ]]; then
+    bundle=$(dirname "$(dirname "$binary")")
+    [[ "$MOONSHIP_TEST_XVFB" = /* && -x "$MOONSHIP_TEST_XVFB" &&
+       "$binary" = "$bundle/bin/moonship" && -f "$bundle/lib/moonship/browser.so" ]]
+    printf 'updates = off\n' > "$root/home/config/settings"
+    desktop=(--ro-bind "$bundle" /opt/moonship --symlink opt/moonship/bin/moonship /moonship
+        --ro-bind "$MOONSHIP_TEST_XVFB" /Xvfb --ro-bind /etc/fonts /etc/fonts
+        --ro-bind "$(cd "$(dirname "$0")" && pwd)/desktop-fixture.py" /desktop-fixture.py)
+else
+    desktop=(--ro-bind "$binary" /moonship)
+fi
 cd "$(dirname "$0")/../bridge/src/main/go"
 go test -mod=readonly -c -o "$root/test-host" .
-# Only this empty home, the test control files and the two executables are
-# mounted from the working tree. PID, IPC and mount namespaces are private.
+# The mounted home and control files are disposable. PID, IPC and mount
+# namespaces are private.
 exec bwrap --unshare-all --share-net --die-with-parent --new-session \
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
     --ro-bind "$root/passwd" /etc/passwd --ro-bind "$root/group" /etc/group \
     --ro-bind "$root/hosts" /etc/hosts --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$root/home" /home/guest --bind "$root/control" /control \
-    --ro-bind "$binary" /moonship --ro-bind "$root/test-host" /test-host \
+    "${desktop[@]}" "${lab[@]}" --ro-bind "$root/test-host" /test-host \
     --chdir /home/guest --clearenv --setenv PATH /home/guest/bin:/usr/bin --setenv HOME /home/guest \
     --setenv MOONSHIP_RUNTIME_DIR /home/guest/runtime --setenv MOONSHIP_SETTINGS /home/guest/config/settings \
     --setenv MOONSHIP_RESTORE /home/guest/state --setenv XDG_CONFIG_HOME /home/guest/config \

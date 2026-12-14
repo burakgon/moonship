@@ -58,6 +58,12 @@ func TestEmulatorHost(t *testing.T) {
 			t.Fatal("no isolated Core greeting", err)
 		}
 	}()
+	prepareSimulatorImages(t)
+	if _, err := os.Stat("/desktop-fixture.py"); err == nil {
+		startDesktop(t, ctx)
+	} else {
+		serveTestChromium(t, ctx)
+	}
 	password := rand.Text()
 	port, pin := testSSHServer(t, ctx, password)
 	a := authority(t)
@@ -112,6 +118,34 @@ func TestEmulatorHost(t *testing.T) {
 			}
 			if os.Remove("/control/new-card") == nil {
 				makeCard()
+			}
+		}
+	}
+}
+
+func startDesktop(t *testing.T, ctx context.Context) {
+	// The GUI and its synthetic site can only see a private loopback
+	// interface. PID namespace stays shared for terminal owner checks.
+	desktop := exec.CommandContext(ctx, "bwrap", "--unshare-net", "--die-with-parent",
+		"--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--bind", "/home/guest", "/home/guest", "--bind", "/control", "/control",
+		"--", "dbus-run-session", "--", "python3", "-I", "-S", "/desktop-fixture.py")
+	desktop.Stdout, desktop.Stderr = os.Stdout, os.Stderr
+	if err := desktop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- desktop.Wait() }()
+	deadline := time.After(45 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatal("desktop exited during launch", err)
+		case <-deadline:
+			t.Fatal("desktop did not open")
+		case <-time.After(100 * time.Millisecond):
+			if _, err := os.Stat("/control/desktop-ready"); err == nil {
+				return
 			}
 		}
 	}
@@ -225,6 +259,15 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 				switch {
 				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
 					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
+				case strings.HasPrefix(payload.Text, "exec xcrun ") ||
+					strings.HasPrefix(payload.Text, "exec /bin/sh -c '") &&
+						(strings.Contains(payload.Text, "devicehubctl") || strings.Contains(payload.Text, "xcrun simctl io") ||
+							strings.Contains(payload.Text, "adb ")):
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
+				case strings.HasSuffix(payload.Text, " moonship browser status"):
+					cmd = exec.CommandContext(ctx, "/moonship", "browser", "status")
+				case strings.HasPrefix(payload.Text, "exec python3 -I -u -S -c '") && strings.Contains(payload.Text, "/tmp/moonship-page-"):
+					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
 				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
 					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
@@ -260,6 +303,12 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 }
 
 func emulatorProcess(cmd *exec.Cmd, input io.Reader, output io.Writer) error {
+	if cmd.Path == "/moonship" && len(cmd.Args) == 3 && cmd.Args[1] == "bridge" && cmd.Args[2] == "serve" {
+		if _, err := os.Stat("/control/test-views"); err == nil {
+			cmd.Path = "/home/guest/bin/nav-client"
+			cmd.Args = []string{cmd.Path, "bridge"}
+		}
+	}
 	source, err := cmd.StdinPipe()
 	if err != nil {
 		return err

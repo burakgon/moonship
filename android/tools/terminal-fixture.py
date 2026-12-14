@@ -1,0 +1,201 @@
+#!/usr/bin/python3 -I
+"""Opt-in prompt and individual subscription failures for device tests."""
+import os
+from pathlib import Path
+import re
+import select
+import struct
+import subprocess
+import sys
+import termios
+import tty
+
+home = Path("/home/guest")
+if Path.home() != home or not Path("/control/test-views").exists():
+    raise SystemExit(1)
+
+
+def event(file, label):
+    with (home / file).open("a") as out:
+        print(label, file=out)
+
+
+def chooser():
+    """Read actual application-cursor, Enter and SGR mouse sequences."""
+    tty_before = termios.tcgetattr(0)
+    step, submitted, marks, wheel, last = 1, 0, 0, 0, "ready"
+    cursor = {"A": "up", "B": "down", "C": "right", "D": "left"}
+    sequence = re.compile(rb"\033(?:O([ABCD])|\[<([0-9]+);[0-9]+;[0-9]+[Mm])")
+
+    def draw():
+        lines = ["\033[1;36mOrbit • Choose a profile\033[0m", ""]
+        for i, title in enumerate(["Quiet", "Balanced", "Fast", "Maximum"]):
+            lines.append(f"\033[1;32m  > {title}\033[0m" if step == i else f"    {title}")
+        lines += ["", "Arrows to move, Enter to choose", "Swipe to scroll",
+                  f"Last {last} / Mark {marks}", f"Enter {submitted} / Wheel {wheel}"]
+        print("\033[H\033[2J" + "\r\n".join(lines), end="", flush=True)
+
+    try:
+        tty.setraw(0)
+        print("\033[?1049h\033[?1h\033[?1000h\033[?1006h", end="")
+        draw()
+        data = b""
+        while True:
+            chunk = os.read(0, 4096)
+            if not chunk:
+                return
+            data += chunk
+            while data:
+                match = sequence.match(data)
+                if match:
+                    data = data[match.end():]
+                    if match[1]:
+                        last = cursor[match[1].decode()]
+                        step = (step + (-1 if last in ("left", "up") else 1)) % 4
+                    elif int(match[2]) in (64, 65):
+                        last = "wheel"
+                        wheel += 1
+                    else:
+                        last = "mouse"
+                elif data[0] == 27 and len(data) < 32:
+                    break
+                else:
+                    key, data = data[0], data[1:]
+                    if key in (3, 113):
+                        return
+                    if key == 120:
+                        marks += 1
+                        last = "mark"
+                    elif key == 13:
+                        submitted += 1
+                        last = "enter"
+                    else:
+                        last = "other"
+                event("prompt-events-" + sys.argv[1], last)
+                draw()
+    finally:
+        print("\033[?1006l\033[?1000l\033[?1l\033[?1049l", end="", flush=True)
+        termios.tcsetattr(0, termios.TCSADRAIN, tty_before)
+
+
+def send(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def packet(kind, stream, data=b""):
+    return struct.pack("<BII", kind, stream, len(data)) + data
+
+
+def frame(data):
+    return struct.pack("<I", len(data)) + data
+
+
+def relay(core):
+    """Forward a real Core byte for byte except when a test elects to
+    interrupt one viewer or its ordered receipts. No payloads are logged."""
+    source = core.stdout.fileno()
+    sink = core.stdin.fileno()
+    start = core.stdout.read(36)
+    if len(start) != 36 or not start.startswith(b"MOONBR01"):
+        raise ValueError("no private Core greeting")
+    send(1, start)
+    queues = {0: bytearray(), source: bytearray()}
+    views = {}
+    muted = set()
+    remaining = {}
+    held = {}
+
+    def trigger(action, terminal):
+        try:
+            (home / f"test-{action}-{terminal}").unlink()
+            return True
+        except FileNotFoundError:
+            return False
+
+    def end(stream):
+        views.pop(stream, None)
+        muted.add(stream)
+        send(sink, packet(3, stream))
+        send(1, packet(3, stream))
+
+    def client(kind, stream, data, raw):
+        if kind == 3:
+            views.pop(stream, None)
+        if kind == 2 and len(data) >= 9:
+            tag, terminal = struct.unpack_from("<BI", data, 4)
+            if tag == 9 and len(data) == 9:
+                views[stream] = terminal
+                event(f"trace-{terminal}", "attach")
+            if tag in (18, 21):
+                event(f"trace-{terminal}", "focus")
+            if tag == 4 and trigger("hold", terminal):
+                held[stream] = (terminal, bytearray())
+            if tag == 4 and trigger("receipt", terminal):
+                held[stream] = (terminal, bytearray())
+                for view, owner in list(views.items()):
+                    if owner == terminal:
+                        end(view)
+        send(sink, raw)
+
+    def server(kind, stream, raw):
+        if kind in (2, 3, 4) and stream in muted:
+            return
+        if kind == 3:
+            views.pop(stream, None)
+        if kind == 2 and stream in held:
+            held[stream][1].extend(raw)
+            return
+        send(1, raw)
+
+    while True:
+        ready, _, _ = select.select(list(queues), [], [], 0.03)
+        for fd in ready:
+            chunk = os.read(fd, 131072)
+            if not chunk:
+                return
+            buf = queues[fd]
+            buf.extend(chunk)
+            while len(buf) >= 9:
+                kind, stream, length = struct.unpack_from("<BII", buf)
+                if length > 32768:
+                    raise ValueError("bad packet length")
+                if len(buf) < 9 + length:
+                    break
+                raw = bytes(buf[:9 + length])
+                del buf[:9 + length]
+                if fd == source:
+                    server(kind, stream, raw)
+                else:
+                    client(kind, stream, raw[9:], raw)
+        for stream, (terminal, data) in list(held.items()):
+            if trigger("release", terminal):
+                send(1, data)
+                del held[stream]
+        for stream, terminal in list(views.items()):
+            if stream in muted:
+                continue
+            if trigger("exhaust", terminal):
+                remaining[terminal] = 6
+            if remaining.get(terminal, 0) > 0:
+                remaining[terminal] -= 1
+                end(stream)
+            elif trigger("end", terminal):
+                end(stream)
+            elif trigger("stall", terminal):
+                muted.add(stream)
+                partial = frame(struct.pack("<BIQ", 8, 80 << 16 | 24, 200))
+                partial += frame(struct.pack("<BI", 6, 3) + b"BAD")
+                send(1, packet(2, stream, partial))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["bridge"]:
+        with subprocess.Popen(["/moonship", "bridge", "serve"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, bufsize=0) as child:
+            relay(child)
+    elif len(sys.argv) == 2 and sys.argv[1].isdecimal() and os.isatty(0):
+        chooser()
+    else:
+        raise SystemExit(1)

@@ -16,9 +16,6 @@ import com.bgnresearch.moonship.bridge.UsageReport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.drop
 
-internal interface PrivatePanel {
-    fun hide()
-}
 
 internal enum class LibrarySection { Chats, Usage, Setup }
 

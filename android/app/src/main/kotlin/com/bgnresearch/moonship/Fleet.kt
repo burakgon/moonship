@@ -23,6 +23,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/** A tool may retain its live session while its own local preview is
+ * open. Leaving that preview for an unrelated page closes the owner too. */
+internal interface PrivatePanel {
+    fun hide()
+    fun keeps(overlay: Panel?) = false
+}
+
 internal sealed interface Panel {
     data object Computers : Panel
     data object Add : Panel
@@ -167,7 +174,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun open(value: Panel) {
         if (panel == value) return
-        (panel as? PrivatePanel)?.hide()
+        val previous = panel
+        for (page in pages) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(value)) {
+            page.hide()
+        }
         selected?.selectedSession?.cancelInput()
         pages.add(value)
     }
