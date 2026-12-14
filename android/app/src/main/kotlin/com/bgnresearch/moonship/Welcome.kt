@@ -83,6 +83,7 @@ private fun Brand(short: Boolean) {
 private fun NewConnection(fleet: Fleet, primary: Boolean) {
     val scan = { fleet.open(Pairing(scanner = true)) }
     if (primary) {
+        CopyText(t(R.string.start_pair), Modifier.padding(horizontal = 4.dp))
         Action(t(R.string.pair_scan), icon = G.ScanQrCode, modifier = Modifier.testTag("welcome-pair"), onClick = scan)
     }
     Group {
@@ -224,6 +225,10 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                         if (host.phase == Phase.Stopped && host.failure == Failure.Keeper) fleet.show(host)
                         else if (p.needsLan() && !host.online) allow { fleet.connect(host) }
                         else fleet.connect(host)
+                    }
+                    if (host.interactive && host.profile.isBridge) {
+                        Destinations(fleet, host, LaunchPoint.Computer)
+                        Spacer(Modifier.height(5.dp))
                     }
                     if (host.canReadVideo) {
                         Rule()

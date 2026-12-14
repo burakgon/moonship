@@ -45,10 +45,11 @@ internal fun Terminals(fleet: Fleet, host: Computer) {
     val filter = query.trim()
     val number = filter.removePrefix("#").toIntOrNull()
     Column(Modifier.fillMaxSize()) {
-        Top(t(R.string.all_terminals), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
+        Top(t(R.string.start_sessions), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
             Tool(G.LayoutGrid, t(R.string.terminal_overview)) { fleet.show(host); host.overview(true) }
             Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { fleet.show(host); host.newTerminal() }
         }
+        Destinations(fleet, host, LaunchPoint.Sessions)
         Field(query, t(R.string.terminal_filter), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), icon = G.Search) {
             query = it
         }

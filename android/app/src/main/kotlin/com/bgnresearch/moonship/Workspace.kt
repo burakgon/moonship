@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -136,8 +138,12 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 598.dp || folded
         LaunchedEffect(wide) { host.expandWorkspace(wide) }
+        val shortcuts = active != null && maxHeight >= 410.dp
         Column(Modifier.fillMaxSize()) {
-            if (!host.fullScreen) WorkspaceHeader(state, wide)
+            if (!host.fullScreen) {
+                WorkspaceHeader(state, wide, shortcuts)
+                if (shortcuts) Destinations(fleet, host, LaunchPoint.Workspace)
+            }
             Status(fleet, host)
             val tree = host.group
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -146,7 +152,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                     if (host.fullScreen) ReturnButton(host)
                     val preview = host.floating?.let(host.sessions::get)
                     if (preview != null && preview.id !in tree.ids && !host.overview) Floating(preview)
-                } else NoTerminal(host)
+                } else NoTerminal(fleet, host)
             }
             if (active != null) {
                 val pending = host.pendingClose.firstOrNull()
@@ -179,7 +185,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
 }
 
 @Composable
-private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean) {
+private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boolean) {
     val host = state.host
     val current = host.selectedSession
     val fleet = state.fleet
@@ -190,7 +196,8 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean) {
         Tool(G.PanelLeft, t(R.string.computers), Modifier.testTag("computers")) { fleet.home() }
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClickLabel = t(R.string.all_terminals)) {
+                .then(if (shortcuts) Modifier else Modifier.testTag("workspace-sessions"))
+                .clickable(role = Role.Button, onClickLabel = t(R.string.start_sessions)) {
                     fleet.open(Panel.Terminals(host))
                 }.padding(horizontal = 5.dp, vertical = 5.dp),
         ) {
@@ -210,6 +217,9 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (!shortcuts && current != null && host.profile.isBridge) {
+            Tool(G.Bot, t(R.string.agents), Modifier.testTag("workspace-agents")) { fleet.openAgents(host) }
         }
         if (wide && current != null) {
             ActivityTool(fleet)
@@ -259,16 +269,40 @@ private fun Status(fleet: Fleet, host: Computer) {
 }
 
 @Composable
-private fun NoTerminal(host: Computer) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (host.online) Column(Modifier.widthIn(max = 382.dp).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Glyph(G.SquareTerminal, size = 42.dp)
-            Text(t(R.string.terminal_first), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-            Text(t(R.string.terminal_first_note), textAlign = TextAlign.Center, color = ink.muted)
-            Action(t(R.string.new_terminal), icon = G.Plus, modifier = Modifier.testTag("first-terminal")) { host.newTerminal() }
+private fun NoTerminal(fleet: Fleet, host: Computer) {
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+        if (host.online) Column(
+            Modifier.widthIn(max = 482.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(ink.good.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center) { Glyph(G.LaptopMinimalCheck, size = 32.dp, tint = ink.good) }
+            Text(t(R.string.start_connected), color = ink.text, textAlign = TextAlign.Center,
+                fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 31.sp)
+            Group {
+                Detail(t(R.string.new_terminal), Modifier.testTag("first-terminal"), icon = G.SquareTerminal,
+                    subtitle = t(R.string.start_shell_hint)) { host.newTerminal() }
+                if (host.profile.isBridge) {
+                    Rule()
+                    Detail(t(R.string.agents), Modifier.testTag("first-agents"), icon = G.Bot,
+                        subtitle = t(R.string.start_agent_hint)) { fleet.openAgents(host) }
+                }
+                if (host.canUseFiles) {
+                    Rule()
+                    Detail(t(R.string.files), Modifier.testTag("first-files"), icon = G.Folder) {
+                        fleet.open(FileBrowser(host, null))
+                    }
+                }
+                if (host.canReadVideo) {
+                    Rule()
+                    Detail(t(R.string.live_screens), Modifier.testTag("first-screens"), icon = G.Monitor) {
+                        fleet.open(LivePage(host))
+                    }
+                }
+            }
             if (host.profile.isBridge) TextButton(onClick = { host.perform(Request.restore()) }) {
-                Text(t(R.string.restore_recent))
+                Text(t(R.string.restore_recent), textAlign = TextAlign.Center)
             }
         } else Glyph(G.SquareTerminal, tint = ink.quiet, size = 48.dp)
     }

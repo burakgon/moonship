@@ -4,8 +4,6 @@
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
-    <string name="terminal_first">Start a terminal</string>
-    <string name="terminal_first_note">Open a shell or continue work from your computer.</string>
     <string name="terminal_wait">Receiving terminal…</string>
     <string name="terminal_paused">Last screen · Read only</string>
     <string name="terminal_unconfirmed">Some keystrokes may not have arrived. Check the command before continuing. Nothing will be resent.</string>

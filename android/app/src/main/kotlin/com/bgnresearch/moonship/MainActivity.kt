@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                     onDispose { }
                 }
                 CompositionLocalProvider(LocalFold provides fold, LocalFleet provides fleet) {
-                    Root(fleet, ::authenticate)
+                    ClientWindow(fleet, ::authenticate)
                 }
             }
         }
@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root(fleet: Fleet, unlock: () -> Unit) {
+internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val host = fleet.selected
     val page = fleet.panel
     val messages = remember(page, host, fleet.locked) { SnackbarHostState() }
@@ -187,6 +187,7 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is WorkspacePage -> WorkspacesScreen(fleet, page)
                             is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
                             is ReviewPage -> ReviewScreen(fleet, page)
+                            is AgentCenter -> AgentCenterScreen(fleet, page)
                             is AgentPage -> AgentScreen(fleet, page)
                             is AgentTabPage -> AgentTabScreen(fleet, page)
                             is Mailbox -> MailboxScreen(page)

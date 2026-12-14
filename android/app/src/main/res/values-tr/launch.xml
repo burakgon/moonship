@@ -1,0 +1,25 @@
+<resources>
+    <string name="start_pair">Bilgisayarınızda Moonship’i açın ve Computers → Connect phone yolunu izleyin.</string>
+    <string name="start_sessions">Oturumlar</string>
+    <string name="start_agent_hint">Soru sorun, görev verin veya bir ajanı kendi sekmesinde açın.</string>
+    <string name="start_shell_hint">Bu bilgisayarda komut çalıştırın.</string>
+    <string name="start_connected">Bağlandınız</string>
+    <string name="agent_context">Çalışma klasörü</string>
+    <string name="agent_select_folder">Terminal seç</string>
+    <string name="agent_context_empty">İlk mesajınız veya ajan sekmeniz için bu bilgisayarda bir terminal gerekir. Terminali açmadan önce size soracağız.</string>
+    <string name="agent_new_context">Önce terminal açılsın mı?</string>
+    <string name="agent_context_detail">%1$s bilgisayarında ana klasörünüzde bir terminal açılır. Mesaj göndermeden veya program başlatmadan önce klasörü gözden geçirebilirsiniz.</string>
+    <string name="agent_context_open">Terminal aç</string>
+    <string name="agent_context_stale">Etkin terminal veya bağlantı değişti. Devam etmeden önce terminal listesini kontrol edin.</string>
+    <string name="agent_context_uncertain">Bilgisayar bir terminal açmış olabilir. Yeniden açmadan önce Oturumlar’ı kontrol edin.</string>
+    <string name="agent_context_busy">Terminal açılıyor…</string>
+    <string name="agent_chat_title">Ajana yaz</string>
+    <string name="agent_chat_note">Projeniz hakkında soru sorun veya değişiklik istemek için Görev’i seçin.</string>
+    <string name="agent_console_note">Bir kodlama ajanını etkileşimli terminalde çalıştırın. Hangi araçları kullanacağını siz seçersiniz.</string>
+    <string name="agent_inbox_note">Bilgisayarlarınızdaki yanıtları okuyun ve soruları cevaplayın.</string>
+    <string name="agent_local_tools">Bu bilgisayarda</string>
+    <string name="agent_available">Kullanılabilir ajanlar</string>
+    <string name="agent_resume_title">Yazışmayı sürdür</string>
+    <string name="agent_waiting_badge">Yanıt bekliyor</string>
+    <string name="agent_recent_work">Son ajan etkinliği</string>
+</resources>

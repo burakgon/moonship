@@ -421,31 +421,54 @@ private fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                 enabled = draft.text.isEmpty() && waiting == null && editable) { Text(t(R.string.agent_recalled)) }
             Tool(G.Trash, t(R.string.agent_discard), color = ink.danger) { page.dialog = AgentDialog.DiscardRecall }
         }
+        @Composable fun AgentPermissions() {
+            fun select(task: Boolean) {
+                if (page.draft === draft && draft.editable && !page.busy && page.waiting == null && !draft.stale(null)) {
+                    draft.task = task
+                }
+            }
+            if (waiting != null) {
+                FilterChip(task, {}, { Text(title) }, enabled = false,
+                    leadingIcon = { Glyph(if (task) G.Pencil else G.CircleQuestionMark,
+                        tint = if (task) ink.warning else ink.tint, size = 16.dp) })
+            } else {
+                FilterChip(!task, { select(false) }, { Text(t(R.string.agent_ask)) },
+                    Modifier.testTag("agent-ask"), enabled = editable,
+                    leadingIcon = { Glyph(G.CircleQuestionMark, size = 16.dp) })
+                FilterChip(task, { select(true) }, { Text(t(R.string.agent_task)) },
+                    Modifier.testTag("agent-mode"), enabled = editable,
+                    leadingIcon = { Glyph(G.Pencil, tint = if (task) ink.warning else ink.tint, size = 16.dp) })
+            }
+            if (page.isNew && page.modern) FilterChip(draft.tab, { draft.tab = !draft.tab },
+                { Text(t(R.string.agent_tab)) }, Modifier.testTag("agent-tab"), enabled = editable,
+                leadingIcon = { Glyph(G.PanelsTopLeft, size = 15.dp) })
+        }
+        @Composable fun ProviderChoice() {
+            if (page.isNew) {
+                AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle().ifEmpty { t(R.string.agent_choose) }) },
+                    Modifier.testTag("agent-program"), enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
+                if (page.fetching) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                else if (page.options.models.isNotEmpty()) {
+                    val model = page.model?.title ?: t(R.string.agent_model)
+                    val label = listOf(model, draft.model.effort).filter(String::isNotEmpty).joinToString(" · ")
+                    AssistChip({ page.dialog = AgentDialog.Models }, { Text(label) }, Modifier.testTag("agent-model"),
+                        enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
+                }
+            } else {
+                AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle() + " · #${page.destination}") },
+                    Modifier.testTag("agent-program"), enabled = !draft.sending, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
+            }
+        }
         if (!short || !page.isNew || !page.wide) {
+            val split = page.isNew && !short
+            if (split) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProviderChoice()
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    task, { draft.task = !draft.task }, { Text(title) },
-                    modifier = Modifier.testTag("agent-mode"), enabled = waiting == null && editable,
-                    leadingIcon = { Glyph(if (task) G.Pencil else G.CircleQuestionMark,
-                        tint = if (task) ink.warning else ink.tint, size = 16.dp) },
-                )
-                if (page.isNew) {
-                    AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle().ifEmpty { t(R.string.agent_choose) }) },
-                        Modifier.testTag("agent-program"), enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-                    if (page.fetching) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                    else if (page.options.models.isNotEmpty()) {
-                        val model = page.model?.title ?: t(R.string.agent_model)
-                        val label = listOf(model, draft.model.effort).filter(String::isNotEmpty).joinToString(" · ")
-                        AssistChip({ page.dialog = AgentDialog.Models }, { Text(label) }, Modifier.testTag("agent-model"),
-                            enabled = editable, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-                    }
-                    if (page.modern) FilterChip(draft.tab, { draft.tab = !draft.tab }, { Text(t(R.string.agent_tab)) },
-                        Modifier.testTag("agent-tab"), enabled = editable, leadingIcon = { Glyph(G.PanelsTopLeft, size = 15.dp) })
-                } else {
-                    AssistChip({ page.dialog = AgentDialog.Program }, { Text(page.program.agentTitle() + " · #${page.destination}") },
-                        Modifier.testTag("agent-program"), enabled = !draft.sending, trailingIcon = { Glyph(G.ChevronDown, size = 15.dp) })
-                }
+                AgentPermissions()
+                if (!split) ProviderChoice()
             }
         }
         References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
