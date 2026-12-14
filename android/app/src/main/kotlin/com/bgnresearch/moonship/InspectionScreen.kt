@@ -54,7 +54,7 @@ internal fun WebInspectorSheet(fleet: Fleet, page: BrowserPage, source: WebInspe
         if (source.valid && !source.pick) {
             val active = BrowserDebugging.owner === tab
             Group {
-                Toggle(t(R.string.inspect_debug), active, t(R.string.inspect_debug_note), G.Cable,
+                Toggle(t(R.string.inspect_debug), active, subtitle = t(R.string.inspect_debug_note), icon = G.Cable,
                     enabled = active || BrowserDebugging.allowed(tab)) {
                     if (it) source.debug = true else BrowserDebugging.disable(tab)
                 }

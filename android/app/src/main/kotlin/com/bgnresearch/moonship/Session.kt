@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
@@ -119,8 +120,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var history by mutableStateOf<TerminalHistoryPosition?>(null)
         private set
     var selection by mutableStateOf<TerminalSelection?>(null)
-    var modifiers by mutableStateOf(0)
-    var locked by mutableStateOf(0)
+    var modifiers by mutableIntStateOf(0)
+    var locked by mutableIntStateOf(0)
     var keyboard by mutableStateOf(false)
     var arrows by mutableStateOf(false)
     var previousKeys: KeyLayout? = null

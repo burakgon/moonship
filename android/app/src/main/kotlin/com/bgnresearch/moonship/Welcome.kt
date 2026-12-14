@@ -305,7 +305,7 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                     Rule()
                     val title = if (p.usesStandby) t(R.string.standby_status, t(host.standby.state.label))
                         else t(R.string.standby_enable)
-                    Toggle(title, p.usesStandby, t(R.string.standby_explanation), G.Network,
+                    Toggle(title, p.usesStandby, subtitle = t(R.string.standby_explanation), icon = G.Network,
                         modifier = Modifier.testTag("manage-standby")) { host.change(p.copy(standby = it)) }
                 }
                 if (p.access != null && p.canEnroll) {

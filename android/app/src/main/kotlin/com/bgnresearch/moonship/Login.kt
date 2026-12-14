@@ -282,7 +282,7 @@ internal fun AddressForm(fleet: Fleet, form: Address) {
                 Toggle(t(R.string.connect_on_launch), form.launch, icon = G.Plug) { form.launch = it }
                 if (form.mode == Mode.Moonship && form.method == "none") {
                     Rule()
-                    Toggle(t(R.string.route_prefer), form.prefer, t(R.string.route_prefer_hint), G.Radio) {
+                    Toggle(t(R.string.route_prefer), form.prefer, subtitle = t(R.string.route_prefer_hint), icon = G.Radio) {
                         form.prefer = it
                     }
                 }
@@ -381,7 +381,7 @@ internal fun LoginForm(fleet: Fleet, form: SignIn) {
             }
         }
         Group {
-            Toggle(t(R.string.remember_login), form.remember, t(R.string.remember_hint), G.LockKeyhole,
+            Toggle(t(R.string.remember_login), form.remember, subtitle = t(R.string.remember_hint), icon = G.LockKeyhole,
                 enabled = !form.busy) { form.remember = it }
         }
         if (form.usingKey && form.publicKey != null && !form.remember) CopyText(t(R.string.remember_generated))

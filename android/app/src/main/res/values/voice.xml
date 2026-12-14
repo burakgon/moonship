@@ -6,7 +6,6 @@
     <string name="voice_finishing">Finishing…</string>
     <string name="voice_review">Transcript</string>
     <string name="voice_add">Add to draft</string>
-    <string name="voice_language">Speech language</string>
     <string name="voice_unavailable">This device has no on-device speech recognition. You can still type below.</string>
     <string name="voice_missing">Android needs a language model on this device. Download it now or keep typing.</string>
     <string name="voice_download">Download %1$s</string>

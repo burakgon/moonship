@@ -10,10 +10,7 @@
     <string name="all_computers">All computers</string>
     <string name="all_activity">All activity</string>
     <string name="no_attention">No requests waiting</string>
-    <string name="needs_decision">Needs a decision</string>
-    <string name="restart">Restart</string>
     <string name="attention_filter">Search by computer, agent or folder</string>
     <string name="inbox">Inbox</string>
-    <string name="recent_activity">Recent activity</string>
     <string name="attention_hint">Waiting requests appear here while your computers are connected.</string>
 </resources>

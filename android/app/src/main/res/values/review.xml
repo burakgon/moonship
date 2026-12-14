@@ -2,7 +2,6 @@
     <string name="review_history">History</string>
     <string name="review_compare">Compare branches</string>
     <string name="review_commits">Commits</string>
-    <string name="review_branches">Branches</string>
     <string name="review_working">Working tree</string>
     <string name="review_staged">Staged</string>
     <string name="review_unstaged">Unstaged</string>
@@ -49,12 +48,7 @@
     <string name="review_removed">Note removed</string>
     <string name="review_discard">Discard this edit?</string>
     <string name="review_discard_hint">Your unsaved comment will be lost.</string>
-    <string name="review_draft">Review draft</string>
-    <string name="review_on">%1$s on %2$s</string>
-    <string name="review_original">Original excerpt</string>
     <string name="review_folder">Git folder</string>
     <string name="review_change_directory">Choose Git folder</string>
-    <string name="review_root">Repository root</string>
-    <string name="review_saved">Note saved</string>
     <string name="review_unavailable">This review is no longer current. Refresh it first.</string>
 </resources>

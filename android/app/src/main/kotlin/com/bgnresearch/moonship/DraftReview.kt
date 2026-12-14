@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 internal fun DraftSettings(center: DraftCenter) {
     var action by remember { mutableStateOf<Int?>(null) }
     Group {
-        Toggle(t(R.string.draft_recovery), center.enabled, t(R.string.draft_setting_hint), icon = G.LockKeyhole,
+        Toggle(t(R.string.draft_recovery), center.enabled, subtitle = t(R.string.draft_setting_hint), icon = G.LockKeyhole,
             enabled = !center.busy) { action = if (it) R.string.draft_enable else R.string.draft_disable }
         if (center.enabled) {
             Rule()

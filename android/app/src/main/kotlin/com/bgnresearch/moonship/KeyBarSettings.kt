@@ -91,7 +91,7 @@ internal fun KeyBarSettings(fleet: Fleet) {
             Rule()
             Toggle(t(R.string.keep_keyboard), settings.keepKeyboard, icon = G.Keyboard) { settings.toggle("keepKeyboard", it) }
             Rule()
-            Toggle(t(R.string.bar_manual), layout.manual, t(R.string.bar_manual_hint), G.KeyboardOff) {
+            Toggle(t(R.string.bar_manual), layout.manual, subtitle = t(R.string.bar_manual_hint), icon = G.KeyboardOff) {
                 settings.keys(layout.copy(manual = it))
             }
             Rule()

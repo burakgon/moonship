@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Bridge
@@ -104,7 +105,7 @@ internal class Computer(
         private set
     var overview by mutableStateOf(false)
         private set
-    var connectionId by mutableStateOf(0L)
+    var connectionId by mutableLongStateOf(0L)
         private set
     var hasLogin by mutableStateOf(initial.login != null)
         private set

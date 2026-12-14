@@ -18,7 +18,7 @@
     <string name="agent_tab_uncertain">Yeni sekme doğrulanamadı. Yeniden başlatmadan önce tüm terminalleri kontrol edin.</string>
     <string name="agent_tab_declined">Bilgisayar isteği reddetti. Klasörü ve kurulu ajanı kontrol edip Yeni ajan sekmesi ekranını tekrar açın.</string>
     <string name="agent_tab_mcp">Diğer MCP istemcileri</string>
-    <string name="agent_tab_mcp_note">MCP istemcinizde stdio seçin. İstemci bağımsız değişken sorarsa moonship sonrasındaki her sözcüğü ayrı ayrı girin.</string>
+    <string name="agent_tab_mcp_note">MCP istemcinizde stdio seçin. İstemci bağımsız değişken sorarsa moonship sonrasındaki her sözcüğü ayrı bir değer olarak girin.</string>
     <string name="agent_tab_copy">Sunucu komutunu kopyala</string>
     <string name="agent_tab_stale">Klasör, terminal veya bağlantı değişti. Yeni ajan sekmesi ekranını istediğiniz klasörden tekrar açın.</string>
     <string name="agent_tab_other">Başka istemci</string>

@@ -1,10 +1,8 @@
 <resources>
-    <string name="terminal_open">Open terminal</string>
     <plurals name="terminal_count">
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
-    <string name="terminal_wait">Receiving terminal…</string>
     <string name="terminal_paused">Last screen · Read only</string>
     <string name="terminal_unconfirmed">Some keystrokes may not have arrived. Check the command before continuing. Nothing will be resent.</string>
     <string name="terminal_missed">Input stopped because a key couldn’t be sent. Check the command before continuing.</string>
@@ -14,15 +12,11 @@
     <string name="terminal_name">Terminal name</string>
     <string name="terminal_find">Find in terminal</string>
     <string name="terminal_filter">Name, folder, agent or number</string>
-    <string name="terminal_actions">Terminal actions</string>
     <string name="terminal_zoom">Zoom pane</string>
     <string name="terminal_restore">Show split panes</string>
     <string name="terminal_overview">Terminal overview</string>
-    <string name="terminal_split">Split terminal</string>
     <string name="split_right">Split right</string>
     <string name="split_below">Split below</string>
-    <string name="split_left">Split left</string>
-    <string name="split_above">Split above</string>
     <string name="detach_pane">Move to its own tab</string>
     <string name="balance_panes">Balance panes</string>
     <string name="pin">Pin</string>
@@ -55,7 +49,6 @@
     <string name="terminal_clipboard">The computer offers text to copy</string>
     <string name="terminal_link">Open link</string>
     <string name="terminal_link_here">Open on this device</string>
-    <string name="terminal_link_computer">Open on computer</string>
     <string name="terminal_link_review">Check the address before opening it.</string>
     <string name="terminal_link_unavailable">No compatible app could open this address.</string>
     <string name="terminal_keyboard">Show keyboard</string>
@@ -77,10 +70,7 @@
     <string name="compose_target">To %1$s on %2$s</string>
     <string name="compose_confirm">Send to %1$s?</string>
     <string name="compose_enter_hint">This inserts the text and presses Return. A shell may run the command immediately.</string>
-    <string name="compose_keep">Keep draft</string>
     <string name="compose_discard">Discard draft</string>
-    <string name="compose_clear">Clear this draft?</string>
-    <string name="compose_review_controls">Check the text for control characters before sending.</string>
     <string name="rename">Rename</string>
     <string name="move_earlier">Move earlier</string>
     <string name="move_later">Move later</string>
@@ -88,12 +78,6 @@
     <string name="split_drag">Resize split</string>
     <string name="restore_recent">Restore closed terminals</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
-    <string name="active_workspace">Current workspace</string>
-    <string name="screen">Screen</string>
-    <string name="copy_mode">Copy mode</string>
-    <string name="active_tab">Active tab</string>
-    <string name="terminal_switch_next">Next terminal</string>
-    <string name="terminal_switch_previous">Previous terminal</string>
     <string name="terminal_restoring">Restoring this screen…</string>
     <string name="terminal_interrupted">This screen paused. Refresh to continue.</string>
     <string name="terminal_refresh">Refresh this screen</string>

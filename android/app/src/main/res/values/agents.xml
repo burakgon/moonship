@@ -14,8 +14,6 @@
     <string name="agent_uncertain">Delivery is unconfirmed. Check the conversation before trying again.</string>
     <string name="agent_too_long">This message is too long. Trim it to 16 KB or less.</string>
     <string name="agent_new">New conversation</string>
-    <string name="agent_new_folder">New conversation in %1$s</string>
-    <string name="agent_recent">Conversations</string>
     <string name="agent_no_inbox">No conversations yet</string>
     <string name="agent_inbox_hint">Start by asking an agent about the project in this terminal.</string>
     <string name="agent_older">This version shows updates for the opening terminal. Update Moonship on your computer for the full inbox and separate tabs.</string>
@@ -45,7 +43,6 @@
     <string name="agent_prompt_test">Which important edge cases are missing from the tests? Start with the changed files.</string>
     <string name="agent_helper">Helper</string>
     <string name="agent_tab">Separate tab</string>
-    <string name="agent_destination">Open as</string>
     <string name="agent_as_terminal">Send and open terminal</string>
     <string name="agent_terminal_hint">Start a conversation in a new terminal as yourself.</string>
     <string name="agent_send">Send</string>
@@ -54,7 +51,6 @@
     <string name="agent_reply_task">Reply to task</string>
     <string name="agent_draft">Draft</string>
     <string name="agent_message">Message</string>
-    <string name="agent_message_to">Message %1$s</string>
     <string name="agent_search">Search messages</string>
     <string name="agent_history_index">Messages</string>
     <string name="agent_reply_stale">A question changed while you were writing. Your draft is safe.</string>
@@ -74,9 +70,7 @@
     <string name="agent_resume_hint">The agent will run the paused messages in order.</string>
     <string name="agent_collect">Mark as collected</string>
     <string name="agent_collect_hint">This removes the result from the opening agent’s inbox. You can still read it here.</string>
-    <string name="agent_unread">Waiting for the opener</string>
     <string name="agent_draft_full">Expand draft</string>
-    <string name="agent_answer">Answer</string>
     <string name="agent_quote">Quote and comment</string>
     <string name="agent_comment">Comment</string>
     <string name="agent_add_quote">Add to draft</string>
@@ -91,17 +85,10 @@
     <string name="agent_attach_clip">Add clipboard text</string>
     <string name="agent_jump_recent">Jump to latest message</string>
     <string name="agent_thread">Conversation</string>
-    <string name="agent_folder">Project folder</string>
     <string name="agent_model_missing">Couldn’t read the models. You can use the default or try again.</string>
     <string name="agent_filter">Agent or message</string>
-    <string name="agent_use_new">New task in %1$s</string>
-    <string name="agent_question_title">Open questions</string>
-    <string name="agent_question_hint">Open this terminal to answer the questions. The agent is still working.</string>
     <string name="agent_dismiss">Dismiss reminder</string>
     <string name="agent_dismiss_hint">This clears the current reminder without replying or sending keys.</string>
-    <string name="agent_live">Live status</string>
-    <string name="agent_insert">Insert text</string>
-    <string name="agent_permission_banner">Allows file changes</string>
     <string name="agent_start_title">Send and open this conversation?</string>
     <string name="agent_body_source">From terminal #%1$d</string>
     <string name="agent_show_owner">Open original terminal</string>

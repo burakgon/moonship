@@ -14,8 +14,6 @@
     <string name="agent_uncertain">Mesajın ulaştığı doğrulanamadı. Tekrar denemeden önce yazışmayı kontrol edin.</string>
     <string name="agent_too_long">Mesaj çok uzun. En fazla 16 KB olacak şekilde kısaltın.</string>
     <string name="agent_new">Yeni yazışma</string>
-    <string name="agent_new_folder">%1$s içinde yeni yazışma</string>
-    <string name="agent_recent">Yazışmalar</string>
     <string name="agent_no_inbox">Henüz yazışma yok</string>
     <string name="agent_inbox_hint">Başlamak için bu terminaldeki proje hakkında bir ajana soru sorun.</string>
     <string name="agent_older">Bu sürüm yalnızca başlatan terminalin güncellemelerini gösterir. Tüm gelen kutusu ve ayrı sekmeler için bilgisayarınızdaki Moonship’i güncelleyin.</string>
@@ -45,7 +43,6 @@
     <string name="agent_prompt_test">Testlerde hangi önemli uç durumlar eksik? Değişen dosyalardan başla.</string>
     <string name="agent_helper">Yardımcı</string>
     <string name="agent_tab">Ayrı sekme</string>
-    <string name="agent_destination">Açılış biçimi</string>
     <string name="agent_as_terminal">Gönder ve terminali aç</string>
     <string name="agent_terminal_hint">Kendi adınıza yeni bir terminalde yazışma başlatın.</string>
     <string name="agent_send">Gönder</string>
@@ -54,7 +51,6 @@
     <string name="agent_reply_task">Görevi yanıtla</string>
     <string name="agent_draft">Taslak</string>
     <string name="agent_message">Mesaj</string>
-    <string name="agent_message_to">%1$s için mesaj</string>
     <string name="agent_search">Mesajlarda ara</string>
     <string name="agent_history_index">Mesajlar</string>
     <string name="agent_reply_stale">Siz yazarken soru değişti. Taslağınız korundu.</string>
@@ -74,9 +70,7 @@
     <string name="agent_resume_hint">Ajan duraklatılmış mesajları sırayla işleyecek.</string>
     <string name="agent_collect">Teslim alındı olarak işaretle</string>
     <string name="agent_collect_hint">Sonuç, başlatan ajanın gelen kutusundan kaldırılır. Buradan okumaya devam edebilirsiniz.</string>
-    <string name="agent_unread">Başlatan ajanın alması bekleniyor</string>
     <string name="agent_draft_full">Taslağı genişlet</string>
-    <string name="agent_answer">Yanıt</string>
     <string name="agent_quote">Alıntı yap ve yorumla</string>
     <string name="agent_comment">Yorum</string>
     <string name="agent_add_quote">Taslağa ekle</string>
@@ -91,17 +85,10 @@
     <string name="agent_attach_clip">Panodaki metni ekle</string>
     <string name="agent_jump_recent">Son mesaja git</string>
     <string name="agent_thread">Yazışma</string>
-    <string name="agent_folder">Proje klasörü</string>
     <string name="agent_model_missing">Modeller okunamadı. Varsayılanı kullanabilir veya yeniden deneyebilirsiniz.</string>
     <string name="agent_filter">Ajan veya mesaj</string>
-    <string name="agent_use_new">%1$s içinde yeni görev</string>
-    <string name="agent_question_title">Açık sorular</string>
-    <string name="agent_question_hint">Soruları yanıtlamak için bu terminali açın. Ajan çalışmaya devam ediyor.</string>
     <string name="agent_dismiss">Hatırlatmayı kapat</string>
     <string name="agent_dismiss_hint">Bu işlem yanıt ya da tuş göndermeden mevcut hatırlatmayı kaldırır.</string>
-    <string name="agent_live">Canlı durum</string>
-    <string name="agent_insert">Metin ekle</string>
-    <string name="agent_permission_banner">Dosya düzenleyebilir</string>
     <string name="agent_start_title">Bu yazışma gönderilip açılsın mı?</string>
     <string name="agent_body_source">%1$d numaralı terminalden</string>
     <string name="agent_show_owner">Başlatan terminali aç</string>

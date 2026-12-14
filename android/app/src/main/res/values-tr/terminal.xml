@@ -1,10 +1,8 @@
 <resources>
-    <string name="terminal_open">Terminal aç</string>
     <plurals name="terminal_count">
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminal</item>
     </plurals>
-    <string name="terminal_wait">Terminal alınıyor…</string>
     <string name="terminal_paused">Son ekran · Salt okunur</string>
     <string name="terminal_unconfirmed">Bazı tuşlar ulaşmamış olabilir. Devam etmeden önce komutu kontrol edin. Hiçbir tuş yeniden gönderilmez.</string>
     <string name="terminal_missed">Bir tuş gönderilemediği için giriş durdu. Devam etmeden önce komutu kontrol edin.</string>
@@ -14,15 +12,11 @@
     <string name="terminal_name">Terminal adı</string>
     <string name="terminal_find">Terminalde bul</string>
     <string name="terminal_filter">Ad, klasör, ajan veya numara</string>
-    <string name="terminal_actions">Terminal işlemleri</string>
     <string name="terminal_zoom">Bölmeyi büyüt</string>
     <string name="terminal_restore">Bölmeleri göster</string>
     <string name="terminal_overview">Terminallere genel bakış</string>
-    <string name="terminal_split">Terminali böl</string>
     <string name="split_right">Sağa böl</string>
     <string name="split_below">Aşağı böl</string>
-    <string name="split_left">Sola böl</string>
-    <string name="split_above">Yukarı böl</string>
     <string name="detach_pane">Kendi sekmesine taşı</string>
     <string name="balance_panes">Bölmeleri dengele</string>
     <string name="pin">Sabitle</string>
@@ -55,7 +49,6 @@
     <string name="terminal_clipboard">Bilgisayar kopyalanacak metin öneriyor</string>
     <string name="terminal_link">Bağlantıyı aç</string>
     <string name="terminal_link_here">Bu cihazda aç</string>
-    <string name="terminal_link_computer">Bilgisayarda aç</string>
     <string name="terminal_link_review">Açmadan önce adresi kontrol edin.</string>
     <string name="terminal_link_unavailable">Bu adresi açabilecek uyumlu bir uygulama bulunamadı.</string>
     <string name="terminal_keyboard">Klavyeyi göster</string>
@@ -77,10 +70,7 @@
     <string name="compose_target">%2$s bilgisayarında %1$s hedefine</string>
     <string name="compose_confirm">%1$s hedefine gönderilsin mi?</string>
     <string name="compose_enter_hint">Metin eklenir ve Enter’a basılır. Kabuk komutu hemen çalıştırabilir.</string>
-    <string name="compose_keep">Taslağı koru</string>
     <string name="compose_discard">Taslağı sil</string>
-    <string name="compose_clear">Bu taslak silinsin mi?</string>
-    <string name="compose_review_controls">Göndermeden önce metindeki denetim karakterlerini kontrol edin.</string>
     <string name="rename">Yeniden adlandır</string>
     <string name="move_earlier">Öne taşı</string>
     <string name="move_later">Arkaya taşı</string>
@@ -88,12 +78,6 @@
     <string name="split_drag">Bölme boyutunu değiştir</string>
     <string name="restore_recent">Kapalı terminalleri geri yükle</string>
     <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki terminaller artık bulunmayabilir.</string>
-    <string name="active_workspace">Geçerli çalışma alanı</string>
-    <string name="screen">Ekran</string>
-    <string name="copy_mode">Kopyalama modu</string>
-    <string name="active_tab">Etkin sekme</string>
-    <string name="terminal_switch_next">Sonraki terminal</string>
-    <string name="terminal_switch_previous">Önceki terminal</string>
     <string name="terminal_restoring">Ekran yeniden yükleniyor…</string>
     <string name="terminal_interrupted">Bu ekran durakladı. Devam etmek için yenileyin.</string>
     <string name="terminal_refresh">Bu ekranı yenile</string>

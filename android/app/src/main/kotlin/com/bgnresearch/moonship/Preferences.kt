@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.Context
 import androidx.core.content.edit
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Failure
@@ -15,9 +16,9 @@ class Preferences(context: Context) {
 
     var theme by mutableStateOf(file.getString("theme", "system") ?: "system")
         private set
-    var fontSize by mutableStateOf(file.getFloat("size", 13f).coerceIn(8f, 30f))
+    var fontSize by mutableFloatStateOf(file.getFloat("size", 13f).coerceIn(8f, 30f))
         private set
-    var lineSpacing by mutableStateOf(file.getFloat("spacing", 1.18f).coerceIn(1f, 1.8f))
+    var lineSpacing by mutableFloatStateOf(file.getFloat("spacing", 1.18f).coerceIn(1f, 1.8f))
         private set
     var cursor by mutableStateOf(TerminalCursor.entries.getOrNull(file.getInt("cursor", 1)) ?: TerminalCursor.UNDERLINE)
         private set

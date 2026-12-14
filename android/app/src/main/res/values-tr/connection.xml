@@ -1,6 +1,5 @@
 <resources>
     <string name="welcome_tag">Terminalleriniz ve kodlama ajanlarınız her an yanınızda.</string>
-    <string name="welcome_connect">Bilgisayarınıza bağlanın</string>
     <string name="add_computer">Bilgisayar ekle</string>
     <string name="pair_scan">Eşleştirme kodunu tara</string>
     <string name="pair_hint">Bilgisayarınızdaki Moonship’i kullanın</string>
@@ -23,14 +22,9 @@
     <string name="pair_direct_hint">SSH parolası olmadan hızlı ve şifreli erişim</string>
     <string name="pair_verify_ssh">SSH anahtarının bilgisayarınızla eşleştiğini kontrol edin. Moonship eşleştirme kodu bu anahtarı içerir.</string>
     <string name="pair_trust">Güven ve devam et</string>
-    <string name="find_computers">Bilgisayarları bul</string>
-    <string name="find_hint">Yerel ağ veya Tailscale</string>
     <string name="ssh_hint">Sunucu adresi, parola veya özel anahtar kullanın</string>
-    <string name="desktop_hint">Mac, VNC veya RDP</string>
     <string name="manage_computers">Bilgisayarları yönet</string>
-    <string name="account">Hesap</string>
     <string name="hostname">Makine adı veya IP adresi</string>
-    <string name="host">Makine</string>
     <string name="username">Kullanıcı adı</string>
     <string name="port">Bağlantı noktası</string>
     <string name="server_name">Bilgisayar adı (isteğe bağlı)</string>
@@ -72,14 +66,11 @@
     <string name="route_basic">Vekil sunucu yok</string>
     <string name="route_jump">Atlama sunucusu</string>
     <string name="route_jump_hint">SSH girişi kayıtlı bir bilgisayarı kullanın.</string>
-    <string name="route_proxy">Vekil sunucu</string>
     <string name="route_proxy_user">Vekil kullanıcı adı (isteğe bağlı)</string>
     <string name="route_proxy_password">Vekil parolası</string>
     <string name="route_proxy_hint">Vekil giriş bilgileri bu bilgisayarla birlikte şifrelenerek saklanır.</string>
     <string name="route_prefer">Uygunsa Direct kullan</string>
     <string name="route_prefer_hint">SSH girişinden sonra bilgisayarda Moonship Direct’i denetler.</string>
-    <string name="route_standby">İkinci bağlantı yolunu hazır tut</string>
-    <string name="route_standby_hint">Ekran açıkken daha hızlı toparlanır. Ek güç ve veri kullanır.</string>
     <string name="revoke">Erişimi iptal et</string>
     <string name="revoke_direct">Mac’te Direct erişimi iptal edilsin mi?</string>
     <string name="forget_direct">Bu cihazda Direct’i unut</string>
@@ -87,16 +78,13 @@
     <string name="forget_body">Giriş ve bağlantı bilgileri bu cihazdan silinir. Bilgisayardaki çalışmalarınız korunur.</string>
     <string name="key_mismatch">Bilgisayar farklı bir makine anahtarı gönderdi. Yeni bir bağlantı kurmadan önce anahtarı ayrıca doğrulayın.</string>
     <string name="login_unsupported">Moonship başlatılamadı. Bilgisayara yükleyin veya SSH kabuğu kullanın.</string>
-    <string name="other_address">Diğer adres</string>
     <string name="use_ssh_shell">SSH kabuğu kullan</string>
     <string name="locked_title">Moonship kilitli</string>
     <string name="unlock">Kilidi aç</string>
     <string name="unlock_hint">Bilgisayarlarınızı açmak için kimliğinizi doğrulayın.</string>
     <string name="lock_setup">Önce Android ayarlarında bir ekran kilidi belirleyin.</string>
     <string name="use_settings">Bu izni Android ayarlarından değiştirebilirsiniz.</string>
-    <string name="last_used">Son kullanılan</string>
     <string name="no_computers">Henüz bilgisayar yok</string>
-    <string name="connection_saved">Bağlantı kaydedildi</string>
     <string name="verified_login">Doğrulanmış hesap</string>
     <string name="active_route">Etkin yol</string>
     <string name="round_trip">Gidiş dönüş süresi</string>

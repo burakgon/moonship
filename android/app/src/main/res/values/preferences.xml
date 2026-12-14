@@ -25,7 +25,4 @@
     <string name="licenses">Open-source licenses</string>
     <string name="language">Language</string>
     <string name="language_hint">Choose English or Turkish in Android settings.</string>
-    <string name="user_guide">User guide</string>
-    <string name="device_storage">Device storage</string>
-    <string name="settings_saved">Changes are saved automatically on this device.</string>
 </resources>

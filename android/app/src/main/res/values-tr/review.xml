@@ -2,7 +2,6 @@
     <string name="review_history">Geçmiş</string>
     <string name="review_compare">Dalları karşılaştır</string>
     <string name="review_commits">Commit’ler</string>
-    <string name="review_branches">Dallar</string>
     <string name="review_working">Çalışma ağacı</string>
     <string name="review_staged">Hazırlananlar</string>
     <string name="review_unstaged">Hazırlanmayanlar</string>
@@ -49,12 +48,7 @@
     <string name="review_removed">Not kaldırıldı</string>
     <string name="review_discard">Bu düzenleme silinsin mi?</string>
     <string name="review_discard_hint">Kaydedilmemiş yorumunuz silinecek.</string>
-    <string name="review_draft">İnceleme taslağı</string>
-    <string name="review_on">%2$s · %1$s</string>
-    <string name="review_original">Özgün alıntı</string>
     <string name="review_folder">Git klasörü</string>
     <string name="review_change_directory">Git klasörü seç</string>
-    <string name="review_root">Depo kökü</string>
-    <string name="review_saved">Not kaydedildi</string>
     <string name="review_unavailable">Bu inceleme artık güncel değil. Önce yenileyin.</string>
 </resources>

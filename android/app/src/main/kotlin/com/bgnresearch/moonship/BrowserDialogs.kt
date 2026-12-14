@@ -282,7 +282,7 @@ private fun SaveWebPages(page: BrowserPage, tab: WebTab, close: () -> Unit) {
         }
         CopyText(t(R.string.web_storage))
         if (sources.any { it.address.parameters }) Group {
-            Toggle(t(R.string.web_parameters), parameters, t(R.string.web_sensitive)) { parameters = it }
+            Toggle(t(R.string.web_parameters), parameters, subtitle = t(R.string.web_sensitive)) { parameters = it }
         }
         for (item in sources) SelectionContainer { CopyText(item.address.saved(parameters)) }
         ErrorNote(page.problem?.let { t(it) })

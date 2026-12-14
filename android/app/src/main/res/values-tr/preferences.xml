@@ -25,7 +25,4 @@
     <string name="licenses">Açık kaynak lisansları</string>
     <string name="language">Dil</string>
     <string name="language_hint">Android ayarlarından Türkçe veya İngilizce seçin.</string>
-    <string name="user_guide">Kullanım kılavuzu</string>
-    <string name="device_storage">Cihaz depolaması</string>
-    <string name="settings_saved">Değişiklikler bu cihazda otomatik kaydedilir.</string>
 </resources>

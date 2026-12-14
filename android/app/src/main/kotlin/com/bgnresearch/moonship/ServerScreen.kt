@@ -181,7 +181,7 @@ internal fun PortsScreen(fleet: Fleet, page: PortsPage) {
         Group {
             Toggle(t(R.string.web_v6), page.v6, enabled = !page.busy) { page.v6 = it }
             Rule()
-            Toggle(t(R.string.web_retain), page.keep, t(R.string.web_retain_hint), enabled = !page.busy) { page.keep = it }
+            Toggle(t(R.string.web_retain), page.keep, subtitle = t(R.string.web_retain_hint), enabled = !page.busy) { page.keep = it }
         }
         ErrorNote(page.problem?.let { t(it) })
         Action(t(R.string.web_port_review), Modifier.testTag("port-review"), G.ShieldCheck, enabled = page.valid,

@@ -112,7 +112,7 @@ internal fun SettingsScreen(fleet: Fleet) {
         if (match(R.string.privacy, R.string.app_lock, R.string.language)) {
             Section(t(R.string.privacy))
             Group {
-                Toggle(t(R.string.app_lock), p.locked, t(R.string.app_lock_hint), G.LockKeyhole) {
+                Toggle(t(R.string.app_lock), p.locked, subtitle = t(R.string.app_lock_hint), icon = G.LockKeyhole) {
                     if (it && context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
                         fleet.notice = R.string.lock_setup
                     } else p.toggle("lock", it)
