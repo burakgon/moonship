@@ -322,19 +322,21 @@ class TerminalView @JvmOverloads constructor(
         canvas.scale(grid.scale, grid.scale)
         val noMotion = style.reduceMotion || previewOnly
         var hasBlink = false
+        var drewProgram = false
         pages.draw { page, offset ->
             val f = page.frame
             hasBlink = hasBlink || f.hasBlink
             val save = canvas.save()
             canvas.translate(0f, offset * painter.cellHeight)
-            if (!touch.drawProgram(canvas, page, f)) {
+            if (touch.drawProgram(canvas, page, f)) drewProgram = true
+            else {
                 layers.draw(canvas, painter, page, f, blink || noMotion, page !== live)
             }
             searchRange?.let { painter.highlight(canvas, f, it, search = true) }
             selection?.let { painter.highlight(canvas, f, it, search = false) }
             canvas.restoreToCount(save)
         }
-        val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !touch.programMoving
+        val showCaret = !readingHistory && !previewOnly && !awaitingScreen && selection == null && !drewProgram
         val blinkCaret = showCaret && style.blinkCursor && frame.cursor != 0 && hasFocus()
         if (showCaret && (noMotion || !blinkCaret || blink || input.composing.isNotEmpty())) {
             painter.caret(canvas, frame, input.composing, caretBounds, input.cursor)

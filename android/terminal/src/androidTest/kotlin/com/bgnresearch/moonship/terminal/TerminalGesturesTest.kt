@@ -10,6 +10,63 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalGesturesTest {
+    private fun mouse(view: TerminalView, action: Int, x: Float, y: Float, wheel: Float = 0f): Boolean {
+        val t = SystemClock.uptimeMillis()
+        val prop = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val point = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = 1f
+            size = 1f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, wheel)
+        }
+        val event = MotionEvent.obtain(t, t, action, 1, arrayOf(prop), arrayOf(point), 0,
+            MotionEvent.BUTTON_PRIMARY, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        return try {
+            if (action == MotionEvent.ACTION_SCROLL) view.onGenericMotionEvent(event) else view.onTouchEvent(event)
+        } finally { event.recycle() }
+    }
+
+    @Test fun physicalMouseCancelReleasesOnlyAnAcceptedPressOnTheSameLiveTarget() = onMain {
+        TerminalScreen(50, 16).use { screen ->
+            screen.feed("\u001b[?1002h\u001b[?1006h".encodeToByteArray())
+            val events = Events()
+            val view = terminalView(screen, events)
+            val grid = requireNotNull(view.projection)
+            assertTrue(mouse(view, MotionEvent.ACTION_DOWN, grid.colWidth * 2.5f, grid.rowHeight * 3.5f))
+            assertTrue(mouse(view, MotionEvent.ACTION_MOVE, grid.colWidth * 5.5f, grid.rowHeight * 4.5f))
+            assertTrue(mouse(view, MotionEvent.ACTION_CANCEL, 0f, 0f))
+            assertEquals(listOf("\u001b[<0;3;4M", "\u001b[<32;6;5M", "\u001b[<0;6;5m"), events.writes)
+            mouse(view, MotionEvent.ACTION_DOWN, 10f, 10f)
+            view.inputEnabled = false
+            mouse(view, MotionEvent.ACTION_CANCEL, 0f, 0f)
+            assertEquals(4, events.writes.size)
+            view.inputEnabled = true
+            events.accept = false
+            mouse(view, MotionEvent.ACTION_DOWN, 10f, 10f)
+            mouse(view, MotionEvent.ACTION_MOVE, 90f, 100f)
+            mouse(view, MotionEvent.ACTION_CANCEL, 0f, 0f)
+            assertEquals(5, events.writes.size)
+            assertEquals(1, events.rejected)
+        }
+    }
+
+    @Test fun disabledProgramScrollLetsAPreciseWheelReadLocalHistory() = onMain {
+        TerminalScreen(30, 5, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(("line\r\n".repeat(24) + "\u001b[?1002h\u001b[?1006h").encodeToByteArray())
+            val events = Events()
+            val view = terminalView(screen, events)
+            view.programScrollEnabled = false
+            repeat(4) { assertTrue(mouse(view, MotionEvent.ACTION_SCROLL, 50f, 50f, 0.25f)) }
+            assertEquals(screen.first - 3, view.historyPosition?.top)
+            view.scrollToBottom()
+            view.awaitingScreen = true
+            mouse(view, MotionEvent.ACTION_SCROLL, 50f, 50f, 2f)
+            assertFalse(view.readingHistory)
+            assertTrue(events.writes.isEmpty())
+        }
+    }
+
     @Test fun directionalSwipeNeverActivatesOrClaimsOnCancel() = onMain {
         TerminalScreen(70, 24).use { screen ->
             val events = Events().apply { swipe = true }
@@ -40,13 +97,13 @@ class TerminalGesturesTest {
             val events = Events()
             val view = terminalView(screen, events)
             val time = SystemClock.uptimeMillis()
-            fun two(action: Int, distance: Float) {
+            fun two(action: Int, distance: Float, center: Float = 450f) {
                 val properties = Array(2) { i ->
                     MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER }
                 }
                 val points = Array(2) { i ->
                     MotionEvent.PointerCoords().apply {
-                        x = 450f + if (i == 0) -distance / 2 else distance / 2
+                        x = center + if (i == 0) -distance / 2 else distance / 2
                         y = 220f
                         pressure = 1f
                         size = 1f
@@ -74,6 +131,11 @@ class TerminalGesturesTest {
             two(MotionEvent.ACTION_POINTER_DOWN or index, 400f)
             two(MotionEvent.ACTION_POINTER_UP or index, 400f)
             view.event(MotionEvent.ACTION_UP, 250f, 220f)
+            view.event(MotionEvent.ACTION_DOWN, 250f, 220f)
+            two(MotionEvent.ACTION_POINTER_DOWN or index, 400f)
+            two(MotionEvent.ACTION_MOVE, 400f, 280f)
+            two(MotionEvent.ACTION_POINTER_UP or index, 400f, 280f)
+            view.event(MotionEvent.ACTION_UP, 80f, 220f)
             assertEquals(1, events.overviews)
             assertEquals(0, events.activated)
             assertTrue(events.writes.isEmpty())

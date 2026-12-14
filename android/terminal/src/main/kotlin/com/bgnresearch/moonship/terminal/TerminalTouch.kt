@@ -32,6 +32,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var focusX = 0f
     private var focusY = 0f
     private var initialSpan = 0f
+    private var twoTap = false
     private var scale = 1f
     private var anchor: TerminalPosition? = null
     private var program: ProgramScroll? = null
@@ -41,14 +42,13 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var scheduled = false
     private var previousFrame = 0L
     val navigating get() = mode == Mode.SWIPE || mode == Mode.PINCH || mode == Mode.TWO
-    val programMoving get() = program != null
     private val rowHeight get() = max(1f, view.projection?.rowHeight ?: 1f)
     private val horizontal get() = direction == TerminalDirection.LEFT || direction == TerminalDirection.RIGHT
     private val sign get() = if (direction == TerminalDirection.LEFT || direction == TerminalDirection.UP) 1 else -1
     private val extent get() = max(1, if (horizontal) view.width else view.height).toFloat()
 
     private val longPress = Runnable {
-        if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || contact == null) return@Runnable
+        if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || view.awaitingScreen || contact == null) return@Runnable
         mode = Mode.SELECT
         view.parent?.requestDisallowInterceptTouchEvent(true)
         if (view.style.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -59,7 +59,13 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     fun onTouch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> return down(e)
-            MotionEvent.ACTION_CANCEL -> { cancel(); return true }
+            MotionEvent.ACTION_CANCEL -> {
+                // Interception ends an accepted physical drag on its original
+                // pane. Lifecycle cancellation, in contrast, must never write.
+                if (mode == Mode.MOUSE) mouse(e, TerminalMouse.RELEASE, contact)
+                cancel()
+                return true
+            }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.pointerCount == 2 && !view.previewOnly) beginTwo(e) else cancel()
                 return true
@@ -98,7 +104,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         contact = view.projection?.hit(startX, startY)
         tracker = VelocityTracker.obtain().also { it.addMovement(e) }
         mode = Mode.TAP
-        if (view.previewOnly || stoppedByTouch) return true
+        if (view.previewOnly || stoppedByTouch || view.awaitingScreen) return true
         anchor = view.selectionHandle(startX, startY)
         if (anchor != null) {
             mode = Mode.SELECT
@@ -107,16 +113,16 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             view.acceptsPointer && !view.readingHistory && contact != null && e.modifiers() and TerminalKey.SHIFT == 0
         ) {
             mode = Mode.MOUSE
-            mouse(e, TerminalMouse.PRESS)
+            if (!mouse(e, TerminalMouse.PRESS) && mode == Mode.MOUSE) mode = Mode.IGNORE
         } else view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
         return true
     }
 
-    private fun mouse(e: MotionEvent, event: Int) {
-        val hit = view.projection?.hit(e.x, e.y, true) ?: return
-        val live = view.screen ?: return
-        if (!view.acceptsPointer || !live.tracksMouse) return
-        view.write(live.mouse(event, hit.col, hit.row, hit.x, hit.y, e.modifiers()))
+    private fun mouse(e: MotionEvent, event: Int, hit: GridHit? = view.projection?.hit(e.x, e.y, true)): Boolean {
+        val live = view.screen ?: return false
+        if (hit == null || !view.acceptsPointer || view.readingHistory || !live.tracksMouse) return false
+        contact = hit
+        return view.write(live.mouse(event, hit.col, hit.row, hit.x, hit.y, e.modifiers()))
     }
 
     private fun move(e: MotionEvent, x: Float, y: Float) {
@@ -172,7 +178,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             view.callbacks.onSwipe(side, 0f, TerminalGesture.BEGIN)
             return
         }
-        if (abs(dx) > abs(dy) * 1.16f) { mode = Mode.IGNORE; return }
+        if (view.awaitingScreen || abs(dx) > abs(dy) * 1.16f) { mode = Mode.IGNORE; return }
         if (abs(dy) <= abs(dx) * 1.16f) return
         view.clearSelection()
         val hit = contact
@@ -191,7 +197,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     private fun up(e: MotionEvent, x: Float, y: Float) {
         view.removeCallbacks(longPress)
-        if (mode == Mode.PAN || mode == Mode.PROGRAM || mode == Mode.SWIPE || mode == Mode.ALT) move(e, x, y)
+        if (mode == Mode.PAN || mode == Mode.PROGRAM || mode == Mode.SWIPE || mode == Mode.ALT ||
+            mode == Mode.ROWS) move(e, x, y)
         val held = e.eventTime - lastTime >= 95 && abs(y - lastMotionY) < 1.5f * view.density
         tracker?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
         val vx = tracker?.getXVelocity(pointer) ?: 0f
@@ -222,8 +229,9 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         mode = Mode.TWO
         downTime = e.eventTime
         initialSpan = max(1f, span(e))
-        focusX = (e.getX(0) + e.getX(1)) / 2
-        focusY = (e.getY(0) + e.getY(1)) / 2
+        startX = (e.getX(0) + e.getX(1)) / 2
+        startY = (e.getY(0) + e.getY(1)) / 2
+        twoTap = true
         scale = 1f
     }
 
@@ -234,8 +242,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val distance = span(e)
         focusX = (e.getX(0) + e.getX(1)) / 2
         focusY = (e.getY(0) + e.getY(1)) / 2
+        if (hypot(focusX - startX, focusY - startY) > config.scaledTouchSlop) twoTap = false
         if (mode == Mode.TWO && abs(distance - initialSpan) > config.scaledTouchSlop) {
             mode = Mode.PINCH
+            view.parent?.requestDisallowInterceptTouchEvent(true)
             view.callbacks.onPinch(focusX, focusY, 1f, TerminalGesture.BEGIN)
         }
         if (mode == Mode.PINCH) {
@@ -247,13 +257,14 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun finishTwo(e: MotionEvent) {
         updateTwo(e)
         val finished = mode
+        if (finished != Mode.PINCH && finished != Mode.TWO) return
         mode = Mode.IGNORE
         if (finished == Mode.PINCH) view.callbacks.onPinch(focusX, focusY, scale, TerminalGesture.END)
-        else if (e.eventTime - downTime < ViewConfiguration.getLongPressTimeout()) view.callbacks.onOverview()
+        else if (twoTap && e.eventTime - downTime < ViewConfiguration.getLongPressTimeout()) view.callbacks.onOverview()
     }
 
     fun onGenericMotion(e: MotionEvent): Boolean {
-        if (e.actionMasked != MotionEvent.ACTION_SCROLL || view.previewOnly) return false
+        if (e.actionMasked != MotionEvent.ACTION_SCROLL || view.previewOnly || view.awaitingScreen) return false
         val wheel = e.getAxisValue(MotionEvent.AXIS_VSCROLL).takeIf { it != 0f } ?: e.getAxisValue(MotionEvent.AXIS_SCROLL)
         if (!wheel.isFinite() || wheel == 0f) return false
         stop()
@@ -262,10 +273,11 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (steps == 0) return true
         genericRemainder -= steps
         val live = view.screen ?: return false
-        if (!view.readingHistory && (live.tracksMouse || live.alternate)) {
+        if (!view.readingHistory && view.programScrollEnabled && view.acceptsPointer && (live.tracksMouse || live.alternate)) {
             val point = view.projection?.hit(e.x, e.y, true) ?: return false
             return view.sendWheel(steps, point, e.modifiers())
         }
+        if (!pages.canScroll && !view.readingHistory) return false
         view.scrollRows(-steps * 3)
         return true
     }
