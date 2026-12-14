@@ -8,8 +8,17 @@ use std::time::{Duration, Instant};
 /// Reissue a read or a keyed change lost during a Core restart. The
 /// Keeper keeps the Terminal, the receipt and the outstanding question.
 pub(super) fn exchange(call: Call) -> Result<Vec<Turn>, String> {
+    let deadline = match call {
+        Call::WaitInbox { millis, .. } => Some(Instant::now() + Duration::from_millis(millis.into())),
+        _ => None,
+    };
     let mut request = Request::Consult(call);
     for attempt in 0..50 {
+        if let Request::Consult(Call::WaitInbox { millis, .. }) = &mut request
+            && let Some(deadline) = deadline
+        {
+            *millis = deadline.saturating_duration_since(Instant::now()).as_nanos().div_ceil(1_000_000) as u32;
+        }
         match crate::cli::ask_running(&request) {
             Ok(Some(Reply::Turns(turns))) => return Ok(turns),
             Ok(Some(Reply::Done)) => continue,
@@ -82,7 +91,7 @@ fn json(t: &Turn) -> String {
     )
 }
 
-pub(super) fn submit(question: Question) -> Result<Turn, String> {
+pub(super) fn submit(question: Question, tab: bool) -> Result<Turn, String> {
     question.check()?;
     let env = match question.target()? {
         super::Target::Helper(_) => vec![],
@@ -100,7 +109,7 @@ pub(super) fn submit(question: Question) -> Result<Turn, String> {
             })
             .collect(),
     };
-    one(Call::Ask { question, env })
+    one(if tab { Call::AskTab { question, env } } else { Call::Ask { question, env } })
 }
 
 pub(super) fn wait(mut turn: Turn, seconds: u64) -> Result<Turn, String> {
@@ -117,6 +126,7 @@ pub(super) fn wait(mut turn: Turn, seconds: u64) -> Result<Turn, String> {
 pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
     let (mut as_json, mut background, mut seconds) = (false, false, 120u64);
     let mut q = Question::default();
+    let (mut tab, mut wait_for_mail) = (false, 0u32);
     let send = matches!(cmd, "ask" | "assign" | "reply");
     let usage = "see moonship help for agent commands";
     let mut words = Vec::new();
@@ -135,6 +145,10 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
         match arg {
             "--json" => as_json = true,
             "--async" if send => background = true,
+            "--tab" if matches!(cmd, "ask" | "assign") => tab = true,
+            "--wait" if cmd == "inbox" => {
+                wait_for_mail = value()?.parse::<u32>().ok().filter(|&s| s <= 86400).ok_or("use 0 to 86400 seconds")?
+            }
             "--parent" if send || matches!(cmd, "cancel" | "unqueue" | "resume-queue" | "inbox") => {
                 q.parent = crate::terminal_id(value()?)?
             }
@@ -149,8 +163,13 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
     }
     let mut turn = match (cmd, words.as_slice()) {
         ("history", [_]) | ("inbox", []) => {
-            let turns =
-                exchange(if cmd == "inbox" { Call::Inbox { parent: q.parent } } else { Call::Get { id: words[0].into(), history: true } })?;
+            let turns = exchange(if cmd == "history" {
+                Call::Get { id: words[0].into(), history: true }
+            } else if wait_for_mail > 0 {
+                Call::WaitInbox { parent: q.parent, millis: wait_for_mail * 1000 }
+            } else {
+                Call::Inbox { parent: q.parent }
+            })?;
             if as_json {
                 println!("[{}]", turns.iter().map(json).collect::<Vec<_>>().join(","));
             } else {
@@ -204,7 +223,7 @@ pub fn run(cmd: &str, mut args: &[&str]) -> Result<u8, String> {
             if q.key.is_empty() {
                 q.key = receipt()?;
             }
-            submit(q)?
+            submit(q, tab)?
         }
         _ => return Err(usage.into()),
     };

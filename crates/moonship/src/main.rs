@@ -229,13 +229,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship assign [options] <agent|@id> <task|->
                                          give it a task with edits in this folder
                                          options before the target: --async, --key <key>,
+                                         --tab for a new tracked conversation in a tab,
                                          --model <name>, --parent <id>, --timeout <seconds>,
                                          --json. Use - to read a message from stdin
        moonship answer <receipt> [--timeout <seconds>] [--json]
                                          wait for that turn, leaving the Helper open
        moonship history <receipt> [--json]
                                          the conversation, in order
-       moonship inbox [--json]           unread results and questions for this Terminal
+       moonship inbox [--json] [--wait <seconds>] [--parent <id>]
+                                         unread results and questions for this Terminal
        moonship reply [options] <receipt> <text|->
                                          clarify the same Ask or Task with its permissions
        moonship cancel <receipt>         stop that turn and leave the Helper open

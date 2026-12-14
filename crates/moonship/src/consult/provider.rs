@@ -235,7 +235,7 @@ pub(super) fn run(turns: &[Turn], ran: &mut bool) -> Result<(State, String), Str
                 _ => return Err("only an assigned task can delegate edits".into()),
             };
             let question = Question { agent: agent.into(), task, text, cwd: turn.question.cwd.clone(), key, ..Question::default() };
-            (command::submit(question)?, if task { "Assigned to" } else { "Asked" })
+            (command::submit(question, false)?, if task { "Assigned to" } else { "Asked" })
         };
         let scope = if child.question.task { " · Edits allowed" } else { "" };
         let id = child.terminal;

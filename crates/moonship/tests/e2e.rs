@@ -11260,8 +11260,13 @@ fn told_with_agents(id: &str, call: &str, names: &str) -> String {
          Your shell has MOONSHIP_TERMINAL={id}. Available agents here: {names}.\n\
          Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
          for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
-         Use `moonship assign` for authorized edits. Each Helper stays visible without\n\
-         taking focus. For a separate program use `moonship open -- <command>...`.\n\n\
+         When asked to delegate, use Moonship so the user can see and follow the work.\n\
+         Use `moonship assign` only for authorized edits. Add --tab for a new tab.\n\
+         For parallel work, add --async and keep the receipt. Check `moonship inbox\n\
+         --wait 30 --json` for questions and results. Reply with `moonship reply\n\
+         RECEIPT TEXT` only within your authority. Collect with `moonship answer RECEIPT`.\n\
+         Keep tracking open work. Report questions only the user can answer.\n\
+         Use `moonship open -- <command>...` for a separate interactive program.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
@@ -14370,7 +14375,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v7.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v8.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -15815,9 +15820,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v7.md");
+    let latest = include_str!("../skills/moonship-v8.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "7");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "8");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -15845,10 +15850,13 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::write(&shared, include_str!("../skills/moonship-v6.md")).unwrap();
     refresh();
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
+    std::fs::write(&shared, include_str!("../skills/moonship-v7.md")).unwrap();
+    refresh();
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), latest);
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 7", "version 8"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 8", "version 9"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

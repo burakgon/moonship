@@ -52,8 +52,9 @@ impl Core {
             }
             Ok((turn, user))
         };
+        let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. });
         let reply = match call {
-            Call::Start { mut question, env } => {
+            Call::Start { mut question, env } | Call::StartTab { mut question, env } => {
                 // Explicit user action in the App. Open in the same folder
                 // as a regular Helper and show the conversation immediately.
                 if owner.is_some() || !self.live(question.parent) || !crate::directory::valid_name(&question.agent) {
@@ -62,10 +63,10 @@ impl Core {
                 if let Some(folder) = sys::folder(self.terminals[&question.parent].pid) {
                     question.cwd = folder;
                 }
-                let Reply::Turns(turns) = self.begin_turn(question, env, true, None)? else { unreachable!() };
+                let Reply::Turns(turns) = self.begin_turn(question, env, true, None, tab)? else { unreachable!() };
                 Reply::Opened { id: turns[0].terminal }
             }
-            Call::Ask { mut question, env } => {
+            Call::Ask { mut question, env } | Call::AskTab { mut question, env } => {
                 // Tools run outside the parent process tree in some CLIs.
                 // They must name the opener. A real descendant cannot pick another.
                 if let Some(id) = owner {
@@ -83,7 +84,7 @@ impl Core {
                     question.cwd =
                         sys::folder(self.terminals[&question.parent].pid).ok_or("cannot determine the opening Terminal's folder")?;
                 }
-                self.begin_turn(question, env, false, None)?
+                self.begin_turn(question, env, false, None, tab)?
             }
             Call::Get { id, history } => {
                 let book = &self.layout.consultations;
@@ -95,9 +96,15 @@ impl Core {
                 // A clarification stays within the interrupted Ask or Task.
                 // begin_turn rechecks the sender's current authority too.
                 let question = Question { agent: format!("@{}", turn.terminal), text, key, ..turn.question.clone() };
-                self.begin_turn(question, Vec::new(), user, Some(&id))?
+                self.begin_turn(question, Vec::new(), user, Some(&id), false)?
             }
-            Call::Inbox { parent } => {
+            Call::Overview => {
+                if owner.is_some() {
+                    return Err("a Terminal can only read its own inbox".into());
+                }
+                Reply::Turns(self.layout.consultations.overview())
+            }
+            Call::Inbox { parent } | Call::WaitInbox { parent, .. } => {
                 if owner.is_some_and(|id| parent != 0 && parent != id) {
                     return Err("you can only read your own inbox".into());
                 }
@@ -105,7 +112,17 @@ impl Core {
                 if !self.live(parent) {
                     return Err("use the opening Terminal or specify its known --parent id".into());
                 }
-                Reply::Turns(self.layout.consultations.inbox(parent))
+                let ready = self.layout.consultations.inbox(parent);
+                if let Call::WaitInbox { millis, .. } = call
+                    && ready.is_empty() && millis > 0
+                {
+                    if millis > 86_400_000 || self.inboxes.contains_key(&fd) {
+                        return Err("invalid inbox wait".into());
+                    }
+                    self.inboxes.insert(fd, (parent, Instant::now() + Duration::from_millis(millis.into())));
+                    return Ok(None);
+                }
+                Reply::Turns(ready)
             }
             Call::Collected { id } => {
                 let turn = lookup(&id)?;
@@ -166,7 +183,7 @@ impl Core {
             Call::Say { task, text, key } => {
                 let turn = helper()?;
                 let question = Question { agent: format!("@{}", turn.terminal), task, text, key, ..turn.question.clone() };
-                self.begin_turn(question, Vec::new(), true, None)?
+                self.begin_turn(question, Vec::new(), true, None, false)?
             }
             Call::Report { id, state, answer, ran } => {
                 let turn = helper()?;
@@ -184,7 +201,37 @@ impl Core {
         Ok(Some(reply))
     }
 
-    fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool, reply_to: Option<&str>) -> Result<Reply, String> {
+    /// A layout change can finish a turn or close its opener. Recheck
+    /// immediately on either event, otherwise sleep until the first deadline.
+    pub(super) fn deliver_inboxes(&mut self) -> Option<Duration> {
+        if self.inboxes.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut next: Option<Instant> = None;
+        let mut ready = Vec::new();
+        for (&fd, &(parent, until)) in &self.inboxes {
+            if !self.live(parent) {
+                ready.push((fd, Reply::Failed { reason: "the opening Terminal is no longer running".into() }));
+                continue;
+            }
+            if self.layout_changed || !self.changed.is_empty() || now >= until {
+                let turns = self.layout.consultations.inbox(parent);
+                if !turns.is_empty() || now >= until {
+                    ready.push((fd, Reply::Turns(turns)));
+                    continue;
+                }
+            }
+            next = Some(next.map_or(until, |n| n.min(until)));
+        }
+        for (fd, reply) in ready {
+            self.inboxes.remove(&fd);
+            self.send(fd, &reply);
+        }
+        next.map(|until| until.saturating_duration_since(Instant::now()))
+    }
+
+    fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool, reply_to: Option<&str>, tab: bool) -> Result<Reply, String> {
         question.check()?;
         let parent = question.parent;
         let book = &self.layout.consultations;
@@ -193,6 +240,9 @@ impl Core {
             consult::Target::Program(_) => None,
         };
         let (terminal, number, depth) = if let Some(id) = follow {
+            if tab {
+                return Err("--tab opens a new conversation, choose a program instead of @id".into());
+            }
             let previous = book.latest(id).ok_or("that Terminal is not accepting questions")?;
             if previous.question.parent != parent {
                 return Err("that Helper belongs to another Terminal".into());
@@ -247,7 +297,7 @@ impl Core {
                 return Err("invalid Helper environment".into());
             }
             let argv = [self.exe.display().to_string(), "consult-helper".into()];
-            self.open(&argv, &question.cwd, &env, Some(parent)).map_err(|e| e.to_string())?;
+            self.open(&argv, &question.cwd, &env, (!tab).then_some(parent)).map_err(|e| e.to_string())?;
         }
         let turn = Turn {
             id,

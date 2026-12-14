@@ -109,6 +109,8 @@ The conversation opens under its Terminal. The card shows each message, its mode
 
 Moonship refreshes its installed skill on app updates and at launch. It preserves edits and leaves removed skills alone. Agents that cache skills may need a new conversation. Use `moonship skill version` for the bundled revision, `moonship skill status` for each agent and `moonship skill refresh` to repeat the check.
 
+**Delegate in a separate tab.** Run `moonship ask --tab --async codex "Review the retry path"` in a Moonship terminal. Replace `ask` with `assign` to allow edits. Keep the receipt. The new tab stays linked to the opener without changing your focus. Use `moonship inbox --wait 30 --json` to wait up to 30 seconds for questions and uncollected results. This read leaves them in the inbox. Use `moonship reply RECEIPT "your answer"` to resolve a question and `moonship answer RECEIPT` to collect a result. A plain `moonship open --tab` starts an independent program with no receipt.
+
 ### Work on two tasks at once
 
 Click the folder in the terminal header or choose **File → Workspaces**

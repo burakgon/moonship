@@ -910,7 +910,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
             }
             *env = vars;
         }
-        Request::Consult(Call::Ask { question, env } | Call::Start { question, env })
+        Request::Consult(Call::Ask { question, env } | Call::Start { question, env } | Call::AskTab { question, env } | Call::StartTab { question, env })
         | Request::LegacyConsult(Call::Ask { question, env } | Call::Start { question, env }) => {
             // Only the Core on the host knows the opening Terminal's folder.
             question.cwd.clear();
@@ -919,7 +919,8 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         }
         Request::LegacyConsult(Call::Get { .. })
         | Request::Consult(
-            Call::Get { .. } | Call::Inbox { .. } | Call::Reply { .. } | Call::Cancel { .. }
+            Call::Get { .. } | Call::Inbox { .. } | Call::WaitInbox { .. } | Call::Overview
+            | Call::Reply { .. } | Call::Cancel { .. }
             | Call::Resume { .. } | Call::Collected { .. },
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.

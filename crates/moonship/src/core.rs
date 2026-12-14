@@ -243,6 +243,8 @@ struct Core {
     followers: HashMap<RawFd, Follower>,
     /// Helpers asleep between turns, each on a dedicated client connection.
     listening: HashMap<u32, RawFd>,
+    /// Opener, deadline for each one-shot inbox read. Never consumes a result.
+    inboxes: HashMap<RawFd, (u32, Instant)>,
     /// What may have changed since the followers were last told: the
     /// layout, and the Facts of these Terminals.
     layout_changed: bool,
@@ -509,6 +511,7 @@ impl Core {
             keeper_link: link::VERSION,
             followers: HashMap::new(),
             listening: HashMap::new(),
+            inboxes: HashMap::new(),
             layout_changed: false,
             changed: BTreeSet::new(),
             memory_changed: false,
@@ -558,12 +561,13 @@ impl Core {
             if self.restore_changed {
                 self.keep_restorable();
             }
+            let inbox_timeout = self.deliver_inboxes();
             self.publish();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
             }
             let timeout =
-                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO);
+                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO).or(inbox_timeout);
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -1069,6 +1073,7 @@ impl Core {
         self.clients.remove(&fd);
         self.followers.remove(&fd);
         self.listening.retain(|_, client| *client != fd);
+        self.inboxes.remove(&fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
@@ -1789,6 +1794,9 @@ impl Core {
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
         self.finish_finds();
+        for (fd, _) in std::mem::take(&mut self.inboxes) {
+            self.send(fd, &Reply::Done);
+        }
         // Let idle Helpers reissue the long read on the next Core.
         for (_, fd) in std::mem::take(&mut self.listening) {
             self.send(fd, &Reply::Done);
