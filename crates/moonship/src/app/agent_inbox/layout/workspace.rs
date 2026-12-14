@@ -8,7 +8,20 @@ impl Inbox {
         let px = |v: f64| (scale * v).round() as i32;
         let tight = panel.height < px(386.);
         let small = panel.width < px(544.);
-        let split = panel.width >= px(701.);
+        let populated = !self.entries.is_empty()
+            || self.drafts.iter().any(|d| !d.editor.field.value.is_empty())
+            || !self.query.value.is_empty()
+            || self.filter != Filter::All;
+        let home = self.detail.is_none() && !self.help && self.composing.is_none();
+        let welcome = home
+            && !populated
+            && panel.width >= px(360.)
+            && panel.height >= px(196.)
+            && !self
+                .hosts
+                .iter()
+                .any(|h| h.loading.is_some() || h.issue.is_some());
+        let split = panel.width >= px(701.) && populated;
         let gap = px(if tight {
             8.
         } else if small {
@@ -41,7 +54,7 @@ impl Inbox {
         t.p.fill(panel, 11., tint(c.card, 255));
         let head = px(if tight { 41. } else { 58. });
         let header = rect(panel.x + gap, panel.y, panel.width - 2 * gap, head);
-        t.workspace_header(header, split);
+        t.workspace_header(header, split, welcome);
         let y = panel.y + head;
         t.rule(rect(panel.x, y, panel.width, 1));
         let end = panel.x + panel.width;
@@ -50,8 +63,7 @@ impl Inbox {
         let mut x = panel.x;
         let mut feed = None;
         let mut search = None;
-        let home = self.detail.is_none() && !self.help && self.composing.is_none();
-        if split || home {
+        if split || home && !welcome {
             let w = if split {
                 (panel.width * 39 / 100).clamp(px(300.), px(402.))
             } else {
@@ -76,7 +88,7 @@ impl Inbox {
                 }
             }
         }
-        if split || !home {
+        if split || !home || welcome {
             let pad = px(if tight {
                 7.
             } else if end - x < px(432.) {
@@ -95,6 +107,8 @@ impl Inbox {
                 t.help(content, &mut g);
             } else if let Some(d) = &self.detail {
                 t.detail(content, d, &mut g);
+            } else if welcome {
+                t.welcome(content);
             } else {
                 t.overview(content);
             }
@@ -117,7 +131,7 @@ impl Inbox {
 }
 
 impl Canvas<'_> {
-    fn workspace_header(&mut self, r: Rect, split: bool) {
+    fn workspace_header(&mut self, r: Rect, split: bool, welcome: bool) {
         use Action::*;
         let scale = self.p.scale;
         let px = |v: f64| (scale * v).round() as i32;
@@ -154,6 +168,7 @@ impl Canvas<'_> {
             right -= px(8.);
         };
         if self.ui.source.is_some()
+            && !welcome
             && !self.ui.help
             && self.ui.composing.is_none()
             && self.ui.launcher.is_none()
@@ -174,6 +189,7 @@ impl Canvas<'_> {
             action(self, Help, 54., "Help", false);
         }
         if !self.ui.help
+            && !welcome
             && self.ui.composing.is_none()
             && self.ui.launcher.is_none()
             && r.width >= px(481.)
@@ -197,6 +213,104 @@ impl Canvas<'_> {
             Style::Dialog,
             c.label,
         );
+    }
+
+    fn welcome(&mut self, r: Rect) {
+        let scale = self.p.scale;
+        let px = |n: f64| (scale * n).round() as i32;
+        let c = self.theme.chrome;
+        let accent = self.theme.status_label("working");
+        let width = r.width.min(px(526.));
+        let x = r.x + (r.width - width) / 2;
+        let small = r.height < px(236.);
+        let show_hint = width >= px(408.) && r.height >= px(189.);
+        let h = px(if show_hint { 70. } else { 44. });
+        let header = px(if small { 36. } else { 78. });
+        let mut y = r.y + ((r.height - header - 2 * h - px(18.)).max(0) * 2 / 5);
+        self.p
+            .icon(rect(x, y, px(27.), px(28.)), Icon::Agent, accent);
+        self.text(
+            rect(x + px(35.), y, width - px(35.), px(28.)),
+            "Start a conversation",
+            Style::Dialog,
+            c.label,
+        );
+        let Some(source) = &self.ui.source else {
+            self.text(
+                rect(x, y + px(38.), width, px(26.)),
+                "Select a connected terminal to start.",
+                Style::Entry,
+                c.secondary,
+            );
+            return;
+        };
+        if !small {
+            let host = if source.route.remote() {
+                source.route.name()
+            } else {
+                "This computer"
+            };
+            let project = source
+                .folder
+                .rsplit('/')
+                .find(|s| !s.is_empty())
+                .unwrap_or("/");
+            self.text(
+                rect(x + px(35.), y + px(32.), width - px(35.), px(23.)),
+                &format!("{host}   ·   {project}"),
+                Style::Entry,
+                c.secondary,
+            );
+        }
+        y += header;
+        for (a, icon, title, hint) in [
+            (
+                Action::NewTask,
+                Icon::Pencil,
+                "Ask a question or start a task",
+                "Write a request and choose who can edit the files.",
+            ),
+            (
+                Action::NewTab,
+                Icon::Prompt,
+                "Open an agent terminal",
+                "Work interactively with an installed agent.",
+            ),
+        ] {
+            let row = rect(x, y, width, h);
+            if row.y + row.height > r.y + r.height {
+                break;
+            }
+            let over = self.ui.hover == Some(a);
+            self.p.fill(row, 12., if over { c.tile } else { c.group });
+            self.p.icon(rect(x + px(9.), y, px(33.), h), icon, accent);
+            self.p.icon(
+                rect(x + width - px(35.), y, px(28.), h),
+                Icon::Right,
+                c.secondary,
+            );
+            let label = rect(x + px(48.), y, width - px(85.), h);
+            self.text(
+                if show_hint {
+                    rect(label.x, y + px(10.), label.width, px(25.))
+                } else {
+                    label
+                },
+                title,
+                Style::Heading,
+                c.label,
+            );
+            if show_hint {
+                self.text(
+                    rect(label.x, y + px(35.), label.width, px(23.)),
+                    hint,
+                    Style::Message,
+                    c.secondary,
+                );
+            }
+            self.hit(a, row);
+            y += h + px(10.);
+        }
     }
 
     fn overview(&mut self, r: Rect) {

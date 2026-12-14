@@ -12,6 +12,21 @@ use crate::{
 };
 use std::sync::mpsc;
 
+pub(super) const STARTERS: [(&str, &str); 3] = [
+    (
+        "Review changes",
+        "Review the current changes. Start with the most consequential bugs and missing tests. Include file and line references for each finding. Do not edit files.",
+    ),
+    (
+        "Explore project",
+        "Explain how this project works. Walk me through the main entry points, how to run it and where to make a first change. Do not edit files.",
+    ),
+    (
+        "Check tests",
+        "Which tests cover the current changes? Identify important untested cases and propose a short verification plan. Do not edit files.",
+    ),
+];
+
 pub(super) struct Task {
     pub source: Source,
     pub editor: Editor,
@@ -90,6 +105,18 @@ impl Task {
             return;
         }
         match a {
+            Seed(i)
+                if !self.picking()
+                    && self.editor.field.value.is_empty()
+                    && self.editor.field.composing.is_empty()
+                    && self.message.as_ref().is_none_or(|m| !m.task)
+                    && let Some((_, prompt)) = STARTERS.get(i) =>
+            {
+                self.insert(prompt)
+            }
+            Provider(_) if !self.choose_provider && self.providers.len() == 1 => {
+                self.choose_provider = true
+            }
             Provider(i) => self.choose(view, i),
             Providers => self.choose_provider = true,
             RetryTask if self.message.is_none() => self.discover(view),

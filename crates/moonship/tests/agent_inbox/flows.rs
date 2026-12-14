@@ -560,6 +560,7 @@ fn inline_task_opens_in_selected_project_and_a_stationary_pointer_never_cancels_
     app.ask(&format!("mouse move 0 {x} {y}"));
     app.ask(&format!("mouse up 0 {x} {y}"));
     see(&mut app, "inbox newtask ");
+    maybe_save_frame(&mut app, &pair.here.0, "first-project");
     app.click("inbox newtask");
     see(&mut app, "inbox provider studio-review ");
     assert!(!app.scene().contains("inbox provider local-only "));
@@ -599,7 +600,14 @@ fn draft_cannot_change_directories_between_click_and_send() {
     see(&mut app, "button 1.agents ");
     app.click("button 1.agents");
     see(&mut app, "inbox provider codex ");
-    app.ask("commit Review this change");
+    see(&mut app, "inbox starter 0 ");
+    maybe_save_frame(&mut app, &c.0, "ready-to-ask");
+    app.click("inbox starter 0");
+    assert!(app.scene().contains("inbox task draft"));
+    assert!(!app.scene().contains("inbox task edits"));
+    assert!(!app.scene().contains("inbox starter "));
+    assert!(!c.ok(&["layout"]).contains("tab 2"));
+    maybe_save_frame(&mut app, &c.0, "review-draft");
     see(&mut app, "inbox submit ");
     see(&mut app, "inbox pickmodel ");
     app.click("inbox pickmodel");

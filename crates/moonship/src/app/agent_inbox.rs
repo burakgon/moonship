@@ -66,6 +66,7 @@ enum Action {
     Help,
     NewTab,
     NewTask,
+    Seed(usize),
     Write,
     Provider(usize),
     Providers,
@@ -879,8 +880,8 @@ impl Inbox {
             }
             NewTask => self.new_task(view),
             Submit => return Outcome::Start,
-            Providers | Provider(_) | PickModel | PickEffort | Pick(_) | TabMode | ReadOnly
-            | AllowEdits | RetryTask | PickBack => {
+            Seed(_) | Providers | Provider(_) | PickModel | PickEffort | Pick(_) | TabMode
+            | ReadOnly | AllowEdits | RetryTask | PickBack => {
                 if let Some(task) = self.task_mut() {
                     task.action(view, a);
                 }

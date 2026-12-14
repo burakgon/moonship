@@ -98,6 +98,7 @@ impl Scene {
                     format!("provider {}", ui.task().unwrap().providers[at].agent)
                 }
                 Action::Pick(i) => format!("pick {i}"),
+                Action::Seed(i) => format!("starter {i}"),
                 Action::Choose(agent) => format!("choose {}", agent.name()),
                 Action::Related(i) => {
                     let e = &ui.entries[i];

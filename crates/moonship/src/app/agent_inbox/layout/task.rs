@@ -1,6 +1,9 @@
 //! Inline new-task controls. There is always a visible path back to the
 //! conversation list, including when a provider or model picker is active.
-use super::{super::task::Task, *};
+use super::{
+    super::task::{STARTERS, Task},
+    *,
+};
 
 impl Canvas<'_> {
     fn task_choice(
@@ -68,7 +71,11 @@ impl Canvas<'_> {
         let accent = self.theme.status_label("working");
         let message = t.message.as_ref();
         let can_edit = !t.busy() && !t.stale;
-        let width = r.width.min(px(735.));
+        // A stable origin keeps the caret in place as the user types, pastes,
+        // or opens a model menu. Long requests scroll inside the editor.
+        let room = r.height.min(px(462.));
+        let r = rect(r.x, r.y + (r.height - room) * 2 / 5, r.width, room);
+        let width = r.width.min(px(680.));
         let x = r.x + (r.width - width) / 2;
         let end = x + width;
         let small = r.height < px(if width < px(406.) { 350. } else { 302. });
@@ -123,13 +130,13 @@ impl Canvas<'_> {
             );
             y += line + gap;
         } else {
-            let title = rect(x, y, width, px(31.));
+            let title = rect(x, y, width, px(33.));
             self.p
                 .icon(rect(x, y, px(20.), title.height), Icon::Folder, accent);
             self.text(
                 rect(x + px(28.), y, width - px(28.), title.height),
-                &format!("{host}   ·   {project}"),
-                Style::Heading,
+                &format!("{project}    ·    {host}"),
+                Style::Dialog,
                 c.label,
             );
             y += title.height;
@@ -144,10 +151,6 @@ impl Canvas<'_> {
             }
             y += gap;
         }
-        if !small {
-            self.text(rect(x, y, width, line), "Agent", Style::Title, c.secondary);
-            y += line + px(5.);
-        }
         let loading = t.pending.is_some();
         let count = t.providers.len();
         let per_row = (width / px(111.)).max(2) as usize;
@@ -155,10 +158,11 @@ impl Canvas<'_> {
             !small && count > 0 && count <= per_row * (if r.height > px(415.) { 2 } else { 1 });
         let model = message.and_then(|m| m.model());
         let folded_model = small && model.is_some();
+        let single_model = grid && count == 1 && model.is_some() && width >= px(405.);
         if grid {
             for (i, p) in t.providers.iter().enumerate() {
                 let n = per_row.min(count) as i32;
-                let w = (width + gap) / n;
+                let w = ((width + gap) / n).min(px(if single_model { 156. } else { 217. }));
                 let row = rect(
                     x + (i as i32 % n) * w,
                     y + (i as i32 / n) * (h + gap),
@@ -166,7 +170,41 @@ impl Canvas<'_> {
                     h,
                 );
                 let chosen = message.is_some_and(|m| m.provider.agent == p.agent);
-                self.task_choice(Provider(i), row, &p.title(), chosen, can_edit, false);
+                if count == 1 {
+                    self.p.fill(
+                        row,
+                        8.,
+                        if self.ui.hover == Some(Provider(i)) {
+                            c.tile
+                        } else {
+                            c.group
+                        },
+                    );
+                    self.p.icon(
+                        rect(row.x + px(3.), row.y, px(32.), row.height),
+                        Icon::Agent,
+                        accent,
+                    );
+                    self.text(
+                        rect(row.x + px(35.), row.y, row.width - px(54.), row.height),
+                        &p.title(),
+                        Style::Title,
+                        c.label,
+                    );
+                    self.p.icon(
+                        rect(row.x + row.width - px(21.), row.y, px(16.), row.height),
+                        Icon::Down,
+                        c.secondary,
+                    );
+                    if can_edit {
+                        self.hit(Provider(i), row);
+                    }
+                } else {
+                    self.task_choice(Provider(i), row, &p.title(), chosen, can_edit, false);
+                }
+                if single_model {
+                    self.model_choices(rect(x + w, y, width - w, h), t, gap);
+                }
             }
             y += (count.div_ceil(per_row) as i32) * (h + gap);
         } else {
@@ -218,49 +256,74 @@ impl Canvas<'_> {
         };
         let note_y = controls_y - line - gap;
         let mut editor_end = note_y - gap;
-        if !small && model.is_some() {
+        if !small && model.is_some() && !single_model {
             editor_end -= h + gap;
             self.model_choices(rect(x, editor_end + gap, width, h), t, gap);
         }
         let editing = message.is_some_and(|m| m.task);
         let tab = message.is_none_or(|m| m.separate);
-        if editor_end - y > px(142.) {
+        let roomy = editor_end - y > px(155.) && !small;
+        if roomy {
             y += gap;
-            self.text(
-                rect(x, y, width, line),
-                if editing { "Task" } else { "Question" },
-                Style::Title,
-                c.secondary,
-            );
-            y += line + px(5.);
         }
         let editor = rect(x, y, width, editor_end - y);
         self.p.fill(
             editor,
-            11.,
-            tint(if t.stale { c.secondary } else { accent }, 147),
+            13.,
+            if t.stale { c.rule } else { tint(accent, 106) },
         );
         let inner = self.p.inset(editor, 1., 1.);
+        self.p.fill(inner, 12., tint(c.card, 255));
         self.p.fill(
             inner,
-            10.,
-            tint(
-                if self.theme.is_dark() {
-                    self.theme.background
-                } else {
-                    c.window
-                },
-                255,
-            ),
+            12.,
+            if self.theme.is_dark() {
+                tint(self.theme.background, 116)
+            } else {
+                c.group
+            },
         );
+        let suggest = roomy
+            && !editing
+            && can_edit
+            && t.editor.field.value.is_empty()
+            && t.editor.field.composing.is_empty();
+        let field = if suggest {
+            let mut left = x + px(12.);
+            let y = editor.y + editor.height - px(43.);
+            for (i, (title, _)) in STARTERS.iter().enumerate() {
+                let w = px([124., 117., 104.][i]);
+                if left + w > end - px(9.) {
+                    break;
+                }
+                let row = rect(left, y, w, px(31.));
+                let a = Seed(i);
+                self.p.fill(
+                    row,
+                    8.,
+                    if self.ui.hover == Some(a) {
+                        c.tile
+                    } else {
+                        c.group
+                    },
+                );
+                self.p
+                    .text(row, title, Style::Caption, Align::Center, c.label);
+                self.hit(a, row);
+                left += w + px(8.);
+            }
+            rect(inner.x, inner.y, inner.width, inner.height - px(48.))
+        } else {
+            inner
+        };
         let hint = if editing {
             "Describe the change you want…"
         } else {
             "What would you like to know?"
         };
-        g.cursor = Some(t.editor.draw(&mut self.p, inner, self.theme, hint));
-        g.field = Some(inner);
-        self.hit(Write, editor);
+        g.cursor = Some(t.editor.draw(&mut self.p, field, self.theme, hint));
+        g.field = Some(field);
+        self.hit(Write, field);
         let mut note_w = width;
         let muted = c.secondary;
         let warn = self.theme.status_label("blocked");
@@ -304,6 +367,8 @@ impl Canvas<'_> {
             )
         } else if !loading && count == 0 {
             ("Install an agent on this computer, then recheck.", muted)
+        } else if !loading && message.is_none() {
+            ("Choose an agent above to continue", muted)
         } else if editing {
             ("Task · Can change files here", warn)
         } else if narrow {
@@ -383,6 +448,20 @@ impl Canvas<'_> {
             );
         }
         let submit = rect(end - submit_w, submit_y, submit_w, submit_h);
+        if !tiny && !narrow && tab_r.x + tab_r.width + px(155.) < submit.x && !t.stale {
+            self.p.text(
+                rect(
+                    tab_r.x + tab_r.width,
+                    submit_y,
+                    submit.x - tab_r.x - tab_r.width - gap,
+                    submit_h,
+                ),
+                "Shift ↵ for a new line",
+                Style::Note,
+                Align::End,
+                c.secondary,
+            );
+        }
         if t.stale {
             self.button(
                 Action::CopyDraft,
@@ -485,7 +564,7 @@ impl Canvas<'_> {
         self.button(
             PickBack,
             rect(r.x + r.width - px(67.), r.y, px(67.), h),
-            "Done",
+            "Back",
             false,
             true,
         );
