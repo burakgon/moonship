@@ -1,0 +1,184 @@
+package com.bgnresearch.moonship.terminal
+
+import kotlin.math.abs
+
+/**
+ * A phone pane may show only two rows of a very long URL. Keep a bounded
+ * sequence of overlapping VT snapshots. The engine remains the sole parser
+ * for URL schemes, punctuation, wide cells, wrap flags and explicit OSC 8.
+ */
+internal class LinkWindow private constructor(
+    private val columns: Int,
+    private val rows: Int,
+    private val tap: Long,
+    private val col: Int,
+    private val original: Part,
+    private val direct: String?,
+    private var above: Boolean,
+) {
+    private class Part(val first: Long, val lines: List<String>, val bytes: ByteArray)
+    private val parts = ArrayDeque<Part>().apply { add(original) }
+    private val step = maxOf(1, rows - 1)
+    private var bytes = original.bytes.size
+    private var link = direct
+    private var done = false
+
+    /** A null request means the window is complete. Never offer a known
+     * truncated prefix if we cannot verify the page that follows it. */
+    var request: Long? = null
+        private set
+    val result get() = if (request == null) link else null
+    val likelyAddress get() = direct != null ||
+        original.lines.take((tap - original.first).toInt() + 1).any { line ->
+            line.any { it in "/?&=#%" } && (possibleFragment(line) || hasScheme(line))
+        }
+
+    fun advance(start: Long, end: Long, local: (Long) -> TerminalScreen?) {
+        request = null
+        while (!done) {
+            val before = parts.first()
+            val after = parts.last()
+            val first = before.first
+            val last = after.first
+            val older = above && first > start && before.lines.first().isNotBlank()
+            if (!older && above) {
+                above = false
+                link = resolve()
+            }
+            if (!older && (last >= end || !needsMore(after))) return
+            val top = if (older) maxOf(start, first - step) else last + minOf(end - last, step.toLong())
+            val count = maxOf(last, top) - minOf(first, top) + rows
+            if (count > 511 || count * columns > 128 * 1024 || parts.size >= 32 || bytes > MAX_BYTES) {
+                if (!older) link = null
+                return
+            }
+            val source = local(top)
+            if (source == null) {
+                request = top
+                return
+            }
+            val next = part(source)
+            if (source.first != top || source.alternate || source.rows != rows || source.columns != columns ||
+                next.bytes.size > MAX_BYTES - bytes || !matches(next, if (older) before else after)) {
+                link = null
+                done = true
+                return
+            }
+            bytes += next.bytes.size
+            if (older) {
+                parts.addFirst(next)
+                above = next.lines.take((first - top).toInt()).all { !hasScheme(it) && possibleFragment(it) }
+                if (!above) link = resolve()
+            } else {
+                parts.addLast(next)
+                link = resolve()
+            }
+        }
+    }
+
+    private fun matches(next: Part, edge: Part): Boolean {
+        val overlap = rows - abs(next.first - edge.first).toInt()
+        if (overlap <= 0) return rows == 1
+        val a = if (next.first < edge.first) next else edge
+        val b = if (a === next) edge else next
+        for (i in 0 until overlap) if (a.lines[rows - overlap + i] != b.lines[i]) return false
+        return true
+    }
+
+    private fun needsMore(after: Part): Boolean {
+        val last = after.lines.last().trim { it.isWhitespace() || it in BORDERS }
+        if (last.isEmpty()) return false
+        val token = last.takeLastWhile { !it.isWhitespace() && it !in BORDERS }
+        val address = link
+        if (address == null) {
+            // The scheme or authority can itself straddle a tiny pane.
+            return partialScheme(after.lines.takeLast(8).joinToString(""))
+        }
+        return address.endsWith(token) || token.endsWith(address) ||
+            token.trimEnd('.', ',', ':', ';', '!', '?', '\'', ')', ']', '}', '。', '，', '！', '？')
+                .let { it.isNotEmpty() && address.endsWith(it) }
+    }
+
+    private fun resolve(): String? {
+        if (parts.size == 1) return direct
+        val first = parts.first().first
+        val height = (parts.last().first - first).toInt() + maxOf(2, rows)
+        // DECOM lets us replay the engine's own numbered viewports at
+        // different origins without interpreting or editing escape codes.
+        // A one-row overlap restores the last soft wrap of each viewport.
+        TerminalScreen(columns, height, history = TerminalHistory.NONE).use { grid ->
+            for (part in parts) {
+                val origin = (part.first - first + 1).toInt()
+                grid.feed(("\u001b[" + origin + ";" + height + "r\u001b[?6h").encodeToByteArray())
+                grid.feed(part.bytes)
+            }
+            val lines = grid.text.split('\n')
+            val start = (original.first - first).toInt()
+            if (grid.first != 0L || original.lines.indices.any { lines.getOrNull(start + it) != original.lines[it] }) {
+                done = true
+                return null
+            }
+            val resolved = grid.link((tap - first).toInt(), col) ?: return null
+            return resolved.takeIf { direct == null || it.startsWith(direct) }
+        }
+    }
+
+    companion object {
+        private const val MAX_BYTES = 2 shl 20
+        private const val BORDERS = "│┃┆┊║╎▏|"
+        private fun hasScheme(line: String) = line.contains("https://", true) || line.contains("http://", true)
+        private fun partialScheme(line: String) = (1..8).any {
+            line.endsWith("https://".take(it), true) || line.endsWith("http://".take(it), true)
+        }
+        private fun possibleFragment(line: String): Boolean {
+            val word = line.trim { it.isWhitespace() || it in BORDERS }
+            return word.isNotEmpty() && word.none { it.isWhitespace() || it in BORDERS }
+        }
+        private fun part(page: TerminalScreen) = Part(page.first, page.text.split('\n'), page.viewport(page.first))
+
+        /** A full terminal line may be a deliberate hard wrap. Once VT
+         * autowrap is already carrying an address, a change to an explicit
+         * newline followed by a standalone word is a stronger boundary. */
+        fun checkBoundary(page: TerminalScreen, row: Int, url: String): String? {
+            val lines = page.text.split('\n')
+            val last = page.columns - 1
+            for (i in maxOf(2, row) until lines.size) {
+                val word = lines[i]
+                if (word.isEmpty() || !word.all { it.isLetter() } || !url.endsWith(word)) continue
+                val head = url.dropLast(word.length)
+                if (head.isEmpty() || head.endsWith("://") || head.last() in "?&#=-_~%" ||
+                    !head.endsWith(lines[i - 1])) continue
+                if ('\n' !in page.copy(i - 1, last, i, 0) || '\n' in page.copy(i - 2, last, i - 1, 0)) continue
+                val prior = page.copy(0, 0, i - 1, last).substringAfterLast('\n')
+                if (!prior.endsWith(head) || row < i && '\n' in page.copy(row, 0, i - 1, last)) continue
+                // An OSC 8 target has absolute priority over its visible label.
+                if (page.viewport(page.first).decodeToString().contains("\u001b]8;;" + url + "\u001b\\")) return url
+                return if (row == i) null else head
+            }
+            return url
+        }
+
+        fun start(page: TerminalScreen, row: Int, col: Int, direct: String?): LinkWindow? {
+            if (page.alternate || page.rows * page.columns > 65536 || page.synchronizedDrawing ||
+                row !in 0 until page.rows || col !in 0 until page.columns) return null
+            var above = false
+            if (direct == null) {
+                val head = page.frame.cellAt(row, col)
+                if (page.copy(row, head, row, head).isBlank()) return null
+                // Text following the touched cell (e.g. "…/doc ok") is
+                // irrelevant to whether the prefix is on an earlier page.
+                val prefix = page.copy(row, 0, row, head)
+                above = possibleFragment(prefix) && !hasScheme(prefix)
+                if (!above) {
+                    val line = page.copy(row, 0, row, page.columns - 1)
+                    if (!hasScheme(line) && !partialScheme(line)) return null
+                }
+            }
+            val source = part(page)
+            if (source.bytes.size > MAX_BYTES || source.lines.size != page.rows) return null
+            if (direct != null && source.bytes.decodeToString().contains("\u001b]8;;" + direct + "\u001b\\")) return null
+            above = above && source.lines.take(row).all { possibleFragment(it) && !hasScheme(it) }
+            return LinkWindow(page.columns, page.rows, page.first + row, col, source, direct, above)
+        }
+    }
+}

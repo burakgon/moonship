@@ -16,6 +16,9 @@ internal class HistoryPages(private val view: TerminalView) {
     private val pages = TreeMap<Long, TerminalScreen>()
     private val pending = mutableMapOf<Long, Any>()
     private val failed = mutableSetOf<Long>()
+    private var pendingLink: LinkWindow? = null
+    private var linkRequests = 0
+    private val expireLink = Runnable { cancelLink() }
     private var knownStart = 0L
     private var wanted: Long? = null
     private var origin = 0L
@@ -69,6 +72,7 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     private fun cancelRequests() {
+        cancelLink()
         view.removeCallbacks(warmLive)
         view.removeCallbacks(warmEdges)
         pending.clear()
@@ -83,6 +87,7 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     fun cancelWarmup() {
+        cancelLink()
         view.removeCallbacks(warmLive)
         view.removeCallbacks(warmEdges)
         if (!reading) pending.clear()
@@ -99,7 +104,10 @@ internal class HistoryPages(private val view: TerminalView) {
 
     fun output() {
         val screen = live ?: return
-        if (!reading) return
+        if (!reading) {
+            cancelLink()
+            return
+        }
         if (screen.alternate || position?.let { it.top > screen.first } == true) {
             bottom()
             return
@@ -128,6 +136,7 @@ internal class HistoryPages(private val view: TerminalView) {
     }
 
     fun seek(row: Long) {
+        cancelLink()
         val screen = live ?: return
         if (view.previewOnly || screen.alternate || screen.history == TerminalHistory.NONE) return
         val top = row.coerceIn(minOf(start, screen.first), screen.first)
@@ -250,6 +259,10 @@ internal class HistoryPages(private val view: TerminalView) {
         } else failed.add(requested)
         if (wanted != null) resolve()
         else if (moving) view.wakeScroll()
+        pendingLink?.let { window ->
+            if (window.request == requested && requested in failed) cancelLink()
+            else if (window.request !in pending) continueLink(window)
+        }
     }
 
     fun begin(): Boolean {
@@ -371,40 +384,91 @@ internal class HistoryPages(private val view: TerminalView) {
         visible?.let { drawPage(it, 0f) }
     }
 
-    /** Prefer a one-row overlap, which preserves a wrap at a page seam. */
-    fun link(hit: GridHit, visualRow: Float): String? {
+    private fun advance(window: LinkWindow) {
+        val screen = live ?: return
+        var scratch: TerminalScreen? = null
+        try {
+            window.advance(start, screen.first) { top ->
+                pages[top] ?: when {
+                    top == screen.first -> screen
+                    top < screen.start -> null
+                    else -> {
+                        scratch?.close()
+                        TerminalScreen(screen.columns, screen.rows, top, screen.viewport(top), TerminalHistory.NONE)
+                            .also { scratch = it }
+                    }
+                }
+            }
+        } finally {
+            scratch?.close()
+        }
+    }
+
+    fun cancelLink() {
+        if (pendingLink != null) view.removeCallbacks(expireLink)
+        pendingLink = null
+        linkRequests = 0
+    }
+
+    private fun continueLink(window: LinkWindow) {
+        if (pendingLink !== window || !view.acceptsPointer || !settled) return cancelLink()
+        advance(window)
+        val top = window.request
+        if (top == null) {
+            cancelLink()
+            val url = window.result
+            if (url != null) view.callbacks.onLink(url)
+            else if (!reading && live?.tracksMouse == false) view.performClick()
+        } else if (top !in pending && pending.size < 2) {
+            if (++linkRequests > 8) return cancelLink()
+            failed.remove(top)
+            request(top)
+        }
+    }
+
+    /** Only an explicit tap can request missing context. Merely examining
+     * an accessibility node must not start I/O or open a URL. */
+    fun tapLink(hit: GridHit, visualRow: Float): Boolean {
+        cancelLink()
+        var deferred = false
+        val url = link(hit, visualRow) { window ->
+            val screen = live ?: return@link
+            if (!view.acceptsPointer || !settled || screen.history != TerminalHistory.RECENT ||
+                !reading && (screen.tracksMouse || !window.likelyAddress)) return@link
+            deferred = true
+            pendingLink = window
+            view.postDelayed(expireLink, 2000)
+            continueLink(window)
+        }
+        if (url != null) view.callbacks.onLink(url)
+        return url != null || deferred
+    }
+
+    fun link(hit: GridHit, visualRow: Float, missing: ((LinkWindow) -> Unit)? = null): String? {
         val screen = live ?: return null
         var page = visible
         var row = hit.row
         if (parked || moving) {
-            val absolute = origin + floor(offset + visualRow).toLong()
-            val entry = pages.floorEntry(absolute)
-            if (entry != null && absolute - entry.key < screen.rows) {
-                page = entry.value
-                row = (absolute - entry.key).toInt()
+            // Match the two actual slices, including their overlap order.
+            draw { shown, dy ->
+                val y = floor(visualRow - dy).toInt()
+                if (y in 0 until shown.rows) {
+                    page = shown
+                    row = y
+                }
             }
         }
-        page ?: return null
-        if (screen.alternate || screen.columns * screen.rows > 65536) return page.link(row, hit.col)
-        val top = page.first
-        val step = maxOf(1, screen.rows - 1)
-        val temporary = mutableListOf<TerminalScreen>()
-        fun neighbor(sign: Int): TerminalScreen? {
-            val desired = top + step * sign
-            val local = desired.coerceIn(screen.start, screen.first)
-            if ((local - top) * sign in 1..screen.rows.toLong()) {
-                if (local == screen.first) return screen
-                return pages[local] ?: TerminalScreen(screen.columns, screen.rows, local,
-                    screen.viewport(local), TerminalHistory.NONE).also { temporary.add(it) }
-            }
-            val best = pages.keys.filter { (it - top) * sign in 1..screen.rows.toLong() }
-                .minByOrNull { abs(it - desired) }
-            return best?.let { pages[it] }
+        val source = page ?: return null
+        if (source.synchronizedDrawing) return null
+        val direct = source.link(row, hit.col)
+        if (screen.alternate || source.first == screen.first && (direct != null || screen.first == start))
+            return direct
+        val window = LinkWindow.start(source, row, hit.col, direct) ?: return direct
+        advance(window)
+        if (window.request != null) {
+            missing?.invoke(window)
+            return null // The host is allowed to complete synchronously.
         }
-        return try {
-            page.link(row, hit.col, neighbor(-1), neighbor(1))
-        } finally {
-            temporary.forEach { it.close() }
-        }
+        return window.result
     }
 }

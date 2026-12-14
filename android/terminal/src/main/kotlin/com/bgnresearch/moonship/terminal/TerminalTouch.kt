@@ -107,6 +107,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
+        pages.cancelLink()
         stoppedByTouch = pages.moving || program?.isReleased == true
         val prior = program?.takeIf { mode == Mode.IDLE && it.stopSending() }
         val hint = settledBand

@@ -1,0 +1,208 @@
+package com.bgnresearch.moonship.terminal
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TerminalLinkTest {
+    private val url = "https://example.org/area/şirket/日本/parse?next=%2Fhome&team=blue#section"
+
+    @Test fun splitSchemeAndFinalFragmentAlongsideProseKeepTheirCellBoundaries() = onMain {
+        val target = "https://example.org/a/cell"
+        TerminalScreen(8, 2, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(("title\r\ngo " + target).encodeToByteArray())
+            val view = terminalView(screen, Events())
+            view.scrollToTop()
+            assertEquals(target, view.pages.link(GridHit(1, 4, 0, 0), 1.5f))
+        }
+        TerminalScreen(8, 2, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(("go " + target + " ok").encodeToByteArray())
+            val view = terminalView(screen, Events())
+            view.scrollToTop()
+            assertEquals(target, view.pages.link(GridHit(0, 3, 0, 0), 0.5f))
+            assertNull(view.pages.link(GridHit(0, 0, 0, 0), 0.5f))
+            view.scrollToBottom()
+            assertEquals(target, view.pages.link(GridHit(1, 0, 0, 0), 1.5f))
+            assertNull(view.pages.link(GridHit(1, 7, 0, 0), 1.5f))
+        }
+    }
+
+    @Test fun aTapOnAnUnrelatedPromptDoesNotWaitForTheNetwork() = onMain {
+        TerminalScreen(20, 4, 600, "title\r\n$ npm run verify\r\nDone\r\nReady".encodeToByteArray()).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val g = checkNotNull(view.projection)
+            view.tapAt(g.colWidth * 0.5f, g.rowHeight * 3.5f)
+            assertEquals(1, events.activated)
+            assertTrue(events.requests.isEmpty())
+        }
+    }
+
+    @Test fun distinguishSoftWrappingFromAStandaloneStatusAfterAWrappedAddress() = onMain {
+        val base = "https://example.org/path"
+        for (word in listOf("next", "end", "Done", "bitti")) {
+            TerminalScreen(12, 4, initial = (base + "\r\n" + word).encodeToByteArray()).use { screen ->
+                assertEquals(base, screen.link(0, 1))
+                assertEquals(base, screen.link(1, 4))
+                assertNull(screen.link(2, 0))
+            }
+            TerminalScreen(12, 4, initial = (base + word).encodeToByteArray()).use { screen ->
+                assertEquals(base + word, screen.link(0, 1))
+                assertEquals(base + word, screen.link(2, 0))
+            }
+        }
+        val marked = "\u001b]8;;" + base + "next\u001b\\" + base + "\u001b]8;;\u001b\\\r\nnext"
+        TerminalScreen(12, 4, initial = marked.encodeToByteArray()).use { screen ->
+            assertEquals(base + "next", screen.link(0, 1))
+        }
+        // Keep the shared engine's explicit hard-wrap fixture.
+        val hard = "https://test.dev/abcdefg\r\nhijklm"
+        TerminalScreen(24, 4, initial = hard.encodeToByteArray()).use { screen ->
+            assertEquals("https://test.dev/abcdefghijklm", screen.link(1, 3))
+        }
+    }
+
+    @Test fun remoteTapFetchesOnlyMatchingOverlappingPagesAndOpensJustOnce() = onMain {
+        TerminalScreen(12, 3, history = TerminalHistory.FULL).use { host ->
+            host.feed(("intro\r\n" + url + "\r\n\r\n" + "tail\r\n".repeat(8)).encodeToByteArray())
+            TerminalScreen(12, 3, host.first, host.viewport(host.first)).use { screen ->
+                val events = Events()
+                val view = terminalView(screen, events)
+                fun answer(i: Int) {
+                    val (top, complete) = events.requests[i]
+                    val response = TerminalPage(top, 0, host.first, host.viewport(top))
+                    complete(response)
+                    complete(response)
+                }
+                view.scrollToRow(3)
+                answer(0)
+                val g = checkNotNull(view.projection)
+                view.tapAt(1.5f * g.colWidth, 1.5f * g.rowHeight)
+                assertTrue(events.links.isEmpty())
+                assertEquals(1L, events.requests[1].first)
+                var index = 1
+                while (index < events.requests.size && index < 8) answer(index++)
+                assertEquals(listOf(url), events.links)
+                assertEquals(3L, view.historyPosition?.top)
+                assertTrue(events.requests.size in 3..6)
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+                view.release()
+            }
+        }
+    }
+
+    @Test fun staleMissingOrInconsistentLinkContextNeverOpensAPrefix() = onMain {
+        val target = "https://example.org/this-is-a-long-path?ok=1"
+        TerminalScreen(12, 3, history = TerminalHistory.FULL).use { host ->
+            host.feed((target + "\r\n\r\n" + "tail\r\n".repeat(6)).encodeToByteArray())
+            for (interruption in 0..6) {
+                TerminalScreen(12, 3, host.first, host.viewport(host.first)).use { screen ->
+                    val events = Events()
+                    val view = terminalView(screen, events)
+                    view.scrollToTop()
+                    events.requests.single().second(TerminalPage(0, 0, host.first, host.viewport(0)))
+                    view.tapAt(1f, 1f)
+                    assertTrue(events.links.isEmpty())
+                    assertEquals(2, events.requests.size)
+                    val (top, complete) = events.requests.last()
+                    val valid = TerminalPage(top, 0, host.first, host.viewport(top))
+                    when (interruption) {
+                        0 -> view.cancelInput()
+                        1 -> view.scrollToBottom()
+                        2 -> view.tapAt(view.width - 3f, view.height - 3f)
+                        3 -> view.release()
+                        4 -> complete(null)
+                        5 -> complete(valid.copy(bytes = "replacement\r\ncontent".encodeToByteArray()))
+                        6 -> view.scrollToRow(top)
+                    }
+                    complete(valid)
+                    assertTrue("stale context $interruption", events.links.isEmpty())
+                    assertTrue(events.writes.isEmpty())
+                    view.release()
+                }
+            }
+        }
+    }
+
+    @Test fun aLiveSuffixCanResolveWithoutMovingTheHistorySlider() = onMain {
+        TerminalScreen(12, 3, history = TerminalHistory.FULL).use { host ->
+            host.feed(url.encodeToByteArray())
+            TerminalScreen(12, 3, host.first, host.viewport(host.first)).use { screen ->
+                val events = object : Events() {
+                    override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) {
+                        complete(TerminalPage(top, 0, host.first, host.viewport(top)))
+                    }
+                }
+                val view = terminalView(screen, events)
+                val grid = checkNotNull(view.projection)
+                view.tapAt(0.5f * grid.colWidth, 0.5f * grid.rowHeight)
+                assertEquals(listOf(url), events.links)
+                assertFalse(view.readingHistory)
+                assertTrue(events.positions.isEmpty())
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+                view.release()
+            }
+        }
+    }
+
+    @Test fun longAutoWrappedUrlWorksFromEveryFragmentInATinyPane() = onMain {
+        for (rows in listOf(2, 3, 5)) for (width in listOf(11, 14)) {
+            TerminalScreen(width, rows, history = TerminalHistory.FULL).use { screen ->
+                screen.feed(("prefix\r\n" + url).encodeToByteArray())
+                val events = Events()
+                val view = terminalView(screen, events)
+                val last = screen.first + rows - 1
+                for (line in 1..last) {
+                    view.scrollToRow(minOf(screen.first, line))
+                    val grid = checkNotNull(view.projection)
+                    val row = (line - (view.historyPosition?.top ?: screen.first)).toInt()
+                    view.tapAt(grid.colWidth * 0.5f, grid.rowHeight * (row + 0.5f))
+                    assertEquals("at line=$line size=$width x $rows", listOf(url), events.links)
+                    events.links.clear()
+                }
+                assertEquals(0, events.activated)
+                assertTrue(events.writes.isEmpty())
+                assertTrue(events.requests.isEmpty())
+                view.release()
+            }
+        }
+    }
+
+    @Test fun deliberateHardBreaksPreserveIndentationRulesAcrossSeveralPages() = onMain {
+        val lines = listOf("    https://host.dev/",
+            "    monthly-reports/", "    annual/", "    path?x=%2", "    Fteam&", "    locale=tr#item.", "    Done now")
+        val expected = "https://host.dev/monthly-reports/annual/path?x=%2Fteam&locale=tr#item"
+        TerminalScreen(26, 2, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(lines.joinToString("\r\n").encodeToByteArray())
+            val view = terminalView(screen, Events())
+            for (i in 0..5) {
+                view.scrollToRow(i.toLong())
+                assertEquals("row=$i", expected, view.pages.link(GridHit(0, 5, 0, 0), 0.5f))
+            }
+            assertNull(view.pages.link(GridHit(1, 5, 0, 0), 1.5f))
+        }
+    }
+
+    @Test fun explicitDestinationAlwaysWinsAndControlsNeverBecomeInput() = onMain {
+        val target = "https://destination.org/real"
+        val text = "\u001b]8;;$target\u001b\\$url\u001b]8;;\u001b\\"
+        TerminalScreen(12, 2, history = TerminalHistory.FULL).use { screen ->
+            screen.feed(text.encodeToByteArray())
+            val events = Events()
+            val view = terminalView(screen, events)
+            for (i in 0..screen.first) {
+                view.scrollToRow(i)
+                val grid = checkNotNull(view.projection)
+                view.tapAt(0.5f * grid.colWidth, 0.5f * grid.rowHeight)
+                assertEquals(target, events.links.single())
+                events.links.clear()
+            }
+            assertTrue(events.requests.isEmpty())
+            assertTrue(events.writes.isEmpty())
+        }
+    }
+}

@@ -545,6 +545,7 @@ class TerminalView @JvmOverloads constructor(
         if (awaitingScreen || wheel && readingHistory) return false
         if (!acceptsInput) return if (wheel || !reportFailure) false else reject()
         if (bytes.isEmpty()) return true
+        pages.cancelLink()
         val ticket = inputGeneration
         val owner = callbacks
         val destination = screen
@@ -650,11 +651,7 @@ class TerminalView @JvmOverloads constructor(
         if (selection != null) { clearSelection(); return }
         if (pages.visible?.synchronizedDrawing == true) return
         if (hit != null) {
-            val link = pages.link(hit, visualRow)
-            if (link != null) {
-                callbacks.onLink(link)
-                return
-            }
+            if (pages.tapLink(hit, visualRow)) return
             val live = screen
             if (live != null && acceptsInput && !readingHistory && live.tracksMouse) {
                 write(live.mouse(TerminalMouse.PRESS, hit.col, hit.row, hit.x, hit.y) +

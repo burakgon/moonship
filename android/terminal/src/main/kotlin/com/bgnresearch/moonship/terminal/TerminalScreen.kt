@@ -214,8 +214,11 @@ class TerminalScreen(
 
     fun link(row: Int, col: Int, older: TerminalScreen? = null, newer: TerminalScreen? = null): String? {
         if (row !in 0 until rows || col !in 0 until columns) return null
-        return NativeTerminal.link(handle, row, col, older?.handle ?: 0, newer?.handle ?: 0)
-            .decodeToString().ifEmpty { null }
+        val url = NativeTerminal.link(handle, row, col, older?.handle ?: 0, newer?.handle ?: 0)
+            .decodeToString().ifEmpty { return null }
+        if (older != null || newer != null || rows < 3 || url.length < columns / 2 ||
+            !url.last().isLetter() || alternate) return url
+        return LinkWindow.checkBoundary(this, row, url)
     }
 
     fun copy(row: Int, col: Int, endRow: Int, endCol: Int): String =
