@@ -99,6 +99,7 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
             if (draft.text.isNotBlank()) Action(t(R.string.agent_discard), icon = G.Trash, danger = true,
                 enabled = !draft.sending) { page.dialog = AgentDialog.Discard }
         }
+        AgentDialog.Voice -> VoiceDialog(remember(page) { DraftDestination.agent(page) }, close)
         AgentDialog.Insert -> AttachmentPicker(remember(page) { DraftDestination.agent(page) }, close) {
             val screen = page.visibleScreen ?: page.origin?.screen?.text
             Group {

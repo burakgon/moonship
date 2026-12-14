@@ -329,6 +329,65 @@ class EmulatorHostTest {
         }
     }
 
+    /** Exercise the actual service only on the opt-in silent AVD. */
+    @Test fun directDictationStopsWithTheActivity() {
+        assumeTrue(options.getString("silent") == "yes")
+        loginDirect()
+        openTerminal()
+        assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("writable agent") { (fleet.panel as? AgentPage)?.ready == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-voice").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("voice-start").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("voice-start").performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitUntil(4_000) { ui.onAllNodesWithTag("voice-finish").fetchSemanticsNodes().isNotEmpty() }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("voice-start").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(ui.onAllNodesWithTag("voice-finish").fetchSemanticsNodes().isEmpty())
+        assertTrue(ui.runOnUiThread {
+            page.draft.text.isEmpty() && page.history.isEmpty() && page.draft.attempt == null
+        })
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun directDictationDoesNotRequestOrSendBeforeTheUserStarts() {
+        loginDirect()
+        openTerminal()
+        val mic = android.Manifest.permission.RECORD_AUDIO
+        val denied = android.content.pm.PackageManager.PERMISSION_DENIED
+        assertEquals(denied, context.checkSelfPermission(mic))
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-agents")
+        waitFor("voice ready") { (fleet.panel as? AgentPage)?.ready == true }
+        val page = ui.runOnUiThread { fleet.panel as AgentPage }
+        ui.onNodeWithTag("agent-voice").performClick()
+        ui.onNodeWithTag("voice-text").performTextInput("Review on device.")
+        capture("direct-voice")
+        assertTrue(ui.runOnUiThread { page.draft.text.isEmpty() && page.history.isEmpty() })
+        assertEquals(denied, context.checkSelfPermission(mic))
+        ui.onNodeWithTag("voice-add").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("reviewed transcript") { page.draft.text == "Review on device." && page.dialog == null }
+        assertTrue(ui.runOnUiThread { page.history.isEmpty() && page.draft.attempt == null })
+        ui.runOnUiThread {
+            fleet.back()
+            session.draft = "echo"
+        }
+        waitFor("terminal composer") { session.view?.inputEnabled == true }
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("compose-command")
+        ui.onNodeWithTag("compose-voice").performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("voice-text").performTextInput("Moonship")
+        assertEquals("echo", ui.runOnUiThread { session.draft })
+        ui.onNodeWithTag("voice-add").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("reviewed command") { session.draft == "echo Moonship" }
+        assertEquals(denied, context.checkSelfPermission(mic))
+        ui.runOnUiThread { host.disconnect() }
+    }
+
     @Test fun directReviewedAttachment() {
         loginDirect()
         attachment("direct")

@@ -25,7 +25,7 @@ chevrons-up chevrons-down move move-left move-right move-up move-down rectangle-
 bot messages-square message-circle-question-mark message-square-plus activity bell bell-off
 circle-stop circle-play send play pause square clock-3 clock-arrow-down timer chart-no-axes-combined
 git-branch git-pull-request git-commit-horizontal git-compare-arrows diff folders archive
-paperclip mic mic-off text-cursor-input type palette paintbrush sun moon contrast smartphone
+paperclip mic mic-off volume-2 volume-x languages audio-lines text-cursor-input type palette paintbrush sun moon contrast smartphone
 rotate-cw tablet watch camera video image images crop wand-sparkles globe compass
 book-open bookmark external-link mouse-pointer-click app-window panel-top mouse gamepad-2
 link-horizontal list-checks list-ordered text-search regex case-sensitive text-wrap

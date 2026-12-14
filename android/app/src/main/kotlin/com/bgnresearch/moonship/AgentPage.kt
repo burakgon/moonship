@@ -27,7 +27,7 @@ internal data class AgentDelivery(
 
 internal enum class TurnAction { Stop, Recall, Resume, Collect }
 internal data class TurnCommand(val action: TurnAction, val turn: Turn, val link: Long)
-internal enum class AgentDialog { Program, Models, More, Expand, Search, Insert, Discard, DiscardRecall, Readdress }
+internal enum class AgentDialog { Program, Models, More, Expand, Search, Insert, Voice, Discard, DiscardRecall, Readdress }
 
 internal class AgentPage(
     val host: Computer,

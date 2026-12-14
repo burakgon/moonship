@@ -85,7 +85,9 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
             },
             detail = { wide ->
                 SideEffect { page.wide = wide }
-                AgentConversation(fleet, page, if (wide) fleet::back else back, wide)
+                ReadAloud(page.destination) {
+                    AgentConversation(fleet, page, if (wide) fleet::back else back, wide)
+                }
             },
         )
     }
@@ -317,13 +319,17 @@ private fun TurnView(page: AgentPage, turn: Turn) {
         if (turn.shortened || turn.number > 1 && page.history.firstOrNull()?.id == turn.id) {
             CopyText(t(R.string.agent_history_short), color = ink.warning)
         }
-        if (turn.answer.isNotBlank()) Answer(page.host, turn.answer)
+        if (turn.answer.isNotBlank()) {
+            Answer(page.host, turn.answer)
+            VoiceProblem(turn.id)
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             if (turn.answer.isNotBlank()) {
                 Tool(G.Copy, t(R.string.copy)) {
                     context.copy(turn.answer)
                     page.host.notice = R.string.copied
                 }
+                Speak(turn.id, turn.answer, turn.number)
                 Tool(G.MessageSquarePlus, t(R.string.agent_quote), Modifier.testTag("agent-quote-${turn.number}"),
                     enabled = page.draft.editable && !page.draft.stale(page.waiting)) { page.quote = turn }
             }
@@ -453,6 +459,8 @@ private fun MessageEditor(page: AgentPage, short: Boolean, send: () -> Unit) {
                 } else false
             }
             Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("agent-add"), enabled = editable) { page.dialog = AgentDialog.Insert }
+            if (!short || draft.text.isEmpty()) Tool(G.Mic, t(R.string.voice), Modifier.testTag("agent-voice"),
+                enabled = editable && page.ready) { page.dialog = AgentDialog.Voice }
             Box(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(ink.base).padding(13.dp, 12.dp)) {
                 if (draft.text.isEmpty()) Text(prompt, maxLines = 1, color = ink.quiet, fontSize = 16.sp)
                 BasicTextField(
