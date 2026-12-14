@@ -1,0 +1,240 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.Side
+import com.bgnresearch.moonship.terminal.TerminalKey
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Requires the opt-in, private terminal-fixture.py. The inner Core and
+ * interactive raw PTY are real. Faults target one stream at a time. */
+@RunWith(AndroidJUnit4::class)
+internal class TerminalRecoveryTest : EmulatorClient() {
+    private fun press(tag: String) {
+        ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun open(direct: Boolean): Session {
+        assumeTrue(options.getString("views") == "yes")
+        if (direct) loginDirect() else loginSSH()
+        openTerminal()
+        val owner = ui.runOnUiThread { session }
+        submit("nav-client ${owner.id}")
+        waitFor("raw interactive chooser") { owner.screen?.alternate == true && "Choose a profile" in owner.screen!!.text }
+        press("show-arrows")
+        waitFor("dedicated navigation") { owner.arrows && owner.view?.inputEnabled == true }
+        return owner
+    }
+
+    private fun marker(action: String, owner: Session) {
+        remoteFiles { it.upload(byteArrayOf(1), "test-$action-${owner.id}", "/home/guest") }
+    }
+
+    private fun events(name: String) = remoteFiles {
+        it.revision("/home/guest/$name").bytes().decodeToString().lines().filter(String::isNotBlank)
+    }
+
+    private fun assertPromptKeys(owner: Session) {
+        for (direction in listOf("down", "up", "right", "left", "enter")) {
+            press("arrow-$direction")
+            waitFor("application cursor $direction") { owner.screen?.text?.contains("Last $direction") == true }
+        }
+        assertEquals(listOf("down", "up", "right", "left", "enter"), events("prompt-events-${owner.id}").takeLast(5))
+        ui.onNodeWithTag("terminal-${owner.id}").performTouchInput {
+            swipe(center + Offset(0f, height * .14f), center - Offset(0f, height * .14f), 380L)
+        }
+        waitFor("wheel reached program") {
+            owner.screen?.text?.contains("Last wheel") == true && owner.history == null && owner.arrows
+        }
+    }
+
+    @Test fun directPromptUsesDedicatedKeysAndWheelWithOrWithoutTheIme() {
+        val owner = open(true)
+        assertPromptKeys(owner)
+        capture("prompt-arrows")
+        ui.activityRule.scenario.recreate()
+        waitFor("same navigation controls after recreation") {
+            owner.arrows && owner.view?.inputEnabled == true && !owner.view!!.readingHistory
+        }
+        press("arrow-up")
+        waitFor("arrow after recreation") { "Last up" in owner.screen!!.text }
+        press("arrow-close")
+        waitFor("regular key bar") { !owner.arrows }
+        ui.runOnUiThread { owner.keyboard = true; owner.view?.requestKeyboard() }
+        waitFor("keyboard") { owner.keyboard && owner.view?.hasFocus() == true }
+        press("show-arrows")
+        press("arrow-down")
+        waitFor("arrow with keyboard") { "Last down" in owner.screen!!.text }
+        val old = ui.runOnUiThread { owner.screen }
+        marker("end", owner)
+        waitFor("only the viewer restarted") {
+            owner.screen !== old && owner.ready && owner.view?.inputEnabled == true && owner.arrows && owner.keyboard
+        }
+        assertTrue(ui.runOnUiThread { owner.issue == null && owner === session })
+        press("arrow-enter")
+        waitFor("second accepted entry") { "Enter 2" in owner.screen!!.text }
+        capture("prompt-ime")
+    }
+
+    @Test fun sshInterruptedAndPartialViewLeaveSiblingFocusAndWriteReceiptsAlone() {
+        assumeTrue(options.getString("views") == "yes")
+        loginSSH()
+        openTerminal()
+        val sibling = ui.runOnUiThread { session }
+        ui.runOnUiThread { host.perform(Request.beside(sibling.id, Side.Right)) }
+        waitFor("two visible panes on tablet") {
+            host.selected != sibling.id && session.ready && sibling.attached && sibling.view != null &&
+                session.view?.inputEnabled == true
+        }
+        val owner = ui.runOnUiThread { session }
+        submit("nav-client ${owner.id}")
+        waitFor("ready prompt") { owner.screen?.alternate == true && "Choose a profile" in owner.screen!!.text }
+        press("show-arrows")
+        assertPromptKeys(owner)
+        val stable = ui.runOnUiThread { host.bridge!! }
+        val siblingTrace = events("trace-${sibling.id}")
+        val before = events("trace-${owner.id}")
+        val old = ui.runOnUiThread { owner.screen }
+        marker("receipt", owner)
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("new snapshot with original write still outstanding") {
+            owner.screen !== old && owner.ready && stable.awaitingInput && owner.view?.inputEnabled == true &&
+                owner.screen!!.text.contains("Mark 1")
+        }
+        marker("release", owner)
+        waitFor("original writer confirmed") { !stable.awaitingInput }
+        val recovered = ui.runOnUiThread { owner.screen }
+        marker("stall", owner)
+        ui.runOnUiThread {
+            assertTrue(stable.write(sibling.id, "printf 'sibling %s\\n' live\r".toByteArray()))
+            stable.probe(fresh = true)
+        }
+        waitFor("sibling remains live") {
+            sibling.screen?.text?.contains("sibling live") == true && stable.latency != null
+        }
+        waitFor("recover incomplete resize despite pongs") {
+            owner.screen !== recovered && owner.ready && owner.view?.inputEnabled == true && !owner.recovering
+        }
+        assertTrue(ui.runOnUiThread {
+            owner === session && host.bridge === stable && sibling.ready && owner.issue == null && owner.arrows &&
+                "BAD" !in owner.screen!!.text && "Mark 1" in owner.screen!!.text
+        })
+        val after = events("trace-${owner.id}")
+        assertEquals(siblingTrace, events("trace-${sibling.id}"))
+        assertEquals(listOf("attach", "attach"), after.drop(before.size))
+        assertEquals(2, ui.runOnUiThread { host.health.restoredViews })
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        press("arrow-enter")
+        waitFor("still interactive") { owner.screen?.text?.contains("Enter 2") == true }
+        capture("prompt-recovered")
+        // The transport and the other pane stay live even when only the
+        // ordered writer stalls. A focus change does not move the warning.
+        waitFor("confirmed Enter") { !stable.awaitingInput }
+        marker("hold", owner)
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("unconfirmed second mark") { "Mark 2" in owner.screen!!.text && stable.awaitingInput }
+        ui.runOnUiThread { host.select(sibling.id) }
+        waitFor("only the original pane needs review") {
+            owner.issue == InputIssue.Uncertain && owner.ready && sibling.issue == null &&
+                sibling.view?.inputEnabled == true && sibling === session && !stable.awaitingInput
+        }
+        submit("printf 'writer %s\\n' recovered")
+        waitFor("sibling can type before acknowledgement") {
+            sibling.screen?.text?.contains("writer recovered") == true && host.bridge === stable && !stable.awaitingInput
+        }
+        marker("release", owner)
+        ui.runOnUiThread { host.select(owner.id) }
+        waitFor("review survives returning and a late receipt") {
+            owner.issue == InputIssue.Uncertain && owner.view?.inputEnabled == false && session === owner
+        }
+        press("terminal-continue")
+        waitFor("prompt accepts new keys") { owner.view?.inputEnabled == true }
+        assertEquals(2, events("prompt-events-${owner.id}").count { it == "mark" })
+    }
+
+    @Test fun directMissingWriteReceiptsRecoverTheWheelAndWarnOnlyBeforeTypingAgain() {
+        val owner = open(true)
+        waitFor("initial command confirmed") { !host.bridge!!.awaitingInput }
+        val stable = ui.runOnUiThread { host.bridge!! }
+        val before = events("trace-${owner.id}")
+        val wheel = "\u001b[<65;8;8M".encodeToByteArray()
+        marker("hold", owner)
+        ui.runOnUiThread {
+            repeat(32) { assertTrue(owner.write(wheel, wheel = true)) }
+            assertFalse(owner.write(wheel, wheel = true))
+        }
+        waitFor("all 32 wheel events reached the program") { "Wheel 32" in owner.screen!!.text }
+        waitFor("one new wheel on a fresh writer") { owner.write(wheel, wheel = true) }
+        waitFor("wheel recovered with no key warning") {
+            "Wheel 33" in owner.screen!!.text && owner.issue == null && owner.view?.inputEnabled == true
+        }
+        marker("hold", owner)
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("one key reached Core with its receipt held") {
+            "Mark 1" in owner.screen!!.text && stable.awaitingInput
+        }
+        // A delayed batch of 32 wheel receipts cannot acknowledge this key.
+        marker("release", owner)
+        waitFor("uncertain key without dropping terminal or connection") {
+            owner.issue == InputIssue.Uncertain && !stable.awaitingInput && owner.view?.inputEnabled == false
+        }
+        ui.runOnUiThread {
+            assertSame(stable, host.bridge)
+            assertTrue(owner.ready && stable.active)
+            assertFalse(owner.write("x".encodeToByteArray()))
+            assertFalse(owner.paste("x"))
+        }
+        capture("prompt-receipts")
+        marker("release", owner)
+        press("terminal-continue")
+        waitFor("explicitly resumed input") { owner.issue == null && owner.view?.inputEnabled == true }
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("second intentional key confirmed") { "Mark 2" in owner.screen!!.text && !stable.awaitingInput }
+        assertEquals(before, events("trace-${owner.id}"))
+        val health = ui.runOnUiThread { host.health }
+        assertEquals(1, health.stalledInput)
+        assertEquals(1, health.stalledScroll)
+        assertEquals(0, health.interruptions)
+        val actions = events("prompt-events-${owner.id}")
+        assertEquals(33, actions.count { it == "wheel" })
+        assertEquals(2, actions.count { it == "mark" })
+        ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
+        for (label in listOf(R.string.verified_login, R.string.round_trip, R.string.first_screen,
+            R.string.stalled_input, R.string.stalled_scroll, R.string.transfer_size)
+        ) ui.onNodeWithText(ui.activity.getString(label)).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
+        capture("prompt-diagnostics")
+    }
+
+    @Test fun directRepeatedViewerLossOffersManualRefreshWithoutReplayingInput() {
+        val owner = open(true)
+        val bridge = ui.runOnUiThread { host.bridge!! }
+        val before = events("trace-${owner.id}").size
+        marker("exhaust", owner)
+        waitFor("paused view after the bounded retries") { owner.error == Failure.Ended && !owner.recovering }
+        val stopped = ui.runOnUiThread { owner.screen }
+        assertEquals(5, events("trace-${owner.id}").size - before)
+        ui.runOnUiThread {
+            assertTrue(host.bridge === bridge && bridge.active)
+            assertFalse(owner.write("x".toByteArray()))
+            assertFalse(owner.paste("x"))
+            assertNotNull(stopped)
+            assertFalse(owner.ready)
+        }
+        capture("prompt-interrupted")
+        press("terminal-refresh-${owner.id}")
+        waitFor("manual refresh") {
+            owner.screen !== stopped && owner.ready && owner.view?.inputEnabled == true && owner.error == null
+        }
+        press("arrow-enter")
+        waitFor("prompt still usable") { owner.screen?.text?.contains("Enter 1") == true }
+        assertFalse("mark" in events("prompt-events-${owner.id}"))
+    }
+}

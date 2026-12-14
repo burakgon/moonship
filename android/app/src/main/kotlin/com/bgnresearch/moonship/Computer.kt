@@ -59,6 +59,7 @@ internal class Retry {
 internal data class Health(
     val authenticated: Long? = null, val listed: Long? = null, val firstGrid: Long? = null,
     val latency: Double? = null, val interruptions: Int = 0, val recovered: Long? = null,
+    val restoredViews: Int = 0, val stalledInput: Int = 0, val stalledScroll: Int = 0,
 )
 
 internal class Computer(
@@ -135,6 +136,7 @@ internal class Computer(
     private var shouldFit = false
     private var requestedSelection: Int? = null
     private var previews = emptySet<Int>()
+    private var visibleViews = emptySet<Int>()
     private val closeQueue = mutableStateMapOf<Int, PendingClose>()
     private var retired = false
 
@@ -282,6 +284,10 @@ internal class Computer(
         client.interactive = visible
         client.fastRecovery = value.direct != null || profile.standby
         client.onLatency = { ms -> if (bridge === client) health = health.copy(latency = ms) }
+        client.onReceiptTimeout = { hadKeys ->
+            if (bridge === client) health = if (hadKeys) health.copy(stalledInput = health.stalledInput + 1)
+            else health.copy(stalledScroll = health.stalledScroll + 1)
+        }
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
         client.onSizeError = { if (bridge === client) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
@@ -328,6 +334,8 @@ internal class Computer(
     suspend fun readPrograms() {
         programs = installedAgents((request(Request.programs()) as? Reply.Text)?.text.orEmpty())
     }
+
+    fun restoredView() { health = health.copy(restoredViews = health.restoredViews + 1) }
 
     fun firstScreen(id: Int) {
         if (selected != id || !online) return
@@ -448,6 +456,10 @@ internal class Computer(
         reconcile()
     }
 
+    fun wantsScreen(owner: Session, source: Bridge): Boolean =
+        visible && interactive && bridge === source && source.active &&
+            sessions[owner.id] === owner && owner.id in visibleViews && owner.id in sidebar.ordered
+
     private fun reconcile() {
         if (floating == selected || floating !in sessions) floating = null
         val visiblePanes = if (visible && online && !background) group?.ids.orEmpty() else emptyList()
@@ -458,9 +470,10 @@ internal class Computer(
             else -> emptyList()
         }
         val visibleIds = visiblePanes + extra
+        visibleViews = visibleIds.toSet()
         for ((id, value) in sessions.toMap()) {
             if (id !in visibleIds) {
-                if (profile.isBridge && value.attached && !background && online) value.detach()
+                if (profile.isBridge && value.retainsView && !background && online) value.detach()
                 if (value.isPreview) value.preview(false)
             } else {
                 value.preview(id in extra)
@@ -481,7 +494,7 @@ internal class Computer(
     }
 
     fun trim(all: Boolean = false) {
-        val count = sessions.values.count { it.attached }
+        val count = sessions.values.count { it.retainsView }
         while (recent.size > if (all) count else maxOf(count, 6)) {
             sessions[recent.removeFirst()]?.discardGrid()
         }

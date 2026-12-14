@@ -342,6 +342,14 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
             }
             Rule()
             Detail(t(R.string.interruptions), icon = G.WifiOff, end = { Text(health.interruptions.toString()) })
+            for ((label, count) in listOf(
+                R.string.restored_views to health.restoredViews,
+                R.string.stalled_input to health.stalledInput,
+                R.string.stalled_scroll to health.stalledScroll,
+            )) if (count > 0) {
+                Rule()
+                Detail(t(label), icon = G.RefreshCw, end = { Text(count.toString()) })
+            }
             host.bridge?.let { link ->
                 Rule()
                 val bytes = listOf(link.receivedBytes, link.sentBytes)

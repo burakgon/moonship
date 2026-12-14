@@ -52,6 +52,10 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var finding by mutableStateOf<Target?>(null)
     var selectPreview by mutableStateOf(false)
 
+    val keyBarAvailable get() = fleet.selected === host && !fleet.locked && fleet.panel == null &&
+        !host.overview && actions == null && rename == null && closing == null && clear == null &&
+        paste == null && link == null && composing == null && finding == null && !selectPreview
+
     fun shortcut(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val terminal = host.selectedSession ?: return false
@@ -123,7 +127,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var keyboardVisible by remember { mutableStateOf(false) }
     LaunchedEffect(ime) {
-        if (!ime && keyboardVisible) host.selectedSession?.keyboard = false
+        if (!ime && keyboardVisible) host.selectedSession?.takeUnless { it.recovering || it.error != null }?.keyboard = false
         keyboardVisible = ime
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -149,7 +153,8 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                     active.issue != null -> {
                         val issue = if (active.issue == InputIssue.Uncertain) R.string.terminal_unconfirmed
                             else R.string.terminal_missed
-                        Detail(t(R.string.terminal_continue), subtitle = t(issue), icon = G.CircleExclamationPoint, tone = ink.warning,
+                        Detail(t(R.string.terminal_continue), Modifier.testTag("terminal-continue"), subtitle = t(issue),
+                            icon = G.CircleExclamationPoint, tone = ink.warning,
                             enabled = active.ready && host.interactive) { active.acknowledge() }
                     }
                     code != null || active.ended -> Detail(

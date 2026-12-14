@@ -14,7 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.window.layout.FoldingFeature
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,24 +39,34 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val DELAY = 360L
 
+private class PressTarget(val state: WorkspaceState, val session: Session) {
+    private val link = session.host.connectionId
+    private val epoch = session.inputEpoch
+    val enabled get() = session.inputEpoch == epoch && session.host.connectionId == link &&
+        state.keyBarAvailable && state.host.selectedSession === session && (session.acceptsInput || session.waitingForGrid)
+
+    fun stroke(code: Int, repeat: Boolean = false): Boolean = enabled && session.view?.sendKey(
+        code, action = if (repeat) TerminalKey.REPEAT else TerminalKey.PRESS,
+    ) == true
+}
+
 /** A scroll cancels the press. Repetition owns the original session and
  * stops immediately on a missed key, a pane change or an interrupted link. */
 @Composable
-internal fun Key(
-    session: Session, title: String, glyph: G? = null, label: String? = null,
+private fun Key(
+    target: PressTarget, title: String, glyph: G? = null, label: String? = null, modifier: Modifier = Modifier,
     marked: Boolean = false, repeat: Boolean = false, activate: (Boolean) -> Boolean,
 ) {
-    val enabled = session.acceptsInput || session.waitingForGrid
-    val source = remember(session) { MutableInteractionSource() }
+    val enabled = target.enabled
+    val source = remember(target) { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    var repeated by remember(session) { mutableStateOf(false) }
+    var repeated by remember(target) { mutableStateOf(false) }
     val action by rememberUpdatedState(activate)
-    val key = session.host.connectionId
-    LaunchedEffect(down, enabled, session, key) {
+    LaunchedEffect(down, enabled, target) {
         if (!enabled || !down || !repeat) return@LaunchedEffect
         repeated = false
         delay(DELAY)
-        while (session.host.connectionId == key && (session.acceptsInput || session.waitingForGrid)) {
+        while (target.enabled) {
             val result = action(repeated)
             repeated = true
             if (!result) break
@@ -61,11 +76,11 @@ internal fun Key(
     val fill = if (down || marked) ink.tint.copy(alpha = 0.23f) else ink.raised
     val textColor = if (!enabled) ink.quiet.copy(alpha = 0.5f) else if (marked) ink.tint else ink.text
     Box(
-        Modifier.heightIn(min = 48.dp).widthIn(min = 46.dp).padding(horizontal = 2.dp, vertical = 4.dp)
+        modifier.heightIn(min = 48.dp).widthIn(min = 46.dp).padding(horizontal = 2.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(11.dp)).background(fill)
             .semantics { contentDescription = title }
             .clickable(source, indication = null, enabled = enabled, role = Role.Button) {
-                if (!repeated && !action(false)) session.reportMissed()
+                if (target.enabled && !repeated && !action(false)) target.session.reportMissed()
                 repeated = false
             }.padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
@@ -85,18 +100,18 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
         session.view?.modifiers = next
         return true
     }
-    fun stroke(code: Int, repeat: Boolean = false): Boolean = session.view?.sendKey(
-        code, action = if (repeat) TerminalKey.REPEAT else TerminalKey.PRESS,
-    ) == true
-    key(session) {
-        Row(
+    val target = remember(state, session, session.host.connectionId, session.inputEpoch) { PressTarget(state, session) }
+    fun stroke(code: Int, repeat: Boolean = false) = target.stroke(code, repeat)
+    key(target, state.keyBarAvailable) {
+        if (session.arrows) ArrowKeys(target)
+        else Row(
             Modifier.fillMaxWidth().background(ink.layer).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Tool(
                 if (keyboard) G.KeyboardOff else G.Keyboard,
                 t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
-                enabled = session.acceptsInput || session.waitingForGrid, active = keyboard,
+                enabled = target.enabled, active = keyboard,
             ) {
                 session.keyboard = !keyboard
                 if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
@@ -105,27 +120,80 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Key(session, t(R.string.terminal_escape), label = "Esc") { stroke(TerminalKey.ESCAPE) }
-                Key(session, t(R.string.terminal_tab), label = "Tab") { stroke(TerminalKey.TAB) }
-                Key(session, "Ctrl", marked = control and TerminalKey.CTRL != 0) { toggle(TerminalKey.CTRL) }
-                Key(session, t(R.string.terminal_left), G.ArrowLeft, repeat = true) { stroke(TerminalKey.LEFT, it) }
-                Key(session, t(R.string.terminal_up), G.ArrowUp, repeat = true) { stroke(TerminalKey.UP, it) }
-                Key(session, t(R.string.terminal_down), G.ArrowDown, repeat = true) { stroke(TerminalKey.DOWN, it) }
-                Key(session, t(R.string.terminal_right), G.ArrowRight, repeat = true) { stroke(TerminalKey.RIGHT, it) }
-                Key(session, t(R.string.terminal_erase), G.Delete, repeat = true) { stroke(TerminalKey.BACKSPACE, it) }
-                Key(session, t(R.string.terminal_enter), G.CornerDownLeft) { stroke(TerminalKey.ENTER) }
-                Key(session, "Alt", marked = control and TerminalKey.ALT != 0) { toggle(TerminalKey.ALT) }
-                Key(session, "Shift", marked = control and TerminalKey.SHIFT != 0) { toggle(TerminalKey.SHIFT) }
-                Key(session, "Home") { stroke(TerminalKey.HOME) }
-                Key(session, "End") { stroke(TerminalKey.END) }
-                Key(session, t(R.string.paste), G.ClipboardPaste) {
+                Key(target, t(R.string.terminal_escape), label = "Esc") { stroke(TerminalKey.ESCAPE) }
+                Key(target, t(R.string.terminal_tab), label = "Tab") { stroke(TerminalKey.TAB) }
+                Key(target, "Ctrl", marked = control and TerminalKey.CTRL != 0) { toggle(TerminalKey.CTRL) }
+                Key(target, t(R.string.terminal_left), G.ArrowLeft, repeat = true) { stroke(TerminalKey.LEFT, it) }
+                Key(target, t(R.string.terminal_up), G.ArrowUp, repeat = true) { stroke(TerminalKey.UP, it) }
+                Key(target, t(R.string.terminal_down), G.ArrowDown, repeat = true) { stroke(TerminalKey.DOWN, it) }
+                Key(target, t(R.string.terminal_right), G.ArrowRight, repeat = true) { stroke(TerminalKey.RIGHT, it) }
+                Key(target, t(R.string.terminal_erase), G.Delete, repeat = true) { stroke(TerminalKey.BACKSPACE, it) }
+                Key(target, t(R.string.terminal_enter), G.CornerDownLeft) { stroke(TerminalKey.ENTER) }
+                Key(target, "Alt", marked = control and TerminalKey.ALT != 0) { toggle(TerminalKey.ALT) }
+                Key(target, "Shift", marked = control and TerminalKey.SHIFT != 0) { toggle(TerminalKey.SHIFT) }
+                Key(target, "Home") { stroke(TerminalKey.HOME) }
+                Key(target, "End") { stroke(TerminalKey.END) }
+                Key(target, t(R.string.paste), G.ClipboardPaste) {
                     state.paste(session, context.pasted())
                     true
                 }
                 Tool(G.Search, t(R.string.terminal_find)) { state.finding = Target(session) }
                 Tool(G.ChevronsUp, t(R.string.terminal_top)) { session.view?.scrollToTop() }
             }
+            Tool(G.Move, t(R.string.terminal_arrows), Modifier.testTag("show-arrows"), enabled = target.enabled) {
+                session.arrows = true
+            }
             Tool(G.SquarePen, t(R.string.compose)) { state.composing = Target(session) }
+        }
+    }
+}
+
+@Composable
+private fun ArrowKeys(target: PressTarget) {
+    val fold = LocalFold.current
+    val density = LocalDensity.current
+    var left by remember { mutableFloatStateOf(0f) }
+    @Composable fun RowScope.buttons(specs: List<Int>) {
+        for (code in specs) {
+            val (title, glyph, tag) = when (code) {
+                TerminalKey.LEFT -> Triple(R.string.terminal_left, G.ArrowLeft, "left")
+                TerminalKey.UP -> Triple(R.string.terminal_up, G.ArrowUp, "up")
+                TerminalKey.DOWN -> Triple(R.string.terminal_down, G.ArrowDown, "down")
+                TerminalKey.RIGHT -> Triple(R.string.terminal_right, G.ArrowRight, "right")
+                TerminalKey.ENTER -> Triple(R.string.terminal_enter, G.CornerDownLeft, "enter")
+                else -> Triple(R.string.terminal_key_bar, G.ChevronLeft, "close")
+            }
+            val enter = code == TerminalKey.ENTER
+            Key(target, t(title), glyph, modifier = Modifier.weight(1f).testTag("arrow-$tag"),
+                marked = enter, repeat = code != 0 && !enter) { repeating ->
+                if (code == 0) {
+                    target.session.arrows = false
+                    true
+                } else target.stroke(code, repeating)
+            }
+        }
+    }
+    val first = listOf(0, TerminalKey.LEFT, TerminalKey.UP)
+    val last = listOf(TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER)
+    BoxWithConstraints(Modifier.fillMaxWidth().background(ink.layer)
+        .onGloballyPositioned { left = it.positionInWindow().x }) {
+        val gap = fold?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL }?.bounds
+        val before = with(density) { ((gap?.left ?: 0) - left).toDp() - 3.dp }
+        val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
+        when {
+            gap != null && before >= 138.dp && maxWidth - after >= 138.dp -> Row(Modifier.padding(vertical = 2.dp)) {
+                Row(Modifier.width(before)) { buttons(first) }
+                Spacer(Modifier.width(after - before))
+                Row(Modifier.weight(1f)) { buttons(last) }
+            }
+            maxWidth < 280.dp -> Column {
+                Row { buttons(first) }
+                Row { buttons(last) }
+            }
+            else -> Row(Modifier.align(Alignment.Center).widthIn(max = 500.dp).fillMaxWidth().padding(2.dp)) {
+                buttons(first)
+                buttons(last)
+            }
         }
     }
 }

@@ -303,6 +303,12 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 }
 
 func emulatorProcess(cmd *exec.Cmd, input io.Reader, output io.Writer) error {
+	if cmd.Path == "/moonship" && len(cmd.Args) == 3 && cmd.Args[1] == "bridge" && cmd.Args[2] == "serve" {
+		if _, err := os.Stat("/control/test-views"); err == nil {
+			cmd.Path = "/home/guest/bin/nav-client"
+			cmd.Args = []string{cmd.Path, "bridge"}
+		}
+	}
 	source, err := cmd.StdinPipe()
 	if err != nil {
 		return err

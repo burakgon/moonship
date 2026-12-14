@@ -25,6 +25,10 @@ for tool in xcrun devicehubctl adb; do
     install -m 700 -- "$(dirname "$0")/simulator-fixture.py" "$root/home/bin/$tool"
 done
 lab=()
+if [[ "${MOONSHIP_TEST_VIEWS:-}" == 1 ]]; then
+    install -m 700 -- "$(dirname "$0")/terminal-fixture.py" "$root/home/bin/nav-client"
+    touch "$root/control/test-views"
+fi
 if [[ -n "${MOONSHIP_TEST_AVD_SOCKET:-}" ]]; then
     [[ "$MOONSHIP_TEST_AVD_SOCKET" = /* && -S "$MOONSHIP_TEST_AVD_SOCKET" ]]
     lab=(--ro-bind "$MOONSHIP_TEST_AVD_SOCKET" /avd/adb.sock)

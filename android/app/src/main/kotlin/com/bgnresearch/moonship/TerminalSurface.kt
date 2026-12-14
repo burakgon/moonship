@@ -326,11 +326,24 @@ private fun PaneSurface(
             }
             LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp, vertical = 2.dp))
         }
-        if (session.screen == null && host.online && !session.ended && session.error == null) {
+        if (session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
             CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = tint, strokeWidth = 2.dp)
         }
-        session.error?.let { error ->
-            ErrorNote(t(error.message())) { host.bridge?.let { session.attach(it) } }
+        if (host.online && !session.ended && !session.closing && (session.recovering || session.error != null)) {
+            val banner = RoundedCornerShape(15.dp)
+            Row(Modifier.align(Alignment.TopCenter).padding(top = if (multiple) 34.dp else 0.dp)
+                .padding(6.dp).border(1.dp, tint.copy(alpha = .5f), banner).clip(banner)
+                .background(ink.raised).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (session.recovering) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(t(if (session.recovering) R.string.terminal_restoring else R.string.terminal_interrupted),
+                    Modifier.weight(1f, fill = false).padding(vertical = 9.dp), maxLines = 2,
+                    fontSize = 13.sp, lineHeight = 16.sp, color = ink.text, overflow = TextOverflow.Ellipsis)
+                if (!session.recovering) {
+                    Tool(G.RefreshCw, t(R.string.terminal_refresh), Modifier.testTag("terminal-refresh-${session.id}"),
+                        onClick = session::refreshScreen)
+                }
+            }
         }
         val destination = motion.destination
         if (destination != null) {
