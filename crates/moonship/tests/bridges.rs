@@ -2658,3 +2658,111 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
         app.click("save map");
     }
 }
+
+#[test]
+fn workspace_create_on_the_selected_host_and_switch_to_the_existing_session(){
+    use std::os::unix::fs::PermissionsExt;
+    let pair=Pair::new();
+    for (host, local) in [(&pair.there,false),(&pair.here,true)]{
+        let theme=if local{"dark"}else{"light"};
+        let config=pair.here.0.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings"),format!("theme = {theme}\n")).unwrap();
+        let project=host.0.join("Orbit");
+        let src=project.join("Sources");
+        std::fs::create_dir_all(&src).unwrap();
+        let agent=host.0.join(".local/bin/codex");
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(&agent,r#"#!/bin/sh
+printf 'opened:%s:%s\n' "${ORIGIN-local}" "$(cat Sources/Name)"
+exec /bin/cat
+"#).unwrap();
+        std::fs::set_permissions(&agent,std::fs::Permissions::from_mode(0o700)).unwrap();
+        let git=|args:&[&str]|{
+            let out=Command::new("/usr/bin/git").current_dir(&project)
+                .env_clear().env("HOME",&host.0).env("PATH","/usr/bin:/bin")
+                .args(["-c","user.name=Alex","-c","user.email=alex@example.invalid","-c","commit.gpgsign=false"])
+                .args(args).output().unwrap();
+            assert!(out.status.success(),"{:?}",out.stderr);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init","-q","-b","main"]);
+        let path=src.join("Name");
+        std::fs::write(&path,"Orbit").unwrap();
+        git(&["add","."]);
+        git(&["commit","-qm","First"]);
+        git(&["checkout","-qb","feature/navigation"]);
+        std::fs::write(&path,"Navigator").unwrap();
+        git(&["commit","-qam","Rename"]);
+        git(&["branch","feature/sidebar"]);
+        git(&["update-ref","refs/remotes/origin/test","HEAD"]);
+        git(&["worktree","add","-q","-b","feature/theme",host.0.join("Themes").to_str().unwrap()]);
+        std::fs::write(&path,"Private draft").unwrap();
+        let out=host.command(&["open","--","/bin/cat"]).current_dir(&src).output().unwrap();
+        assert!(out.status.success());
+        let id=String::from_utf8(out.stdout).unwrap();
+        let id=id.trim();
+        let mut app=App::start(&pair.here,if local{&["app","--control"]}else{&["--on","studio","app","--control"]});
+        app.ask("resize 1120 754");
+        let button=format!("button {id}.workspaces");
+        until(||app.scene().contains(&button));
+        app.click(&button);
+        let ready=|app:&mut App,what:&str|{
+            until(||{let s=app.scene();assert!(!s.contains("workspace-error"),"{s}");s.contains(what)})
+        };
+        ready(&mut app,"workspace row 1 ");
+        let save=|app:&mut App,what:&str|maybe_save_frame(app,&pair.here.0,&format!("ws-{what}-{theme}"));
+        save(&mut app,"initial");
+        app.ask("paste theme");
+        assert!(!app.scene().contains("workspace row 0 "));
+        app.click("workspace clear");
+        app.click("workspace new");
+        app.ask("commit Better search");
+        save(&mut app,"name");
+        app.click("workspace base");
+        save(&mut app,"bases");
+        app.ask("commit MAIN");
+        send_key(&mut app,0x24,0);
+        app.click("workspace program");
+        save(&mut app,"program");
+        app.click("workspace use 1");
+        app.ask("resize 355 513");
+        save(&mut app,"compact");
+        app.click("workspace create");
+        ready(&mut app,"pane 2 ");
+        until(||host.ok(&["read","2"]).contains(if local{"opened:local:Orbit"}else{"opened:host:Orbit"}));
+        let list=git(&["worktree","list","--porcelain"]);
+        assert!(list.contains("better-search\nHEAD")&&list.contains("refs/heads/ms/better-search"),"{list}");
+        assert_eq!(git(&["worktree","list","--porcelain"]).matches("worktree ").count(),3);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),"Private draft");
+        assert_eq!(git(&["branch","--show-current"]).trim(),"feature/navigation");
+        app.ask("resize 1120 754");
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        save(&mut app,"switch");
+        app.click("workspace more 0");
+        save(&mut app,"sessions");
+        app.click(&format!("workspace select {id}"));
+        until(||app.scene().contains(&format!("pane {id} ")));
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        app.ask("commit better search");
+        send_key(&mut app,0x24,0);
+        until(||app.scene().contains("pane 2 "));
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),2);
+        app.ask("workspaces");
+        ready(&mut app,"workspace row 2 ");
+        app.click("workspace new");
+        app.ask("paste Better search");
+        assert!(!app.scene().contains("workspace create "));
+        send_key(&mut app,0x24,0);
+        assert!(app.scene().contains("workspace-error Conflict"));
+        save(&mut app,"conflict");
+        send_key(&mut app,0x35,0);
+        app.click("workspace more 0");
+        app.click("workspace start 0");
+        ready(&mut app,"pane 3 ");
+        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),3);
+        assert!(host.ok(&["read",id]).trim().is_empty());
+    }
+}

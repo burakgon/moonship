@@ -1,21 +1,7 @@
 use super::super::TextField;
 use super::*;
 
-thread_local! {
-    static MONO:Option<desktop::font::Font>=desktop::font::Font::monospaced(Style::Diff.font().0).ok();
-}
-fn measure(text: &str, scale: f64) -> i32 {
-    if text.is_empty() {
-        return 0;
-    }
-    let w = MONO.with(|f| {
-        f.as_ref()
-            .and_then(|f| f.line(text))
-            .map_or_else(|| text.chars().count() as f64 * 7.6, |l| l.bounds().0)
-    });
-    (w * scale).round() as i32
-}
-
+use crate::app::text_field::measure;
 impl Canvas<'_> {
     pub(super) fn query(
         &mut self,
@@ -24,74 +10,7 @@ impl Canvas<'_> {
         focused: bool,
         placeholder: &str,
     ) -> Option<Rect> {
-        let scale = self.p.scale;
-        let px = |n| size(scale, n);
-        let chrome = &self.theme.chrome;
-        let mut v = f.value.clone();
-        v.insert_str(f.cursor, &f.composing);
-        let cursor = f.cursor
-            + f.composing
-                .chars()
-                .take(f.composing_cursor)
-                .map(char::len_utf8)
-                .sum::<usize>();
-        if v.is_empty() {
-            self.p.text(
-                Rect {
-                    x: field.x + px(if focused { 4. } else { 0. }),
-                    ..field
-                },
-                placeholder,
-                Style::Entry,
-                Align::Start,
-                chrome.secondary,
-            );
-        }
-        let mut start = 0;
-        let room = (field.width - px(7.)).max(1);
-        if measure(&v[..cursor], scale) > room {
-            let mut at = Vec::new();
-            let mut end = cursor;
-            for g in vt::graphemes(&v[..cursor]) {
-                at.push(cursor - end);
-                end -= g.len();
-            }
-            at.push(cursor);
-            let n = at.partition_point(|&i| measure(&v[i..cursor], scale) > room);
-            start = at.get(n).copied().unwrap_or(cursor);
-        }
-        let caret = |i: usize| {
-            box_at(
-                field.x + measure(&v[start..i.max(start)], scale).min(field.width),
-                field.y + px(7.),
-                px(1.5).max(1),
-                field.height - px(14.),
-            )
-        };
-        let pos = caret(cursor);
-        if focused {
-            if let Some((a, b)) = f.selection().filter(|_| f.composing.is_empty()) {
-                self.p.fill(
-                    Rect {
-                        width: caret(b).x - caret(a).x,
-                        ..caret(a)
-                    },
-                    2.,
-                    tint(self.accent, 80),
-                );
-            } else {
-                self.p.fill(pos, 0., tint(chrome.status[1], 255))
-            }
-        }
-        self.p.marks.push(Mark::Clip(Some(field)));
-        let line = Rect {
-            width: measure(&v[start..], scale) + px(5.),
-            ..field
-        };
-        self.p
-            .text(line, &v[start..], Style::Diff, Align::Start, chrome.label);
-        self.p.marks.push(Mark::Clip(None));
-        focused.then_some(pos)
+        f.paint(&mut self.p, self.theme, field, focused, placeholder)
     }
 }
 

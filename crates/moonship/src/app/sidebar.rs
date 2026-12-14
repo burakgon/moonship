@@ -42,6 +42,7 @@ pub enum Button {
     Right(u32),
     Browser(u32),
     Review(u32),
+    Workspaces(u32),
     Below(u32),
     /// Closes Terminal `id`, as ⌘W does: asking first if that would end a
     /// program's work. From its card, or from its row.
@@ -71,6 +72,7 @@ impl Button {
             Button::NewHelper(_) => Icon::NewHelper,
             Button::Browser(_) => Icon::Browser,
             Button::Review(_) => Icon::Branch,
+            Button::Workspaces(_) => Icon::Down,
             Button::Hide(_) => Icon::Down,
             Button::Detach(_) => Icon::Detach,
             Button::Agents(_) | Button::Mode(_) | Button::Send(_) | Button::Stop(_) | Button::Fold(_) | Button::Peek(_) | Button::More(..) => unreachable!("custom drawing"),
@@ -98,6 +100,7 @@ impl Button {
             Button::Detach(id) => format!("{id}.detach"),
             Button::Browser(id) => format!("{id}.browser"),
             Button::Review(id) => format!("{id}.changes"),
+            Button::Workspaces(id) => format!("{id}.workspaces"),
             Button::Right(id) => format!("{id}.right"),
             Button::Below(id) => format!("{id}.below"),
             Button::Close(id) => format!("{id}.close"),
@@ -635,6 +638,21 @@ impl Bar {
         Some((Rect { x: end - width, y: base - px(13.0), width, height: px(17.0) }, name))
     }
 
+    /// The folder menu leaves room for the leading part of the title.
+    fn header_workspace(&self, shown: &Shown, end: i32) -> Option<(Button, Rect)> {
+        let px = |points: f64| (points * self.scale).round() as i32;
+        let header = shown.header;
+        if self.conversation(shown.id) || header.height < px(22.) { return None; }
+        let text = self.header_text_x(header);
+        let gap = px(size::FOLDER_GAP);
+        let name = self.names.get(&shown.id)?.2;
+        let room = end - text - name.min(px(size::TITLE_LEAST)) - gap - px(30.);
+        let (_, width) = self.folder_in(shown.id, room.min(px(150.)))?;
+        let width = width + px(30.);
+        let x = (text + name + gap).min(end - width);
+        Some((Button::Workspaces(shown.id), Rect {x, y:header.y+(header.height-px(22.))/2,width,height:px(22.)}))
+    }
+
     /// What a Terminal's folder is called, and how wide it is written in
     /// `room` pixels: whole if it fits, else cut short, or left out if the
     /// room is too little for that.
@@ -898,6 +916,14 @@ impl Bar {
             _ if over => chrome.label,
             _ => chrome.secondary,
         };
+        if let Button::Workspaces(id) = button {
+            let mut p = super::card::Paint { marks, scale:self.scale };
+            if !over { p.fill(at, 7., chrome.group); }
+            let folder = self.folders.get(&id).map_or("", |(name, _)| name.as_str());
+            p.text(Rect { x:at.x+px(8.), width:at.width-px(28.), ..at },folder,Style::Note, Align::Start, [r,g,b]);
+            p.icon(Rect { x:at.x+at.width-px(21.), width:px(18.), ..at },Icon::Down,[r,g,b]);
+            return;
+        }
         if matches!(button, Button::Review(_)) && at.width > at.height {
             let mut p = super::card::Paint { marks, scale: self.scale };
             p.icon(Rect { width:px(24.),..at }, Icon::Branch, [r,g,b]);
@@ -2061,15 +2087,10 @@ impl Bar {
             }
         }
         let base = header.y + px(size::HEADER_BASE);
-        let name = self.names.get(&shown.id).map_or(0, |&(_, _, width)| width);
-        let name_end = match self.folder_in(shown.id, end - text_x - name - px(size::FOLDER_GAP)) {
-            Some((folder, width)) if !self.conversation(shown.id) => {
-                marks.push(Mark::Label { text: Cow::Borrowed(folder), style: Style::Note, x: text_x + name + px(size::FOLDER_GAP), y: base,
-                    width: width as u16, align: Align::Start, color: chrome.secondary });
-                text_x + name
-            }
-            _ => end,
-        };
+        let name_end = if let Some((button, rect)) = self.header_workspace(shown, end) {
+            self.button_mark(button, rect, theme, marks);
+            rect.x - px(size::FOLDER_GAP)
+        } else { end };
         marks.push(Mark::Label { text: self.name(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
     }
 
@@ -2781,7 +2802,7 @@ mod tests {
             });
             labels.collect()
         };
-        let buttons = |bar: &Bar| -> Vec<String> { bar.card_buttons_shown().iter().map(|(button, _)| button.name()).collect() };
+        let buttons = |bar: &Bar| -> Vec<String> { bar.card_buttons_shown().iter().filter(|(b,_)| !matches!(b, Button::Workspaces(_))).map(|(button, _)| button.name()).collect() };
         // A point to a pixel, the Main area 1200 wide.
         bar.lay_out((260 + 1200 + 8, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
@@ -2789,6 +2810,7 @@ mod tests {
         assert_eq!(buttons(&bar), ["1.close", "1.below", "1.right", "1.new-helper", "1.changes", "1.agents"]);
         let at_one = folders(&bar);
         assert_eq!(at_one.len(), 2, "{at_one:?}");
+        assert_eq!(bar.card_buttons_shown().iter().filter_map(|(b,_)| if let Button::Workspaces(id) = b {Some(*id)}else{None}).collect::<Vec<_>>(), [1,2]);
         // Each folder ends before where its card's buttons go, shown or not.
         for (shown, &(_, end)) in bar.shown.iter().zip(&at_one) {
             let first = bar.card_buttons(shown).last().unwrap().1;
@@ -2811,7 +2833,7 @@ mod tests {
                 _ => Icon::Close,
             };
             let side = (14.0 * bar.scale).round() as i32;
-            bar.card_buttons_shown().into_iter().filter(|(button, _)| !matches!(button, Button::Agents(_) | Button::Review(_)))
+            bar.card_buttons_shown().into_iter().filter(|(button, _)| !matches!(button, Button::Agents(_) | Button::Review(_) | Button::Workspaces(_)))
                 .map(|(button, at)| (icon(button), at.x + (at.width - side) / 2, at.y + (at.height - side) / 2)).collect()
         };
         assert_eq!(drawn(&bar), centered(&bar));
@@ -2845,7 +2867,11 @@ mod tests {
                 assert_eq!(buttons(&bar), names, "{main} wide at {scale}");
                 assert_eq!(drawn(&bar), centered(&bar), "{main} wide at {scale}");
                 let header = bar.shown[0].header;
-                let end = bar.card_buttons_shown().last().map_or(header.x + header.width, |(_, first)| first.x);
+                let end = bar.card_buttons(&bar.shown[0]).last().map_or(header.x + header.width, |(_, first)| first.x);
+                for (button,r) in bar.card_buttons_shown().iter().filter(|(b,_)| matches!(b,Button::Workspaces(_))) {
+                    assert!(r.x + r.width <= end && r.x >= bar.header_text_x(header) + px(28) as i32);
+                    assert_eq!(bar.button_at(f64::from(r.x + r.width/2), f64::from(r.y + r.height/2)), Some(*button));
+                }
                 let labels = bar.marks(&theme).into_iter().filter_map(|mark| match mark {
                     Mark::Label { x, y, width, style, text, .. } if text != "Agents ▾" && text != "Changes" && header.contains(f64::from(x), f64::from(y) - 1.0) => Some((x, i32::from(width), matches!(style, Style::Title))),
                     _ => None,

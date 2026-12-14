@@ -35,6 +35,7 @@ use super::find_bar::{FindBar, Labels};
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
+use super::workspaces::{Workspaces, Outcome as WorkspaceOutcome};
 use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use super::connection::Connection;
@@ -452,6 +453,7 @@ fn open(
         hooking: None,
         computers: None,
         changes: None,
+        workspaces: None,
         notebooks: Notebooks::default(),
         foregrounds: Arc::default(),
         copied: Arc::default(),
@@ -1060,6 +1062,7 @@ struct Viewer {
     hooking: Option<HookCard>,
     computers: Option<super::computers::Map>,
     changes: Option<Changes>,
+    workspaces: Option<Workspaces>,
     notebooks: Notebooks,
     foregrounds: pane::Foregrounds,
     app: App,
@@ -1142,6 +1145,7 @@ impl Handler for Viewer {
         }
         if let Some(bar) = &mut self.bar {
             let covered = self.changes.is_some()
+                || self.workspaces.as_ref().is_some_and(|w| w.visible)
                 || self.computers.is_some()
                 || self.screen.is_some()
                 || self.switching.is_some()
@@ -1174,6 +1178,60 @@ impl Viewer {
         for pane in &mut self.panes {
             pane.reclaim_size();
         }
+    }
+
+    fn open_workspaces(&mut self, view: View, id: u32) {
+        let Some(bar) = &self.bar else { return };
+        let folder = bar.works_in(id).unwrap_or_default().to_owned();
+        if let Some(w) = &mut self.workspaces
+            && w.connection.same(&self.connection) && (w.starting() || w.id == id && w.folder == folder) {
+            w.visible = true;
+        } else {
+            self.workspaces = Some(Workspaces::open(view, id, folder, self.connection.clone()));
+        }
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    fn workspace_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(w) = &mut self.workspaces else { return false };
+        let current = self.connection.same(&w.connection) && !self.connection.retired()
+            && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(w.id) && bar.works_in(w.id).unwrap_or_default() == w.folder);
+        let interactive = matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. }
+            | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Command(_) | Event::Left);
+        if !current || self.connection.disconnected() {
+            let visible = w.visible;
+            self.workspaces = None;
+            view.request_frame();
+            return visible && interactive;
+        }
+        let mut handled = false;
+        let result = match event {
+            Event::Wake => w.wake(view),
+            _ if !w.visible => return false,
+            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Workspaces | Command::Find | Command::SelectAll | Command::CloseTerminal)) => WorkspaceOutcome::Close,
+            _ if interactive => {
+                handled = true;
+                w.input(view, event, self.bar.as_ref().unwrap(), self.size, self.glyphs.scale, &self.theme)
+            }
+            _ => return false,
+        };
+        match result {
+            WorkspaceOutcome::Stay => return handled,
+            WorkspaceOutcome::Close if w.starting() => w.visible = false,
+            WorkspaceOutcome::Close => self.workspaces = None,
+            WorkspaceOutcome::Show(id) => {
+                self.workspaces = None;
+                self.look_at(view, id);
+            }
+            WorkspaceOutcome::Opened(id) => {
+                self.workspaces = None;
+                let _ = self.requests.send((Request::Focus { id }, None));
+            }
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+        handled
     }
 
     fn open_changes(&mut self, view: View, id: u32) {
@@ -1242,6 +1300,7 @@ impl Viewer {
         if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
             view.cancel_paste();
         }
+        if self.workspaces.is_some() && self.workspace_input(view, &event) { return; }
         if self.changes.is_some() && self.changes_input(view, &event) { return; }
         if let Some(map) = &mut self.computers {
             match &event {
@@ -1507,6 +1566,11 @@ impl Viewer {
                             if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
                                 self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                                 view.request_frame();
+                            }
+                        }
+                        Command::Workspaces => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.open_workspaces(view, id);
                             }
                         }
                         Command::Review => {
@@ -1979,6 +2043,10 @@ impl Viewer {
                                         self.switching = Some(Switcher::unread(rows));
                                         view.request_frame();
                                     }
+                                }
+                                Button::Workspaces(id) => {
+                                    if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
+                                    self.open_workspaces(view, id);
                                 }
                                 Button::Review(id) => {
                                     if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
@@ -3015,6 +3083,7 @@ impl Viewer {
         let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
             (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
             (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
+            (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
             (held, 0x05) if held == COMMAND | OPTION => Command::Review,
             (CONTROL, TAB) => Command::NextTerminal,
             (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
@@ -3422,6 +3491,7 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
+        if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.size, self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
@@ -4151,6 +4221,9 @@ impl Viewer {
                 align: Align::Center,
             });
         }
+        if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
+            w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
+        }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -4496,6 +4569,10 @@ impl Viewer {
             }
             ["layout", layout] => {
                 view.pretend_layout(layout);
+                reply(Ok(()));
+            }
+            ["workspaces"] => {
+                self.handle(view, Event::Command(Command::Workspaces as isize));
                 reply(Ok(()));
             }
             ["review-changes"] => {

@@ -1,6 +1,6 @@
 use super::{Action, Answer, Call, Changes, Modal, TextField, View, fold, mpsc, review};
 use crate::review::{Catalog, Revision};
-use desktop::window::{Key, modifiers};
+use desktop::window::Key;
 type Incoming = mpsc::Receiver<Result<Catalog, &'static str>>;
 
 pub(super) struct History {
@@ -72,44 +72,13 @@ impl History {
     }
     pub fn key(&mut self, view: View, k: &Key, page: usize) -> Option<Action> {
         use Action::*;
-        let shift = k.modifiers & modifiers::SHIFT != 0;
-        let ctrl = k.modifiers & modifiers::CONTROL != 0;
-        let cmd = k.modifiers & modifiers::COMMAND != 0;
-        let primary = cmd || cfg!(target_os = "linux") && ctrl;
-        let word = k.modifiers & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
         if k.composing {
             self.insert(&k.text, false);
             return None;
         }
-        let f = &mut self.query;
-        let base = k.base.to_ascii_lowercase();
-        if primary {
-            match base.as_str() {
-                "a" | "f" => {
-                    f.select_all();
-                    return None;
-                }
-                "c" | "x" => {
-                    if let Some(t) = f.selected_text()
-                        && view.set_pasteboard_text(t).is_ok()
-                        && base == "x"
-                    {
-                        f.delete_selection();
-                        self.filter();
-                    }
-                    return None;
-                }
-                #[cfg(target_os = "linux")]
-                "v" => {
-                    view.read_paste();
-                    return None;
-                }
-                _ => {}
-            }
-        }
         match k.code {
             0x35 => {
-                return Some(if f.value.is_empty() {
+                return Some(if self.query.value.is_empty() {
                     Cancel
                 } else {
                     ClearHistory
@@ -137,21 +106,7 @@ impl History {
                     page,
                 );
             }
-            0x33 => {
-                if f.backspace(word, cmd) {
-                    self.filter();
-                }
-            }
-            0x75 => {
-                if f.delete_forward(word, cmd) {
-                    self.filter();
-                }
-            }
-            0x7b => f.move_left(shift, word, cmd),
-            0x7c => f.move_right(shift, word, cmd),
-            0x73 => f.set_cursor(0, shift),
-            0x77 => f.set_cursor(f.value.len(), shift),
-            _ if !primary && !ctrl => self.insert(&k.text, false),
+            _ if self.query.edit_key(view, k) => self.filter(),
             _ => {}
         }
         None

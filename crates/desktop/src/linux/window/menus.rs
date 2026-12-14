@@ -66,7 +66,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Show Next Terminal", "Show Previous Terminal", "Go to Terminal…", "Show Waiting Agent"],
             &["Navigate Back", "Navigate Forward"],
-            &["Review Changes…"],
+            &["Workspaces…", "Review Changes…"],
             &["Rename Terminal…", "Close Terminal"],
         ],
     ),
