@@ -1527,6 +1527,10 @@ mod tests {
         assert_eq!(hit(0x09, CS, "v", "V"), Some(MatchTarget::Action(b"paste:")));
         // No Super: the list of Terminals, copy mode, finding backward, a pane below.
         assert_eq!(hit(0x1f, CS, "o", "O"), command(25));
+        assert_eq!(hit(0x25, CS, "l", "L"), command(72));
+        assert_eq!(hit(0x1f, CS | OPTION, "o", "O"), command(69));
+        assert_eq!(hit(0x2d, CS, "n", "N"), command(73));
+        assert_eq!(hit(0x22, CS | OPTION, "i", "I"), command(70));
         assert_eq!(hit(0x23, CS, "p", "P"), command(57));
         assert_eq!(hit(0x07, CS, "x", "X"), command(53));
         assert_eq!(hit(0x04, CS, "h", "H"), command(10));

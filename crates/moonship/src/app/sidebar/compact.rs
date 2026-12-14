@@ -34,13 +34,15 @@ impl Bar {
         };
         // Keep at least a single switcher reachable. Prefer the full label
         // over lower-priority shortcuts on an unusually narrow display.
-        let wide = space >= px(102.);
-        let mut actions = [None; 4];
+        let wide = space >= px(272.) || (space < px(132.) && space >= px(102.));
+        let mut actions = [None; 6];
         for (index, (button, width)) in [
             (Button::Terminals, if wide { 102. } else { 30. }),
             (Button::NewTerminal, 30.),
+            (Button::Tool(super::Tool::Agents), 30.),
             (Button::Computers, 30.),
             (Button::Commands, 30.),
+            (Button::Tool(super::Tool::Files), 30.),
         ]
         .into_iter()
         .enumerate()

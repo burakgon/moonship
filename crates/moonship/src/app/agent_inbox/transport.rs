@@ -7,6 +7,7 @@ use std::{io, sync::mpsc, time::Duration};
 pub(super) enum Job {
     Overview,
     Read(String),
+    History(String),
     Change(Request),
 }
 pub(super) struct Pending {
@@ -47,6 +48,7 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
     let req = match job {
         Job::Overview => Request::Consult(Call::Overview),
         Job::Read(id) => Request::Consult(Call::Get { id, history: false }),
+        Job::History(id) => Request::Consult(Call::Get { id, history: true }),
         Job::Change(req) => req,
     };
     let current = || !route.stale() && !route.retired() && route.interruptions() == epoch;
@@ -71,7 +73,21 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
         "Delivery unconfirmed. Check the conversation before retrying."
     };
     match request() {
-        Ok(Reply::Turns(turns)) if current() => Ok(turns),
+        Ok(Reply::Turns(turns)) if current() => {
+            if let Request::Consult(Call::HumanReply {
+                parent,
+                id,
+                text,
+                key,
+            }) = &req
+                && !matches!(turns.as_slice(),[turn] if turn.user && !turn.id.is_empty()
+                   && turn.id != *id && turn.question.parent == *parent
+                   && turn.question.text==*text && turn.question.key == *key)
+            {
+                return Err(unknown);
+            }
+            Ok(turns)
+        }
         Ok(Reply::Done) if matches!(req, Request::DismissQuestions { .. }) && current() => {
             Ok(vec![])
         }

@@ -74,6 +74,20 @@ impl List {
     pub(super) fn is_local(&self) -> bool {
         self.active == "local"
     }
+    pub(super) fn agent_counts(&self) -> (usize,usize) {
+        let mut counts = (0, 0);
+        for group in &self.groups {
+            if group.name == self.active || group.status != "online" { continue; }
+            for row in &group.rows {
+                match row.status {
+                    Some(2 | 4) => counts.0 += 1,
+                    Some(1) => counts.1 += 1,
+                    _ => {}
+                }
+            }
+        }
+        counts
+    }
     pub(super) fn folded(&self) -> bool {
         self.folded.contains(&self.active)
     }
@@ -81,7 +95,8 @@ impl List {
         self.hits.clear();
         let px = |n: f64| (n * scale).round() as i32;
         self.add = Rect { x: px(size::PAD), y: height - px(45.), width: width - px(size::PAD) * 2, height: px(35.) };
-        let mut y = px(size::HEAD);
+        self.add.width = (self.add.width - super::navigation::footer_tools(height, scale)).max(0);
+        let mut y = super::navigation::list_top(height, scale);
         for group in &self.groups {
             Self::layout(group, &mut self.hits, &mut y, width, scale, self.folded.contains(&group.name));
             if group.name == self.active {
@@ -295,7 +310,7 @@ impl Bar {
             let cx = r.x + r.width / 2;
             let cy = r.y + r.height / 2;
             let hot = hover.as_ref() == Some(a);
-            let visible = r.y < self.list_bottom() && r.y + r.height > px(size::HEAD);
+            let visible = r.y < self.list_bottom() && r.y + r.height > self.list_top();
             if visible && hot {
                 marks.push(filled(r, 7., scale, c.tile));
             }
@@ -393,7 +408,7 @@ impl Bar {
         let r = self.machines.add;
         let active = hover == Some(Action::Add);
         let fg = if active { c.label } else { c.secondary };
-        marks.push(filled(Rect { x: r.x, y: r.y - px(6.), width: r.width, height: px(0.5).max(1) }, 0., scale, c.rule));
+        marks.push(filled(Rect { x: r.x, y: r.y - px(6.), width: self.side() - r.x * 2, height: px(0.5).max(1) }, 0., scale, c.rule));
         if active {
             marks.push(filled(r, 8., scale, c.tile));
         }

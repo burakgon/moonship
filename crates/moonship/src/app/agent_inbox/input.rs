@@ -1,12 +1,12 @@
 use super::{Action, Inbox, Outcome, layout::Scene};
-use crate::app::{menus::Command, renderer::Mark, theme::Theme};
+use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 
 impl Inbox {
     pub fn draw(
         &self,
         view: View,
-        size: (usize, usize),
+        area: Rect,
         scale: f64,
         theme: &Theme,
         over: &mut Vec<Mark<'_>>,
@@ -14,7 +14,7 @@ impl Inbox {
         if !self.visible {
             return;
         }
-        let scene = self.scene(size, scale, theme);
+        let scene = self.scene(area, scale, theme);
         if let Some(r) = scene.cursor {
             view.set_text_cursor(
                 r.x.max(0) as usize,
@@ -25,9 +25,9 @@ impl Inbox {
         }
         over.extend(scene.marks)
     }
-    pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
+    pub fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {
         if self.visible {
-            self.scene(size, scale, theme).describe(self)
+            self.scene(area, scale, theme).describe(self)
         } else {
             String::new()
         }
@@ -63,6 +63,10 @@ impl Inbox {
         self.hover = None;
     }
     fn insert(&mut self, s: &str, paste: bool) {
+        if let Some(task) = self.task_mut() {
+            task.insert(s);
+            return;
+        }
         if self.help {
             return;
         }
@@ -84,7 +88,13 @@ impl Inbox {
         }
     }
     fn esc(&self) -> Action {
-        if self.detail.as_ref().is_some_and(|d| d.confirm) {
+        if let Some(t) = self.task() {
+            if t.picking() {
+                Action::PickBack
+            } else {
+                Action::Back
+            }
+        } else if self.detail.as_ref().is_some_and(|d| d.confirm) {
             Action::Keep
         } else if self.detail.is_some() || self.help {
             Action::Back
@@ -113,6 +123,39 @@ impl Inbox {
             if primary && k.base.eq_ignore_ascii_case("w") {
                 return (!k.repeat).then_some(Close);
             }
+        }
+        if let Some(t) = self.task_mut() {
+            if t.busy() {
+                return None;
+            }
+            if t.choose_provider {
+                if !k.composing {
+                    match k.code {
+                        0x24 | 0x4c if !k.repeat => return Some(Provider(t.cursor)),
+                        0x7d | 0x30 => t.step(if shift { -1 } else { 1 }),
+                        0x7e => t.step(-1),
+                        _ => {}
+                    }
+                }
+            } else if let Some(m) = &mut t.message
+                && m.picking()
+            {
+                if !k.repeat || !matches!(k.code, 0x24 | 0x4c) {
+                    m.key(k.code, &k.text);
+                }
+            } else if let Some(input) = g.field {
+                if !k.composing && !shift && matches!(k.code, 0x24 | 0x4c) {
+                    return (!k.repeat && t.can_submit()).then_some(Submit);
+                }
+                if k.code == 0x30 && !k.composing && !t.providers.is_empty() && !t.stale {
+                    return Some(Providers);
+                }
+                t.note.clear();
+                if !t.editor.key(view, k, input, scale) {
+                    t.note = "Message is too long".into();
+                }
+            }
+            return None;
         }
         if let Some(card) = &mut self.launcher
             && !k.composing
@@ -241,7 +284,7 @@ impl Inbox {
         &mut self,
         view: View,
         event: &Event,
-        size: (usize, usize),
+        area: Rect,
         scale: f64,
         theme: &Theme,
     ) -> Outcome {
@@ -254,10 +297,13 @@ impl Inbox {
                     self.launcher = None;
                     self.help = false;
                     self.detail = None;
+                    self.composing = None;
                     self.query.select_all();
                 }
                 Some(Command::SelectAll) => {
-                    if self.detail.is_none() {
+                    if let Some(t) = self.task_mut() {
+                        t.editor.select_all();
+                    } else if self.detail.is_none() {
                         self.query.select_all();
                     } else if let Some(d) = self.draft_mut() {
                         d.editor.select_all();
@@ -266,12 +312,16 @@ impl Inbox {
                 _ => {}
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
-                let g = self.scene(size, scale, theme);
+                let g = self.scene(area, scale, theme);
                 act = self.key(view, k, &g, scale);
             }
             Event::Text(s) | Event::Paste(s) => self.insert(s, matches!(event, Event::Paste(_))),
             Event::Marked { text, selected } => {
-                let field = if self.help {
+                let field = if self.composing.is_some() {
+                    self.task_mut()
+                        .filter(|t| !t.picking() && !t.busy())
+                        .map(|t| &mut t.editor.field)
+                } else if self.help {
                     None
                 } else if self.detail.is_none() {
                     Some(&mut self.query)
@@ -286,8 +336,17 @@ impl Inbox {
                 }
             }
             Event::Mouse(m) => {
-                let g = self.scene(size, scale, theme);
+                let g = self.scene(area, scale, theme);
                 let hit = g.hit(m.x, m.y);
+                if let Some(input) = g.field
+                    && let Some(t) = self.task_mut()
+                    && !t.busy()
+                    && t.editor.mouse(m, input, scale)
+                {
+                    self.pressed = None;
+                    view.request_frame();
+                    return Outcome::Stay;
+                }
                 if let Some(input) = g.field
                     && self.detail.is_some()
                     && let Some(d) = self.draft_mut()
@@ -300,7 +359,7 @@ impl Inbox {
                 match m.kind {
                     MouseKind::Moved => {
                         window::set_pointer(match hit {
-                            Some(Search | Answer) => Pointer::Text,
+                            Some(Search | Answer | Write) => Pointer::Text,
                             Some(_) => Pointer::Link,
                             None => Pointer::Arrow,
                         });
@@ -310,11 +369,18 @@ impl Inbox {
                         self.hover = hit;
                     }
                     MouseKind::Down if m.button == 0 => {
+                        if matches!(hit, Some(Search | Filter(_) | Clear)) && g.feed.is_some() {
+                            self.composing = None;
+                            self.help = false;
+                            self.launcher = None;
+                            self.detail = None;
+                            self.notice = None;
+                        }
                         self.pressed = hit;
                         if !g.panel.contains(m.x, m.y) {
                             act = Some(Close);
                         } else if hit == Some(Search)
-                            && let Some(input) = g.field
+                            && let Some(input) = g.search
                         {
                             self.query.locate(
                                 m.x,
@@ -328,7 +394,7 @@ impl Inbox {
                     }
                     MouseKind::Dragged
                         if self.query.dragging
-                            && let Some(input) = g.field =>
+                            && let Some(input) = g.search =>
                     {
                         self.query.locate(m.x, input, scale, true, 1)
                     }
@@ -345,7 +411,9 @@ impl Inbox {
                 act = Some(CopyMcp)
             }
             Event::Copy => {
-                let selection = if self.detail.is_some() {
+                let selection = if let Some(t) = self.task() {
+                    t.editor.field.selected_text()
+                } else if self.detail.is_some() {
                     self.draft().and_then(|d| d.editor.field.selected_text())
                 } else {
                     self.query.selected_text()
@@ -357,8 +425,24 @@ impl Inbox {
                 }
             }
             Event::Scroll(s) => {
-                let g = self.scene(size, scale, theme);
-                if g.list.contains(s.x, s.y) {
+                let g = self.scene(area, scale, theme);
+                if let Some((feed, line, limit)) = g.feed
+                    && feed.contains(s.x, s.y)
+                {
+                    let by = -s.dy * if s.precise { scale } else { f64::from(line) };
+                    self.scroll = (self.scroll + by).clamp(0., limit);
+                    self.pressed = None;
+                    self.hover = None;
+                } else if let Some(t) = self.task_mut() {
+                    if t.picking() && g.list.contains(s.x, s.y) && s.dy != 0. {
+                        t.step(if s.dy > 0. { -1 } else { 1 });
+                        self.pressed = None;
+                    } else if let Some(r) = g.field
+                        && r.contains(s.x, s.y)
+                    {
+                        t.editor.scroll(s.dy, s.precise, r, scale);
+                    }
+                } else if g.list.contains(s.x, s.y) {
                     self.scroll(
                         &g,
                         if s.precise {
@@ -378,6 +462,9 @@ impl Inbox {
                 self.hover = None;
                 self.pressed = None;
                 self.query.dragging = false;
+                if let Some(t) = self.task_mut() {
+                    t.editor.field.dragging = false;
+                }
                 if let Some(d) = self.draft_mut() {
                     d.editor.field.dragging = false;
                 }

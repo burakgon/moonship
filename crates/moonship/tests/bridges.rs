@@ -414,13 +414,20 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
         small,
         "the idle computer should not take either pane"
     );
-    remote.ask("click 430 185");
+    // Sidebar and project tools never steal a terminal from the other computer.
+    remote.click("button nav-agents");
+    until(|| remote.scene().contains("agent-inbox "));
+    remote.ask("commit search only");
+    remote.click("inbox close");
+    std::thread::sleep(Duration::from_millis(90));
+    assert_eq!(sizes(),small);
+    remote.click(&format!("pane {first}"));
     until(|| sizes() == large);
     std::thread::sleep(Duration::from_millis(180));
     host.ask("mouse move 0 330 185");
     std::thread::sleep(Duration::from_millis(180));
     assert_eq!(sizes(), large);
-    host.ask("click 330 185");
+    host.click(&format!("pane {first}"));
     until(|| sizes() == small);
     std::thread::sleep(Duration::from_millis(180));
     remote.ask("focus in");
@@ -863,7 +870,7 @@ printf 'gemini-low\tGemini (Low)\n'
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {}.agents", id.trim());
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     app.ask("context-choose Message Gemini · Antigravity…");
     app.ask("paste Check the layout");
     until(|| app.scene().contains("composer retry "));
@@ -893,7 +900,7 @@ fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {}.agents", id.trim());
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     app.ask("context-choose Message Gemini · Antigravity…");
     until(|| app.scene().contains("composer model "));
     app.click("composer model");
@@ -921,7 +928,7 @@ fn the_agents_button_uses_the_selected_computers_programs() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     let button = format!("button {id}.agents");
     until(|| app.scene().contains(&button));
-    app.click(&button);
+    app.right_click(&button);
     let scene = app.scene();
     assert!(scene.contains("Message there-only…") && !scene.contains("Message here-only…"), "{scene}");
     app.ask("context-choose Message there-only…");
@@ -1018,12 +1025,21 @@ impl App {
         self.ask("describe").replace("\\n", "\n")
     }
     fn click(&mut self, what: &str) {
+        let (x, y) = self.center_of(what);
+        self.ask(&format!("click {x} {y}"));
+    }
+    fn right_click(&mut self, what: &str) {
+        let (x, y) = self.center_of(what);
+        self.ask(&format!("mouse down 1 {x} {y}"));
+        self.ask(&format!("mouse up 1 {x} {y}"));
+    }
+    fn center_of(&mut self, what: &str) -> (i32, i32) {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
         let line = lines.lines().find_map(|l| l.strip_prefix(what).and_then(|l| l.strip_prefix(' ')))
             .unwrap_or_else(|| panic!("missing {what}: {scene}"));
         let b: Vec<i32> = line.split_whitespace().take(4).map(|n| n.parse().unwrap()).collect();
-        self.ask(&format!("click {} {}", b[0]+b[2]/2, b[1]+b[3]/2));
+        (b[0]+b[2]/2, b[1]+b[3]/2)
     }
 }
 
@@ -2880,4 +2896,131 @@ fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
     until(||{let s=app.scene();s.contains("workspace-error")||!s.contains("workspaces ")});
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
     assert!(pair.there.ok(&["read",id.trim()]).trim().is_empty());
+}
+
+#[test]
+fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
+    let pair = Pair::new();
+    let path = pair.here.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "theme = dark\nsounds = on\n").unwrap();
+    let id = pair.there.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    app.ask("settings");
+    let [x, y, w, h] = rect_of(&app.scene(), "setting appearance-light ");
+    let point = format!("0 {} {}", x + w / 2, y + h / 2);
+    app.ask(&format!("mouse down {point}"));
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 offline"));
+    app.ask(&format!("mouse up {point}"));
+    assert!(app.scene().contains("setting light-next "));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("theme = light"));
+    let [x, y, w, h] = rect_of(&app.scene(), "setting sounds-off ");
+    let point = format!("0 {} {}", x + w / 2, y + h / 2);
+    app.ask(&format!("mouse down {point}"));
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(app.scene().contains("setting card "));
+    app.ask(&format!("mouse up {point}"));
+    assert!(app.scene().contains("setting card "));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("sounds = off"));
+    app.click("setting command");
+    app.ask("commit private-draft");
+    assert!(app.scene().contains("private-draft"));
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    assert!(!pair.there.ok(&["read", id.trim()]).contains("private-draft"));
+}
+
+#[test]
+fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() {
+    let pair = Pair::new();
+    let path = pair.here.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "theme = oled\nsounds = on\n").unwrap();
+    let id = pair.here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    let point = |app: &mut App, name: &str| {
+        let [x, y, w, h] = rect_of(&app.scene(), &format!("setting {name} "));
+        format!("{} {}", x + w / 2, y + h / 2)
+    };
+    let off = point(&mut app, "sounds-off");
+    let on = point(&mut app, "sounds-on");
+    for step in [format!("down 0 {off}"), format!("drag 0 {on}"), format!("up 0 {on}"),
+                 format!("down 1 {off}"), format!("up 1 {off}")] {
+        app.ask(&format!("mouse {step}"));
+    }
+    assert!(app.scene().contains("setting card "));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = oled\nsounds = on\n");
+    for name in ["sounds-off", "appearance-light", "size-up", "command", "done"] {
+        let pos = point(&mut app, name);
+        app.ask(&format!("mouse down 0 {pos}"));
+        pair.here.ok(&["write", id.trim(), "output\r"]);
+        app.ask(&format!("mouse move 0 {pos}"));
+        assert!(app.scene().contains("setting card "));
+        app.ask(&format!("mouse up 0 {pos}"));
+        if name == "command" {
+            assert!(app.scene().contains("field command "));
+        }
+    }
+    assert!(!app.scene().contains("setting card "));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nsounds = off\nfont-size = 14\n");
+}
+
+#[test]
+fn settings_values_are_searchable_and_paged_without_losing_keyboard_focus() {
+    let c=Client::new();
+    let path=c.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path,"theme = dark\nsounds = on\n").unwrap();
+    let id=c.ok(&["open","--","cat"]);
+    let mut app=App::start(&c,&["app","--control"]);
+    app.ask("resize 1112 746");
+    until(||app.scene().contains(&format!("pane {} ",id.trim())));
+    app.click("button nav-settings");
+    until(||app.scene().contains("setting size "));
+    maybe_save_frame(&mut app,&c.0,"settings-main");
+    app.click("setting appearance-auto");
+    app.click("setting light-next");
+    app.ask("commit no_such_theme");
+    assert!(!app.scene().contains("setting apply "));
+    app.click("setting back");
+    app.click("setting appearance-dark");
+    app.click("setting size");
+    until(||app.scene().contains("setting choice-"));
+    app.ask("commit 22");
+    maybe_save_frame(&mut app,&c.0,"settings-size");
+    send_key(&mut app,0x24,0);
+    until(||std::fs::read_to_string(&path).unwrap().contains("font-size = 22"));
+    app.click("setting dark");
+    maybe_save_frame(&mut app,&c.0,"settings-theme");
+    app.click("setting choice-1");
+    until(||std::fs::read_to_string(&path).unwrap().contains("theme = oled"));
+    app.click("setting font");
+    until(||app.scene().contains("setting choice-"));
+    maybe_save_frame(&mut app,&c.0,"settings-fonts");
+    send_key(&mut app,0x35,0);
+    assert!(app.scene().contains("setting size "));
+    app.ask("resize 320 240");
+    maybe_save_frame(&mut app,&c.0,"settings-small");
+    for _ in 0..5 {
+        if app.scene().contains("setting folder "){break}
+        app.click("setting next-page");
+    }
+    maybe_save_frame(&mut app,&c.0,"settings-small-end");
+    app.click("setting option");
+    maybe_save_frame(&mut app,&c.0,"settings-small-options");
+    send_key(&mut app,0x7d,0);
+    app.click("setting apply");
+    until(||std::fs::read_to_string(&path).unwrap().contains("option = characters"));
+    app.click("setting previous-page");
+    send_key(&mut app,0x30,0);
+    assert!(app.scene().contains("setting command "));
+    send_key(&mut app,0x30,0);
+    assert!(app.scene().contains("field folder "));
+    app.click("setting done");
+    assert!(!app.scene().contains("setting card "));
+    assert!(c.ok(&["read",id.trim()]).trim().is_empty());
 }

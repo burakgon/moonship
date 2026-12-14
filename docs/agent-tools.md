@@ -24,7 +24,7 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 
 ## Open an interactive agent
 
-From **File → New Agent Tab…** or **Agents ▾ → New Agent Tab…**, check the folder and computer, select an installed client and open it. **Recheck** lists installed clients again without starting them. An interactive tab lets a person work with an agent directly. To assign a tracked job with a receipt, use **Message** or `moonship assign`.
+Choose **Agents → New Agent Tab…** or select **Agent tab** in the Agents view. Check the folder and computer, select an installed client and open it. **Recheck** lists installed clients again without starting them. An interactive tab lets a person work with an agent directly. To assign a tracked job with a receipt, use **Message** or `moonship assign`.
 
 ```sh
 moonship agent claude

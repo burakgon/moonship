@@ -95,21 +95,25 @@ impl Core {
             }
             Ok((turn, user))
         };
-        let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. });
+        let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. } | Call::StartIn {tab:true,..});
+        let bound = matches!(call,Call::StartIn{..});
         let human = matches!(call, Call::HumanReply { .. });
         if human && owner.is_some() {
             return Err("reply as yourself from the App".into());
         }
         let reply = match call {
-            Call::Start { mut question, env } | Call::StartTab { mut question, env } => {
+            Call::Start { mut question, env } | Call::StartTab { mut question, env }
+            | Call::StartIn { mut question,env,.. } => {
                 // Explicit user action in the App. Open in the same folder
                 // as a regular Helper and show the conversation immediately.
                 if owner.is_some() || !self.live(question.parent) || !crate::directory::valid_name(&question.agent) {
                     return Err("choose a running Terminal in the App".into());
                 }
-                if let Some(folder) = sys::folder(self.terminals[&question.parent].pid) {
-                    question.cwd = folder;
+                let current=sys::folder(self.terminals[&question.parent].pid);
+                if bound && current.as_deref()!=Some(&question.cwd) {
+                    return Err("The project folder changed. Start a new task from the current folder.".into());
                 }
+                if let Some(folder)=current { question.cwd=folder; }
                 let Reply::Turns(turns) = self.begin_turn(question, env, true, None, tab)? else { unreachable!() };
                 Reply::Opened { id: turns[0].terminal }
             }

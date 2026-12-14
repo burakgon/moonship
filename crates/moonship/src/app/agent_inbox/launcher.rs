@@ -20,7 +20,7 @@ impl Source {
     fn connected(&self) -> bool {
         !self.route.stale() && !self.route.retired() && self.route.interruptions() == self.epoch
     }
-    fn current(&self, sources: &[(&Connection, &Bar)]) -> bool {
+    pub(super) fn current(&self, sources: &[(&Connection, &Bar)]) -> bool {
         self.connected()
             && sources.first().is_some_and(|(c, b)| {
                 self.route.same(c)
@@ -328,6 +328,7 @@ impl Inbox {
 
     pub fn launch(&mut self, view: View) {
         if let Some(source) = self.source.clone() {
+            self.composing = None;
             self.help = true;
             self.detail = None;
             self.help_scroll = 0.;

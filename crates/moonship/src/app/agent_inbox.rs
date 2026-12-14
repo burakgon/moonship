@@ -4,6 +4,7 @@
 mod input;
 mod launcher;
 mod layout;
+mod task;
 mod transport;
 
 use super::{
@@ -34,7 +35,7 @@ impl Filter {
         match self {
             Self::All => "All",
             Self::Needs => "Needs you",
-            Self::Active => "Working",
+            Self::Active => "Live",
             Self::Results => "Results",
         }
     }
@@ -48,6 +49,8 @@ enum Action {
     Refresh,
     Filter(Filter),
     Row(usize),
+    History,
+    Related(usize),
     Visit,
     Dismiss,
     Discard,
@@ -62,6 +65,20 @@ enum Action {
     Parent,
     Help,
     NewTab,
+    NewTask,
+    Seed(usize),
+    Write,
+    Provider(usize),
+    Providers,
+    PickModel,
+    PickEffort,
+    Pick(usize),
+    PickBack,
+    TabMode,
+    ReadOnly,
+    AllowEdits,
+    Submit,
+    RetryTask,
     Choose(crate::agents::Agent),
     Other,
     ReloadApps,
@@ -80,6 +97,7 @@ enum Activity {
     Error,
     Attention,
     InProgress,
+    Idle,
     Saved,
     Finished,
     Turn(State),
@@ -95,7 +113,9 @@ impl Activity {
             | Error
             | Attention
             | Saved => Filter::Needs,
-            InProgress | Turn(State::Running | State::Queued | State::Stopping) => Filter::Active,
+            Idle | InProgress | Turn(State::Running | State::Queued | State::Stopping) => {
+                Filter::Active
+            }
             Finished | Turn(_) => Filter::Results,
         }
     }
@@ -115,13 +135,14 @@ impl Activity {
             InProgress | Turn(State::Running) => "Working",
             Finished | Turn(State::Answered) => "Done",
             Attention => "Check",
+            Idle => "Ready",
             Saved => "Draft",
         }
     }
     fn color(self) -> &'static str {
         match self {
             Self::Error | Self::Turn(State::Failed) => "error",
-            Self::Turn(State::Cancelled) => "idle",
+            Self::Idle | Self::Turn(State::Cancelled) => "idle",
             _ => match self.group() {
                 Filter::Needs => "blocked",
                 Filter::Results => "done",
@@ -229,7 +250,13 @@ impl Host {
     }
     fn entries(&self, index: usize) -> Vec<Entry> {
         let mut rows = Vec::new();
-        if !self.present {
+        // The first overview replaces provisional terminal notices with the
+        // corresponding receipts and ranks questions ahead of results. Publishing
+        // both lists a frame apart could put a different agent under the pointer.
+        // Only wait for this computer. Later refreshes keep the last good list.
+        if !self.present
+            || self.revision.is_none() && self.turns.is_empty() && self.loading.is_some()
+        {
             return rows;
         }
         for turn in &self.turns {
@@ -287,6 +314,7 @@ impl Host {
                     ("working", _) => Activity::InProgress,
                     ("error", _) => Activity::Error,
                     ("done", _) => Activity::Finished,
+                    ("idle", _) if !f.app.is_empty() && !f.conversation => Activity::Idle,
                     _ if f.conversation => Activity::Finished,
                     _ => return None,
                 };
@@ -335,6 +363,12 @@ struct Detail {
     item: Entry,
     epoch: u64,
     full: Option<Turn>,
+    // Only a verified reply can advance its own open detail. A second client
+    // or a program on this terminal cannot take over a local draft.
+    follow: Option<String>,
+    history: Vec<Turn>,
+    fetching_history: Option<Pending>,
+    expanded: bool,
     loading: Option<Pending>,
     offset: f64,
     confirm: bool,
@@ -353,6 +387,7 @@ pub enum Outcome {
     Stay,
     Close,
     Visit(Connection, u32),
+    Start,
 }
 
 pub struct Inbox {
@@ -371,6 +406,8 @@ pub struct Inbox {
     notice: Option<String>,
     source: Option<launcher::Source>,
     launcher: Option<launcher::Launcher>,
+    tasks: Vec<task::Task>,
+    composing: Option<usize>,
     opened: Option<u32>,
     help: bool,
     help_scroll: f64,
@@ -394,6 +431,8 @@ impl Inbox {
             notice: None,
             source: None,
             launcher: None,
+            tasks: vec![],
+            composing: None,
             opened: None,
             help: false,
             help_scroll: 0.,
@@ -405,6 +444,7 @@ impl Inbox {
         self.pressed = None;
         self.help = false;
         self.source = None;
+        self.composing = None;
         self.launcher = None;
         self.detail = None;
         self.query = TextField::new(String::new(), false);
@@ -414,10 +454,12 @@ impl Inbox {
         self.refresh();
     }
     pub fn ticking(&self) -> bool {
-        self.visible || self.sending.is_some()
+        self.visible || self.sending.is_some() || self.tasks.iter().any(task::Task::busy)
     }
     pub fn retain_drafts(&self) -> bool {
-        self.sending.is_some() || self.drafts.iter().any(|d| !d.editor.field.value.is_empty())
+        self.tasks.iter().any(task::Task::keep)
+            || self.sending.is_some()
+            || self.drafts.iter().any(|d| !d.editor.field.value.is_empty())
     }
     fn refresh(&mut self) {
         for h in &mut self.hosts {
@@ -425,6 +467,7 @@ impl Inbox {
         }
     }
     pub fn sync(&mut self, view: View, sources: &[(&Connection, &Bar)]) {
+        self.update_tasks(view, sources);
         self.update_launcher(view, sources);
         for h in &mut self.hosts {
             h.present = false;
@@ -461,6 +504,9 @@ impl Inbox {
                 h.activity = None;
                 h.revision = None;
                 h.loading = None;
+                h.turns.clear();
+                h.issue = None;
+                dirty = true;
             }
             dirty |= h.update_activity(bar, index);
             if let Some(result) = h.loading.as_ref().and_then(Pending::take) {
@@ -529,8 +575,14 @@ impl Inbox {
                 _ => 3,
             });
             if self.entries != entries {
+                // Do not lose a click to another terminal's status update. A row
+                // may move, but pressing it must never select a different task.
+                if let Some(Action::Row(i) | Action::Related(i)) = self.pressed
+                    && self.entries.get(i).map(|e| &e.key) != entries.get(i).map(|e| &e.key)
+                {
+                    self.pressed = None;
+                }
                 self.entries = entries;
-                self.pressed = None;
                 self.hover = None;
                 let filtered = self.filtered();
                 if !filtered
@@ -544,6 +596,35 @@ impl Inbox {
             view.request_frame();
         }
         if let Some(d) = &mut self.detail {
+            if let Some(result) = d.fetching_history.as_ref().and_then(Pending::take) {
+                d.fetching_history = None;
+                let host = &self.hosts[d.item.key.host];
+                if host.ready() && host.epoch == d.epoch {
+                    match result {
+                        Ok(mut turns) => {
+                            let current = d.item.turn.as_ref().map_or(0, |t| t.number);
+                            // The selected receipt stays authoritative. Later messages,
+                            // even on the same terminal, cannot become its reply target.
+                            turns.retain(|t| {
+                                t.terminal == d.item.key.terminal
+                                    && t.number < current
+                                    && t.id != d.item.key.receipt
+                            });
+                            turns.sort_by_key(|t| std::cmp::Reverse(t.number));
+                            d.history = turns;
+                            if d.history.is_empty() {
+                                d.expanded = false;
+                                self.notice = Some("Earlier messages are unavailable".to_string());
+                            }
+                        }
+                        Err(error) => {
+                            self.notice = Some(error.into());
+                            d.expanded = false;
+                        }
+                    }
+                }
+                view.request_frame();
+            }
             if let Some(result) = d.loading.as_ref().and_then(Pending::take) {
                 d.loading = None;
                 match result {
@@ -583,14 +664,25 @@ impl Inbox {
             let replying = task.replying;
             self.sending = None;
             match done {
-                Ok(_) => {
+                Ok(turns) if replying && !self.acknowledged(&key, &turns) => {
+                    self.notice =
+                        Some("Reply unconfirmed. Check the conversation before retrying.".into());
+                }
+                Ok(turns) => {
                     if replying {
                         self.drafts.retain(|d| d.key != key);
                     }
-                    if self.detail.as_ref().is_some_and(|d| d.item.key == key) {
-                        self.detail = None;
+                    if let Some(d) = &mut self.detail
+                        && d.item.key == key
+                    {
+                        if replying {
+                            d.follow = Some(turns[0].id.clone());
+                            d.confirm = false;
+                        } else {
+                            self.detail = None;
+                        }
+                        self.notice = Some(if replying { "Reply sent" } else { "Updated" }.into());
                     }
-                    self.notice = Some(if replying { "Reply sent" } else { "Updated" }.into());
                 }
                 Err(error) => {
                     self.notice = Some(error.into());
@@ -602,7 +694,40 @@ impl Inbox {
             view.waker().wake();
             view.request_frame();
         }
+        if let Some(d) = self.detail.as_ref()
+            && let Some(receipt) = &d.follow
+            && self.visible
+            && self.hosts[d.item.key.host].epoch == d.epoch
+            && let Some(i) = self.entries.iter().position(|e| {
+                e.key.host == d.item.key.host
+                    && e.key.terminal == d.item.key.terminal
+                    && e.key.receipt == *receipt
+            })
+        {
+            self.open(view, i);
+            self.pressed = None;
+        }
     }
+
+    fn acknowledged(&self, key: &Key, turns: &[Turn]) -> bool {
+        let [next] = turns else { return false };
+        self.drafts
+            .iter()
+            .find(|d| &d.key == key)
+            .and_then(|d| d.source.turn.as_ref())
+            .is_some_and(|t| {
+                let q = &t.question;
+                let a = &next.question;
+                next.terminal == key.terminal
+                    && next.number > t.number
+                    && next.depth == t.depth
+                    && a.agent == q.agent
+                    && a.model == q.model
+                    && a.task == q.task
+                    && a.cwd == q.cwd
+            })
+    }
+
     fn filtered(&self) -> Vec<usize> {
         let q = fold(&self.query.value);
         let words = q.split_whitespace().collect::<Vec<_>>();
@@ -658,13 +783,15 @@ impl Inbox {
         let h = &self.hosts[d.item.key.host];
         h.ready()
             && d.item.activity != Activity::Saved
+            && d.follow.is_none()
             && h.epoch == d.epoch
             && self.entries.iter().any(|e| e.key == d.item.key)
             && (d.item.turn.is_none() || h.loading.is_none() && h.issue.is_none())
     }
     fn waiting(&self) -> bool {
         self.detail.as_ref().is_some_and(|d| {
-            d.item.activity == Activity::Turn(State::NeedsInput)
+            d.follow.is_none()
+                && d.item.activity == Activity::Turn(State::NeedsInput)
                 && d.full
                     .as_ref()
                     .is_some_and(|t| t.state == State::NeedsInput && t.id == d.item.key.receipt)
@@ -724,6 +851,10 @@ impl Inbox {
             epoch: host.epoch,
             loading,
             full: None,
+            follow: None,
+            history: vec![],
+            fetching_history: None,
+            expanded: false,
             offset: 0.,
             confirm: false,
             lines: Default::default(),
@@ -806,16 +937,27 @@ impl Inbox {
                 self.launcher = None;
                 return Outcome::Close;
             }
+            NewTask => self.new_task(view),
+            Submit => return Outcome::Start,
+            Seed(_) | Providers | Provider(_) | PickModel | PickEffort | Pick(_) | TabMode
+            | ReadOnly | AllowEdits | RetryTask | PickBack => {
+                if let Some(task) = self.task_mut() {
+                    task.action(view, a);
+                }
+            }
             NewTab => self.launch(view),
-            Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch | CopyMcp
-            | StartTab => self.launch_action(view, a),
+            Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch
+            | CopyMcp | StartTab => self.launch_action(view, a),
             Back => {
+                self.composing = None;
                 self.launcher = None;
                 self.detail = None;
                 self.help = false;
                 self.notice = None;
             }
             Help => {
+                self.composing = None;
+                self.detail = None;
                 self.help = true;
                 self.help_scroll = 0.;
                 self.notice = None;
@@ -828,7 +970,26 @@ impl Inbox {
                 self.filter = f;
                 self.edited();
             }
-            Row(i) => self.open(view, i),
+            History if self.current() => {
+                if let Some(d) = &mut self.detail {
+                    d.expanded = !d.expanded;
+                    d.offset = 0.;
+                    self.notice = None;
+                    if d.expanded && d.history.is_empty() && d.fetching_history.is_none() {
+                        d.fetching_history = Some(Pending::start(
+                            view,
+                            &self.hosts[d.item.key.host].route,
+                            Job::History(d.item.key.receipt.clone()),
+                        ));
+                    }
+                }
+            }
+            Row(i) | Related(i) => {
+                self.composing = None;
+                self.help = false;
+                self.launcher = None;
+                self.open(view, i)
+            }
             Refresh => {
                 self.refresh();
                 self.notice = None;
@@ -860,7 +1021,16 @@ impl Inbox {
                 }
             }
             CopyDraft => {
-                if let Some(d) = self.draft() {
+                if let Some(d) = self.task() {
+                    self.notice = Some(
+                        if view.set_pasteboard_text(&d.editor.field.value).is_ok() {
+                            "Draft copied"
+                        } else {
+                            "Could not copy"
+                        }
+                        .into(),
+                    );
+                } else if let Some(d) = self.draft() {
                     self.notice = Some(
                         if view.set_pasteboard_text(&d.editor.field.value).is_ok() {
                             "Draft copied"

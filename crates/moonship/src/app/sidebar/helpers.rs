@@ -56,7 +56,7 @@ impl Bar {
                     "New Helper (⌥⌘T) · Right-click to ask or start an agent"
                 }
             }
-            Button::Agents(_) => "Ask an agent or assign a task",
+            Button::Agents(_) => "New task in this terminal’s folder. Right-click for more actions.",
             Button::Mode(_) => "Switch between a question and a task with edits (Tab)",
             Button::Send(_) => "Send the current message (Return)",
             Button::Stop(_) => "Stop this turn and keep the conversation (Ctrl-C)",
@@ -88,6 +88,7 @@ impl Bar {
                     "New Pane Below (⇧⌘D)"
                 }
             }
+            Button::Tool(tool) => tool.tip(),
             Button::Terminals => "Go to Terminal",
             Button::NewTerminal => "New Terminal",
             Button::Computers => "Computers",
@@ -298,7 +299,7 @@ impl Bar {
     }
 
     pub(super) fn in_head(&self, y: f64) -> bool {
-        y < (size::HEAD * self.scale).round()
+        y < f64::from(self.list_top())
     }
 
     pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
@@ -320,10 +321,10 @@ impl Bar {
         let height = self.list_bottom();
         self.scroll_max = f64::from((bottom + px(size::PAD) - height).max(0));
         let old = self.scroll;
-        if height > px(size::HEAD) && let Some(id) = self.reveal.take()
+        if height > self.list_top() && let Some(id) = self.reveal.take()
             && let Some(line) = self.lines.iter().find(|line| line.id == id)
         {
-            let top = line.rect.y - px(size::HEAD);
+            let top = line.rect.y - self.list_top();
             let bottom = line.rect.y + line.rect.height + px(size::PAD) - height;
             self.scroll = self.scroll.max(f64::from(bottom)).min(f64::from(top));
         }
@@ -355,7 +356,7 @@ impl Bar {
         }
         let mut rail = [0; 6];
         let stroke = px(1.0).max(1);
-        let (head, bottom) = (px(size::HEAD), self.size.1 as i32);
+        let (head, bottom) = (self.list_top(), self.size.1 as i32);
         for line in &self.lines {
             let rect = self.drawn(line);
             let depth = line.depth.min(5);

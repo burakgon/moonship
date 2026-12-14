@@ -1,7 +1,10 @@
 mod launcher;
+mod task;
+mod thread;
+mod workspace;
 use super::*;
 use crate::app::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
     multiline,
@@ -14,6 +17,8 @@ use std::fmt::Write;
 pub(super) struct Scene {
     pub marks: Vec<Mark<'static>>,
     pub panel: Rect,
+    pub feed: Option<(Rect, i32, f64)>,
+    pub search: Option<Rect>,
     pub list: Rect,
     pub line: i32,
     pub limit: f64,
@@ -43,6 +48,9 @@ impl Scene {
         let mut s = format!("agent-inbox {}\n", self.panel);
         if let Some(d) = &ui.detail {
             let _ = writeln!(s, "inbox questions {}", d.item.questions);
+            if d.expanded && !d.history.is_empty() {
+                let _ = writeln!(s, "inbox earlier {}", d.history.len());
+            }
         }
         if let Some(l) = &ui.launcher {
             if l.grants.questions {
@@ -64,12 +72,42 @@ impl Scene {
                 s += "inbox launch warning\n";
             }
         }
+        if let Some(t) = ui.task() {
+            if t.stale {
+                s += "inbox stale draft\n";
+            }
+            if t.keep() {
+                s += "inbox task draft\n";
+            }
+            if t.message.as_ref().is_some_and(|m| m.separate) {
+                s += "inbox task separate\n";
+            }
+            if t.message.as_ref().is_some_and(|m| m.task) {
+                s += "inbox task edits\n";
+            }
+            if t.message.as_ref().is_some_and(|m| m.status().is_some()) {
+                s += "inbox task issue\n";
+            }
+        }
         if ui.notice.is_some() {
             s += "inbox notice\n";
         }
         for &(action, r) in &self.hits {
             let key = match action {
+                Action::Provider(at) => {
+                    format!("provider {}", ui.task().unwrap().providers[at].agent)
+                }
+                Action::Pick(i) => format!("pick {i}"),
+                Action::Seed(i) => format!("starter {i}"),
                 Action::Choose(agent) => format!("choose {}", agent.name()),
+                Action::Related(i) => {
+                    let e = &ui.entries[i];
+                    format!(
+                        "related {} {}",
+                        ui.hosts[e.key.host].route.name(),
+                        e.key.terminal
+                    )
+                }
                 Action::Row(i) => {
                     let e = &ui.entries[i];
                     if e.activity == Activity::Saved {
@@ -184,89 +222,6 @@ impl Canvas<'_> {
             tint(self.theme.chrome.secondary, 92),
         )
     }
-    fn header(&mut self, r: Rect) {
-        use Action::*;
-        let scale = self.p.scale;
-        let px = |v: f64| (v * scale).round() as i32;
-        let c = self.theme.chrome;
-        let sub = self.ui.detail.is_some() || self.ui.help;
-        let mut x = r.x;
-        let end = r.x + r.width;
-        let button = px(30.);
-        if sub {
-            let b = rect(x, r.y + (r.height - button) / 2, px(54.), button);
-            self.button(Back, b, "‹  Back", false, true);
-            x += b.width + px(12.);
-        } else {
-            let badge = rect(x, r.y + (r.height - button) / 2, button, button);
-            self.p.fill(badge, 9., tint(c.status[1], 29));
-            self.p
-                .icon(badge, Icon::Agent, self.theme.status_label("working"));
-            x += button + px(10.);
-        }
-        self.icon(
-            Close,
-            rect(end - button, r.y + (r.height - button) / 2, button, button),
-            Icon::Close,
-        );
-        let mut right = end - button - px(6.);
-        if !sub && !self.tight && r.width >= px(366.) {
-            let w = px(if self.small { 50. } else { 95. });
-            right -= w;
-            self.button(
-                Help,
-                rect(right, r.y + (r.height - button) / 2, w, button),
-                if self.small { "Help" } else { "How it works" },
-                false,
-                true,
-            );
-            right -= px(8.);
-        }
-        if !sub && self.ui.source.is_some() {
-            let w = px(if self.small { 79. } else { 102. });
-            right -= w;
-            self.button(
-                NewTab,
-                rect(right, r.y + (r.height - button) / 2, w, button),
-                if self.small {
-                    "+  New tab"
-                } else {
-                    "+  New agent"
-                },
-                true,
-                true,
-            );
-            right -= px(9.);
-        }
-        if !self.ui.help && (sub && r.width >= px(340.) || !sub && r.width >= px(483.)) {
-            let w = px(66.);
-            right -= w;
-            self.button(
-                Refresh,
-                rect(right, r.y + (r.height - button) / 2, w, button),
-                "Refresh",
-                false,
-                true,
-            );
-            right -= px(10.);
-        }
-        let label = if self.ui.launcher.is_some() {
-            "New Agent Tab".to_owned()
-        } else if self.ui.help {
-            "Using agents".to_owned()
-        } else if let Some(d) = &self.ui.detail {
-            d.item.name.clone()
-        } else {
-            "Agent Inbox".to_owned()
-        };
-        self.text(
-            rect(x, r.y, right - x, r.height),
-            &label,
-            Style::Dialog,
-            c.label,
-        );
-    }
-
     fn search(&mut self, r: Rect, scene: &mut Geometry) {
         let s = self.p.scale;
         let px = |v: f64| (s * v).round() as i32;
@@ -290,10 +245,13 @@ impl Canvas<'_> {
             "Search agents, tasks, folders or computers"
         };
         scene.field = Some(input);
-        scene.cursor = self
-            .ui
-            .query
-            .paint(&mut self.p, self.theme, input, true, hint);
+        scene.cursor = self.ui.query.paint(
+            &mut self.p,
+            self.theme,
+            input,
+            self.ui.detail.is_none() && !self.ui.help && self.ui.composing.is_none(),
+            hint,
+        );
         self.hit(Action::Search, r);
         if !self.ui.query.value.is_empty() {
             self.icon(
@@ -491,12 +449,9 @@ impl Canvas<'_> {
             } else {
                 match self.ui.filter {
                     Filter::Needs => ("No questions waiting", "New requests will appear here."),
-                    Filter::Active => ("No active tasks", "Start a task from the Agents menu."),
+                    Filter::Active => ("No live agents", "Start an agent tab to work together."),
                     Filter::Results => ("No results yet", "Finished tasks will appear here."),
-                    Filter::All => (
-                        "Your inbox is clear",
-                        "Choose Agents above a Terminal to start a conversation.",
-                    ),
+                    Filter::All => ("No conversations yet", "Ask a question or start a task."),
                 }
             };
             let cy = top + list.height / 2;
@@ -534,7 +489,15 @@ impl Canvas<'_> {
                 break;
             }
             let item = rect(list.x, y, list.width - px(4.), line);
-            let selected = self.ui.selection.as_ref() == Some(&self.ui.entries[i].key);
+            let selected = self
+                .ui
+                .detail
+                .as_ref()
+                .map(|d| &d.item.key)
+                .or(self.ui.selection.as_ref())
+                == Some(&self.ui.entries[i].key)
+                && !self.ui.help
+                && self.ui.composing.is_none();
             self.row(item, i, selected);
             self.hit(
                 Action::Row(i),
@@ -562,6 +525,12 @@ impl Canvas<'_> {
             note
         } else if loading {
             "Loading updates…"
+        } else if self.ui.detail.is_some() || self.ui.help || self.ui.composing.is_some() {
+            if rows.is_empty() {
+                ""
+            } else {
+                "Select a conversation to open it"
+            }
         } else if self.small {
             "↑ ↓  Select       ↵  Open       Esc  Close"
         } else {
@@ -741,7 +710,7 @@ impl Canvas<'_> {
         } else {
             ""
         };
-        let info = format!("{mode}{}", e.origin(host));
+        let info = format!("{}  ·  {mode}{}", e.name, e.origin(host));
         self.text(
             rect(r.x, r.y, r.width - badge, header),
             &info,
@@ -755,7 +724,7 @@ impl Canvas<'_> {
             Align::End,
             status,
         );
-        let top = r.y + header;
+        let top = self.thread_links(r, d, header);
         let buttons = px(if self.tight { 39. } else { 55. });
         let foot = r.y + r.height - buttons;
         let extra = px(if self.tight { 19. } else { 29. });
@@ -895,11 +864,11 @@ impl Canvas<'_> {
         let items = [
             (
                 "Work together in a new tab",
-                "Choose New Agent Tab to give a client Moonship tools for one terminal. Choose Other to connect another MCP client.",
+                "Choose Agent tab to use an interactive client with Moonship tools. Choose Other to connect any MCP client.",
             ),
             (
                 "Ask for a second opinion",
-                "Choose Agents, then Message. Ask requests advice. Task allows edits in the project folder.",
+                "Choose New task and an agent. Ask requests advice. Task allows project edits. Custom programs run with your account permissions.",
             ),
             (
                 "Watch for a question",
@@ -1009,13 +978,47 @@ impl Detail {
                 ));
             }
             entries.push((
-                if answered {
-                    "Original request"
+                if t.number > 1 && t.user {
+                    "Your message"
+                } else if t.number > 1 {
+                    "Latest message"
                 } else {
                     "Request"
                 },
                 q.text.as_str(),
             ));
+            if !self.expanded
+                && t.number > 1
+                && self.full.is_some()
+                && let Some(initial) = e.turn.as_ref()
+                && !q
+                    .text
+                    .starts_with(initial.question.text.trim_end_matches('…'))
+            {
+                entries.push(("Request", initial.question.text.as_str()));
+            }
+            if self.expanded {
+                for earlier in &self.history {
+                    if !earlier.answer.trim().is_empty() {
+                        entries.push((
+                            if matches!(earlier.state, State::Clarified | State::NeedsInput) {
+                                "Earlier question"
+                            } else {
+                                "Earlier response"
+                            },
+                            earlier.answer.as_str(),
+                        ));
+                    }
+                    entries.push((
+                        if earlier.user {
+                            "Your earlier message"
+                        } else {
+                            "Earlier request"
+                        },
+                        earlier.question.text.as_str(),
+                    ));
+                }
+            }
             if !q.model.is_empty() {
                 entries.push(("Model", q.model.as_str()));
             }
@@ -1056,100 +1059,5 @@ impl Detail {
             }
         }
         entries
-    }
-}
-impl Inbox {
-    pub(super) fn scene(&self, size: (usize, usize), scale: f64, theme: &Theme) -> Scene {
-        let px = |v: f64| (v * scale).round() as i32;
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let tight = h < px(388.);
-        let gap = px(if tight || w < px(420.) { 6. } else { 18. });
-        let width = (w - 2 * gap).clamp(0, px(710.));
-        let wanted = if self.launcher.is_some() {
-            if width < px(570.) { 650. } else { 508. }
-        } else if self.help {
-            416.
-        } else if let Some(d) = &self.detail {
-            let body = d.full.as_ref().or(d.item.turn.as_ref());
-            if let Some(t) = body {
-                let length = t.question.text.len() + t.answer.len();
-                let extra = if length > 512 || t.answer.lines().count() > 4 {
-                    128.
-                } else if length > 188 {
-                    64.
-                } else {
-                    0.
-                };
-                if self.can_reply() || d.item.activity == Activity::Turn(State::NeedsInput) {
-                    498. + extra
-                } else if t.unread && !t.open() {
-                    444. + extra
-                } else {
-                    385. + extra
-                }
-            } else if d.item.questions > 0 {
-                324.
-            } else {
-                364.
-            }
-        } else if self.entries.is_empty() {
-            374.
-        } else {
-            194. + 76. * self.entries.len().clamp(3, 6) as f64
-        };
-        let height = (h - 2 * gap).clamp(0, px(wanted.min(624.)));
-        let panel = rect((w - width) / 2, (h - height) / 2, width, height);
-        let small = width < px(544.);
-        let pad = px(if small { 12. } else { 22. });
-        let mut g = Geometry::default();
-        let mut hits = Vec::new();
-        let mut marks = vec![card::filled(rect(0, 0, w, h), 0., scale, [0, 0, 0, 91])];
-        card::frame(panel, scale, theme, &mut marks);
-        let mut t = Canvas {
-            p: Paint {
-                scale,
-                marks: &mut marks,
-            },
-            ui: self,
-            hits: &mut hits,
-            theme,
-            small,
-            tight,
-            brand: if theme.is_dark() {
-                [54, 103, 210]
-            } else {
-                [34, 88, 191]
-            },
-        };
-        let head = px(if tight { 44. } else { 61. });
-        let title = rect(panel.x + pad, panel.y, panel.width - pad * 2, head);
-        t.header(title);
-        let content = rect(
-            title.x,
-            panel.y + head,
-            title.width,
-            panel.height - head - px(if tight { 3. } else { 8. }),
-        );
-        if let Some(l) = &self.launcher {
-            t.launcher(content, &mut g, l)
-        } else if self.help {
-            t.help(content, &mut g)
-        } else if let Some(d) = &self.detail {
-            t.detail(content, d, &mut g)
-        } else {
-            t.list(content, &mut g)
-        }
-        Scene {
-            marks,
-            panel,
-            field: g.field,
-            cursor: g.cursor,
-            list: g.list,
-            line: g.line.max(1),
-            rows: g.rows,
-            launch_stops: g.launch_stops,
-            limit: g.limit,
-            hits,
-        }
     }
 }
