@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -554,5 +555,135 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         assertEquals(1, events("trace-${owner.id}").drop(prior.size).count { it == "attach" })
         if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
         assertPromptKeys(owner)
+    }
+
+    private fun grantDirect(viaSettings: Boolean) {
+        waitFor("initial optional check completed") { !host.enrolling && host.profile.access == null }
+        if (viaSettings) {
+            ui.runOnUiThread { fleet.open(Panel.Manage(host)) }
+            click("manage-direct")
+            assertNull(ui.runOnUiThread { host.profile.access })
+            capture("direct-enroll")
+            ui.onNodeWithTag("confirm-action").performClick()
+        } else ui.runOnUiThread { host.enroll(false) }
+        waitFor("grant validated") { host.canUseDirect && !host.enrolling }
+        if (viaSettings) ui.runOnUiThread { fleet.back() }
+    }
+
+    private fun awaitDirect(owner: Session, count: Int = 1) {
+        waitFor("complete Direct view for the same session", 20_000) {
+            host.link?.direct != null && host.health.handovers == count && host.interactive && owner === session &&
+                owner.ready && owner.view?.inputEnabled == true && owner.issue == null
+        }
+    }
+
+    @Test fun sshUpgradeWaitsForImeAndPreservesTheActiveFileSubsystem() {
+        assumeTrue(options.getString("enroll") == "yes")
+        val owner = open(false)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        val token = ui.runOnUiThread { host.connectionId }
+        val ssh = runBlocking(Dispatchers.Main) { host.service() }
+        val ime = ui.runOnUiThread { owner.view!!.onCreateInputConnection(EditorInfo())!! }
+        ui.runOnUiThread { assertTrue(ime.setComposingText("x", 1)) }
+        runBlocking { ssh.files() }.use { file ->
+            grantDirect(false)
+            val start = android.os.SystemClock.elapsedRealtime()
+            ui.waitUntil(3_000) { android.os.SystemClock.elapsedRealtime() - start > 1_600 }
+            ui.runOnUiThread {
+                assertSame(primary, host.bridge)
+                assertTrue(owner.view!!.hasComposingText)
+                assertTrue(ime.finishComposingText())
+            }
+            waitFor("one explicit IME commit") { owner.screen?.text?.contains("Mark 1") == true }
+            awaitDirect(owner)
+            assertSame(ssh, runBlocking(Dispatchers.Main) { host.service() })
+            assertEquals(token, ui.runOnUiThread { host.connectionId })
+            assertTrue(ssh.active)
+            // Negotiate SFTP on the already open SSH channel after changing
+            // transport. Nothing is read from or written to the filesystem.
+            runBlocking {
+                file.exchange(3_000) {
+                    write(byteArrayOf(0, 0, 0, 5, 1, 0, 0, 0, 3))
+                    val answer = readExactly(9)
+                    assertEquals(2, answer[4].toInt())
+                    assertEquals(3, answer[8].toInt())
+                }
+            }
+        }
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        assertEquals(2, events("trace-${owner.id}").count { it == "attach" })
+        assertPromptKeys(owner)
+    }
+
+    @Test fun missingUpgradeListLeavesSshInteractiveUntilACompleteRetry() {
+        assumeTrue(options.getString("enroll") == "yes")
+        val owner = open(false)
+        val first = ui.runOnUiThread { host.bridge!! }
+        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", "/home/guest") }
+        grantDirect(true)
+        ui.waitUntil(8_000) { events("trace-${owner.id}").count { it == "attach" } == 2 }
+        val start = android.os.SystemClock.elapsedRealtime()
+        ui.waitUntil(3_000) { android.os.SystemClock.elapsedRealtime() - start > 2_200 }
+        ui.runOnUiThread {
+            assertSame(first, host.bridge)
+            assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x"))
+        }
+        waitFor("old SSH still interactive") { owner.screen?.text?.contains("Mark 1") == true }
+        awaitDirect(owner)
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        assertEquals(3, events("trace-${owner.id}").count { it == "attach" })
+        assertEquals(0, ui.runOnUiThread { host.health.interruptions })
+    }
+
+    @Test fun typingDuringAHandoverCancelsTheOptionalUpgrade() {
+        assumeTrue(options.getString("enroll") == "yes")
+        val owner = open(false)
+        val primary = ui.runOnUiThread { host.bridge!! }
+        marker("slow-upgrade", owner)
+        grantDirect(false)
+        waitEvent(owner, "delayed")
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("key confirmed on SSH") {
+            owner.screen?.text?.contains("Mark 1") == true && !primary.awaitingInput
+        }
+        val start = android.os.SystemClock.elapsedRealtime()
+        ui.waitUntil(1_500) { android.os.SystemClock.elapsedRealtime() - start > 580 }
+        assertSame(primary, ui.runOnUiThread { host.bridge })
+        awaitDirect(owner)
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        assertEquals(3, events("trace-${owner.id}").count { it == "attach" })
+    }
+
+    @Test fun automaticFallbackDoesNotHideAChangedKeeper() {
+        assumeTrue(options.getString("enroll") == "yes")
+        val owner = open(false)
+        grantDirect(true)
+        awaitDirect(owner)
+        remoteFiles { it.upload(byteArrayOf(1), "drop-direct-once", "/home/guest") }
+        ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
+        waitFor("verified SSH fallback") {
+            host.link?.login != null && host.interactive && owner === session && owner.view?.inputEnabled == true
+        }
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("accepted on fallback") { owner.screen?.text?.contains("Mark 1") == true }
+        awaitDirect(owner, 2)
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        remoteFiles { it.upload(byteArrayOf(1), "change-keeper-once", "/home/guest") }
+        ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
+        waitFor("keeper change stops instead of trying another account") {
+            host.failure == Failure.Keeper && !host.wantsConnection && host.link == null
+        }
+        ui.runOnUiThread {
+            assertFalse(owner.paste("x"))
+            assertFalse(owner.ready)
+        }
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.review_keeper)).performClick()
+        capture("changed-keeper")
+        assertNull(ui.runOnUiThread { host.link })
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("explicit confirmation creates an entirely new terminal owner") {
+            host.interactive && host.link?.direct != null && host.selectedSession !== owner && host.selectedSession?.ready == true
+        }
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
     }
 }

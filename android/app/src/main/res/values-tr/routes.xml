@@ -1,0 +1,4 @@
+<resources>
+    <string name="route_enroll_note">Daha hızlı erişim için bu cihazı doğrulanmış SSH bağlantısı üzerinden eşleştirin.</string>
+    <string name="route_enroll_review">Bu cihaz SSH parolası girmeden Moonship Direct ile %1$s hesabına tekrar bağlanabilsin mi? Erişimi bağlantı ayarlarından iptal edebilirsiniz.</string>
+</resources>

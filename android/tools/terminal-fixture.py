@@ -176,6 +176,9 @@ def relay(core):
             if tag == 9 and len(data) == 9:
                 views[stream] = terminal
                 event(f"trace-{terminal}", "attach")
+                if trigger("slow-upgrade", terminal):
+                    delay_reply = True
+                    event(f"trace-{terminal}", "delayed")
                 if trigger("challenger", terminal):
                     # Let the first route answer before a replacement
                     # can finish authenticating. It must remain in charge.

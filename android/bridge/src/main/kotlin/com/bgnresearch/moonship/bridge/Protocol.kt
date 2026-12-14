@@ -198,6 +198,7 @@ data class GridSize(
 class Request private constructor(
     internal val tag: Int,
     internal val frame: ByteArray,
+    private val variant: Int?,
 ) {
     internal val timeout get() = when (tag) {
         45 -> 35_000L
@@ -205,14 +206,19 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val project get() = tag in 45..47
-    internal val blocksRecovery get() = tag !in listOf(8, 11, 21, 39, 42)
+    internal val blocksRecovery get() = when (tag) {
+        8, 11, 21, 39, 42 -> false
+        40 -> variant != 2 && variant != 11 && variant != 14
+        else -> true
+    }
+    internal val blocksUpgrade get() = tag != 8 && tag != 21
 
     companion object {
         internal fun command(code: Int, vararg values: Int, fill: Writer.() -> Unit = {}): Request {
             val writer = Writer()
             writer.tag(code, *values)
             writer.fill()
-            return Request(code, writer.frame())
+            return Request(code, writer.frame(), values.firstOrNull())
         }
 
         fun open(args: List<String> = emptyList(), cwd: String = "") = command(1) { launch(args, cwd) }

@@ -36,6 +36,9 @@ if [[ -n "${MOONSHIP_TEST_VIDEO:-}" ]]; then
     done
 fi
 lab=()
+if [[ "${MOONSHIP_TEST_ENROLL:-}" == 1 ]]; then
+    touch "$root/control/test-enroll"
+fi
 if [[ "${MOONSHIP_TEST_VIEWS:-}" == 1 ]]; then
     install -m 700 -- "$(dirname "$0")/terminal-fixture.py" "$root/home/bin/nav-client"
     touch "$root/control/test-views"

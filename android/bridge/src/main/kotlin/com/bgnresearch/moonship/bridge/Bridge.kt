@@ -57,6 +57,7 @@ private class Subscription(
     val expires: Long?,
     val deliver: Delivery,
     val progress: ReadProgress? = null,
+    val blocksUpgrade: Boolean = single,
 ) {
     val tail = ByteQueue()
     var received = 0
@@ -81,6 +82,7 @@ class Bridge private constructor(
     private var listening = false
     private val initialPackets = ArrayList<Packet>()
     private var initialBytes = 0
+    private var upgrade: UpgradeCheck? = null
     private var started = false
     private var stopped = false
     private var paused = false
@@ -111,6 +113,10 @@ class Bridge private constructor(
     var conserving = false
     val awaitingInput get() = receipts.awaitingKey
     val canReplace get() = active && !awaitingInput && streams.values.none { it.blocksRecovery }
+    val allowsUpgrade get() = active && started && interactive && !paused && !returning && !quietReported &&
+        receipts.empty && streams.values.none { it.blocksUpgrade } && lastWrite?.let { clock() - it < 650 } != true
+    var inputRevision = 0L
+        private set
     var lastProgress = clock()
         private set
     var latency: Double? = null
@@ -182,6 +188,26 @@ class Bridge private constructor(
         }
     }
 
+    /** An optional change from a live SSH route must prove both liveness
+     * and a complete selected screen before the existing viewer is retired. */
+    suspend fun proveUpgrade(timeoutMillis: Long) {
+        try {
+            verify(!listening && !started && active)
+            val check = UpgradeCheck(resumed ?: throw LinkException(Failure.Invalid))
+            upgrade = check
+            withTimeoutOrNull(timeoutMillis) {
+                proveRoute(timeoutMillis)
+                check.awaitFrame()
+                verify(active, Failure.Ended)
+            } ?: throw LinkException(Failure.Timeout)
+        } catch (error: Throwable) {
+            close()
+            throw error
+        } finally {
+            upgrade = null
+        }
+    }
+
     /** Register the initial sidebar and selected grid callbacks before start(). */
     fun start() {
         verify(active && !started)
@@ -240,8 +266,9 @@ class Bridge private constructor(
                             if (!started && packet.kind in 2..3) {
                                 verify(packet.kind == 2 && resumed != null && packet.id in 1..2, Failure.Ended)
                                 initialBytes += packet.body.size
-                                verify(initialBytes <= 2 * MIB && initialPackets.size < 4096, Failure.Overflow)
+                                verify(initialBytes <= 2 * MIB && initialPackets.size < 512, Failure.Overflow)
                                 initialPackets += packet
+                                upgrade?.accept(packet)
                             } else receive(packet)
                         }
                     }
@@ -280,6 +307,7 @@ class Bridge private constructor(
             single, request.project, single && request.blocksRecovery,
             if (single) clock() + request.timeout else null, receive,
             if (!single && (request.tag == 9 || request.tag == 19)) ReadProgress(clock(), request.tag == 19) else null,
+            single && request.blocksUpgrade,
         )
         if (offered == null) send(Packet.request(request, id))
         return id
@@ -435,6 +463,7 @@ class Bridge private constructor(
         }
         val frame = Packet.request(Request.write(id, bytes), writer ?: return false, opening)
         val sent = clock()
+        inputRevision++
         lastActivity = sent
         if (!wheel) lastWrite = sent
         receipts.add(id, bytes.size, wheel, sent)
@@ -605,6 +634,7 @@ class Bridge private constructor(
     fun stop(error: LinkException) {
         if (stopped) return
         stopped = true
+        upgrade?.end(error)
         cancelQuietCheck()
         queue.cancel()
         pipe.close()
@@ -643,6 +673,7 @@ internal class Receipts {
     // actual ordering, including when we have just resumed from background.
     private var pongSinceProgress = false
     val awaitingKey get() = keys != 0
+    val empty get() = queue.isEmpty()
     val lastKeyAt get() = queue.lastOrNull { it.terminal != null }?.at
     fun canWrite(size: Int, wheel: Boolean): Boolean {
         val budget = if (wheel) MIB else 2 * MIB

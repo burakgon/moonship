@@ -1,0 +1,4 @@
+<resources>
+    <string name="route_enroll_note">Use the verified SSH connection to pair this device for faster access.</string>
+    <string name="route_enroll_review">Allow this device to reconnect to %1$s with Moonship Direct without entering an SSH password? You can revoke access in connection settings.</string>
+</resources>
