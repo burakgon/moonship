@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 mod history;
 pub use history::{Catalog, Revision};
 mod transport;
+pub mod workspaces;
 pub use transport::{Answer, Call, run, serve};
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,16 @@ fn git(
     args: &[&str],
     input: Option<&[u8]>,
     failure: &'static str,
+) -> Result<Vec<u8>> {
+    git_with_limit(folder, args, input, failure, Duration::from_secs(8))
+}
+
+fn git_with_limit(
+    folder: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    failure: &'static str,
+    timeout: Duration,
 ) -> Result<Vec<u8>> {
     let mut cmd = Command::new("/usr/bin/git");
     cmd.current_dir(folder)
@@ -101,7 +112,7 @@ fn git(
         if let Some(pipe) = &stdin {
             sys::set_nonblocking(pipe.as_raw_fd()).map_err(|_| FAILED)?;
         }
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + timeout;
         let mut block = [0; 16384];
         while Instant::now() < deadline {
             if let Some(pipe) = &mut stdin {

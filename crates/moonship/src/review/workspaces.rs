@@ -1,0 +1,433 @@
+//! Each checkout belongs to one repository and one computer. A viewer
+//! selects host-generated keys. Only the host resolves paths and programs.
+use super::{git, git_with_limit, history, repository, sys};
+use crate::{agents, cli, directory, settings};
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+mod protocol;
+pub use protocol::{Call, run, serve};
+
+type Key = [u8; 32];
+type Result<T> = std::result::Result<T, Issue>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Issue {
+    NotRepo,
+    NoAccess,
+    Changed,
+    Missing,
+    NoHistory,
+    Conflict,
+    Invalid,
+    Unavailable,
+    Launch,
+    Check,
+    Busy,
+    Old,
+    Offline,
+    TooMany,
+    InProject,
+    Broken,
+}
+impl Issue {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NotRepo => "Choose a terminal in a Git project to see its workspaces.",
+            Self::NoAccess => {
+                "Check that you can write to Moonship Workspaces in your home folder."
+            }
+            Self::Changed => "The project or starting point changed. Refresh to check it again.",
+            Self::Missing => "This folder moved or was removed. Refresh to check again.",
+            Self::NoHistory => "Make the first commit before creating a workspace.",
+            Self::Conflict => "This branch or folder already exists. Choose another name.",
+            Self::Invalid => "Choose a short name with letters or numbers.",
+            Self::Unavailable => "That agent is no longer installed. Choose another.",
+            Self::Launch => {
+                "Couldn’t open this terminal. Check the folder and your startup command."
+            }
+            Self::Check => "The result is uncertain. Refresh before trying again.",
+            Self::Busy => "Another operation is in progress. Try again shortly.",
+            Self::Old => "Update Moonship on this computer and reconnect to use Workspaces.",
+            Self::Offline => "Connection lost. Reconnect to this computer.",
+            Self::TooMany => "Git returned too much data to display.",
+            Self::InProject => "The destination is inside this project. Choose another project.",
+            Self::Broken => {
+                "Couldn’t read the project. Check the repository and folder permissions."
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    pub key: Key,
+    pub path: String,
+    pub branch: String,
+    pub head: String,
+    pub main: bool,
+    pub current: bool,
+    pub missing: bool,
+    pub locked: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    pub key: Key,
+    pub name: String,
+    pub detail: String,
+    pub short: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub name: String,
+    pub destination: String,
+    pub checkouts: Vec<Checkout>,
+    pub bases: Vec<Base>,
+    pub agents: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Existing(Key),
+    New { base: Key, name: String },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Project(Project),
+    Opened(u32),
+    Created(Checkout),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub target: Target,
+    pub agent: String,
+}
+
+/// The preview and git use the same rule. Never pass the raw label to Git.
+/// Keep non-Latin words, and turn punctuation into a single dash.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut separator = false;
+    for ch in name.chars() {
+        if !ch.is_alphanumeric() {
+            separator = !out.is_empty();
+            continue;
+        }
+        let ch = ch.to_ascii_lowercase();
+        if out.len() + usize::from(separator) + ch.len_utf8() > 64 {
+            break;
+        }
+        if separator {
+            out.push('-');
+            separator = false
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn id(fields: &[&str]) -> Key {
+    let mut bytes = vec![];
+    for field in fields {
+        bytes.extend_from_slice(field.as_bytes());
+        bytes.push(0);
+    }
+    sys::sha256(&bytes)
+}
+
+fn checkout_key(root: &str, path: &str, branch: &str, head: &str) -> Key {
+    id(&["workspace", root, path, branch, head])
+}
+
+fn checkouts(root: &str) -> Result<(String, Vec<Checkout>)> {
+    let data = git(
+        Path::new(root),
+        &["worktree", "list", "--porcelain", "-z"],
+        None,
+        super::FAILED,
+    )
+    .map_err(|_| Issue::Broken)?;
+    let text = std::str::from_utf8(&data).map_err(|_| Issue::Broken)?;
+    let mut rows = vec![];
+    let mut primary = None;
+    let mut keys = std::collections::HashSet::new();
+    for group in text.split("\0\0").filter(|g| !g.is_empty()) {
+        let mut parts = group.split('\0');
+        let path = parts
+            .next()
+            .and_then(|p| p.strip_prefix("worktree "))
+            .ok_or(Issue::Broken)?;
+        if !Path::new(path).is_absolute() || path.len() > 4096 {
+            return Err(Issue::Broken);
+        }
+        let main = primary.is_none();
+        if main {
+            primary = Some(path.to_owned());
+        }
+        let mut head = "";
+        let mut branch = "";
+        let mut missing = false;
+        let mut locked = false;
+        let mut bare = false;
+        for part in parts {
+            if let Some(s) = part.strip_prefix("HEAD ") {
+                head = s
+            }
+            if let Some(s) = part.strip_prefix("branch refs/heads/") {
+                branch = s
+            }
+            missing |= part == "prunable" || part.starts_with("prunable ");
+            locked |= part == "locked" || part.starts_with("locked ");
+            bare |= part == "bare";
+        }
+        if bare {
+            continue;
+        }
+        if !history::oid(head) || branch.len() > 4096 {
+            return Err(Issue::Broken);
+        }
+        if head.bytes().all(|b| b == b'0') {
+            head = "";
+        }
+        if rows.len() >= 512 {
+            return Err(Issue::TooMany);
+        }
+        let key = checkout_key(root, path, branch, head);
+        if !keys.insert(key) {
+            return Err(Issue::Broken);
+        }
+        rows.push(Checkout {
+            key,
+            path: path.into(),
+            branch: branch.into(),
+            head: head.into(),
+            main,
+            current: path == root,
+            missing,
+            locked,
+        });
+    }
+    if !rows.iter().any(|c| c.current) {
+        return Err(Issue::Changed);
+    }
+    Ok((primary.ok_or(Issue::Broken)?, rows))
+}
+
+fn describe(root: &str, home: &Path) -> Result<Project> {
+    let (primary, checkouts) = checkouts(root)?;
+    let current = checkouts.iter().find(|c| c.current).ok_or(Issue::Changed)?;
+    let name = Path::new(&primary)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(Issue::Broken)?
+        .to_string();
+    let label = slug(&name);
+    let tag = sys::sha256(primary.as_bytes());
+    let folder = format!(
+        "{}-{:02x}{:02x}{:02x}{:02x}",
+        if label.is_empty() { "project" } else { &label },
+        tag[0],
+        tag[1],
+        tag[2],
+        tag[3]
+    );
+    let destination = home
+        .join("Moonship Workspaces")
+        .join(folder)
+        .to_str()
+        .ok_or(Issue::NoAccess)?
+        .to_string();
+    let mut bases = vec![];
+    if !current.head.is_empty() {
+        bases.push(Base {
+            key: id(&["base", root, &current.head, &current.branch]),
+            name: if current.branch.is_empty() {
+                "HEAD".into()
+            } else {
+                current.branch.clone()
+            },
+            detail: "Current branch".into(),
+            short: current.head[..9].into(),
+        });
+        let listed = history::branches(root, &current.head).map_err(|_| Issue::Broken)?;
+        for v in listed {
+            let history::Revision {
+                key,
+                name,
+                detail,
+                short,
+            } = v.label;
+            bases.push(Base {
+                key,
+                name,
+                detail,
+                short,
+            });
+        }
+    }
+    let agents = agents::AGENTS
+        .iter()
+        .filter(|a| a.program().is_some())
+        .map(|a| a.name().to_string())
+        .collect();
+    Ok(Project {
+        name,
+        destination,
+        checkouts,
+        bases,
+        agents,
+    })
+}
+
+fn ensure_parent(project: &Project, home: &Path) -> Result<()> {
+    let path = Path::new(&project.destination);
+    let parent = path.parent().ok_or(Issue::NoAccess)?;
+    if parent != home.join("Moonship Workspaces") || !home.is_absolute() {
+        return Err(Issue::NoAccess);
+    }
+    for c in &project.checkouts {
+        if path.starts_with(&c.path) {
+            return Err(Issue::InProject);
+        }
+    }
+    for dir in [parent, path] {
+        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(Issue::NoAccess);
+        }
+        let meta = dir.symlink_metadata().map_err(|_| Issue::NoAccess)?;
+        if !meta.is_dir() || meta.uid() != sys::uid() || meta.mode() & 0o022 != 0 {
+            return Err(Issue::NoAccess);
+        }
+        if dir.canonicalize().map_err(|_| Issue::NoAccess)? != dir {
+            return Err(Issue::NoAccess);
+        }
+    }
+    Ok(())
+}
+
+fn checked<'a>(root: &str, project: &'a Project, key: Key) -> Result<&'a Checkout> {
+    let row = project
+        .checkouts
+        .iter()
+        .find(|c| c.key == key)
+        .ok_or(Issue::Changed)?;
+    let dir = Path::new(&row.path);
+    if row.missing || !dir.is_dir() || repository(dir).as_deref() != Ok(row.path.as_str()) {
+        return Err(Issue::Missing);
+    }
+    let common = |p: &Path| {
+        git(
+            p,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            None,
+            super::FAILED,
+        )
+        .map_err(|_| Issue::Missing)
+    };
+    if common(Path::new(root))? != common(dir)? {
+        return Err(Issue::Missing);
+    }
+    Ok(row)
+}
+
+fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> Result<Checkout> {
+    let label = slug(name);
+    if label.is_empty() || label != name {
+        return Err(Issue::Invalid);
+    }
+    if project.bases.is_empty() {
+        return Err(Issue::NoHistory);
+    }
+    let from = project
+        .bases
+        .iter()
+        .position(|b| b.key == base)
+        .ok_or(Issue::Changed)?;
+    let head = if from == 0 {
+        project
+            .checkouts
+            .iter()
+            .find(|r| r.current)
+            .ok_or(Issue::Changed)?
+            .head
+            .clone()
+    } else {
+        let current = project
+            .checkouts
+            .iter()
+            .find(|r| r.current)
+            .ok_or(Issue::Changed)?;
+        history::branches(root, &current.head)
+            .map_err(|_| Issue::Changed)?
+            .into_iter()
+            .find(|v| v.branch && v.label.key == base)
+            .and_then(|v| v.parent)
+            .ok_or(Issue::Changed)?
+    };
+    if !history::oid(&head) {
+        return Err(Issue::Invalid);
+    }
+    let target = Path::new(&project.destination).join(&label);
+    let path = target.to_str().ok_or(Issue::NoAccess)?;
+    let branch = format!("ms/{label}");
+    let dir = Path::new(root);
+    if target.symlink_metadata().is_ok()
+        || git(
+            dir,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+            None,
+            super::FAILED,
+        )
+        .is_ok()
+    {
+        return Err(Issue::Conflict);
+    }
+    ensure_parent(project, home)?;
+    // Reserve a private, empty folder atomically. Never force, reset or
+    // delete a previous worktree. Git checks for a branch conflict too.
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&target)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Issue::Conflict
+            } else {
+                Issue::NoAccess
+            }
+        })?;
+    git_with_limit(
+        dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--no-track",
+            "-b",
+            &branch,
+            "--",
+            path,
+            &head,
+        ],
+        None,
+        super::FAILED,
+        Duration::from_secs(90),
+    )
+    .map_err(|_| Issue::Check)?;
+    let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
+    after
+        .into_iter()
+        .find(|r| r.path == path && r.branch == branch && r.head == head)
+        .ok_or(Issue::Check)
+}
+
+#[cfg(test)]
+mod tests;

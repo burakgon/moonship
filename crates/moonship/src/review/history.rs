@@ -24,11 +24,11 @@ pub struct Catalog {
 }
 
 #[derive(Debug)]
-struct Version {
-    label: Revision,
-    head: String,
-    parent: Option<String>,
-    branch: bool,
+pub(super) struct Version {
+    pub(super) label: Revision,
+    pub(super) head: String,
+    pub(super) parent: Option<String>,
+    pub(super) branch: bool,
 }
 impl Version {
     fn new(
@@ -63,11 +63,11 @@ impl Version {
     }
 }
 
-fn oid(s: &str) -> bool {
+pub(super) fn oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn revisions(root: &str) -> Result<Vec<Version>> {
+pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
     let folder = Path::new(root);
     let data = git(
         folder,
@@ -110,8 +110,13 @@ fn revisions(root: &str) -> Result<Vec<Version>> {
         ));
     }
     let head = result.first().ok_or(NO_HISTORY)?.head.clone();
+    result.extend(branches(root, &head)?);
+    Ok(result)
+}
+
+pub(super) fn branches(root: &str, head: &str) -> Result<Vec<Version>> {
     let data = git(
-        folder,
+        Path::new(root),
         &[
             "for-each-ref",
             "--format=%(objectname)%00%(refname)%00%(HEAD)%00%(symref)",
@@ -142,7 +147,7 @@ fn revisions(root: &str) -> Result<Vec<Version>> {
         if name.len() > 512 || name.contains('\u{fffd}') {
             continue;
         }
-        bases.push(Version::new(root, &head, Some(id), name, detail, true));
+        bases.push(Version::new(root, head, Some(id), name, detail, true));
     }
     bases.sort_by_key(|v| match v.label.name.as_str() {
         "origin/main" => 0,
@@ -151,8 +156,8 @@ fn revisions(root: &str) -> Result<Vec<Version>> {
         "master" => 3,
         _ => 4,
     });
-    result.extend(bases.into_iter().take(MAX_REFS));
-    Ok(result)
+    bases.truncate(MAX_REFS);
+    Ok(bases)
 }
 
 pub(super) fn catalog(root: &str) -> Result<Catalog> {

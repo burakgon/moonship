@@ -299,7 +299,11 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
 
 // Read one snapshot from the existing Core even if it predates review.
 // No host path is supplied by a peer. Never follow a stale terminal ID.
-fn folder(mut stream: UnixStream, call: Call) -> Result<String> {
+pub(super) fn terminal_folder(
+    mut stream: &mut UnixStream,
+    id: u32,
+    hash: [u8; 32],
+) -> Result<String> {
     let wait = Some(Duration::from_secs(3));
     stream.set_nonblocking(false).map_err(|_| OFFLINE)?;
     stream.set_read_timeout(wait).map_err(|_| OFFLINE)?;
@@ -310,10 +314,10 @@ fn folder(mut stream: UnixStream, call: Call) -> Result<String> {
     while Instant::now() < until {
         let bytes = wire::receive(&mut stream, 8 << 20).map_err(|_| OFFLINE)?;
         match Reply::decode(&bytes) {
-            Some(Reply::Sidebar(side)) if side.contains(call.id) => present = true,
-            Some(Reply::Facts(f)) if present && f.id == call.id => {
+            Some(Reply::Sidebar(side)) if side.contains(id) => present = true,
+            Some(Reply::Facts(f)) if present && f.id == id => {
                 return if Path::new(&f.folder).is_absolute()
-                    && sys::sha256(f.folder.as_bytes()) == call.folder
+                    && sys::sha256(f.folder.as_bytes()) == hash
                 {
                     Ok(f.folder)
                 } else {
@@ -368,7 +372,7 @@ fn perform(folder: &Path, call: Call) -> Result<Answer> {
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
-fn local(core: UnixStream, call: Call) -> Result<Answer> {
+fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     struct Permit;
     impl Drop for Permit {
         fn drop(&mut self) {
@@ -380,7 +384,7 @@ fn local(core: UnixStream, call: Call) -> Result<Answer> {
     if jobs >= 6 {
         return Err(OVERLOAD);
     }
-    let path = folder(core, call)?;
+    let path = terminal_folder(&mut core, call.id, call.folder)?;
     perform(Path::new(&path), call)
 }
 
