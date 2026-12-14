@@ -28,6 +28,11 @@ internal class LandingTest : EmulatorClient() {
         return ui.runOnUiThread { fleet.panel as AgentCenter }
     }
 
+    private fun composer(): AgentPage {
+        waitFor("agent composer") { (fleet.panel as? AgentPage)?.ready == true }
+        return ui.runOnUiThread { fleet.panel as AgentPage }
+    }
+
     @Test fun firstAgentStartsOnlyAnApprovedEmptyTerminalAndReturnsToLiveTools() {
         assumeTrue(options.getString("fresh") == "yes")
         fixture()
@@ -42,11 +47,10 @@ internal class LandingTest : EmulatorClient() {
         capture("launch-agents-empty")
         press("agent-center-tab")
         capture("launch-choice")
+        val choice = ui.runOnUiThread { checkNotNull(landing.choice) }
         ui.runOnUiThread { landing.cancel() }
         assertTrue(ui.runOnUiThread { host.sessions.isEmpty() })
         press("agent-center-chat")
-        val choice = ui.runOnUiThread { checkNotNull(landing.choice) }
-        press("confirm-action")
         waitFor("one new terminal and an unsent message") {
             (fleet.panel as? AgentPage)?.ready == true && session.facts.folder.isNotEmpty()
         }
@@ -65,10 +69,8 @@ internal class LandingTest : EmulatorClient() {
         ui.onNodeWithTag("agent-mode").assertIsSelected()
         press("agent-ask")
         ui.onNodeWithTag("agent-mode").assertIsNotSelected()
-        back()
-        assertSame(landing, center())
         capture("launch-agents")
-        press("agent-center-tab")
+        click("agent-center-tab")
         waitFor("agent tab review") { (fleet.panel as? AgentTabPage)?.current == true }
         ui.onNodeWithTag("tab-browser").assertIsOff()
         ui.onNodeWithTag("tab-git").assertIsOff()
@@ -86,11 +88,11 @@ internal class LandingTest : EmulatorClient() {
         waitFor("visible sessions") { fleet.panel is Panel.Terminals }
         capture("launch-sessions")
         press("sessions-agents")
-        center()
-        press("agent-center-inbox")
-        waitFor("inbox") { fleet.panel is Mailbox }
+        val area = composer()
+        press("agent-inbox")
+        waitFor("inbox") { area.inbox }
         back()
-        center()
+        assertSame(area, composer())
         back()
         press("select-${owner.id}")
         waitFor("return from sessions") { fleet.panel == null && owner.view?.inputEnabled == true }
@@ -98,12 +100,12 @@ internal class LandingTest : EmulatorClient() {
         waitFor("open file") { fleet.panel is ProjectFilesPage }
         back()
         press("workspace-agents")
-        center()
+        composer()
         back()
         press("computers")
         capture("launch-computers")
         press("computer-agents")
-        center()
+        composer()
         assertSame(owner, ui.runOnUiThread { session })
     }
 
@@ -114,28 +116,46 @@ internal class LandingTest : EmulatorClient() {
         openTerminal()
         val second = ui.runOnUiThread { session }
         press("workspace-agents")
-        val page = center()
-        val stale = ui.runOnUiThread { checkNotNull(page.folder) }
+        val page = composer()
+        val stale = ui.runOnUiThread { checkNotNull(page.launch) }
+        ui.runOnUiThread { page.draft.change("unsent") }
+        press("agent-mode")
+        assertTrue(ui.runOnUiThread { page.draft.task })
         press("agent-context")
         click("agent-pick-${first.id}")
-        waitFor("explicit new folder") { page.folder?.session === first && session === first }
+        val moved = composer()
         ui.runOnUiThread {
-            page.start(fleet, AgentStart.Chat, stale)
-            assertSame(page, fleet.panel)
-            assertTrue(page.problem == R.string.agent_context_stale)
+            assertSame(first, moved.origin)
+            assertSame(first, session)
+            assertEquals("", moved.draft.text)
+            assertFalse(moved.draft.task)
+            page.chooseFolder(fleet, stale)
+            assertSame(moved, fleet.panel)
+            assertSame(first, session)
         }
-        click("agent-context")
+        press("agent-context")
         click("agent-pick-${second.id}")
-        waitFor("second folder") { page.folder?.session === second && page.canChoose }
-        val before = ui.runOnUiThread { checkNotNull(page.folder) }
+        val review = composer()
+        val before = ui.runOnUiThread {
+            assertSame(second, review.origin)
+            assertEquals("unsent", review.draft.text)
+            assertFalse(review.draft.task)
+            checkNotNull(review.launch)
+        }
         ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
         waitFor("verified reconnect") { host.interactive && session === second && host.connectionId != before.target.link }
         ui.runOnUiThread {
-            assertFalse(page.canChoose)
-            page.start(fleet, AgentStart.Tab, before)
-            assertSame(page, fleet.panel)
+            assertTrue(review.sourceChanged)
+            assertNull(review.envelope())
+            review.chooseFolder(fleet, before)
+            assertSame(review, fleet.panel)
         }
         capture("launch-stale")
+        press("agent-context")
+        click("agent-pick-${second.id}")
+        val updated = composer()
+        waitFor("only the selected host can send") { updated.canSend }
+        assertEquals("unsent", ui.runOnUiThread { updated.draft.text })
         back()
         waitFor("source ready") { second.view?.inputEnabled == true }
         submit("printf 'source %s\\n' fresh")
@@ -160,29 +180,81 @@ internal class LandingTest : EmulatorClient() {
         waitFor("same usable terminal") { owner.view?.inputEnabled == true && session === owner }
         capture("launch-large-terminal")
         press("workspace-agents")
-        val page = center()
-        click("agent-center-chat")
-        waitFor("large message editor") { (fleet.panel as? AgentPage)?.ready == true }
+        val page = composer()
         ui.onNodeWithTag("agent-ask").assertIsSelected().assertIsDisplayed()
         ui.onNodeWithTag("agent-mode").assertIsNotSelected().assertIsDisplayed()
         capture("launch-large-permissions")
-        back()
-        assertSame(page, center())
         click("agent-center-tab")
         waitFor("large tab review") { fleet.panel is AgentTabPage }
         ui.onNodeWithTag("tab-browser").performScrollTo().assertIsOff()
         back()
-        assertSame(page, center())
-        click("agent-center-inbox")
-        waitFor("large inbox") { fleet.panel is Mailbox }
+        assertSame(page, composer())
+        press("agent-inbox")
+        waitFor("large inbox") { page.inbox }
         back()
-        center()
+        assertSame(page, composer())
         back()
         press("workspace-sessions")
         ui.onNodeWithTag("sessions-agents").assertIsDisplayed()
         capture("launch-large-sessions")
         press("sessions-agents")
-        center()
+        composer()
         assertSame(owner, ui.runOnUiThread { session })
+    }
+
+
+    @Test fun directProviderAndModelAreStagedAndChoosingADifferentAgentClearsEditPermission() {
+        loginDirect()
+        openTerminal()
+        waitFor("installed test providers") { "codex" in host.programs && "orbit" in host.programs }
+        press("workspace-agents")
+        val page = composer()
+        waitFor("read-only source") { page.program.isNotEmpty() && !page.fetching }
+        val initial = ui.runOnUiThread {
+            page.draft.change("Review only")
+            page.program to page.draft.model
+        }
+        val target = if (initial.first == "codex") "orbit" else "codex"
+        press("agent-mode")
+        press("agent-program")
+        click("agent-program-$target")
+        back()
+        ui.runOnUiThread {
+            assertSame(page, fleet.panel)
+            assertEquals(initial.first, page.program)
+            assertEquals(initial.second, page.draft.model)
+            assertTrue(page.draft.task)
+        }
+        press("agent-program")
+        click("agent-program-$target")
+        ui.waitUntil(6_000) {
+            !ui.onNodeWithTag("agent-model-save").fetchSemanticsNode().config
+                .contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+        }
+        press("agent-model-save")
+        waitFor("choice without permission escalation") {
+            page.program == target && !page.fetching && !page.draft.task && !page.draft.sending &&
+                page.envelope()?.message?.task == false
+        }
+        assertEquals("Review only", ui.runOnUiThread { page.draft.text })
+        ui.onNodeWithTag("agent-ask").assertIsSelected()
+        press("agent-mode")
+        press("agent-send")
+        waitFor("edits require a separate confirmation") { page.delivery != null }
+        ui.runOnUiThread {
+            assertNull(page.draft.attempt)
+            assertTrue(page.history.isEmpty())
+            assertEquals(session.facts.folder, page.delivery?.folder)
+            page.delivery = null
+        }
+        back()
+        waitFor("composer closed") { fleet.panel == null }
+        press("workspace-agents")
+        val again = composer()
+        ui.runOnUiThread {
+            assertEquals("Review only", again.draft.text)
+            assertFalse(again.draft.task)
+            assertNull(again.draft.attempt)
+        }
     }
 }

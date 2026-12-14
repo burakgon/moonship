@@ -559,6 +559,11 @@ internal class EmulatorHostTest : EmulatorClient() {
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-orbit")
+        ui.waitUntil(6_000) {
+            !ui.onNodeWithTag("agent-model-save").fetchSemanticsNode().config
+                .contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+        }
+        ui.onNodeWithTag("agent-model-save").performClick()
         ui.onNodeWithTag("agent-mode").performClick()
         val id = ui.runOnUiThread { session.id }
         ui.onNodeWithTag("agent-text").performTextInput("Hold to review $id")
@@ -703,15 +708,19 @@ internal class EmulatorHostTest : EmulatorClient() {
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-codex")
-        waitFor("synthetic catalog") { page.options.models.size == 2 && page.ready }
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("agent-choice-orbit-1").fetchSemanticsNodes().isNotEmpty() }
         capture("$route-agents")
-        ui.onNodeWithTag("agent-model").performClick()
         ui.onNodeWithTag("agent-choice-orbit-1").performClick()
         ui.onNodeWithTag("agent-effort-high").performClick()
         capture("$route-models")
         ui.onNodeWithTag("agent-model-save").performClick()
+        waitFor("synthetic catalog") { page.options.models.size == 2 && page.ready }
         val modern = ui.runOnUiThread { page.modern }
-        if (modern) click("agent-tab")
+        if (modern) {
+            ui.onNodeWithTag("agent-options").performClick()
+            click("agent-tab")
+            ui.runOnUiThread { page.dialog = null }
+        }
         ui.onNodeWithTag("agent-mode").performClick()
         ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
         ui.activityRule.scenario.recreate()
@@ -993,6 +1002,11 @@ internal class EmulatorHostTest : EmulatorClient() {
         val page = ui.runOnUiThread { fleet.panel as AgentPage }
         ui.onNodeWithTag("agent-program").performClick()
         click("agent-program-orbit")
+        ui.waitUntil(6_000) {
+            !ui.onNodeWithTag("agent-model-save").fetchSemanticsNode().config
+                .contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+        }
+        ui.onNodeWithTag("agent-model-save").performClick()
         ui.onNodeWithTag("agent-text").performTextInput("Review the layout")
         waitFor("ready to ask") { page.canSend }
         ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)

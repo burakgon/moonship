@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.AgentMessage
+import com.bgnresearch.moonship.bridge.ModelCatalog
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
@@ -26,6 +28,13 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
     val draft = page.draft
     val close = { page.dialog = null }
     when (page.dialog) {
+        AgentDialog.Folder -> {
+            val folders = host.sidebar.ordered.mapNotNull(host.sessions::get)
+                .filter { it.usableForAgent() }.map(::AgentFolder)
+            AgentFolderSheet(fleet, folders, page.launch ?: page.origin?.let(::AgentFolder), close) {
+                page.chooseFolder(fleet, it)
+            }
+        }
         AgentDialog.Program -> Sheet(t(R.string.agent_choose), close) {
             CopyText(t(R.string.agent_choose_hint, host.profile.name))
             val available = host.programs
@@ -56,24 +65,16 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
         }
         AgentDialog.More -> Sheet(t(R.string.options), close) {
             Group {
-                if (page.origin != null) {
+                if (!page.isNew && page.origin != null) {
                     Detail(t(R.string.agent_new), icon = G.SquarePen, enabled = !draft.sending) { page.choose() }
                     Rule()
-                    NewAgentTab(fleet, page.origin, close)
-                    Rule()
                 }
-                Detail(t(R.string.agent_choose), icon = G.Bot, enabled = !draft.sending) { page.dialog = AgentDialog.Program }
+                Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
                 if (page.isNew && page.modern) {
                     Rule()
-                    Toggle(t(R.string.agent_tab), draft.tab, icon = G.PanelsTopLeft, enabled = draft.editable) { draft.tab = it }
+                    Toggle(t(R.string.prompt_layout), draft.tab, Modifier.testTag("agent-tab"),
+                        icon = G.PanelsTopLeft, enabled = draft.editable) { draft.tab = it }
                 }
-                if (page.isNew && page.options.models.isNotEmpty()) {
-                    Rule()
-                    Detail(t(R.string.agent_model), subtitle = page.model?.title, icon = G.SlidersHorizontal,
-                        enabled = draft.editable) { page.dialog = AgentDialog.Models }
-                }
-                Rule()
-                Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
                 if (page.isNew) {
                     Rule()
                     val request = page.envelope(start = true)
@@ -82,6 +83,10 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
                         close()
                         page.delivery = request
                     }
+                }
+                page.origin?.let {
+                    Rule()
+                    NewAgentTab(fleet, it, close)
                 }
             }
             Group {
@@ -186,49 +191,105 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
     }
 }
 
+/** Both picks are staged locally until Done. Backing out of the chooser
+ * leaves the draft, previous model and edit permission untouched. */
 @Composable
-internal fun AgentModels(page: AgentPage, back: () -> Unit) {
+internal fun AgentModels(fleet: Fleet, page: AgentPage, back: () -> Unit) {
     BackHandler(onBack = back)
-    val options = page.options.models
-    var query by remember { mutableStateOf("") }
-    var choice by remember { mutableStateOf(page.draft.model) }
+    val host = page.host
+    val link = remember(page) { host.connectionId }
+    var program by remember(page) { mutableStateOf(page.program) }
+    var query by remember(program) { mutableStateOf("") }
+    var choice by remember(program) {
+        mutableStateOf(if (program == page.program) page.draft.model else page.book.models[program] ?: ModelPick())
+    }
+    var rows by remember(program) { mutableStateOf<ModelCatalog?>(null) }
+    var failed by remember(program) { mutableStateOf(false) }
+    var attempts by remember(program) { mutableIntStateOf(0) }
+    val current = host.interactive && page.isNew && host.connectionId == link &&
+        !page.sourceChanged && page.draft.editable && program in host.programs
+    LaunchedEffect(program, attempts, current) {
+        if (!current) return@LaunchedEffect
+        if (program == page.program && attempts == 0 && !page.fetching && !page.modelError) {
+            rows = page.options
+        } else {
+            failed = false
+            rows = null
+            try {
+                rows = page.book.api.models(program)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+                rows = ModelCatalog(emptyList())
+            }
+        }
+        choice = choice.validate(rows?.models.orEmpty())
+    }
+    val options = rows?.models.orEmpty()
     val active = options.firstOrNull { it.id == choice.id }
     val filter = query.trim()
     val filtered = options.filter { it.title.contains(filter, true) || it.id.contains(filter, true) }
     Column(Modifier.fillMaxSize().background(ink.base)) {
-        Top(t(R.string.agent_model), page.program.agentTitle(), { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
-            Tool(G.Check, t(R.string.done), Modifier.testTag("agent-model-save"), enabled = !page.fetching) { page.selectModel(choice) }
+        Top(t(R.string.prompt_agent), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
+            Tool(G.Check, t(R.string.done), Modifier.testTag("agent-model-save"),
+                enabled = current && rows != null && rows?.signIn != true) {
+                rows?.let { page.selectModel(program, choice, it, link) }
+            }
         }
-        Field(query, t(R.string.agent_model_search), Modifier.padding(horizontal = 16.dp), G.Search) { query = it.take(180) }
         LazyColumn(Modifier.weight(1f).testTag("agent-models-list"), contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (active != null && active.efforts.isNotEmpty() && filter.isBlank()) item {
-                Section(t(R.string.agent_reasoning))
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (level in listOf("") + active.efforts) {
-                        val label = if (level.isEmpty()) t(R.string.agent_default) else level
-                        FilterChip(choice.effort == level, { choice = choice.copy(effort = level) }, { Text(label) },
-                            Modifier.testTag("agent-effort-$level"))
+                    for (name in host.programs) {
+                        FilterChip(name == program, { program = name }, { Text(name.agentTitle()) },
+                            Modifier.testTag("agent-program-$name"), enabled = host.interactive && link == host.connectionId)
                     }
                 }
             }
-            if (filter.isEmpty()) item {
-                Group {
-                    Detail(t(R.string.agent_default), icon = G.Bot, end = { if (choice.id.isEmpty()) Glyph(G.Check) }) {
-                        choice = ModelPick()
+            if (host.programs.isEmpty()) item { CopyText(t(R.string.agent_no_programs)) }
+            else if (!current) item { ErrorNote(t(R.string.agent_changed)) }
+            else if (rows == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (rows?.signIn == true) item { ErrorNote(t(R.string.agent_sign_in)) { attempts++ } }
+            else if (failed) item { ErrorNote(t(R.string.agent_model_missing)) { attempts++ } }
+            else if (options.isEmpty()) item { CopyText(t(R.string.prompt_no_models)) }
+            else {
+                item { Section(t(R.string.agent_model)) }
+                if (options.size > 6) item {
+                    Field(query, t(R.string.agent_model_search), icon = G.Search) { query = it.take(180) }
+                }
+                if (filter.isEmpty()) item {
+                    Detail(t(R.string.agent_default), Modifier.testTag("agent-default"), icon = G.Bot,
+                        end = { if (choice.id.isEmpty()) Glyph(G.Check) }) { choice = ModelPick() }
+                }
+                items(filtered, key = { it.id }) { model ->
+                    Column {
+                        Detail(model.title, Modifier.testTag("agent-choice-${model.id}"), model.id.takeIf { it != model.title },
+                            end = { if (choice.id == model.id) Glyph(G.Check) }) {
+                            if (choice.id != model.id) choice = ModelPick(model.id)
+                            query = ""
+                        }
+                        if (active == model && active.efforts.isNotEmpty() && filter.isBlank()) {
+                            Section(t(R.string.agent_reasoning))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                for (level in listOf("") + active.efforts) {
+                                    val label = if (level.isEmpty()) t(R.string.agent_default) else level
+                                    FilterChip(choice.effort == level, { choice = choice.copy(effort = level) }, { Text(label) },
+                                        Modifier.testTag("agent-effort-$level"))
+                                }
+                            }
+                        }
+                        Rule()
                     }
                 }
+                if (filtered.isEmpty() && filter.isNotEmpty()) item { CopyText(t(R.string.no_matches)) }
             }
-            items(filtered, key = { it.id }) { model ->
-                Group {
-                    Detail(model.title, Modifier.testTag("agent-choice-${model.id}"), model.id.takeIf { it != model.title },
-                        end = { if (choice.id == model.id) Glyph(G.Check) }) {
-                        if (choice.id != model.id) choice = ModelPick(model.id)
-                        query = ""
-                    }
+            item {
+                Detail(t(R.string.prompt_setup), Modifier.testTag("agent-model-setup"), icon = G.Settings) {
+                    back()
+                    fleet.open(AgentLibrary(host, LibrarySection.Setup))
                 }
             }
-            if (filtered.isEmpty() && filter.isNotEmpty()) item { CopyText(t(R.string.no_matches)) }
         }
     }
 }

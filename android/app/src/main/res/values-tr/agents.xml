@@ -30,8 +30,6 @@
     <string name="agent_reasoning">Akıl yürütme</string>
     <string name="agent_task">Görev</string>
     <string name="agent_ask">Sor</string>
-    <string name="agent_ask_title">Proje hakkında soru sorun</string>
-    <string name="agent_ask_hint">Ajan bilgisayarınızda çalışır. Dosyaları düzenlemesine izin vermek için Görev’i seçin.</string>
     <string name="agent_task_title">Ne değişsin?</string>
     <string name="agent_task_hint">Görev, ajanın proje dosyalarını düzenlemesine izin verir. Hedefi ve talimatları gözden geçirin.</string>
     <string name="agent_custom_hint">Özel ajanlar, yazarlarının belirlediği yetkilerle çalışır. Hassas bilgi göndermeden önce programı kontrol edin.</string>
@@ -50,7 +48,6 @@
     <string name="agent_reply">Yanıtla</string>
     <string name="agent_reply_task">Görevi yanıtla</string>
     <string name="agent_draft">Taslak</string>
-    <string name="agent_message">Mesaj</string>
     <string name="agent_search">Mesajlarda ara</string>
     <string name="agent_history_index">Mesajlar</string>
     <string name="agent_reply_stale">Siz yazarken soru değişti. Taslağınız korundu.</string>

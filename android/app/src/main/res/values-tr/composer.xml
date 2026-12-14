@@ -1,0 +1,27 @@
+<resources>
+    <string name="prompt_ask">Soru sor</string>
+    <string name="prompt_task">Görev ver</string>
+    <string name="prompt_ask_hint">Klasör hakkında soru sorun</string>
+    <string name="prompt_task_hint">İstediğiniz değişikliği yazın</string>
+    <string name="prompt_ask_guide">Ajan dosyaları okuyabilir. Değişiklik yapabilmesi için Görev ver’i seçin.</string>
+    <string name="prompt_task_guide">Ajan bu klasördeki dosyaları düzenleyebilir. Göndermeden önce görevi onaylayın.</string>
+    <string name="prompt_read_note">Soru sorun. Ajan proje dosyalarını okuyabilir.</string>
+    <string name="prompt_task_note">Görev verin. Ajanın dosyaları düzenlemesi için onayınız gerekir.</string>
+    <string name="prompt_review">Görevi incele</string>
+    <string name="prompt_agent">Ajan ve model</string>
+    <string name="prompt_no_models">Bu ajan kendi varsayılan modelini kullanır.</string>
+    <string name="prompt_new">Ne öğrenmek istersiniz?</string>
+    <string name="prompt_start">Ajana yazın</string>
+    <string name="prompt_setup">Ajan kur</string>
+    <string name="prompt_prepare">Ajanın çalışacağı klasörü seçmek için bir terminal açın.</string>
+    <string name="prompt_create">Terminal aç ve yaz</string>
+    <string name="prompt_empty_note">Terminal ana klasörünüzde açılır. Mesajınızı siz gönderirsiniz.</string>
+    <string name="prompt_terminal">Terminalde ajan çalıştır</string>
+    <string name="prompt_activity">Son çalışmalar</string>
+    <string name="prompt_selection">Çalışma klasörünü seçin</string>
+    <string name="prompt_folder_note">Her terminalin taslağı ayrı tutulur.</string>
+    <string name="prompt_reselect">Klasör veya bağlantı değişti. Mesajı nereye göndereceğinizi kontrol edin.</string>
+    <string name="prompt_current">Çalışma klasörü %1$s</string>
+    <string name="prompt_layout">Yanıtı ayrı bir terminal sekmesinde göster</string>
+    <string name="prompt_send_question">Soruyu gönder</string>
+</resources>

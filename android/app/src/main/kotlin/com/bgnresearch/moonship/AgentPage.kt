@@ -31,7 +31,7 @@ internal data class AgentDelivery(
 
 internal enum class TurnAction { Stop, Recall, Resume, Collect }
 internal data class TurnCommand(val action: TurnAction, val turn: Turn, val link: Long)
-internal enum class AgentDialog { Program, Models, More, Expand, Search, Insert, Voice, Discard, DiscardRecall, Readdress }
+internal enum class AgentDialog { Program, Models, Folder, More, Expand, Search, Insert, Voice, Discard, DiscardRecall, Readdress }
 
 internal class AgentPage(
     val host: Computer,
@@ -39,6 +39,7 @@ internal class AgentPage(
     val fromInbox: Boolean = false,
     initial: Turn? = null,
     forceNew: Boolean = false,
+    val launch: AgentFolder? = null,
 ) : TaskPanel() {
     val book = host.agents
     val selectedText = origin?.view?.selectedText
@@ -83,6 +84,7 @@ internal class AgentPage(
     val shown get() = destination?.let(host.sessions::get)
     val preview get() = destination?.let(book::preview)
     val draft get() = destination?.let(book::draft) ?: startDraft
+    val sourceChanged get() = isNew && launch != null && !launch.selected
     val source get() = if (isNew) newParent?.id else history.firstOrNull()?.parent ?: preview?.parent ?: legacyParent
     val parent get() = source?.let(host.sessions::get)
     val folder get() = (if (isNew) newParent else shown)?.facts?.folder.orEmpty()
@@ -97,9 +99,32 @@ internal class AgentPage(
     val available get() = live && book.fresh && loaded == stamp() && !loading && !busy
     val ready get() = available && !draft.sending && parent?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true &&
         (isNew || shown?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true)
-    val canSend get() = ready && (draft.editable || draft.uncertain) && !draft.stale(waiting) &&
+    val canSend get() = !sourceChanged && ready && (draft.editable || draft.uncertain) && !draft.stale(waiting) &&
         (!isNew || !options.signIn && !fetching && program in host.programs && (draft.model.id.isBlank() || model != null)) &&
         draft.text.isNotBlank() && draft.size <= AgentMessage.MAX_BYTES && '\u0000' !in draft.text
+
+    init {
+        // Reopening the composer never grants edits on behalf of an old draft.
+        if (launch != null && startDraft.editable) startDraft.task = false
+    }
+
+    fun chooseFolder(fleet: Fleet, candidate: AgentFolder) {
+        dialog = null
+        if (!isNew || fleet.panel !== this || fleet.selected !== host || fleet.locked || busy ||
+            !draft.editable || !live || !candidate.valid || candidate.session.host !== host
+        ) {
+            problem = R.string.agent_context_stale
+            return
+        }
+        // Each terminal owns its own draft. A folder change must not move the previous text.
+        if (!candidate.selected) host.select(candidate.session.id)
+        if (!candidate.selected) {
+            problem = R.string.agent_context_stale
+            return
+        }
+        fleet.back()
+        fleet.open(AgentPage(host, candidate.session, forceNew = true, launch = candidate))
+    }
 
     private data class Revision(
         val link: Long, val version: Long, val to: Int?, val active: Boolean, val reload: Int,
@@ -216,10 +241,21 @@ internal class AgentPage(
         revision++
     }
 
-    fun selectModel(pick: ModelPick) {
-        if (!isNew || !draft.editable) return
-        draft.model = pick.validate(options.models)
-        book.models[program] = draft.model
+    fun selectModel(name: String, pick: ModelPick, catalog: ModelCatalog, link: Long) {
+        if (!isNew || !draft.editable || name !in host.programs || !live || link != host.connectionId || sourceChanged) {
+            dialog = null
+            problem = R.string.agent_changed
+            return
+        }
+        if (program != name) {
+            // A different provider needs fresh consent and its own model list.
+            draft.task = false
+            draft.program = name
+            options = catalog
+            modelError = false
+        }
+        draft.model = pick.validate(catalog.models)
+        book.models[name] = draft.model
         dialog = null
     }
 
@@ -289,7 +325,8 @@ internal class AgentPage(
                 if (host.connectionId != requested.link || !live || host.sessions[message.parent] !== original ||
                     original.closed() || message.target != null &&
                     (receiver == null || host.sessions[message.target] !== receiver || receiver.closed()) ||
-                    message.target == null && original.facts.folder != requested.folder ||
+                    message.target == null && (original.facts.folder != requested.folder ||
+                        launch != null && !launch.selected) ||
                     protocol && answering != null && (!book.fresh || book.previews.none { it.waiting && it.sameReceipt(answering) })
                 ) {
                     note.failed(attempt, refused = true)

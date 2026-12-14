@@ -4,22 +4,13 @@
     <string name="start_agent_hint">Ask a question, assign a task or open an agent in its own tab.</string>
     <string name="start_shell_hint">Run commands on this computer.</string>
     <string name="start_connected">You’re connected</string>
-    <string name="agent_context">Working folder</string>
     <string name="agent_select_folder">Select a terminal</string>
-    <string name="agent_context_empty">Your first message or agent tab needs a terminal on this computer. You’ll choose whether to open one.</string>
     <string name="agent_new_context">Open a terminal first?</string>
     <string name="agent_context_detail">This opens a terminal in your home folder on %1$s. You can review the folder before sending a message or launching a program.</string>
     <string name="agent_context_open">Open terminal</string>
     <string name="agent_context_stale">The active terminal or connection changed. Review the terminal list before continuing.</string>
     <string name="agent_context_uncertain">The computer may have opened a terminal. Check Sessions before opening another one.</string>
     <string name="agent_context_busy">Opening a terminal…</string>
-    <string name="agent_chat_title">Message an agent</string>
-    <string name="agent_chat_note">Ask about your project or switch to Task to request changes.</string>
-    <string name="agent_console_note">Run a coding agent in an interactive terminal. You choose its tools.</string>
-    <string name="agent_inbox_note">Read updates and reply to questions across computers.</string>
-    <string name="agent_local_tools">On this computer</string>
-    <string name="agent_available">Available agents</string>
     <string name="agent_resume_title">Continue conversation</string>
     <string name="agent_waiting_badge">Waiting for a reply</string>
-    <string name="agent_recent_work">Recent agent activity</string>
 </resources>
