@@ -1,5 +1,23 @@
 import UIKit
 
+/// UIKit can report the velocity from the last move even after the
+/// finger came to rest. Use touch timestamps so a stalled main thread
+/// or network delay cannot turn a deliberate flick into a hold.
+struct VerticalRelease {
+    private var last: (y: CGFloat, time: TimeInterval)?
+
+    mutating func sample(y: CGFloat, at time: TimeInterval) {
+        guard y.isFinite && time.isFinite else { return }
+        if let last, abs(y - last.y) < 1.5 || time < last.time { return }
+        last = (y, time)
+    }
+
+    func held(y: CGFloat, at time: TimeInterval) -> Bool {
+        guard let last else { return false }
+        return abs(y - last.y) < 1.5 && time - last.time >= 0.095
+    }
+}
+
 /// Full-screen applications report complete terminal rows. Measure the
 /// overlap of consecutive grids so a prompt, title or pinned footer can
 /// stay still while the text between them moves.
@@ -111,9 +129,17 @@ struct WheelTravel {
         if change < 0 && pending < 0 { pending = min(0, pending + count) }
     }
 
-    mutating func constrain() {
-        let minOffset = min(0, -CGFloat(previous))
-        let maxOffset = max(0, -CGFloat(previous))
+    /// A new touch may land while the last confirmed image is several
+    /// rows ahead. Keep the outstanding notches, drop unused momentum.
+    mutating func resume(at displayed: CGFloat) {
+        offset = displayed
+        residual = 0
+    }
+
+    mutating func constrain(overlap: Int? = nil) {
+        let covered = CGFloat(overlap ?? previous)
+        let minOffset = min(0, -covered)
+        let maxOffset = max(0, -covered)
         // Do not scroll a blank screen into view while waiting for a
         // response or when the program is at the end of the document.
         offset = min(maxOffset + 0.35, max(minOffset - 0.35, offset))
@@ -132,15 +158,28 @@ struct WheelFrames<Frame> {
     private var anchor: (frame: Frame, distance: Int)?
     private var middle: (frame: Frame, distance: Int)?
     private(set) var offset: CGFloat = 0
+    private var reversingFromRest = false
 
     var previous: Frame? { anchor?.frame }
+    var overlap: Int { anchor?.distance ?? 0 }
     var previousOffset: CGFloat { offset + CGFloat(anchor?.distance ?? 0) }
 
     mutating func accept(_ old: Frame, shift: Int, rows: Int) {
         guard shift != 0 else { return }
         let sign: CGFloat = shift < 0 ? -1 : 1
         let behind = -offset * sign
-        if behind <= 0 || (anchor?.distance ?? 0) * shift <= 0 {
+        let reversed = overlap * shift < 0
+        reversingFromRest = reversed && abs(offset) < 0.001
+        // On reversal the new grid can still be ahead of the visible
+        // text. Keep both ends of that interval until we cross the new
+        // position. The discarded grid lies strictly between them.
+        if reversed && behind < -CGFloat(abs(shift)) && abs(overlap) < rows {
+            anchor?.distance += shift
+            middle = nil
+            offset -= CGFloat(shift)
+            return
+        }
+        if behind <= 0 || overlap * shift <= 0 {
             anchor = (old, 0)
             middle = nil
         } else if let middle, CGFloat(abs(middle.distance)) >= behind {
@@ -163,17 +202,39 @@ struct WheelFrames<Frame> {
     mutating func position(
         finger: CGFloat, coasting: Bool, latency: TimeInterval, dt: TimeInterval, stopping: Bool = false
     ) {
-        guard coasting, latency > 0.075, let anchor else {
+        defer { reversingFromRest = false }
+        guard let anchor else {
             offset = finger
+            return
+        }
+        let seconds = max(0, min(0.05, dt))
+        let delayed = latency > 0.075
+        if !coasting || !delayed {
+            // Keep precise movement under the finger. Large changes can
+            // follow a pan's recognition threshold even on a local link.
+            // Limit just those jumps to the distance of a quick flick.
+            let speed: CGFloat = delayed ? max(28, min(35, CGFloat(WheelTravel.window) / latency)) : 50
+            let limit = speed * seconds
+            // On a fast link a partial row still belongs to the finger,
+            // even when the display refreshes twice per input event.
+            let precise = !delayed && abs(finger - offset) <= 0.5
+            if precise || abs(finger - offset) <= limit
+                || (reversingFromRest && abs(finger) <= 0.35 && abs(anchor.distance) == 1)
+            {
+                offset = finger
+                return
+            }
+            let delta = copysign(limit, finger - offset)
+            let covered = CGFloat(anchor.distance)
+            offset = min(max(0, -covered) + 0.35, max(min(0, -covered) - 0.35, offset + delta))
             return
         }
         // Leave enough real rows for the interval before another window of
         // wheel replies arrives. An exponential tail lands on the live grid.
         let sign: CGFloat = anchor.distance < 0 ? -1 : 1
         let left = min(CGFloat(abs(anchor.distance)), max(0, -offset * sign))
-        let seconds = max(0, min(0.05, dt))
         let speed = max(15, CGFloat(WheelTravel.window) * 0.96 / max(0.075, latency))
-        let step = min((stopping ? 46 : speed) * seconds, -expm1(-seconds * (stopping ? 25 : 13)) * left)
+        let step = min((stopping ? 32 : speed) * seconds, -expm1(-seconds * (stopping ? 25 : 13)) * left)
         offset = -sign * (left - step)
     }
 }
