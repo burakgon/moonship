@@ -75,6 +75,7 @@ private fun Reader.facts(): Facts {
         folder = if (remaining > 0) string() else "",
         name = if (remaining > 0) string() else "",
         conversation = remaining > 0 && flag(),
+        openAsyncQuestions = if (remaining >= 4) int().coerceAtLeast(0) else 0,
     )
 }
 

@@ -150,9 +150,10 @@ data class Facts(
     val folder: String = "",
     val name: String = "",
     val conversation: Boolean = false,
+    val openAsyncQuestions: Int = 0,
 ) {
     val label get() = name.ifBlank { title.ifBlank { app.ifBlank { program.ifBlank { "Terminal $id" } } } }
-    val needsAttention get() = status == "blocked" || status == "done" || status == "error"
+    val needsAttention get() = openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error"
 }
 
 data class Turn(

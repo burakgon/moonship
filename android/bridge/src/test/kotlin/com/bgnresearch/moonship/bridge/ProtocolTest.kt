@@ -11,6 +11,22 @@ import kotlin.coroutines.ContinuationInterceptor
 class ProtocolTest {
     private val greeting = Greeting(ByteArray(16) { 7 }.base64(), ByteArray(12) { 3 }.base64())
 
+    @Test fun acceptTrailingConversationAndPendingQuestionsWhileAnAgentWorks() {
+        fun facts(vararg tail: Int) = (Reply.decode(Writer().apply {
+            tag(14, 7)
+            string("work"); string("codex"); flag(false); int(0)
+            string("working"); string(""); string("Codex"); string("busy"); long(9)
+            flag(false); string("/project"); string("Test")
+            tail.forEach(::int)
+        }.data()) as Reply.Info).facts
+        assertFalse(facts().needsAttention)
+        assertFalse(facts(1).needsAttention)
+        assertTrue(facts(1).conversation)
+        assertTrue(facts(0, 3).needsAttention)
+        assertEquals(3, facts(0, 3, 42).openAsyncQuestions)
+        assertEquals("working", facts(0, 3).status)
+    }
+
     @Test fun reassembleOuterPacketsAndCoreFramesAcrossEveryBoundary() {
         val payload = ByteArray(190_000) { (it % 251).toByte() }
         val request = Request.write(17, payload)

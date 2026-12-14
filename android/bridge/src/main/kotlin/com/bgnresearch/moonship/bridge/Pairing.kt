@@ -105,11 +105,13 @@ data class Endpoint(
         user.none { it.isWhitespace() || it in "/@" } && fingerprints.size <= 12 &&
         fingerprints.distinct().size == fingerprints.size && fingerprints.all(::validFingerprint)
 
+    val directLabelValid get() = validAddress(host) && port == 22 && fingerprints.isEmpty() && user.safeLabel()
+
     fun toJson(): JSONObject = JSONObject().put("host", host).put("user", user).put("port", port)
         .put("fingerprints", JSONArray(fingerprints))
 
     companion object {
-        fun parse(json: JSONObject): Endpoint = validated {
+        fun parse(json: JSONObject, directLabel: Boolean = false): Endpoint = validated {
             val pins = json.getJSONArray("fingerprints")
             verify(pins.length() <= 12)
             val port = json.number("port")
@@ -117,7 +119,7 @@ data class Endpoint(
             Endpoint(
                 json.text("host"), json.text("user"), port.toInt(),
                 List(pins.length()) { pins.get(it) as? String ?: throw LinkException(Failure.Invalid) },
-            ).also { verify(it.valid) }
+            ).also { verify(it.valid || (directLabel && it.directLabelValid)) }
         }
     }
 }
