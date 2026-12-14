@@ -8,7 +8,22 @@ struct Attachment: Identifiable, Sendable {
     let id = UUID()
     let bytes: Data
     let name: String
+    let screenSummary: String?
     static let limit = 64 << 20
+
+    init(bytes: Data, name: String, screenSummary: String? = nil) {
+        self.bytes = bytes
+        self.name = name
+        self.screenSummary = screenSummary
+    }
+
+    /// Keep the text for the agent with the exact image under review.
+    /// Only the PNG bytes are uploaded to the computer.
+    @MainActor static func picture(_ capture: Capture) throws -> Self {
+        guard let data = try capture.rendered().pngData() else { throw CocoaError(.fileWriteUnknown) }
+        guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        return Self(bytes: data, name: "Preview.png", screenSummary: capture.summary)
+    }
 
     static func read(_ url: URL) async throws -> Attachment {
         let opened = url.startAccessingSecurityScopedResource()
@@ -154,7 +169,7 @@ struct PreviewUploadButton: View {
                                 name: result.upload.file.name, path: result.path)
                             {
                                 target.agent.files.append(reference)
-                                if case .picture(let capture) = source { target.agent.appendScreen(capture.summary) }
+                                if let summary = result.upload.file.screenSummary { target.agent.appendScreen(summary) }
                                 dismiss()
                             }
                         }
@@ -184,8 +199,7 @@ struct PreviewUploadButton: View {
                 let attachment: Attachment
                 switch source {
                 case .picture(let capture):
-                    guard let data = try capture.rendered().pngData() else { throw CocoaError(.fileWriteUnknown) }
-                    attachment = Attachment(bytes: data, name: "Preview.png")
+                    attachment = try Attachment.picture(capture)
                 case .movie(let clip):
                     attachment = try await Attachment.read(clip.url)
                 }

@@ -28,6 +28,31 @@ enum StripKey: Hashable, Identifiable {
         }
     }
 
+    /// Pictographic keys use the same symbols in settings and in the
+    /// terminal. A monospaced font shrinks some glyphs to half a key.
+    func icon(symbols: Bool) -> String? {
+        switch self {
+        case .code(2): "arrow.turn.down.left"
+        case .code(3): "arrow.right.to.line"
+        case .code(4): "delete.left"
+        case .code(6): "delete.right"
+        case .code(7): "arrow.left"
+        case .code(8): "arrow.right"
+        case .code(9): "arrow.up"
+        case .code(10): "arrow.down"
+        case .modifier(1): "shift"
+        case .draw: "scribble.variable"
+        case .code(1) where symbols: "escape"
+        case .code(11) where symbols: "arrow.up.to.line"
+        case .code(12) where symbols: "arrow.down.to.line"
+        case .code(13) where symbols: "arrow.up.left"
+        case .code(14) where symbols: "arrow.down.right"
+        case .modifier(2) where symbols: "option"
+        case .modifier(4) where symbols: "control"
+        default: nil
+        }
+    }
+
     func cap(symbols: Bool) -> String {
         switch self {
         case .modifier(4): symbols ? "⌃" : "ctrl"
@@ -96,9 +121,9 @@ struct KeyBarLayout: Equatable, Codable {
     /// across the hinge. A settings or timing change must not scroll.
     func reveal(after previous: Self) -> String? {
         guard left != previous.left || right != previous.right else { return nil }
+        if left.count == previous.left.count + 1 && left.starts(with: previous.left) { return left.last }
+        if right.count == previous.right.count + 1 && right.starts(with: previous.right) { return right.last }
         if left == Self.standard.left && right == Self.standard.right { return left.first }
-        if left.count > previous.left.count { return left.last }
-        if right.count > previous.right.count { return right.last }
         return nil
     }
 

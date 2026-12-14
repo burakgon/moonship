@@ -100,8 +100,7 @@ struct KeyBarSettings: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 5) {
                     ForEach(keys) { item in
-                        Text(verbatim: item.cap(symbols: preferences.keyBar.symbols))
-                            .font(.system(.subheadline, design: .monospaced, weight: .medium))
+                        StripKeyLabel(key: item, symbols: preferences.keyBar.symbols)
                             .frame(minWidth: 44, minHeight: 41)
                             .background(.primary.opacity(0.09), in: .rect(cornerRadius: 11))
                             .id(item.id)
@@ -126,8 +125,7 @@ struct KeyBarSettings: View {
         return Button {
             preferences.keyBar.toggle(key, leftSide: left)
         } label: {
-            Text(verbatim: key.cap(symbols: layout.symbols))
-                .font(.system(.subheadline, design: .monospaced, weight: .semibold))
+            StripKeyLabel(key: key, symbols: layout.symbols)
                 .foregroundStyle(included ? theme.tint : .primary)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(
@@ -164,8 +162,7 @@ private struct KeyBarOrder: View {
         List {
             ForEach(preferences.keyBar.keys(leftSide: left)) { item in
                 HStack(spacing: 14) {
-                    Text(verbatim: item.cap(symbols: preferences.keyBar.symbols))
-                        .font(.system(.subheadline, design: .monospaced, weight: .semibold))
+                    StripKeyLabel(key: item, symbols: preferences.keyBar.symbols)
                         .frame(minWidth: 49, minHeight: 37)
                         .background(.primary.opacity(0.08), in: .rect(cornerRadius: 10))
                         .accessibilityHidden(true)

@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Moonship
 
@@ -35,6 +36,22 @@ struct KeyBarTests {
         }
         #expect(!StripKey.code(2).repeats)
     }
+    @Test @MainActor func editingAndNavigationSymbolsExistAndKeepTheirNames() {
+        for key in StripKey.common + StripKey.navigation {
+            for symbols in [true, false] {
+                if let icon = key.icon(symbols: symbols) {
+                    #expect(UIImage(systemName: icon) != nil, "Missing system symbol \(icon)")
+                    #expect(!key.name.isEmpty)
+                }
+            }
+        }
+        #expect(StripKey.code(4).icon(symbols: false) == "delete.left")
+        #expect(StripKey.code(6).icon(symbols: false) == "delete.right")
+        #expect(StripKey.code(1).icon(symbols: false) == nil)
+        #expect(StripKey.modifier(4).icon(symbols: true) == "control")
+        #expect(StripKey.control("C").icon(symbols: true) == nil)
+    }
+
     @Test func addingMovingAndResettingRevealOnlyTheIntendedKey() {
         var bar = KeyBarLayout.standard
         let original = bar
@@ -55,6 +72,22 @@ struct KeyBarTests {
         let removed = bar
         bar.restoreKeys()
         #expect(bar.reveal(after: removed) == "key-1")
+    }
+
+    @Test func restoringTheLastKeyByTappingKeepsItVisibleOnItsOwnSide() throws {
+        var bar = KeyBarLayout.standard
+        for left in [true, false] {
+            let last = try #require(bar.keys(leftSide: left).last)
+            bar.toggle(last, leftSide: left)
+            let removed = bar
+            bar.toggle(last, leftSide: left)
+            #expect(bar == .standard)
+            #expect(bar.reveal(after: removed) == last.id)
+            bar.toggle(last, leftSide: !left)
+            let moved = bar
+            bar.toggle(last, leftSide: left)
+            #expect(bar.reveal(after: moved) == last.id)
+        }
     }
 
     @Test func switchingSidesMovesOneKeyAndPreservesOrderAfterRestart() throws {

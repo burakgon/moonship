@@ -1,6 +1,25 @@
 import SwiftUI
 import UIKit
 
+struct StripKeyLabel: View {
+    let key: StripKey
+    let symbols: Bool
+
+    var body: some View {
+        Group {
+            if let icon = key.icon(symbols: symbols) {
+                Image(systemName: icon).font(.body.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            } else {
+                Text(verbatim: key.cap(symbols: symbols))
+                    .font(.system(.subheadline, design: .monospaced, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.72)
+            }
+        }
+        .accessibilityLabel(Text(verbatim: key.name))
+    }
+}
+
 struct KeyStrip: View {
     let terminal: Terminal
     @Environment(\.theme) private var theme
@@ -127,7 +146,9 @@ struct KeyStrip: View {
                 terminal.run(shortcut)
                 haptic()
             } label: {
-                tile(shortcut.label, active: true)
+                tile(
+                    Text(verbatim: shortcut.label).font(.system(.subheadline, design: .monospaced, weight: .medium)),
+                    active: true)
             }.accessibilityHint(shortcut.description)
         }
         keyList(left: true, width: width)
@@ -138,15 +159,14 @@ struct KeyStrip: View {
     private func keyList(left: Bool, width: CGFloat) -> some View {
         let layout = preferences.keyBar
         return ForEach(layout.keys(leftSide: left)) { key in
-            let label = key.cap(symbols: layout.symbols)
+            let label = StripKeyLabel(key: key, symbols: layout.symbols)
             Group {
                 switch key {
                 case .draw:
                     Button {
                         terminal.drawing = true
                     } label: {
-                        Image(systemName: "scribble.variable").dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            .frame(width: width, height: max(44, keyHeight - 5)).contentShape(.rect)
+                        label.frame(width: width, height: max(44, keyHeight - 5)).contentShape(.rect)
                     }
                 case .code(let code):
                     Button {
@@ -180,8 +200,10 @@ struct KeyStrip: View {
         }
     }
 
-    private func tile(_ label: String, width: CGFloat? = nil, active: Bool = false, locked: Bool = false) -> some View {
-        Text(verbatim: label).font(.system(.subheadline, design: .monospaced, weight: .medium))
+    private func tile(_ label: some View, width: CGFloat? = nil, active: Bool = false, locked: Bool = false)
+        -> some View
+    {
+        label
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .lineLimit(1).minimumScaleFactor(0.72)
             .foregroundStyle(active ? theme.tint : .primary)
@@ -194,7 +216,7 @@ struct KeyStrip: View {
             .frame(minHeight: 44).contentShape(.rect)
     }
 
-    private func modifier(_ label: String, bit: UInt8, width: CGFloat) -> some View {
+    private func modifier(_ label: StripKeyLabel, bit: UInt8, width: CGFloat) -> some View {
         let selected = terminal.modifiers & bit != 0
         let locked = terminal.locked & bit != 0
         return Button {
