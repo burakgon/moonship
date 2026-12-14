@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Bridge
+import com.bgnresearch.moonship.bridge.BytePipe
+import com.bgnresearch.moonship.bridge.Capability
+import com.bgnresearch.moonship.bridge.RemoteFiles
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Facts
@@ -640,6 +643,43 @@ internal class Computer(
         replacement.ssh
     }
 
+    private val borrowed = java.util.concurrent.ConcurrentHashMap.newKeySet<BytePipe>()
+
+    /** Bind auxiliary streams to this connection. A Direct stream is independently
+     * authenticated and must still close immediately if the user disconnects. */
+    fun bind(token: Long, stream: BytePipe): BytePipe {
+        if (connectionId != token || !interactive) {
+            stream.close()
+            throw LinkException(Failure.Offline)
+        }
+        borrowed.add(stream)
+        return object : BytePipe by stream {
+            override fun close() {
+                borrowed.remove(stream)
+                stream.close()
+            }
+        }
+    }
+
+    val accountKey: String get() {
+        val endpoint = profile.endpoint
+        val verified = profile.installation ?: endpoint.fingerprints.sorted().joinToString(",")
+        return listOf(id, verified, endpoint.user).joinToString("\u0000")
+    }
+
+    fun files(): RemoteFiles {
+        val token = connectionId
+        val key = accountKey
+        return RemoteFiles(key) {
+            if (!interactive || token != connectionId || key != accountKey) throw LinkException(Failure.Offline)
+            val current = link ?: throw LinkException(Failure.Offline)
+            val stream = if (current.direct != null && current.fileAccess) {
+                current.direct.open(Capability.Files, timeoutMillis = 5_000)
+            } else service().files()
+            bind(token, stream)
+        }
+    }
+
     fun directService(): Direct {
         if (!interactive) throw LinkException(Failure.Offline)
         val current = link ?: throw LinkException(Failure.Offline)
@@ -694,6 +734,8 @@ internal class Computer(
 
     private fun teardown() {
         connectionId++
+        borrowed.toList().forEach(BytePipe::close)
+        borrowed.clear()
         connection?.cancel()
         connection = null
         enrollment?.cancel()

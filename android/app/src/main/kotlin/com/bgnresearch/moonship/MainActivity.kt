@@ -167,12 +167,16 @@ private fun Root(fleet: Fleet, unlock: () -> Unit) {
                             is Address -> AddressForm(fleet, page)
                             is SignIn -> LoginForm(fleet, page)
                             is Pairing -> PairForm(fleet, page)
+                            is FileBrowser -> FilesScreen(fleet, page)
                         }
                     }
                 }
             }
         }
-        SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+        if (!fleet.locked) {
+            val aboveTools = page is FileBrowser || (page == null && host != null)
+            SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
+        }
     }
 }
 

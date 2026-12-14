@@ -102,6 +102,7 @@ class MoonshipApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        scope.launch(Dispatchers.IO) { SharedDocument.prune(this@MoonshipApp) }
         readProfiles()
     }
 

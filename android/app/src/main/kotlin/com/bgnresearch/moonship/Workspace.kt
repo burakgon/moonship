@@ -201,6 +201,9 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean) {
             }
         }
         if (wide && current != null) {
+            if (host.canUseFiles) Tool(G.Folder, t(R.string.files), enabled = host.interactive) {
+                fleet.open(FileBrowser(host, current))
+            }
             Tool(G.Search, t(R.string.terminal_find)) { state.finding = Target(current) }
             Tool(G.Maximize, t(R.string.full_screen)) { host.full() }
         }

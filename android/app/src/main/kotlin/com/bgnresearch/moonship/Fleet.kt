@@ -39,12 +39,15 @@ internal sealed class TaskPanel : Panel, Closeable {
     var busy by mutableStateOf(false)
         private set
     var problem by mutableStateOf<Int?>(null)
+    private var operation: kotlinx.coroutines.Job? = null
+
+    fun cancelTask() { operation?.cancel() }
 
     fun run(onError: (Exception) -> Unit = { problem = it.failure().message() }, block: suspend () -> Unit) {
         if (busy) return
         busy = true
         problem = null
-        scope.launch {
+        operation = scope.launch {
             try {
                 block()
             } catch (cancelled: CancellationException) {

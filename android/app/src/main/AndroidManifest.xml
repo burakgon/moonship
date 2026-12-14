@@ -19,6 +19,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Moonship"
         android:usesCleartextTraffic="false">
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_exports" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

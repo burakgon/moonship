@@ -95,6 +95,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var locked by mutableStateOf(0)
     var keyboard by mutableStateOf(false)
     var draft by mutableStateOf("")
+    var fileDraft by mutableStateOf<DocumentDraft?>(null)
     var shellName: String = ""
     private val snapshot = Snapshot()
     private var stream: Closeable? = null
@@ -372,5 +373,6 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         screen = null
         currentView = null
         draft = ""
+        fileDraft = null
     }
 }

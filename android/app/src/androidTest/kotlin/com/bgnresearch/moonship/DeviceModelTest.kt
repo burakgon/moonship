@@ -65,6 +65,56 @@ class DeviceModelTest {
         }
     }
 
+    @Test fun exportsStayPrivateAndReadOnly() {
+        val context = test.targetContext
+        val authority = context.packageName + ".exports"
+        val name = "moonship-" + UUID.randomUUID() + ".txt"
+        val body = "Mavi ay 🌙\n".encodeToByteArray()
+        val document = SharedDocument.create(context, name)
+        document.use {
+            it.file.writeBytes(body)
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, authority, it.file)
+            assertArrayEquals(body, context.contentResolver.openInputStream(uri)!!.use { input -> input.readBytes() })
+            assertThrows(java.io.FileNotFoundException::class.java) {
+                context.contentResolver.openOutputStream(uri)?.close()
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                androidx.core.content.FileProvider.getUriForFile(context, authority, File(context.noBackupFilesDir, name))
+            }
+        }
+        assertFalse(document.file.exists())
+        SharedDocument.create(context, "../not-a-name").use {
+            assertEquals("Moonship.bin", it.name)
+            assertTrue(it.file.canonicalPath.startsWith(File(context.cacheDir, "exports").canonicalPath + "/"))
+        }
+    }
+
+    @Test fun saveThroughDocumentProvider() = runBlocking {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29 &&
+            android.os.Build.FINGERPRINT.contains("sdk_gphone"))
+        if (android.os.Build.VERSION.SDK_INT < 29) return@runBlocking
+        val context = test.targetContext
+        val resolver = context.contentResolver
+        val name = "moonship-" + UUID.randomUUID() + ".txt"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        try {
+            val body = "Merhaba 🌙\n".repeat(20_000).encodeToByteArray()
+            SharedDocument.create(context, name).use {
+                it.file.writeBytes(body)
+                it.export(context, uri)
+                assertArrayEquals(body, resolver.openInputStream(uri)!!.use { input -> input.readBytes() })
+            }
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+        Unit
+    }
+
     @Test fun allBundledGlyphsAreValidPaths() {
         test.runOnMainSync {
             for (glyph in G.entries) for (path in glyph.paths) {

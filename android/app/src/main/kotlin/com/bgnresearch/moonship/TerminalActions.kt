@@ -107,6 +107,7 @@ internal fun Terminals(fleet: Fleet, host: Computer) {
 internal fun Tools(fleet: Fleet) {
     val host = fleet.selected ?: return
     Page(t(R.string.workspace_tools), fleet::back, host.profile.name) {
+        QuickTools(fleet, host)
         ToolLinks(fleet, host)
     }
 }
@@ -164,6 +165,7 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
         if (canEdit) host.perform(request) else host.notice = R.string.target_changed
     }
     Sheet(title, dismiss) {
+        QuickTools(state.fleet, host, terminal, dismiss)
         Group {
             Detail(t(R.string.compose), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()

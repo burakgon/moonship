@@ -4,6 +4,10 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import com.bgnresearch.moonship.bridge.RemoteFiles
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -112,6 +116,101 @@ class EmulatorHostTest {
     private fun submit(text: String) {
         ui.runOnUiThread {
             assertTrue(session.view?.paste(text, enter = true) == true)
+        }
+    }
+
+    private fun <T> remoteFiles(block: suspend (RemoteFiles) -> T): T =
+        runBlocking(Dispatchers.Main) { block(host.files()) }
+
+    @Test fun sshFilesAndEditor() {
+        loginSSH()
+        filesAndEditor("ssh-files")
+    }
+
+    @Test fun directFilesAndEditor() {
+        loginDirect()
+        filesAndEditor("direct-files")
+    }
+
+    private fun filesAndEditor(tag: String) {
+        openTerminal()
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-files")
+        waitFor("SFTP listing") { (fleet.panel as? FileBrowser)?.listing != null }
+        val page = ui.runOnUiThread { fleet.panel as FileBrowser }
+        assertTrue(ui.runOnUiThread { host.link?.fileAccess == true || host.link?.login != null })
+        val folder = "Project-" + System.nanoTime()
+        ui.onNodeWithTag("new-folder").performClick()
+        ui.onNodeWithTag("name-input").performTextInput(folder)
+        click("name-submit")
+        waitFor("new folder") { !page.busy && page.listing?.files?.any { it.name == folder } == true }
+        ui.runOnUiThread { page.visit(page.location + "/" + folder) }
+        waitFor("project folder") { !page.busy && page.location.endsWith(folder) }
+        val root = ui.runOnUiThread { page.location }
+        ui.onNodeWithTag("new-file").performClick()
+        waitFor("text editor") { page.editor != null }
+        val entry = "Readme.md"
+        val text = "# Moonship\n\nİstanbul · 🌙\n"
+        ui.onNodeWithTag("file-name").performTextInput(entry)
+        ui.onNodeWithTag("file-content").performTextInput(text)
+        ui.activityRule.scenario.recreate()
+        waitFor("restored draft") { page.editor?.value?.text?.toString() == text }
+        capture("$tag-editor")
+        ui.onNodeWithTag("save-file").performClick()
+        waitFor("created text") { !page.busy && page.listing?.files?.singleOrNull()?.name == entry }
+        val path = "$root/$entry"
+        val original = remoteFiles { it.revision(path) }
+        assertEquals(text, original.bytes().decodeToString())
+        capture(tag)
+        ui.onNodeWithText(entry).performClick()
+        waitFor("preview") { page.preview?.lines?.firstOrNull() == "# Moonship" }
+        ui.onNodeWithTag("preview-edit").performClick()
+        waitFor("revision") { page.editor?.original != null && !page.busy }
+        val updated = "New draft\n"
+        ui.onNodeWithTag("file-content").performTextReplacement(updated)
+        ui.runOnUiThread {
+            val draft = checkNotNull(page.editor)
+            assertTrue(draft.canUndo)
+            draft.undo(false)
+            assertEquals(text, draft.value.text.toString())
+            draft.undo(true)
+            assertEquals(updated, draft.value.text.toString())
+            assertTrue(draft.find("draft", reverse = true, sensitive = true))
+            assertTrue(draft.selected("draft", sensitive = true))
+            draft.insert("version")
+            assertEquals("New version\n", draft.value.text.toString())
+            page.back(fleet)
+            assertNotNull(page.draft)
+        }
+        ui.onNodeWithTag("resume-draft").performClick()
+        remoteFiles { it.replace(original, "Their version\n".encodeToByteArray()) }
+        ui.onNodeWithTag("save-file").performClick()
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("stale revision warning") { page.problem == R.string.file_conflict && !page.busy }
+        assertEquals("Their version\n", remoteFiles { it.revision(path) }.bytes().decodeToString())
+        ui.onNodeWithTag("editor-options").performClick()
+        click("save-copy")
+        ui.onNodeWithTag("name-input").performTextReplacement("Copy.md")
+        click("name-submit")
+        waitFor("saved a copy") { !page.busy && page.editor == null && page.listing?.files?.size == 2 }
+        assertEquals("New version\n", remoteFiles { it.revision("$root/Copy.md") }.bytes().decodeToString())
+        assertEquals("Their version\n", remoteFiles { it.revision(path) }.bytes().decodeToString())
+
+        val payload = ByteArray(670_001) { (it % 127).toByte() }
+        val upload = SharedDocument.create(context, "image.bin")
+        upload.file.writeBytes(payload)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".exports", upload.file)
+        ui.runOnUiThread { page.choose(uri) }
+        waitFor("upload review") { page.upload?.size == payload.size.toLong() && !page.busy }
+        click("upload-here")
+        waitFor("upload") { page.uploaded != null && !page.busy }
+        val file = ui.runOnUiThread { page.listing!!.files.single { it.name == "image.bin" } }
+        assertArrayEquals(payload, remoteFiles { it.preview(file) })
+        upload.close()
+        ui.runOnUiThread {
+            page.uploaded = null
+            fleet.back()
+            host.disconnect()
         }
     }
 
