@@ -96,6 +96,12 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
                     page.refresh()
                 }
             }
+            Group {
+                for ((index, section) in LibrarySection.entries.withIndex()) {
+                    if (index != 0) Rule()
+                    Detail(t(section.title), icon = section.icon) { close(); fleet.open(AgentLibrary(host, section)) }
+                }
+            }
             if (draft.text.isNotBlank()) Action(t(R.string.agent_discard), icon = G.Trash, danger = true,
                 enabled = !draft.sending) { page.dialog = AgentDialog.Discard }
         }

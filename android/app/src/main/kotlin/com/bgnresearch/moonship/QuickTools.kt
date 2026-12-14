@@ -44,6 +44,11 @@ internal fun QuickTools(
         }
         QuickTool(G.Activity, R.string.activity, "activity") { launch(Panel.Activity) }
     }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        for (section in LibrarySection.entries) QuickTool(section.icon, section.title, section.name.lowercase()) {
+            launch(AgentLibrary(host, section))
+        }
+    }
 }
 
 @Composable

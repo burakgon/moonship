@@ -16,6 +16,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import com.bgnresearch.moonship.bridge.RemoteFiles
 import com.bgnresearch.moonship.bridge.AgentMessage
+import com.bgnresearch.moonship.bridge.AgentSetup
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.SetupAction
+import com.bgnresearch.moonship.bridge.SetupState
 import com.bgnresearch.moonship.bridge.Turn
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -133,6 +137,132 @@ class EmulatorHostTest {
 
     private fun <T> remoteFiles(block: suspend (RemoteFiles) -> T): T =
         runBlocking(Dispatchers.Main) { block(host.files()) }
+
+    private fun library(section: LibrarySection): AgentLibrary {
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("quick-${section.name.lowercase()}")
+        waitFor("private tools") { (fleet.panel as? AgentLibrary)?.section == section }
+        return ui.runOnUiThread { fleet.panel as AgentLibrary }
+    }
+
+    @Test fun sshReviewSetupTwiceAndRemoveWithoutForce() {
+        loginSSH()
+        openTerminal()
+        val page = library(LibrarySection.Setup)
+        assertNull(ui.runOnUiThread { page.statuses })
+        click("library-load")
+        waitFor("all programs") { page.statuses?.size == 4 && !page.busy }
+        click("setup-codex")
+        waitFor("create preview") { page.plan?.modifies == true && !page.busy }
+        capture("ssh-setup")
+        val other = runBlocking(Dispatchers.Main) { AgentSetup(host.service()) }
+        runBlocking { other.preview(AgentProgram.Pi, SetupAction.Setup).apply({ true }) }
+        click("setup-review")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("changed plan refused") { !page.busy && page.problem == R.string.setup_changed }
+        assertEquals(SetupState.Missing, runBlocking { other.status() }.single { it.program == AgentProgram.Codex }.hook)
+        runBlocking { other.preview(AgentProgram.Pi, SetupAction.Remove).apply({ true }) }
+        ui.runOnUiThread { page.back(fleet) }
+        click("setup-codex")
+        waitFor("second review") { page.plan?.modifies == true && !page.busy }
+        click("setup-review")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("applied") { page.changed != null && !page.busy }
+        click("setup-check")
+        waitFor("Codex hook") {
+            !page.busy && page.statuses?.single { it.program == AgentProgram.Codex }?.hook == SetupState.Current
+        }
+        click("setup-codex")
+        waitFor("unchanged") { page.plan?.modifies == false && !page.busy }
+        ui.onNodeWithTag("setup-action-remove").performClick()
+        waitFor("remove plan") { page.plan?.action == SetupAction.Remove && page.plan?.modifies == true && !page.busy }
+        click("setup-review")
+        ui.onNodeWithTag("confirm-action").performClick()
+        waitFor("removed") { page.changed != null && !page.busy }
+        val status = runBlocking { other.status() }.single { it.program == AgentProgram.Codex }
+        assertEquals(SetupState.Missing, status.skill)
+        assertEquals(SetupState.Missing, status.hook)
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun sshTokenSamplesAndQuotasAreClearedOnSwitchAndDeparture() {
+        loginSSH()
+        openTerminal()
+        val page = library(LibrarySection.Usage)
+        assertNull(ui.runOnUiThread { page.report })
+        click("library-load")
+        waitFor("usage samples") { page.report?.samples?.size == 12 && !page.busy }
+        assertEquals(listOf(17.5, 53.2), ui.runOnUiThread { page.report!!.windows.map { it.percent } })
+        capture("ssh-usage")
+        ui.onNodeWithTag("usage-sample-11").performScrollTo().performClick()
+        click("usage-total")
+        ui.onNodeWithTag("library-claude").performScrollTo().performClick()
+        waitFor("switch cleared") { page.program == AgentProgram.Claude && page.report == null }
+        click("library-load")
+        waitFor("Claude sample") { page.report?.samples?.singleOrNull()?.input == 1_042L && !page.busy }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertNull(ui.runOnUiThread { page.report })
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun sshFollowSavedTranscriptReadAllProvidersAndResumeOnlyAfterVerification() {
+        loginSSH()
+        openTerminal()
+        val page = library(LibrarySection.Chats)
+        assertNull(ui.runOnUiThread { page.chats })
+        val initial = ui.runOnUiThread { host.selected }
+        for (provider in listOf(AgentProgram.Claude, AgentProgram.Pi, AgentProgram.OpenCode, AgentProgram.Codex)) {
+            ui.onNodeWithTag("library-${provider.command}").performScrollTo().performClick()
+            waitFor("selected privacy boundary") { page.chats == null && page.transcript == null && page.program == provider }
+            click("library-load")
+            waitFor("saved chats") { page.chats?.size == 1 && !page.busy }
+            click("saved-chat-0")
+            waitFor("read transcript") { page.transcript != null && !page.reading }
+            assertTrue(ui.runOnUiThread {
+                val entries = page.transcript!!.entries()
+                entries.first().prompt == "Review the night layout" && entries.first().answer.startsWith("## Result") &&
+                    entries.none { it.answer.contains("OMIT_THIS") || it.prompt.contains("OMIT_THIS") }
+            })
+            if (provider != AgentProgram.Codex) ui.runOnUiThread { page.back(fleet) }
+        }
+        ui.onNodeWithTag("saved-options").performClick()
+        click("saved-follow")
+        waitFor("one follow stream") { page.following && !page.reading }
+        capture("ssh-history")
+        val marker = java.util.UUID.randomUUID().toString()
+        val command = "test -f ~/.moonship-android-fixture && printf '%s\\n' " +
+            "'{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"$marker\"}}' " +
+            ">> ~/.codex/sessions/2026/12/10/rollout-test-83118f20-dd6f-41e1-8729-cda0cee33333.jsonl\nexit\n"
+        val stream = runBlocking(Dispatchers.Main) { host.service().shell(100, 24) }
+        stream.use {
+            stream.write(command.toByteArray())
+            waitFor("appended reply on same file") { page.transcript?.messages?.lastOrNull()?.text == marker }
+        }
+        ui.onNodeWithTag("saved-stop").performClick()
+        waitFor("stopped following") { !page.following && page.transcript != null }
+        ui.onNodeWithTag("saved-options").performClick()
+        click("saved-resume")
+        waitFor("reviewed identity") { page.review?.folder == "/home/guest/Atlas" && host.selected == initial }
+        capture("ssh-resume")
+        click("confirm-resume")
+        waitFor("resumed terminal") {
+            fleet.panel == null && host.selected != initial && session.ready &&
+                session.screen?.text?.contains("Resumed sandbox") == true
+        }
+        assertNull(ui.runOnUiThread { page.transcript })
+        assertNull(ui.runOnUiThread { page.chats })
+        ui.runOnUiThread { host.disconnect() }
+    }
+
+    @Test fun directDoesNotOpenUnpairedPrivateReaders() {
+        loginDirect()
+        openTerminal()
+        val page = library(LibrarySection.Chats)
+        assertTrue(ui.runOnUiThread { !page.available && !host.canUseSSH && page.chats == null })
+        assertTrue(ui.onAllNodesWithTag("library-load").fetchSemanticsNodes().isEmpty())
+        ui.runOnUiThread { host.disconnect() }
+    }
 
     @Test fun directGitAndWorkspaces() {
         loginDirect()

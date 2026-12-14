@@ -150,7 +150,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun foreground(value: Boolean) {
         visible = value
-        if (!value) app.drafts.flush()
+        if (!value) {
+            pages.filterIsInstance<PrivatePanel>().forEach { it.hide() }
+            app.drafts.flush()
+        }
         if (!value && settings.locked) locked = true
         saved.forEach { it.foreground(value && !locked) }
         automatic()
@@ -164,6 +167,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun open(value: Panel) {
         if (panel == value) return
+        (panel as? PrivatePanel)?.hide()
         selected?.selectedSession?.cancelInput()
         pages.add(value)
     }
