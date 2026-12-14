@@ -27,6 +27,15 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
     val installed get() = AgentProgram.entries.filter { it.command in host.programs }
     var tab by mutableStateOf(installed.firstOrNull()?.let { AgentTab(id, folder, it) })
         private set
+    private var customBrowser by mutableStateOf(false)
+    private var customReview by mutableStateOf(false)
+    val browser get() = tab?.browser ?: customBrowser
+    val gitReview get() = tab?.gitReview ?: customReview
+    val command get() = buildString {
+        append("moonship mcp")
+        if (browser) append(" --browser")
+        if (gitReview) append(" --review")
+    }
     var review by mutableStateOf<AgentTab?>(null)
         private set
     var sent by mutableStateOf(false)
@@ -46,23 +55,29 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
     fun refresh() {
         if (!editable) return
         tab = null
+        customBrowser = false
+        customReview = false
         run {
             host.readPrograms()
             if (current) tab = installed.firstOrNull()?.let { AgentTab(id, folder, it) }
         }
     }
 
-    fun select(program: AgentProgram) {
-        if (editable && program in installed && program != tab?.program) {
-            tab = AgentTab(id, folder, program)
-            problem = null
-        }
+    fun select(program: AgentProgram?) {
+        if (!editable || program == tab?.program || (program != null && program !in installed)) return
+        customBrowser = false
+        customReview = false
+        tab = program?.let { AgentTab(id, folder, it) }
+        problem = null
     }
 
     fun grants(browser: Boolean, questions: Boolean, gitReview: Boolean) {
         if (!editable) return
-        val next = tab?.copy(browser = browser, questions = questions, gitReview = gitReview) ?: return
-        if (next.valid) {
+        val next = tab?.copy(browser = browser, questions = questions, gitReview = gitReview)
+        if (next == null) {
+            customBrowser = browser
+            customReview = gitReview
+        } else if (next.valid) {
             tab = next
             problem = null
         }
@@ -76,6 +91,8 @@ internal class AgentTabPage(private val source: Session) : TaskPanel(), PrivateP
 
     override fun hide() {
         cancel()
+        customBrowser = false
+        customReview = false
         tab = tab?.copy(browser = false, questions = false, gitReview = false)
         if (sent && busy) {
             problem = R.string.agent_tab_uncertain
