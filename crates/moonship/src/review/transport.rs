@@ -1,0 +1,289 @@
+//! Local and remote review share the same host implementation. The
+//! viewer identifies a terminal and a row in the listing. The host
+//! resolves both itself, even when applying a previously reviewed patch.
+use super::*;
+use crate::wire::{self, Reader, Reply, Request, Writer};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const OFFLINE: &str = "Connection lost. Refresh to check the current changes.";
+const UPDATE: &str =
+    "Could not open changes. Check the connection and update Moonship on the other computer.";
+const CHANGED: &str = "Terminal folder changed. Reopen Changes from the terminal.";
+const OVERLOAD: &str = "Another review is loading. Try again in a moment.";
+const UNKNOWN: &str = "Update not confirmed. Refresh before trying again.";
+const ERRORS: &[&str] = &[
+    MANY,
+    LARGE,
+    STALE,
+    FAILED,
+    UNSUPPORTED,
+    BUSY,
+    NOT_REPO,
+    APPLY_FAILED,
+    CONFLICT,
+    CHANGED,
+    OVERLOAD,
+    UNKNOWN,
+    OFFLINE,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Call {
+    id: u32,
+    folder: [u8; 32],
+    selected: Option<[u8; 32]>,
+    digest: Option<[u8; 32]>,
+}
+impl Call {
+    pub fn list(id: u32, folder: &str) -> Self {
+        Self {
+            id,
+            folder: sys::sha256(folder.as_bytes()),
+            selected: None,
+            digest: None,
+        }
+    }
+    pub fn select(self, list: &List, file: &File) -> Self {
+        Self {
+            selected: Some(key(list, file)),
+            digest: None,
+            ..self
+        }
+    }
+    pub fn confirm(self, digest: [u8; 32]) -> Self {
+        Self {
+            digest: Some(digest),
+            ..self
+        }
+    }
+    pub fn applying(self) -> bool {
+        self.digest.is_some()
+    }
+    pub fn write(self, w: &mut Writer) {
+        w.u32(self.id).bytes(&self.folder);
+        if let Some(hash) = self.selected {
+            w.bytes(&hash);
+        }
+        if let Some(hash) = self.digest {
+            w.bytes(&hash);
+        }
+    }
+    pub fn read(r: &mut Reader) -> Option<Self> {
+        let id = r.u32()?;
+        let folder = r.bytes()?.try_into().ok()?;
+        let selected = if r.0.is_empty() {
+            None
+        } else {
+            Some(r.bytes()?.try_into().ok()?)
+        };
+        let digest = if r.0.is_empty() {
+            None
+        } else {
+            Some(r.bytes()?.try_into().ok()?)
+        };
+        Some(Self {
+            id,
+            folder,
+            selected,
+            digest,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    Files(List),
+    Preview(Patch),
+    Updated,
+}
+
+fn write_file(w: &mut Writer, f: &File) {
+    w.str(&f.path)
+        .str(f.from.as_deref().unwrap_or(""))
+        .u32(f.staged as u32)
+        .u32(f.status as u32);
+}
+fn read_file(r: &mut Reader) -> Option<File> {
+    let path = r.str()?;
+    let from = r.str()?;
+    let staged = match r.u32()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let status = char::from_u32(r.u32()?)?;
+    if !valid_path(&path)
+        || (!from.is_empty() && !valid_path(&from))
+        || !"?MADRCUT".contains(status)
+    {
+        return None;
+    }
+    Some(File {
+        path,
+        staged,
+        status,
+        from: (!from.is_empty()).then_some(from),
+    })
+}
+fn key(list: &List, file: &File) -> [u8; 32] {
+    let mut w = Writer::default();
+    w.tag(1).str(&list.root).str(&list.branch);
+    write_file(&mut w, file);
+    sys::sha256(&w.finish())
+}
+
+fn encode(reply: Result<Answer>) -> Vec<u8> {
+    let mut w = Writer::default();
+    match reply {
+        Err(reason) => {
+            w.tag(0).str(reason);
+        }
+        Ok(Answer::Files(list)) => {
+            w.tag(1)
+                .str(&list.root)
+                .str(&list.branch)
+                .u32(list.files.len() as u32);
+            for file in &list.files {
+                write_file(&mut w, file)
+            }
+        }
+        Ok(Answer::Preview(patch)) => {
+            w.tag(2);
+            write_file(&mut w, &patch.file);
+            w.str(&patch.text).bytes(&patch.digest);
+        }
+        Ok(Answer::Updated) => {
+            w.tag(3);
+        }
+    }
+    w.finish()
+}
+fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
+    let mut r = Reader(bytes);
+    let answer = match r.u8()? {
+        0 => {
+            let reason = r.bytes()?;
+            Err(*ERRORS.iter().find(|e| e.as_bytes() == reason)?)
+        }
+        1 if call.selected.is_none() => {
+            let root = r.str()?;
+            let branch = r.str()?;
+            let n = r.u32()?;
+            if n > 10000 || !Path::new(&root).is_absolute() {
+                return None;
+            }
+            let files = (0..n).map(|_| read_file(&mut r)).collect::<Option<_>>()?;
+            Ok(Answer::Files(List {
+                root,
+                branch,
+                files,
+            }))
+        }
+        2 if call.selected.is_some() && !call.applying() => {
+            let file = read_file(&mut r)?;
+            let text = r.str()?;
+            let digest = r.bytes()?.try_into().ok()?;
+            if text.len() > LIMIT || !text.starts_with("diff --git ") {
+                return None;
+            }
+            Ok(Answer::Preview(Patch { file, text, digest }))
+        }
+        3 if call.applying() => Ok(Answer::Updated),
+        _ => return None,
+    };
+    r.end(answer)
+}
+
+// Read one snapshot from the existing Core even if it predates review.
+// No host path is supplied by a peer. Never follow a stale terminal ID.
+fn folder(mut stream: UnixStream, call: Call) -> Result<String> {
+    let wait = Some(Duration::from_secs(3));
+    stream.set_nonblocking(false).map_err(|_| OFFLINE)?;
+    stream.set_read_timeout(wait).map_err(|_| OFFLINE)?;
+    stream.set_write_timeout(wait).map_err(|_| OFFLINE)?;
+    wire::send(&mut stream, &Request::Sidebar.encode()).map_err(|_| OFFLINE)?;
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut present = false;
+    while Instant::now() < until {
+        let bytes = wire::receive(&mut stream, 8 << 20).map_err(|_| OFFLINE)?;
+        match Reply::decode(&bytes) {
+            Some(Reply::Sidebar(side)) if side.contains(call.id) => present = true,
+            Some(Reply::Facts(f)) if present && f.id == call.id => {
+                return if Path::new(&f.folder).is_absolute()
+                    && sys::sha256(f.folder.as_bytes()) == call.folder
+                {
+                    Ok(f.folder)
+                } else {
+                    Err(CHANGED)
+                };
+            }
+            Some(Reply::Facts(_)) => {}
+            _ => return Err(CHANGED),
+        }
+    }
+    Err(OFFLINE)
+}
+
+fn perform(folder: &Path, call: Call) -> Result<Answer> {
+    let files = list(folder)?;
+    let Some(hash) = call.selected else {
+        return Ok(Answer::Files(files));
+    };
+    let file = files
+        .files
+        .iter()
+        .find(|f| key(&files, f) == hash)
+        .ok_or(STALE)?;
+    let root = Path::new(&files.root);
+    if let Some(digest) = call.digest {
+        apply(root, file, digest)?;
+        Ok(Answer::Updated)
+    } else {
+        patch(root, file).map(Answer::Preview)
+    }
+}
+
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+fn local(core: UnixStream, call: Call) -> Result<Answer> {
+    struct Permit;
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let jobs = ACTIVE.fetch_add(1, Ordering::Relaxed);
+    let _permit = Permit;
+    if jobs >= 6 {
+        return Err(OVERLOAD);
+    }
+    let path = folder(core, call)?;
+    perform(Path::new(&path), call)
+}
+
+pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
+    let _ = std::thread::Builder::new()
+        .name("review".into())
+        .spawn(move || {
+            let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
+            let _ = wire::send(&mut channel, &encode(local(core, call)));
+        });
+}
+
+pub fn run(stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
+    if !remote {
+        return local(stream, call);
+    }
+    let mut stream = stream;
+    let fail = if call.applying() { UNKNOWN } else { UPDATE };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(32)))
+        .map_err(|_| OFFLINE)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|_| OFFLINE)?;
+    wire::send(&mut stream, &Request::Review(call).encode()).map_err(|_| fail)?;
+    let data = wire::receive(&mut stream, 6 << 20).map_err(|_| fail)?;
+    decode(&data, call).ok_or(fail)?
+}

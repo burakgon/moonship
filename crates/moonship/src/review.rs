@@ -1,0 +1,333 @@
+//! Show the index and the worktree separately. The only input to
+//! git apply is a patch produced here and checked against the preview.
+//! No arguments, patch bytes or replacement file come from the viewer.
+use crate::sys;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+mod transport;
+pub use transport::{Answer, Call, run, serve};
+#[cfg(test)]
+mod tests;
+
+type Result<T> = std::result::Result<T, &'static str>;
+const LIMIT: usize = 2 << 20;
+const MANY: &str = "Too many changes to display. Narrow the change in Git.";
+const LARGE: &str = "This patch is too large to preview.";
+const STALE: &str = "The change has moved on. Refresh to review it again.";
+const FAILED: &str = "Could not read changes. Check Git and folder access.";
+const UNSUPPORTED: &str = "Use Git to review this file type.";
+const BUSY: &str = "Git took too long. Refresh to check the current state.";
+const NOT_REPO: &str = "No Git repository in this terminal’s folder.";
+const APPLY_FAILED: &str = "Could not update the index. Refresh and check the change.";
+const CONFLICT: &str = "Resolve the merge conflict before staging this file.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub path: String,
+    pub from: Option<String>,
+    pub staged: bool,
+    pub status: char,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct List {
+    pub root: String,
+    pub branch: String,
+    pub files: Vec<File>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Patch {
+    pub file: File,
+    pub text: String,
+    pub digest: [u8; 32],
+}
+
+// A slow repository, a prompt or a large blob must not block the PTY,
+// bridge or UI. Only the result type crosses the wire, never stderr.
+fn git(
+    folder: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    failure: &'static str,
+) -> Result<Vec<u8>> {
+    let mut cmd = Command::new("/usr/bin/git");
+    cmd.current_dir(folder)
+        .process_group(0)
+        .args([
+            "--no-pager",
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "color.ui=false",
+            "-c",
+            "core.quotePath=true",
+        ])
+        .args(args)
+        .env("LC_ALL", "C");
+    for (k, _) in std::env::vars_os() {
+        if k.as_encoded_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1");
+    let mut child = cmd
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| FAILED)?;
+    let mut output = Vec::new();
+    let mut bytes = input.unwrap_or_default();
+    let mut receive = || -> Result<()> {
+        let mut out = child.stdout.take().ok_or(FAILED)?;
+        let mut stdin = child.stdin.take();
+        sys::set_nonblocking(out.as_raw_fd()).map_err(|_| FAILED)?;
+        if let Some(pipe) = &stdin {
+            sys::set_nonblocking(pipe.as_raw_fd()).map_err(|_| FAILED)?;
+        }
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut block = [0; 16384];
+        while Instant::now() < deadline {
+            if let Some(pipe) = &mut stdin {
+                match pipe.write(bytes) {
+                    Ok(0) => return Err(failure),
+                    Ok(n) => {
+                        bytes = &bytes[n..];
+                        if bytes.is_empty() {
+                            stdin = None;
+                        }
+                        continue;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => return Err(failure),
+                }
+            }
+            match out.read(&mut block) {
+                Ok(0) => {
+                    if let Some(status) = child.try_wait().map_err(|_| failure)? {
+                        return if status.success()
+                            || (args.contains(&"--no-index") && status.code() == Some(1))
+                        {
+                            Ok(())
+                        } else {
+                            Err(failure)
+                        };
+                    }
+                }
+                Ok(n) => {
+                    if output.len() + n > LIMIT {
+                        return Err(if args.first() == Some(&"status") {
+                            MANY
+                        } else {
+                            LARGE
+                        });
+                    }
+                    output.extend_from_slice(&block[..n]);
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => return Err(failure),
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        Err(BUSY)
+    };
+    let result = receive();
+    if result.is_err() && matches!(child.try_wait(), Ok(None)) {
+        let _ = sys::signal_group(child.id() as i32, sys::SIGKILL);
+        let _ = child.wait();
+    }
+    result.map(|_| output)
+}
+
+fn valid_path(name: &str) -> bool {
+    !name.contains('\0')
+        && name.len() <= 4096
+        && name.split('/').all(|s| !matches!(s, "" | ".." | "."))
+}
+
+fn status(root: String, data: &[u8]) -> Result<List> {
+    let mut parts = data.strip_suffix(&[0]).ok_or(FAILED)?.split(|b| *b == 0);
+    let header = parts
+        .next()
+        .and_then(|h| h.strip_prefix(b"## "))
+        .ok_or(FAILED)?;
+    let header = std::str::from_utf8(header).map_err(|_| UNSUPPORTED)?;
+    let branch = header
+        .strip_prefix("No commits yet on ")
+        .or_else(|| header.strip_prefix("Initial commit on "))
+        .unwrap_or(header);
+    let branch = branch.split("...").next().unwrap_or(branch).to_string();
+    let mut files = Vec::new();
+    let path = |p: &[u8]| {
+        let name = std::str::from_utf8(p).map_err(|_| UNSUPPORTED)?;
+        if !valid_path(name) {
+            return Err(UNSUPPORTED);
+        }
+        Ok(name.to_owned())
+    };
+    while let Some(part) = parts.next() {
+        let &[x, y, b' ', ref name @ ..] = part else {
+            return Err(FAILED);
+        };
+        let name = path(name)?;
+        let from = if [x, y].iter().any(|v| matches!(v, b'R' | b'C')) {
+            Some(path(parts.next().ok_or(FAILED)?)?)
+        } else {
+            None
+        };
+        let conflict = matches!((x, y), (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D'));
+        for (staged, code) in [(false, y), (true, x)] {
+            if conflict && staged || !conflict && (code == b' ' || staged && code == b'?') {
+                continue;
+            }
+            files.push(File {
+                path: name.clone(),
+                staged,
+                status: if conflict { 'U' } else { char::from(code) },
+                from: if matches!(code, b'R' | b'C') {
+                    from.clone()
+                } else {
+                    None
+                },
+            });
+        }
+        if files.len() > 10000 {
+            return Err(MANY);
+        }
+    }
+    files.sort_by_key(|f| f.staged);
+    Ok(List {
+        root,
+        branch,
+        files,
+    })
+}
+
+fn list(folder: &Path) -> Result<List> {
+    let data = git(folder, &["rev-parse", "--show-toplevel"], None, NOT_REPO)?;
+    let root =
+        std::str::from_utf8(data.strip_suffix(b"\n").ok_or(FAILED)?).map_err(|_| UNSUPPORTED)?;
+    if !Path::new(root).is_absolute() {
+        return Err(FAILED);
+    }
+    let data = git(
+        Path::new(root),
+        &[
+            "status",
+            "--porcelain=v1",
+            "-bz",
+            "--untracked-files=all",
+            "--renames",
+            "--ignore-submodules=all",
+        ],
+        None,
+        FAILED,
+    )?;
+    status(root.to_string(), &data)
+}
+
+// Reject links, special files and unmerged entries. The two paths of
+// an index rename never become pathspecs for unrelated worktree edits.
+fn patch(root: &Path, file: &File) -> Result<Patch> {
+    if file.status == 'U' {
+        return Err(CONFLICT);
+    }
+    if !valid_path(&file.path) || file.from.as_deref().is_some_and(|s| !valid_path(s)) {
+        return Err(FAILED);
+    }
+    let mut args = vec![
+        "diff",
+        "--full-index",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=3",
+        "--no-color-moved",
+        "--no-relative",
+        "--submodule=short",
+        "--ignore-submodules=all",
+    ];
+    if file.staged {
+        args.push("--cached")
+    }
+    if file.status == '?' {
+        let full = root.join(&file.path);
+        let meta = fs::symlink_metadata(&full).map_err(|_| STALE)?;
+        if !meta.is_file() || !full.canonicalize().is_ok_and(|p| p.starts_with(root)) {
+            return Err(UNSUPPORTED);
+        }
+        if meta.len() > LIMIT as u64 {
+            return Err(LARGE);
+        }
+        args.extend(["--no-index", "--", "/dev/null"]);
+    } else {
+        args.extend(["--find-renames", "--"]);
+        if let Some(from) = &file.from {
+            args.push(from)
+        }
+    }
+    args.push(&file.path);
+    let data = git(root, &args, None, FAILED)?;
+    let text = String::from_utf8(data).map_err(|_| UNSUPPORTED)?;
+    if text.is_empty() {
+        return Err(STALE);
+    }
+    if text
+        .lines()
+        .any(|line| line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
+    {
+        return Err(UNSUPPORTED);
+    }
+    if text
+        .lines()
+        .filter(|line| line.starts_with("diff --git "))
+        .count()
+        != 1
+    {
+        return Err(UNSUPPORTED);
+    }
+    let digest = sys::sha256(
+        &[
+            root.as_os_str().as_encoded_bytes(),
+            &[0, file.staged as u8],
+            text.as_bytes(),
+        ]
+        .concat(),
+    );
+    Ok(Patch {
+        file: file.clone(),
+        text,
+        digest,
+    })
+}
+
+fn apply(root: &Path, file: &File, seen: [u8; 32]) -> Result<()> {
+    let current = patch(root, file)?;
+    if current.digest != seen {
+        return Err(STALE);
+    }
+    let mut args = vec!["apply", "--cached", "--whitespace=nowarn"];
+    if file.staged {
+        args.push("--reverse")
+    }
+    args.push("-");
+    git(root, &args, Some(current.text.as_bytes()), APPLY_FAILED)?;
+    Ok(())
+}
