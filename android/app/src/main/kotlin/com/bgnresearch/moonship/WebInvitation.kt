@@ -37,8 +37,8 @@ internal class WebInvitation(
     val available get(): Boolean {
         val link = transport ?: return false
         if (site == null || !valid) return false
-        val ticket = link.direct?.ticket ?: return link.login?.ssh?.active == true
-        return ticket.valid && ticket.fingerprint == host.profile.access?.ticket?.fingerprint
+        val direct = link.direct ?: return link.login?.ssh?.active == true
+        return host.allows(direct)
     }
 
     suspend fun open() {

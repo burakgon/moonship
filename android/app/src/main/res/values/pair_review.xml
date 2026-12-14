@@ -1,0 +1,8 @@
+<resources>
+    <string name="pair_add_alternate">Add %1$s as an alternate address</string>
+    <string name="pair_saved_as">Already saved as %1$s. Its login and trusted keys will stay the same.</string>
+    <string name="pair_saved_key">If the first address is unreachable, try this one only with the saved host key.</string>
+    <string name="pair_saved_mismatch">%1$s has a different saved SSH identity. Verify its host key on the computer before making changes.</string>
+    <string name="pair_saved_changed">The saved computer changed. Review these addresses again.</string>
+    <string name="pair_open_known">Open computer</string>
+</resources>

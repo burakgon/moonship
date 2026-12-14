@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ConnectionCard
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
@@ -72,6 +73,8 @@ internal fun Profile.needsLan() = if (proxy != null) likelyLocal(proxy.host)
 internal class Address(
     val existing: Computer? = null, initialHost: String = "", initialPort: Int = 22, initialUser: String = "",
 ) : TaskPanel() {
+    private val originalIdentity = AddressReview(existing)
+    private var verifiedHop: AddressReview? = null
     private val prior = existing?.profile
     private val original = prior ?: Profile("", Endpoint(initialHost, initialUser, initialPort))
     var address by mutableStateOf(original.endpoint.host)
@@ -115,6 +118,7 @@ internal class Address(
             selected = original.selected.takeIf { keep },
             direct = original.direct.takeIf { keep && proxy == null && via == null },
             receipts = original.receipts.takeIf { keep }.orEmpty(),
+            web = original.web.takeIf { keep }.orEmpty(),
         )
         return changed.takeIf { it.valid && it.endpoint.valid }
     }
@@ -123,18 +127,52 @@ internal class Address(
         run(onError = {
             problem = if (it.failure() == Failure.Identity) R.string.key_mismatch else it.failure().message()
         }) {
+            originalIdentity.check(fleet, this)
+            val jumpReview = value.jump?.let { id ->
+                AddressReview(fleet.lookup(id) ?: throw LinkException(Failure.Conflict))
+            }
             val pin = fleet.dialer(value).fingerprint()
+            originalIdentity.check(fleet, this)
+            jumpReview?.check(fleet, this)
+            verifiedHop = jumpReview
             val priorPins = value.endpoint.fingerprints
             if (priorPins.isNotEmpty() && pin !in priorPins) throw LinkException(Failure.Identity)
-            if (pin in priorPins) fleet.open(SignIn(value, existing))
+            if (pin in priorPins) fleet.open(SignIn(value, existing, hop = verifiedHop))
             else review = value.copy(endpoint = value.endpoint.copy(fingerprints = listOf(pin)))
         }
     }
 
-    fun cancelReview() { review = null }
+    fun trust(fleet: Fleet, verified: Profile) {
+        if (verified !== review) return
+        try {
+            originalIdentity.check(fleet, this)
+            verifiedHop?.check(fleet, this)
+            fleet.open(SignIn(verified, existing, hop = verifiedHop))
+        } catch (_: LinkException) {
+            cancelReview()
+            problem = R.string.pair_saved_changed
+        }
+    }
+
+    fun cancelReview() { review = null; verifiedHop = null }
 }
 
-internal class SignIn(val profile: Profile, val existing: Computer? = null) : TaskPanel() {
+internal class SignIn(
+    val profile: Profile,
+    val existing: Computer? = null,
+    private val hop: AddressReview? = null,
+    private val card: ConnectionCard.SSH? = null,
+) : TaskPanel() {
+    private val originalIdentity = AddressReview(existing)
+
+    private fun checkReview(fleet: Fleet) {
+        originalIdentity.check(fleet, this)
+        if (profile.jump != null && hop == null) throw LinkException(Failure.Conflict)
+        hop?.check(fleet, this)
+        if (card != null && card.review(fleet.saved.map { it.profile }).saved != null)
+            throw LinkException(Failure.Conflict)
+    }
+
     var usingKey by mutableStateOf(profile.login?.isKey == true)
     var remember by mutableStateOf(profile.login != null)
     val password = TextFieldState()
@@ -181,6 +219,7 @@ internal class SignIn(val profile: Profile, val existing: Computer? = null) : Ta
                 else -> error.failure().message()
             }
         }) {
+            checkReview(fleet)
             val credential = if (usingKey) generated ?: Credential.key(
                 privateKey ?: throw LinkException(Failure.BadKey), passphrase.text.toString(),
             ) else Credential.password(password.text.toString())
@@ -188,14 +227,15 @@ internal class SignIn(val profile: Profile, val existing: Computer? = null) : Ta
                 mode = Mode.Shell, direct = null, installation = null, route = Route.SSH,
             ) else profile
             val saved = value.copy(login = credential.takeIf { remember })
-            if (existing != null && existing !in fleet.saved) throw LinkException(Failure.Conflict)
-            val current = existing?.profile
             val ready = fleet.dialer(saved, credential).overSSH()
-            if (existing != null && (existing !in fleet.saved || current?.sameTarget(existing.profile) != true)) {
+            try {
+                checkReview(fleet)
+                val updated = existing?.let { saved.keepActivity(it.profile) } ?: saved
+                fleet.accept(updated, credential.takeUnless { remember }, ready)
+            } catch (error: Throwable) {
                 ready.close()
-                throw LinkException(Failure.Conflict)
+                throw error
             }
-            fleet.accept(saved, credential.takeUnless { remember }, ready)
         }
     }
 
@@ -234,7 +274,7 @@ internal fun AddressForm(fleet: Fleet, form: Address) {
             Fingerprints(verified)
             CopyText(t(R.string.fingerprint_hint))
             Action(t(R.string.pair_trust), icon = G.ShieldCheck, modifier = Modifier.testTag("trust-host")) {
-                fleet.open(SignIn(verified, form.existing))
+                form.trust(fleet, verified)
             }
             Action(t(R.string.cancel), secondary = true) { form.cancelReview() }
         }

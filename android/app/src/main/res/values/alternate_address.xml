@@ -1,0 +1,10 @@
+<resources>
+    <string name="alternate_hint">Add a local or Tailscale address</string>
+    <string name="alternate_original">Primary address</string>
+    <string name="alternate_explainer">Reach this computer from another network. Add a second address for the same account and port, such as its Tailscale IP or local hostname.</string>
+    <string name="alternate_ssh">Moonship checks the saved SSH key before saving. This check does not send your login.</string>
+    <string name="alternate_direct">Moonship verifies your existing Direct pairing at this address. Your current connection stays open.</string>
+    <string name="alternate_verify">Verify and save</string>
+    <string name="alternate_remove">Remove alternate address</string>
+    <string name="alternate_untrusted">This address did not prove the saved identity. Check the address on your computer.</string>
+</resources>

@@ -203,8 +203,9 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                 val p = host.profile
                 Group {
                     Detail(
-                        p.name, subtitle = p.endpoint.account, icon = G.Laptop, tone = host.indicator(),
-                        end = { Tool(G.Ellipsis, t(R.string.options)) { fleet.open(Panel.Manage(host)) } },
+                        p.name, Modifier.testTag("computer-${host.id}"), subtitle = p.endpoint.account,
+                        icon = G.Laptop, tone = host.indicator(),
+                        end = { Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("options-${host.id}")) { fleet.open(Panel.Manage(host)) } },
                     ) {
                         if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
                         else fleet.connect(host)
@@ -260,19 +261,24 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         }
         if (host.failure != null && !host.connecting) ErrorNote(host.failure?.let { t(it.message()) })
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(label, t(R.string.name), Modifier.weight(1f)) { label = it }
+            Field(label, t(R.string.name), Modifier.weight(1f).testTag("manage-name")) { label = it }
             val changed = p.copy(name = label.trim())
-            Tool(G.Check, t(R.string.save), enabled = changed.valid && changed.name != p.name) { host.change(changed) }
+            Tool(G.Check, t(R.string.save), Modifier.testTag("manage-name-save"), enabled = changed.valid && changed.name != p.name) { host.change(changed) }
         }
         Group {
-            Toggle(t(R.string.connect_on_launch), p.automatic, icon = G.Plug) { host.change(p.copy(automatic = it)) }
+            Toggle(t(R.string.connect_on_launch), p.automatic, Modifier.testTag("manage-launch"), icon = G.Plug) { host.change(p.copy(automatic = it)) }
             if (p.endpoint.fingerprints.isNotEmpty()) {
                 Rule()
-                Detail(t(R.string.sign_in_again), icon = G.KeyRound) { fleet.signIn(host) }
+                Detail(t(R.string.sign_in_again), Modifier.testTag("manage-login"), icon = G.KeyRound) { fleet.signIn(host) }
             }
             Rule()
             Detail(t(R.string.connection_ssh), subtitle = p.endpoint.account, icon = G.Server) { fleet.open(Address(host)) }
-            if (p.alternate.isNotEmpty()) {
+            if (p.supportsAlternate) {
+                Rule()
+                Detail(t(R.string.address_alt), Modifier.testTag("manage-alternate"),
+                    subtitle = p.alternate.ifEmpty { t(R.string.alternate_hint) }, icon = G.Network,
+                ) { fleet.open(AlternateAddress(host)) }
+            } else if (p.alternate.isNotEmpty()) {
                 Rule()
                 Detail(t(R.string.address_alt), subtitle = p.alternate, icon = G.Network)
             }
@@ -330,9 +336,9 @@ internal fun Manage(fleet: Fleet, host: Computer) {
             }
         }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)
-        if (host.wantsConnection) Action(t(R.string.disconnect), icon = G.LogOut, secondary = true) { host.disconnect() }
+        if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
         else Action(t(R.string.connect), icon = G.LogIn, onClick = open)
-        Action(t(R.string.forget), icon = G.Trash, danger = true) { forget = true }
+        Action(t(R.string.forget), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
         if (forget) Confirm(t(R.string.forget_title, p.name), t(R.string.forget_body),
             t(R.string.forget), { forget = false }, danger = true) { fleet.forget(host) }
         if (authorize) Confirm(t(R.string.pair_direct), t(R.string.route_enroll_review, p.endpoint.account),

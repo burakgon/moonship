@@ -88,12 +88,27 @@ internal class Pairing(val scanner: Boolean = false) : TaskPanel() {
         problem = null
     }
 
-    fun pair(fleet: Fleet) {
-        val value = card ?: return
+    fun pair(fleet: Fleet, value: ConnectionCard, reviewed: SshReview?, addAddress: Boolean) {
+        if (card !== value || busy || fleet.panel !== this || fleet.locked) return
         if (value is ConnectionCard.SSH) {
-            val prior = fleet.saved.firstOrNull { it.profile.endpoint == value.endpoint && it.profile.isBridge }
-            val profile = prior?.profile ?: Profile(value.name, value.endpoint, alternate = value.alternate)
-            fleet.open(SignIn(profile, prior))
+            val current = value.review(fleet.saved.map { it.profile })
+            if (current != reviewed || current.conflict || addAddress && current.candidate == null) {
+                problem = R.string.pair_saved_changed
+                return
+            }
+            val known = current.saved
+            if (known == null) {
+                val profile = Profile(value.name, value.endpoint, alternate = value.alternate)
+                if (!profile.valid) { problem = R.string.pair_invalid; return }
+                fleet.open(SignIn(profile, card = value))
+            } else {
+                val host = fleet.saved.singleOrNull { it.id == known.id }
+                if (host == null) { problem = R.string.pair_saved_changed; return }
+                if (addAddress) host.change(host.profile.copy(alternate = checkNotNull(current.candidate)))
+                // Keep the saved pins, account and any running channels. The
+                // alternate must prove the same key before it can be used.
+                fleet.connect(host)
+            }
             return
         }
         if (value !is ConnectionCard.Direct) return
@@ -136,6 +151,8 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
     val value = form.card
     if (value != null) {
         val code = form.code
+        val match = (value as? ConnectionCard.SSH)?.review(fleet.saved.map { it.profile })
+        var addAddress by remember(value, match) { mutableStateOf(false) }
         val seconds by produceState<Long>(180L, value) {
             if (value is ConnectionCard.Direct) {
                 while (true) {
@@ -158,7 +175,21 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
             } else CopyText(t(R.string.pair_review_hint))
             if (value is ConnectionCard.SSH) {
                 Fingerprints(Profile(value.name, value.endpoint))
-                CopyText(t(R.string.pair_verify_ssh))
+                if (value.alternate.isNotEmpty()) Group {
+                    Detail(t(R.string.address_alt), Modifier.testTag("pair-alternate"), subtitle = value.alternate, icon = G.Network)
+                }
+                when {
+                    match?.conflict == true -> ErrorNote(t(R.string.pair_saved_mismatch, checkNotNull(match.saved).name))
+                    match?.saved != null -> CopyText(t(R.string.pair_saved_as, match.saved.name))
+                    else -> CopyText(t(R.string.pair_verify_ssh))
+                }
+                match?.candidate?.let { address ->
+                    Group {
+                        Toggle(t(R.string.pair_add_alternate, address), addAddress,
+                            Modifier.testTag("pair-add-alternate"), subtitle = t(R.string.pair_saved_key),
+                        ) { addAddress = it }
+                    }
+                }
             } else if (value is ConnectionCard.Direct) {
                 Group {
                     Detail(value.name, subtitle = value.endpoint.account, icon = G.Laptop)
@@ -174,10 +205,27 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
             val problem = form.problem ?: if (seconds == 0L) R.string.pair_expired else null
             ErrorNote(problem?.let { t(it) })
             if (code == null) {
-                val title = if (value is ConnectionCard.Direct) t(R.string.pair_begin, value.name) else t(R.string.pair_trust)
-                Action(title, icon = G.ShieldCheck, modifier = Modifier.testTag("approve-pair"), enabled = seconds > 0, busy = form.busy) {
-                    if (likelyLocal(value.endpoint.networkHost) || value.alternate.isNotEmpty() && likelyLocal(value.alternate))
-                        local { form.pair(fleet) } else form.pair(fleet)
+                val previous = match?.saved?.let { saved -> fleet.saved.singleOrNull { it.id == saved.id } }
+                val title = when {
+                    value is ConnectionCard.Direct -> t(R.string.pair_begin, value.name)
+                    match?.conflict == true -> t(R.string.manage_computers)
+                    previous == null -> t(R.string.pair_trust)
+                    previous.needsLogin && !previous.online -> t(R.string.sign_in)
+                    else -> t(R.string.pair_open_known)
+                }
+                if (match?.conflict == true) {
+                    Action(title, Modifier.testTag("pair-manage"), G.Laptop) {
+                        if (fleet.panel === form && !fleet.locked) {
+                            fleet.reset()
+                            fleet.open(Panel.Computers)
+                        }
+                    }
+                } else Action(title, Modifier.testTag("approve-pair"), G.ShieldCheck, enabled = seconds > 0, busy = form.busy) {
+                    val chosen = addAddress
+                    val accept = { form.pair(fleet, value, match, chosen) }
+                    val localAddress = likelyLocal(value.endpoint.networkHost) ||
+                        value.alternate.isNotEmpty() && likelyLocal(value.alternate) || previous?.profile?.needsLan() == true
+                    if (localAddress && previous?.online != true) local(accept) else accept()
                 }
             }
             Action(t(R.string.cancel), secondary = true) { fleet.back() }

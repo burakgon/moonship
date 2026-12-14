@@ -262,7 +262,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun signIn(host: Computer) {
         if (host.profile.endpoint.fingerprints.isEmpty()) open(Address(host))
-        else open(SignIn(host.profile, host))
+        else open(SignIn(host.profile, host, hop = host.profile.jump?.let(::lookup)?.let(::AddressReview)))
     }
 
     fun forget(host: Computer) {

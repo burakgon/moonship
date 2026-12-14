@@ -64,7 +64,8 @@ class MainActivity : ComponentActivity() {
             val fold by posture.collectAsStateWithLifecycle(null)
             MoonTheme(fleet.settings, cinema = (fleet.panel as? LivePage)?.playback != null) {
                 val dark = ink.dark
-                val secret = fleet.panel is SignIn || fleet.panel is Pairing || fleet.panel is Address
+                val secret = fleet.panel is SignIn || fleet.panel is Pairing || fleet.panel is Address ||
+                    fleet.panel is AlternateAddress
                 val secure = fleet.settings.locked || secret || fleet.panel is LivePage || Build.VERSION.SDK_INT < 33
                 DisposableEffect(dark, secure) {
                     val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
@@ -188,6 +189,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
                             is Panel.Terminals -> Terminals(fleet, page)
                             is Address -> AddressForm(fleet, page)
+                            is AlternateAddress -> AlternateAddressScreen(fleet, page)
                             is SignIn -> LoginForm(fleet, page)
                             is Pairing -> PairForm(fleet, page)
                             is FileBrowser -> FilesScreen(fleet, page)
