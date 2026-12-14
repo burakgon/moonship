@@ -666,6 +666,10 @@ impl Core {
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
+                Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
+                    Ok(reply) => reply,
+                    Err(reason) => Some(Reply::Failed { reason }),
+                },
                 Some(Request::Consult(call)) => match self.consult(fd, call) {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
@@ -880,8 +884,12 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
-            Request::Capabilities => {
-                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+            Request::ToolContext { .. } | Request::Capabilities => {
+                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid))
+                    .filter(|&id| match &request {
+                        Request::ToolContext { turn } => self.layout.consultations.matches_turn(id, turn),
+                        _ => true,
+                    });
                 Reply::Capabilities(crate::capabilities::Context::for_caller(owner, &self.layout.consultations))
             }
             Request::QuestionEvent { id, event } => {
@@ -1010,7 +1018,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::Consult(_) | Request::LegacyConsult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }

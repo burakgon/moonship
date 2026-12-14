@@ -21,9 +21,33 @@ impl Core {
         None
     }
 
+    /// Unlike the CLI an MCP child can never stand in for a user, name
+    /// another opener, or adopt another turn in a reused Helper.
+    pub(super) fn tool_call(&mut self, fd: RawFd, terminal: u32, turn: &str, call: Call) -> Result<Option<Reply>, String> {
+        let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
+        let book = &self.layout.consultations;
+        if self.owner_of(pid) != Some(terminal) || !book.matches_turn(terminal, turn) {
+            return Err("this agent’s turn ended. Start a new connection from the current turn".into());
+        }
+        let own = |id: &str| book.all().iter().any(|t| t.id == id && t.question.parent == terminal);
+        let allowed = match &call {
+            Call::Ask { question, .. } | Call::AskTab { question, .. } => question.parent == terminal,
+            Call::Inbox { parent } => *parent == terminal,
+            Call::Reply { parent, id, .. } | Call::Cancel { parent, id, .. } | Call::Resume { parent, id } => *parent == terminal && own(id),
+            Call::Get { id, .. } | Call::Collected { id } => own(id),
+            _ => false,
+        };
+        if !allowed { return Err("this operation is outside your conversation".into()); }
+        self.consult_as(fd, call, pid, Some(terminal))
+    }
+
     pub(super) fn consult(&mut self, fd: RawFd, call: Call) -> Result<Option<Reply>, String> {
         let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
         let owner = self.owner_of(pid);
+        self.consult_as(fd, call, pid, owner)
+    }
+
+    fn consult_as(&mut self, fd: RawFd, call: Call, pid: Pid, owner: Option<u32>) -> Result<Option<Reply>, String> {
         let helper = || {
             let id = owner.ok_or("no live Terminal owns that process")?;
             if self.terminals[&id].pid != pid {

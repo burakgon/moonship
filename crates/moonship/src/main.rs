@@ -20,6 +20,7 @@ mod json;
 mod keeper;
 mod layout;
 mod link;
+mod mcp;
 mod models;
 mod palette;
 mod questions;
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
         },
         ["consult-helper"] => consult::helper(),
         ["capabilities" | "tools", args @ ..] => capabilities::run(args),
+        ["mcp", args @ ..] => mcp::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
         ["status"] => status(),
@@ -232,6 +234,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship wait <id>                wait for the Terminal's program to exit, and
                                          exit the same way
        moonship resize <id> <cols> <rows> give the Terminal a new size
+       moonship mcp [--stdio] [--browser]   agent tools over standard input and output
        moonship capabilities [topic] [--json]
                                          available actions, examples and limits here
        moonship agents [--json]          programs available to ask, and live Agents

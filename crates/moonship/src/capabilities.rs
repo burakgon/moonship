@@ -112,6 +112,9 @@ impl Context {
     pub fn assign(&self) -> bool {
         self.ask() && matches!(self.role, Role::Terminal | Role::Task)
     }
+    pub(crate) fn active(&self) -> bool {
+        matches!(self.role, Role::Terminal | Role::Helper | Role::Task)
+    }
     pub fn interactive(&self) -> bool {
         self.role == Role::Terminal
     }
@@ -135,8 +138,12 @@ impl Connection {
     }
 }
 
-fn probe() -> (Connection, Option<Context>) {
-    match crate::cli::ask_running(&Request::Capabilities) {
+fn probe(launch: Option<&str>) -> (Connection, Option<Context>) {
+    let request = match launch {
+        Some(turn) => Request::ToolContext { turn: turn.into() },
+        None => Request::Capabilities,
+    };
+    match crate::cli::ask_running(&request) {
         Ok(Some(Reply::Capabilities(ctx))) => (Connection::Ready, Some(ctx)),
         Ok(Some(Reply::Failed { reason })) if reason == "malformed request" => {
             (Connection::Older, None)
@@ -213,9 +220,15 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn here() -> Self {
+        Self::read(None)
+    }
+    pub(crate) fn for_tools(turn: &str) -> Self {
+        Self::read(Some(turn))
+    }
+    fn read(launch: Option<&str>) -> Self {
         let destination = crate::bridge::selected().map(|d| d.name.clone());
         let remote = destination.is_some();
-        let (connection, mut context) = probe();
+        let (connection, mut context) = probe(launch);
         if remote && let Some(c) = &mut context {
             // The forwarding process cannot act as the local caller.
             c.terminal = 0;
@@ -245,6 +258,9 @@ impl Snapshot {
             browser,
         }
     }
+    pub(crate) fn browser_available(&self) -> bool {
+        self.browser
+    }
     fn can_ask(&self) -> bool {
         self.context.as_ref().is_some_and(Context::ask)
             && self.programs.iter().any(|p| p.availability == "available")
@@ -252,7 +268,7 @@ impl Snapshot {
     fn can_assign(&self) -> bool {
         self.can_ask() && self.context.as_ref().is_some_and(Context::assign)
     }
-    fn can_signal(&self) -> bool {
+    pub(crate) fn can_signal(&self) -> bool {
         self.context.as_ref().is_some_and(Context::interactive)
             && std::env::var("MOONSHIP_TERMINAL")
                 .ok()
@@ -487,6 +503,7 @@ pub const TOPICS: &[Topic] = &[
         key: "setup",
         description: "Check the guide, installed integrations, themes and settings",
         commands: &[
+            "mcp --help",
             "skill show",
             "skill status",
             "skill setup --dry-run",
