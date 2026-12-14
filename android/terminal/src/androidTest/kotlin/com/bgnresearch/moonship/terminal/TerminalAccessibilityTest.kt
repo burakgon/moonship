@@ -1,7 +1,11 @@
 package com.bgnresearch.moonship.terminal
 
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.inputmethod.EditorInfo
+import androidx.test.core.app.ActivityScenario
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,6 +16,152 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalAccessibilityTest {
+    @Test fun appLabelDoesNotMaskTextOrResetReadingPositionOnAStatusUpdate() = onMain {
+        TerminalScreen(40, 5, initial = "istanbul ağacı\r\nstatus".encodeToByteArray()).use { screen ->
+            val view = terminalView(screen, Events())
+            val label = "Terminal 116, Work"
+            view.contentDescription = label
+            val node = view.createAccessibilityNodeInfo()
+            assertTrue(node.text.startsWith("istanbul ağacı"))
+            assertNull(node.contentDescription)
+            if (Build.VERSION.SDK_INT >= 28) assertEquals(label, node.paneTitle.toString())
+            else assertTrue(node.hintText.contains(label))
+            if (Build.VERSION.SDK_INT >= 33) assertTrue(node.isTextSelectable)
+            assertTrue(view.step(Node.MOVEMENT_GRANULARITY_WORD))
+            screen.feed("\u001b[2;1Hupdated".encodeToByteArray())
+            assertEquals(8, view.createAccessibilityNodeInfo().textSelectionEnd)
+            assertTrue(view.step(Node.MOVEMENT_GRANULARITY_WORD))
+            assertEquals("istanbul ağacı".length, view.createAccessibilityNodeInfo().textSelectionEnd)
+            screen.feed("\u001b[Hchanged".encodeToByteArray())
+            assertEquals(-1, view.createAccessibilityNodeInfo().textSelectionEnd)
+            view.awaitingScreen = true
+            assertTrue(view.createAccessibilityNodeInfo().text.isNullOrEmpty())
+            view.awaitingScreen = false
+            view.previewOnly = true
+            assertEquals(label, view.createAccessibilityNodeInfo().contentDescription.toString())
+        }
+    }
+
+    @Test fun menuActionsAreLocalizedExplicitAndUnavailableToSuspendedOrReadingPanes() = onMain {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val commands = mapOf(R.id.terminal_send_up to TerminalKey.UP, R.id.terminal_send_down to TerminalKey.DOWN,
+            R.id.terminal_send_left to TerminalKey.LEFT, R.id.terminal_send_right to TerminalKey.RIGHT,
+            R.id.terminal_send_enter to TerminalKey.ENTER, R.id.terminal_send_escape to TerminalKey.ESCAPE)
+        for (turkish in listOf(false, true)) {
+            val config = Configuration(base.resources.configuration).apply {
+                setLocale(if (turkish) Locale.forLanguageTag("tr-TR") else Locale.US)
+            }
+            TerminalScreen(24, 6, history = TerminalHistory.FULL).use { screen ->
+                screen.feed(("line\r\n".repeat(28) + "\u001b[>11u").encodeToByteArray())
+                val events = Events()
+                val view = TerminalView(base.createConfigurationContext(config))
+                view.callbacks = events
+                view.screen = screen
+                view.inputEnabled = true
+                view.fit(650, 370)
+                val menu = view.createAccessibilityNodeInfo().actionList
+                assertEquals(if (turkish) "Yukarı ok tuşunu gönder" else "Send Up arrow",
+                    menu.single { it.id == R.id.terminal_send_up }.label.toString())
+                assertTrue(events.writes.isEmpty())
+                for ((id, key) in commands) {
+                    assertTrue(view.performAccessibilityAction(id, null))
+                    val encoded = screen.key(key) + screen.key(key, action = TerminalKey.RELEASE)
+                    assertEquals(encoded.decodeToString(), events.writes.last())
+                }
+                fun noInput() {
+                    assertTrue(view.createAccessibilityNodeInfo().actionList.none { it.id in commands })
+                    commands.keys.forEach { assertFalse(view.performAccessibilityAction(it, null)) }
+                    assertEquals(commands.size, events.writes.size)
+                }
+                view.scrollToTop()
+                noInput()
+                assertTrue(view.readingHistory)
+                view.scrollToBottom()
+                checkNotNull(view.onCreateInputConnection(EditorInfo())).setComposingText("taslak", 1)
+                noInput()
+                assertTrue(view.hasComposingText)
+                view.cancelInput()
+                view.awaitingScreen = true
+                noInput()
+                view.awaitingScreen = false
+                view.inputEnabled = false
+                noInput()
+                view.previewOnly = true
+                noInput()
+                view.release()
+            }
+        }
+    }
+
+    @Test fun scrollActionsSendExactlyOneProgramNotchOrReadHistory() = onMain {
+        TerminalScreen(21, 9, history = TerminalHistory.FULL).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            screen.feed(("output\r\n".repeat(32) + "\u001b[?1049h\u001b[?1002h\u001b[?1006h").encodeToByteArray())
+            assertTrue(view.createAccessibilityNodeInfo().isScrollable)
+            assertTrue(view.performAccessibilityAction(Node.ACTION_SCROLL_BACKWARD, null))
+            assertTrue(view.performAccessibilityAction(Node.ACTION_SCROLL_FORWARD, null))
+            assertEquals(listOf("\u001b[<64;11;5M", "\u001b[<65;11;5M"), events.writes)
+            assertEquals(listOf(true, true), events.wheels)
+            view.programScrollEnabled = false
+            assertFalse(view.performAccessibilityAction(Node.ACTION_SCROLL_BACKWARD, null))
+            screen.feed("\u001b[?1049l".encodeToByteArray())
+            assertTrue(view.performAccessibilityAction(Node.ACTION_SCROLL_BACKWARD, null))
+            assertTrue(view.readingHistory)
+            assertTrue(view.performAccessibilityAction(Node.ACTION_SCROLL_FORWARD, null))
+            assertFalse(view.readingHistory)
+            assertFalse(view.performAccessibilityAction(Node.ACTION_SCROLL_FORWARD, null))
+            assertEquals(2, events.writes.size)
+        }
+    }
+
+    @Test fun anAccessibilityServiceCanReachTheFocusedPaneWithoutAddressingItsSibling() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val service = instrument.uiAutomation
+        ActivityScenario.launch(TerminalTestActivity::class.java).use { scenario ->
+            scenario.awaitWindow()
+            scenario.onActivity { activity ->
+                for ((view, label) in listOf(activity.top to "upper", activity.bottom to "lower")) {
+                    view.contentDescription = "Terminal " + label
+                    checkNotNull(view.screen).feed(("visible-" + label + "\u001b[8mprivate\u001b[0m").encodeToByteArray())
+                }
+                assertTrue(activity.top.requestFocus())
+            }
+            instrument.waitForIdleSync()
+            // On API 26 the accessibility service can acquire the active window
+            // after input focus. Never query another package while waiting.
+            val deadline = SystemClock.uptimeMillis() + 5000
+            var window = service.rootInActiveWindow
+            while (window?.packageName != instrument.targetContext.packageName && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(16)
+                window = service.rootInActiveWindow
+            }
+            val root = checkNotNull(window)
+            assertEquals(instrument.targetContext.packageName, root.packageName)
+            assertTrue(root.findAccessibilityNodeInfosByText("private").isEmpty())
+            val top = root.findAccessibilityNodeInfosByText("visible-upper").single()
+            val bottom = root.findAccessibilityNodeInfosByText("visible-lower").single()
+            assertFalse(top.text.contains("private"))
+            assertFalse(bottom.text.contains("private"))
+            assertTrue(top.actionList.any { it.id == R.id.terminal_send_up })
+            assertTrue(bottom.actionList.none { it.id == R.id.terminal_send_up })
+            assertFalse(bottom.performAction(R.id.terminal_send_up))
+            assertTrue(top.performAction(R.id.terminal_send_up))
+            scenario.onActivity {
+                assertEquals(listOf("\u001b[A"), it.topEvents.writes)
+                assertTrue(it.bottomEvents.writes.isEmpty())
+                assertTrue(it.top.hasFocus())
+                assertTrue(it.bottom.requestFocus())
+            }
+            assertFalse(top.performAction(R.id.terminal_send_up))
+            assertTrue(bottom.performAction(R.id.terminal_send_down))
+            scenario.onActivity {
+                assertEquals(listOf("\u001b[A"), it.topEvents.writes)
+                assertEquals(listOf("\u001b[B"), it.bottomEvents.writes)
+            }
+        }
+    }
+
     @Test fun localizedHistoryAndPreviewExposeOnlyApplicableActions() = onMain {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         TerminalScreen(24, 4, history = TerminalHistory.FULL).use { live ->

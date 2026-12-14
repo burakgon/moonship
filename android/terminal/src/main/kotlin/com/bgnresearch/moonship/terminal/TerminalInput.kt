@@ -31,7 +31,11 @@ internal class TerminalInput(private val view: TerminalView) {
     private var accent = 0
     private val graphemes by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
     var composing = ""
-        private set
+        private set(value) {
+            val changed = field.isEmpty() != value.isEmpty()
+            field = value
+            if (changed) view.inputActionsChanged()
+        }
     val cursor get() = current?.cursor ?: composing.length
 
     fun drawn() = current?.updateCursor()

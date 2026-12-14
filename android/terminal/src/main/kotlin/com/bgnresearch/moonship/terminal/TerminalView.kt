@@ -115,6 +115,7 @@ class TerminalView @JvmOverloads constructor(
             isFocusableInTouchMode = value && !previewOnly
             isFocusable = value && !previewOnly
             if (value) pages.warm()
+            access.contentChanged()
             invalidate()
         }
 
@@ -147,6 +148,7 @@ class TerminalView @JvmOverloads constructor(
                 if (destination == null) cancelInput()
                 else pages.warm()
             }
+            access.contentChanged()
             invalidate()
         }
 
@@ -166,6 +168,7 @@ class TerminalView @JvmOverloads constructor(
             if (field == value) return
             if (!value) touch.stop()
             field = value
+            access.contentChanged()
         }
     var modifiers = 0
         set(value) { field = value and 255 }
@@ -209,6 +212,7 @@ class TerminalView @JvmOverloads constructor(
     val readingHistory get() = pages.reading
     /** A route upgrade must wait for local IME composition to finish. */
     val hasComposingText get() = input.composing.isNotEmpty()
+    internal fun inputActionsChanged() = access.contentChanged()
     internal val pageStep get() = maxOf(1, (screen?.rows ?: 1) - 2)
     internal val acceptsInput get() = inputEnabled && isEnabled && !previewOnly && !detached && !releasing &&
         (awaitingScreen || screen?.isClosed == false)
@@ -434,6 +438,7 @@ class TerminalView @JvmOverloads constructor(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) cancelInput()
+        access.contentChanged()
         invalidate()
     }
 
@@ -448,6 +453,7 @@ class TerminalView @JvmOverloads constructor(
             restartEditor()
             pages.warm()
         }
+        access.contentChanged()
         invalidate()
     }
 
@@ -694,6 +700,13 @@ class TerminalView @JvmOverloads constructor(
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         access.initialize(info)
+    }
+
+    override fun findViewsWithText(outViews: ArrayList<View>, searched: CharSequence, flags: Int) {
+        val before = outViews.size
+        super.findViewsWithText(outViews, searched, flags)
+        if (outViews.size == before && flags and FIND_VIEWS_WITH_TEXT != 0 && access.contains(searched))
+            outViews.add(this)
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =

@@ -14,4 +14,10 @@
     <string name="terminal_open_link">Bağlantıyı aç</string>
     <string name="terminal_history_location">%2$d satırdan %1$d. satır</string>
     <string name="terminal_show_keyboard">Klavyeyi göster</string>
+    <string name="terminal_send_left">Sola ok tuşunu gönder</string>
+    <string name="terminal_send_right">Sağa ok tuşunu gönder</string>
+    <string name="terminal_send_up">Yukarı ok tuşunu gönder</string>
+    <string name="terminal_send_down">Aşağı ok tuşunu gönder</string>
+    <string name="terminal_send_enter">Enter tuşunu gönder</string>
+    <string name="terminal_send_escape">Escape tuşunu gönder</string>
 </resources>

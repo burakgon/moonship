@@ -6,4 +6,10 @@
     <item type="id" name="terminal_show_keyboard" />
     <item type="id" name="terminal_clear_selection" />
     <item type="id" name="terminal_open_link" />
+    <item type="id" name="terminal_send_left" />
+    <item type="id" name="terminal_send_right" />
+    <item type="id" name="terminal_send_up" />
+    <item type="id" name="terminal_send_down" />
+    <item type="id" name="terminal_send_enter" />
+    <item type="id" name="terminal_send_escape" />
 </resources>

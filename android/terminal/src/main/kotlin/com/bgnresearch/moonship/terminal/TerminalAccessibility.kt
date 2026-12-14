@@ -60,6 +60,14 @@ internal class AccessibleGrid(frame: TerminalFrame) {
         return TerminalPosition(first + cell / stride, minOf(columns - 1, cell % stride))
     }
 
+    /** A repaint below the reading cursor should not restart traversal. */
+    fun unchangedThrough(other: AccessibleGrid, end: Int): Boolean {
+        if (end < 0 || columns != other.columns || first != other.first ||
+            end > cells.size || end > other.cells.size || !text.regionMatches(0, other.text, 0, end)) return false
+        for (i in 0 until end) if (cells[i] != other.cells[i]) return false
+        return true
+    }
+
     fun offsets(range: TerminalSelection): IntRange? {
         val start = minOf(range.first, range.last)
         val end = maxOf(range.first, range.last)
@@ -118,14 +126,18 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     private var selected: TerminalSelection? = null
 
     private fun grid(): AccessibleGrid? {
+        if (view.awaitingScreen) return null
         val frame = view.pages.visible?.displayFrame ?: return null
         if (owner !== frame.identity || revision != frame.revision) {
+            val next = AccessibleGrid(frame)
+            if (owner !== frame.identity || cached?.unchangedThrough(next, maxOf(anchor, cursor)) != true) {
+                cursor = -1
+                anchor = -1
+                selected = null
+            }
             owner = frame.identity
             revision = frame.revision
-            cached = AccessibleGrid(frame)
-            cursor = -1
-            anchor = -1
-            selected = null
+            cached = next
         }
         val grid = cached ?: return null
         if (view.selection !== selected) {
@@ -135,6 +147,30 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             cursor = range?.let { it.last + 1 } ?: -1
         }
         return grid
+    }
+
+    fun contains(text: CharSequence) = !view.awaitingScreen && text.isNotEmpty() &&
+        (grid()?.text ?: view.pages.sliceText())?.contains(text, ignoreCase = true) == true
+
+    private val canSend get() = view.acceptsKeyboard && !view.awaitingScreen && !view.readingHistory &&
+        !view.hasComposingText && view.selection == null && view.screen?.synchronizedDrawing == false &&
+        (!view.isAttachedToWindow || view.hasFocus())
+
+    private val program: Boolean get() {
+        val page = view.screen ?: return false
+        return canSend && view.programScrollEnabled && (page.tracksMouse || page.alternate)
+    }
+
+    private fun scroll(forward: Boolean): Boolean {
+        if (program) {
+            val grid = view.projection ?: return false
+            val point = grid.hit((grid.left + grid.right) / 2, (grid.top + grid.bottom) / 2) ?: return false
+            return view.sendWheel(if (forward) -1 else 1, point)
+        }
+        if (forward && !view.readingHistory || !forward &&
+            (!view.pages.canScroll || view.pages.currentTop <= view.pages.start)) return false
+        view.scrollRows(if (forward) view.pageStep else -view.pageStep)
+        return true
     }
 
     private fun link(grid: AccessibleGrid): String? {
@@ -220,15 +256,26 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         val position = view.historyPosition
         val grid = grid()
         info.className = "android.widget.TextView"
-        info.text = grid?.text ?: view.pages.sliceText()
+        info.text = grid?.text ?: if (!view.awaitingScreen) view.pages.sliceText() else null
         info.hintText = context.getString(when {
             view.previewOnly -> R.string.terminal_preview
             view.readingHistory -> R.string.terminal_scrollback
             else -> R.string.terminal_name
         })
         info.isMultiLine = true
+        if (Build.VERSION.SDK_INT >= 33) info.isTextSelectable = view.canSelect && grid != null
+        // A content description can replace all navigable text in a
+        // screen reader. Keep the host's label separate from the output.
+        val label = view.contentDescription
+        if (!label.isNullOrBlank()) {
+            if (!view.previewOnly && !info.text.isNullOrBlank()) {
+                info.contentDescription = null
+                if (Build.VERSION.SDK_INT >= 28) info.paneTitle = label else info.hintText = label
+            } else info.contentDescription = label
+        }
+        if (!view.isEnabled) return
         info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, context.getString(R.string.terminal_activate)))
-        if (view.previewOnly || view.screen == null) return
+        if (view.previewOnly || view.screen == null || view.awaitingScreen) return
         if (view.canSelect) {
             info.movementGranularities = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or
                 AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE
@@ -247,9 +294,18 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             if (view.canSelect) info.addAction(AccessibilityAction.ACTION_COPY)
             info.addAction(AccessibilityAction(R.id.terminal_clear_selection, context.getString(R.string.terminal_clear_selection)))
         }
-        if (view.acceptsInput) {
+        if (view.acceptsKeyboard && !view.readingHistory) {
+            info.addAction(AccessibilityAction(R.id.terminal_show_keyboard, context.getString(R.string.terminal_show_keyboard)))
+        }
+        if (canSend) {
             info.addAction(AccessibilityAction.ACTION_PASTE)
-            if (position == null) info.addAction(AccessibilityAction(R.id.terminal_show_keyboard, context.getString(R.string.terminal_show_keyboard)))
+            for (key in keys) info.addAction(AccessibilityAction(key.id, context.getString(key.label)))
+        }
+        if (program) {
+            info.isScrollable = true
+            info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            return
         }
         info.isScrollable = view.pages.canScroll || position != null
         if (!info.isScrollable) return
@@ -261,7 +317,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             info.addAction(AccessibilityAction(R.id.terminal_live, context.getString(R.string.terminal_live)))
             info.addAction(AccessibilityAction(R.id.terminal_next_prompt, context.getString(R.string.terminal_next_prompt)))
         }
-        if (view.pages.currentTop > view.pages.start) {
+        if (view.pages.canScroll && view.pages.currentTop > view.pages.start) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
             info.addAction(AccessibilityAction(R.id.terminal_earliest, context.getString(R.string.terminal_earliest)))
             info.addAction(AccessibilityAction(R.id.terminal_previous_prompt, context.getString(R.string.terminal_previous_prompt)))
@@ -273,7 +329,8 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         if (action == AccessibilityNodeInfo.ACTION_CLICK) return null
         if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS ||
             action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) return null
-        if (!view.isEnabled || view.previewOnly) return false
+        if (!view.isEnabled || view.previewOnly || view.awaitingScreen) return false
+        keys.firstOrNull { it.id == action }?.let { return canSend && view.typeKey(it.code) }
         when (action) {
             AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY,
             AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY -> return traverse(action, args)
@@ -281,10 +338,10 @@ internal class TerminalAccessibility(private val view: TerminalView) {
                 val url = link(grid() ?: return false) ?: return false
                 view.callbacks.onLink(url)
             }
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> view.scrollRows(-view.pageStep)
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> view.scrollRows(view.pageStep)
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> return scroll(false)
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> return scroll(true)
             AccessibilityNodeInfo.ACTION_COPY -> return view.copySelection()
-            AccessibilityNodeInfo.ACTION_PASTE -> return view.acceptsInput && view.pasteClipboard()
+            AccessibilityNodeInfo.ACTION_PASTE -> return canSend && view.pasteClipboard()
             AccessibilityNodeInfo.ACTION_SET_SELECTION -> {
                 val a = args?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1) ?: -1
                 val b = args?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1) ?: -1
@@ -301,14 +358,27 @@ internal class TerminalAccessibility(private val view: TerminalView) {
                 if (!view.canSelect) return false
                 view.selectAll()
             }
-            R.id.terminal_clear_selection -> view.clearSelection()
-            R.id.terminal_earliest -> view.scrollToTop()
-            R.id.terminal_live -> view.scrollToBottom()
+            R.id.terminal_clear_selection -> if (view.selection != null) view.clearSelection() else return false
+            R.id.terminal_earliest -> if (view.pages.canScroll) view.scrollToTop() else return false
+            R.id.terminal_live -> if (view.readingHistory) view.scrollToBottom() else return false
             R.id.terminal_next_prompt -> return view.jumpPrompt(true)
             R.id.terminal_previous_prompt -> return view.jumpPrompt(false)
-            R.id.terminal_show_keyboard -> view.requestKeyboard()
+            R.id.terminal_show_keyboard ->
+                if (view.acceptsKeyboard && !view.readingHistory) view.requestKeyboard() else return false
             else -> return null
         }
         return true
+    }
+
+    private data class Key(val id: Int, val label: Int, val code: Int)
+    private companion object {
+        val keys = arrayOf(
+            Key(R.id.terminal_send_up, R.string.terminal_send_up, TerminalKey.UP),
+            Key(R.id.terminal_send_down, R.string.terminal_send_down, TerminalKey.DOWN),
+            Key(R.id.terminal_send_left, R.string.terminal_send_left, TerminalKey.LEFT),
+            Key(R.id.terminal_send_right, R.string.terminal_send_right, TerminalKey.RIGHT),
+            Key(R.id.terminal_send_enter, R.string.terminal_send_enter, TerminalKey.ENTER),
+            Key(R.id.terminal_send_escape, R.string.terminal_send_escape, TerminalKey.ESCAPE),
+        )
     }
 }
