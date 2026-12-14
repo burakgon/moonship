@@ -1,6 +1,10 @@
 package com.bgnresearch.moonship
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -9,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -106,14 +111,22 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         override fun onLost(network: Network) = changed()
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = changed()
         private fun changed() {
-            viewModelScope.launch {
-                val next = connectivity?.activeNetwork
-                val limited = connectivity?.isActiveNetworkMetered == true || power?.isPowerSaveMode == true
-                val changed = next != lastNetwork
-                lastNetwork = next
-                saved.forEach { it.network(next != null, limited, changed) }
-            }
+            viewModelScope.launch { refreshNetwork() }
         }
+    }
+    private val battery = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) refreshNetwork()
+        }
+    }
+    private val conserving get() = connectivity?.isActiveNetworkMetered == true || power?.isPowerSaveMode == true
+
+    private fun refreshNetwork() {
+        val next = connectivity?.activeNetwork
+        val changed = next != lastNetwork
+        lastNetwork = next
+        val limited = conserving
+        saved.forEach { it.network(next != null, limited, changed) }
     }
 
     init {
@@ -135,11 +148,14 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             }
         }
         connectivity?.registerDefaultNetworkCallback(listener)
+        ContextCompat.registerReceiver(application, battery, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
         saved.add(value)
+        value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
         return value
     }
@@ -163,6 +179,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             app.drafts.flush()
         }
         if (!value && settings.locked) locked = true
+        if (value) refreshNetwork()
         saved.forEach { it.foreground(value && !locked) }
         automatic()
     }
@@ -268,6 +285,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         connectivity?.unregisterNetworkCallback(listener)
+        app.unregisterReceiver(battery)
         reset()
         saved.forEach { it.close() }
     }

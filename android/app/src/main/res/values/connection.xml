@@ -107,6 +107,7 @@
     <string name="recovery_time">Last recovery</string>
     <string name="transfer_size">Received and sent</string>
     <string name="privacy_note">Diagnostics contain no terminal text or passwords.</string>
+    <string name="path_handovers">Verified route switches</string>
     <string name="restored_lists">Session list retries</string>
     <string name="restored_views">Restored terminal views</string>
     <string name="stalled_input">Missing key confirmations</string>

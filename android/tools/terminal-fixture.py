@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import termios
+import time
 import tty
 
 home = Path("/home/guest")
@@ -141,6 +142,9 @@ def relay(core):
     muted = set()
     remaining = {}
     held = {}
+    quiet = None
+    late_pong = None
+    delay_reply = False
 
     def trigger(action, terminal):
         try:
@@ -156,6 +160,7 @@ def relay(core):
         send(1, packet(3, stream))
 
     def client(kind, stream, data, raw):
+        nonlocal quiet, delay_reply
         if kind == 3:
             views.pop(stream, None)
             sidebars.discard(stream)
@@ -171,8 +176,16 @@ def relay(core):
             if tag == 9 and len(data) == 9:
                 views[stream] = terminal
                 event(f"trace-{terminal}", "attach")
+                if trigger("challenger", terminal):
+                    # Let the first route answer before a replacement
+                    # can finish authenticating. It must remain in charge.
+                    delay_reply = True
+                    (home / f"test-answer-{terminal}").touch()
             if tag in (18, 21):
                 event(f"trace-{terminal}", "focus")
+            if tag == 4 and trigger("blackout", terminal):
+                quiet = terminal
+                event(f"trace-{terminal}", "blackout")
             if tag == 4 and trigger("hold", terminal):
                 held[stream] = (terminal, bytearray())
             if tag == 4 and trigger("receipt", terminal):
@@ -183,6 +196,14 @@ def relay(core):
         send(sink, raw)
 
     def server(kind, stream, raw):
+        nonlocal late_pong, delay_reply
+        if quiet is not None:
+            if kind == 6:
+                late_pong = raw
+            return
+        if delay_reply and kind == 6:
+            delay_reply = False
+            time.sleep(0.32)
         if kind in (2, 3, 4) and stream in muted:
             return
         if kind == 3:
@@ -213,6 +234,10 @@ def relay(core):
                     server(kind, stream, raw)
                 else:
                     client(kind, stream, raw[9:], raw)
+        if quiet is not None and late_pong and trigger("answer", quiet):
+            event(f"trace-{quiet}", "resumed")
+            send(1, late_pong)
+            quiet = late_pong = None
         for stream, (terminal, data) in list(held.items()):
             if trigger("release", terminal):
                 send(1, data)
@@ -220,6 +245,14 @@ def relay(core):
         for stream, terminal in list(views.items()):
             if stream in muted:
                 continue
+            if quiet is None:
+                if trigger("bounce", terminal):
+                    (home / f"test-challenger-{terminal}").touch()
+                    quiet = terminal
+                elif trigger("quiet", terminal):
+                    quiet = terminal
+                if quiet is not None:
+                    event(f"trace-{terminal}", "quiet")
             for sidebar in sidebars - muted:
                 if trigger("list-tail", terminal):
                     muted.add(sidebar)

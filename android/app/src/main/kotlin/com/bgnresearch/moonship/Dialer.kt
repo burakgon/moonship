@@ -170,16 +170,29 @@ internal class Dialer(
         }
     }
 
-    suspend fun direct(timeoutMillis: Long = 2_000, preferred: String? = null): Connected {
+    suspend fun direct(
+        timeoutMillis: Long = 2_000,
+        preferred: String? = null,
+        replacingSilentPath: Boolean = false,
+    ): Connected {
         val access = profile.access ?: throw LinkException(Failure.Expired)
         val greeting = profile.greeting
         val selected = profile.selected?.takeIf { greeting != null }
         val proof = if (selected != null && greeting != null) Bridge.resumeProof(greeting, selected) else byteArrayOf()
-        return firstRoute(profile.directAddresses.sortedBy { it != preferred }) { host ->
+        val started = System.nanoTime()
+        fun remaining() = if (!replacingSilentPath) timeoutMillis else
+            (timeoutMillis - (System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+        return firstRoute(
+            profile.directAddresses.sortedBy { it != preferred },
+            delayMillis = if (replacingSilentPath) 0 else 65,
+            stopOnRejection = true,
+        ) { host ->
             val service = Direct(host, access.ticket)
             val channel = if (selected != null) Capability.Resume else Capability.Terminal
-            val stream = service.open(channel, proof, timeoutMillis)
-            val bridge = prepare(stream, selected)
+            val stream = service.open(channel, proof, remaining())
+            val bridge = Bridge.prepare(stream, profile.installation, profile.keeper, selected,
+                timeoutMillis = if (replacingSilentPath) remaining() else 12_000)
+            if (replacingSilentPath) bridge.proveRoute(remaining())
             Connected(host, direct = service, bridge = bridge, resumed = selected, fileAccess = stream.offersFiles)
         }
     }

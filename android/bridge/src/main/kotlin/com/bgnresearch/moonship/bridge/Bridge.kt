@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel as Queue
@@ -67,7 +68,7 @@ private class Subscription(
 class Bridge private constructor(
     private val pipe: BytePipe,
     val greeting: Greeting,
-    private val resumed: Int?,
+    private var resumed: Int?,
     private val dispatcher: CoroutineDispatcher,
     private val clock: () -> Long,
 ) : Closeable {
@@ -77,6 +78,9 @@ class Bridge private constructor(
     private val streams = mutableMapOf<Int, Subscription>()
     private var next = if (resumed == null) 1 else 3
     private var pending = 0
+    private var listening = false
+    private val initialPackets = ArrayList<Packet>()
+    private var initialBytes = 0
     private var started = false
     private var stopped = false
     private var paused = false
@@ -85,6 +89,10 @@ class Bridge private constructor(
     private var pongAt: Long? = null
     private var pingResult: CompletableDeferred<Double>? = null
     private var quietReported = false
+    private var quietCheck: Job? = null
+    private var lastAttempt: Long? = null
+    private var lastActivity: Long? = null
+    private var lastWrite: Long? = null
     private var returning = false
     private var writer: Int? = null
     private val receipts = Receipts()
@@ -95,7 +103,12 @@ class Bridge private constructor(
 
     val active get() = !stopped
     var interactive = true
+        set(value) {
+            field = value
+            if (!value) cancelQuietCheck()
+        }
     var fastRecovery = false
+    var conserving = false
     val awaitingInput get() = receipts.awaitingKey
     val canReplace get() = active && !awaitingInput && streams.values.none { it.blocksRecovery }
     var lastProgress = clock()
@@ -111,7 +124,7 @@ class Bridge private constructor(
     var onLostInput: (Set<Int>) -> Unit = {}
     var onReceiptTimeout: (hadKeys: Boolean) -> Unit = {}
     var onLatency: (Double) -> Unit = {}
-    var onQuiet: () -> Unit = {}
+    var onQuiet: (() -> Unit)? = null
     var onProgress: () -> Unit = {}
     var onSizeError: (Int) -> Unit = {}
 
@@ -147,6 +160,28 @@ class Bridge private constructor(
         }
     }
 
+    /** An idle route has no subscriptions or input. During a handover only
+     * the read-only sidebar and selected snapshot can be reserved. Buffer
+     * their initial packets until a fresh, matching pong proves the route
+     * and the owner registers the real stream callbacks. */
+    suspend fun proveRoute(timeoutMillis: Long, reserve: Int? = null): Double {
+        verify(active && !started && streams.isEmpty(), Failure.Offline)
+        verify(reserve == null || resumed == null || reserve == resumed, Failure.Conflict)
+        if (!listening) listen()
+        return try {
+            if (reserve != null && resumed == null) {
+                verify(next == 1 && reserve >= 0)
+                resumed = reserve
+                next = 3
+                send(Packet.request(Request.sidebar(), 1) + Packet.request(Request.attach(reserve), 2))
+            }
+            ping(timeoutMillis)
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
+    }
+
     /** Register the initial sidebar and selected grid callbacks before start(). */
     fun start() {
         verify(active && !started)
@@ -154,6 +189,28 @@ class Bridge private constructor(
         if (resumed != null) {
             for (id in 1..2) if (id !in streams) send(Packet.make(3, id))
         }
+        if (!listening) listen()
+        for (packet in initialPackets) if (active) {
+            try {
+                receive(packet)
+            } catch (error: LinkException) {
+                stop(error)
+            }
+        }
+        initialPackets.clear()
+        initialBytes = 0
+        if (!active) return
+        scope.launch {
+            while (isActive) {
+                delay(heartbeatInterval(clock()))
+                if (active && !paused) tick()
+            }
+        }
+        probe()
+    }
+
+    private fun listen() {
+        listening = true
         scope.launch(Dispatchers.IO) {
             try {
                 for (bytes in queue) {
@@ -178,21 +235,21 @@ class Bridge private constructor(
                         if (!active) return@withContext
                         receivedBytes += count
                         lastProgress = clock()
-                        if (quietReported) { quietReported = false; onProgress() }
-                        for (packet in batch) if (active) receive(packet)
+                        if (quietReported) cancelQuietCheck()
+                        for (packet in batch) if (active) {
+                            if (!started && packet.kind in 2..3) {
+                                verify(packet.kind == 2 && resumed != null && packet.id in 1..2, Failure.Ended)
+                                initialBytes += packet.body.size
+                                verify(initialBytes <= 2 * MIB && initialPackets.size < 4096, Failure.Overflow)
+                                initialPackets += packet
+                            } else receive(packet)
+                        }
                     }
                 }
             } catch (error: Exception) {
                 if (isActive) withContext(dispatcher) { stop(error.asLinkError()) }
             }
         }
-        scope.launch {
-            while (isActive) {
-                delay(if (interactive) 500L else 1_000L)
-                if (active && !paused) tick()
-            }
-        }
-        probe()
     }
 
     private fun send(bytes: ByteArray) {
@@ -212,9 +269,10 @@ class Bridge private constructor(
 
     private fun open(request: Request, single: Boolean, receive: Delivery): Int {
         verify(active, Failure.Offline)
-        val offered = if (started || single || resumed == null) null else when {
+        val reserved = resumed
+        val offered = if (started || single || reserved == null) null else when {
             request.tag == 19 && 1 !in streams -> 1
-            request.tag == 9 && 2 !in streams && request.frame.contentEquals(Request.attach(resumed).frame) -> 2
+            request.tag == 9 && 2 !in streams && request.frame.contentEquals(Request.attach(reserved).frame) -> 2
             else -> null
         }
         val id = offered ?: allocate()
@@ -300,6 +358,7 @@ class Bridge private constructor(
             val stream = streams[id] ?: return // reply crossed a close
             pending += packet.body.size
             verify(pending <= 80 * MIB, Failure.Overflow)
+            if (stream.progress?.sidebar == false) lastActivity = lastProgress
             stream.progress?.received(lastProgress)
             stream.tail.append(packet.body)
             while (streams[id] === stream) {
@@ -375,7 +434,10 @@ class Bridge private constructor(
             streams[stream] = Subscription(false, false, false, null, ::written)
         }
         val frame = Packet.request(Request.write(id, bytes), writer ?: return false, opening)
-        receipts.add(id, bytes.size, wheel, clock())
+        val sent = clock()
+        lastActivity = sent
+        if (!wheel) lastWrite = sent
+        receipts.add(id, bytes.size, wheel, sent)
         send(frame)
         return active
     }
@@ -429,15 +491,16 @@ class Bridge private constructor(
 
     fun pause() {
         paused = true
+        cancelQuietCheck()
         pingAt = null
         pingResult?.cancel()
         pingResult = null
     }
 
     fun probe(fresh: Boolean = false) {
-        if (!active || !started) return
+        if (!active || !listening) return
         if (fresh) {
-            returning = paused
+            returning = returning || paused
             if (paused) {
                 val resume = clock()
                 for (stream in streams.values) stream.progress?.received(resume)
@@ -448,12 +511,14 @@ class Bridge private constructor(
             pingResult = null
         }
         if (paused || (!fresh && pingAt != null)) return
+        cancelQuietCheck()
         pingAt = clock()
         send(Packet.make(5, ++pingSerial))
+        if (active && started && interactive) checkSilence(pingSerial)
     }
 
     suspend fun ping(millis: Long = 3_000): Double = withContext(dispatcher) {
-        verify(active && started, Failure.Offline)
+        verify(active && listening, Failure.Offline)
         probe(fresh = true)
         verify(active, Failure.Offline)
         val waiter = CompletableDeferred<Double>()
@@ -462,6 +527,45 @@ class Bridge private constructor(
             withTimeoutOrNull(millis) { waiter.await() } ?: throw LinkException(Failure.Timeout)
         } finally {
             if (pingResult === waiter) pingResult = null
+        }
+    }
+
+    private val fast get() = interactive && !paused && fastRecovery
+
+    private fun recent(now: Long) = !conserving && lastActivity?.let { now - it < 1_000 } == true
+
+    internal fun heartbeatInterval(now: Long) = PathChecks.heartbeat(fast, recent(now), latency?.toLong())
+
+    private fun cancelQuietCheck() {
+        quietCheck?.cancel()
+        quietCheck = null
+        if (quietReported) {
+            quietReported = false
+            onProgress()
+        }
+    }
+
+    private fun checkSilence(serial: Int) {
+        val check = onQuiet ?: return
+        val now = clock()
+        if (lastAttempt?.let { now - it < 15_000 } == true) return
+        val wait = PathChecks.quietDelay(latency?.toLong(), returning, fast, recent(now)) ?: return
+        quietCheck = scope.launch {
+            var remaining = wait
+            while (isActive) {
+                delay(remaining)
+                if (!interactive || paused || serial != pingSerial || pingAt == null || !canReplace) return@launch
+                // A single late response between keystrokes is insufficient
+                // evidence for replacing an active, ordered transport.
+                val at = clock()
+                val grace = if (returning) null else lastWrite?.plus(1_000L)
+                remaining = maxOf(lastProgress + wait, grace ?: 0L) - at
+                if (remaining > 0) continue
+                quietReported = true
+                lastAttempt = at
+                check()
+                return@launch
+            }
         }
     }
 
@@ -478,14 +582,6 @@ class Bridge private constructor(
             if (waiting >= 12_000L || (interactive && !grace && waiting >= maxOf(budget, slow) && silent >= 2_000L)) {
                 stop(LinkException(Failure.Timeout))
                 return
-            }
-            val minimum = if (returning) 180L else 750L
-            val threshold = maxOf(minimum, (latency?.toLong() ?: 0L) * if (fastRecovery) 2 else 8)
-            if (!quietReported && interactive && canReplace && (fastRecovery || latency != null) &&
-                waiting >= threshold && silent >= threshold
-            ) {
-                quietReported = true
-                onQuiet()
             }
         } else if (interactive || now - (pongAt ?: 0) >= 5_000) probe()
         if (writer != null && receipts.stalled(now, latency?.toLong() ?: 0L)) {
@@ -509,6 +605,7 @@ class Bridge private constructor(
     fun stop(error: LinkException) {
         if (stopped) return
         stopped = true
+        cancelQuietCheck()
         queue.cancel()
         pipe.close()
         scope.cancel()

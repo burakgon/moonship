@@ -4,10 +4,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.bgnresearch.moonship.bridge.Capability
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.readExactly
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
 import com.bgnresearch.moonship.terminal.TerminalKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -251,7 +256,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         val original = ui.runOnUiThread { host.bridge!! }
         remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", "/home/guest") }
         ui.runOnUiThread {
-            original.stop(com.bgnresearch.moonship.bridge.LinkException(Failure.Ended))
+            original.stop(LinkException(Failure.Ended))
         }
         waitFor("initial list is retried on the new live connection") {
             host.interactive && host.bridge !== original && host.health.restoredLists == 1 &&
@@ -291,5 +296,125 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ui.onNodeWithText(ui.activity.getString(R.string.restored_lists)).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Choose a profile", substring = true).assertDoesNotExist()
         capture("restored-sidebar-diagnostics")
+    }
+
+    @Test fun directSilentRouteChangesOnlyAfterTheVerifiedCandidateAnswers() {
+        val owner = open(true)
+        waitFor("command confirmed") { !host.bridge!!.awaitingInput }
+        val stable = ui.runOnUiThread { host.bridge!! }
+        val token = ui.runOnUiThread { host.connectionId }
+        val auxiliary = runBlocking(Dispatchers.Main) {
+            host.bind(token, host.directService().open(Capability.Latency))
+        }
+        auxiliary.use { independent ->
+            marker("quiet", owner)
+            waitFor("new Direct path answers without a normal reconnect") {
+                host.interactive && host.bridge !== stable && host.link?.resumed == owner.id && owner === session &&
+                    owner.ready && owner.view?.inputEnabled == true && owner.issue == null
+            }
+            ui.runOnUiThread {
+                assertEquals(1, host.health.handovers)
+                assertEquals(0, host.health.interruptions)
+                assertEquals(token, host.connectionId)
+                assertFalse(stable.active)
+                assertTrue(host.health.recovered!! < 1_800L)
+            }
+            val bytes = "separate".encodeToByteArray()
+            independent.write(bytes)
+            assertArrayEquals(bytes, independent.readExactly(bytes.size))
+        }
+        val trace = events("trace-${owner.id}")
+        assertEquals(2, trace.count { it == "attach" })
+        assertEquals(1, trace.count { it == "quiet" })
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertPromptKeys(owner)
+        ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
+        ui.onNodeWithText(ui.activity.getString(R.string.path_handovers)).performScrollTo().assertIsDisplayed()
+        capture("recovered-route")
+    }
+
+    @Test fun directOriginalProgressWinsWhileAnAlternativeIsStillProbing() {
+        val owner = open(true)
+        waitFor("command confirmed") { !host.bridge!!.awaitingInput }
+        val stable = ui.runOnUiThread { host.bridge!! }
+        marker("bounce", owner)
+        waitEvent(owner, "resumed")
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("confirmed input on the original path") {
+            owner.screen?.text?.contains("Mark 1") == true && !stable.awaitingInput && owner.issue == null
+        }
+        assertPromptKeys(owner)
+        ui.runOnUiThread {
+            assertSame(stable, host.bridge)
+            assertEquals(0, host.health.handovers)
+            assertEquals(0, host.health.interruptions)
+        }
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        assertEquals(listOf("attach", "resumed"), events("trace-${owner.id}").dropWhile { it != "quiet" }.drop(1))
+    }
+
+    private fun waitEvent(owner: Session, label: String) {
+        ui.waitUntil(8_000) {
+            // The fixture writes its trace exactly as the challenger
+            // opens. A protected file read can straddle that append.
+            try {
+                label in events("trace-${owner.id}")
+            } catch (error: LinkException) {
+                if (error.failure != Failure.FileChanged) throw error
+                false
+            }
+        }
+    }
+
+    @Test fun directLostRouteWithOutstandingKeyNeverRepeatsUnconfirmedInput() {
+        val owner = open(true)
+        waitFor("command confirmed") { !host.bridge!!.awaitingInput }
+        val stable = ui.runOnUiThread { host.bridge!! }
+        marker("blackout", owner)
+        ui.runOnUiThread {
+            assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x"))
+            assertTrue(stable.awaitingInput)
+        }
+        waitFor("ordinary reconnect requires user review after a lost receipt") {
+            host.interactive && host.bridge !== stable && owner === session && owner.ready &&
+                owner.issue == InputIssue.Uncertain && owner.view?.inputEnabled == false &&
+                owner.screen?.text?.contains("Mark 1") == true
+        }
+        ui.runOnUiThread {
+            assertEquals(0, host.health.handovers)
+            assertEquals(1, host.health.interruptions)
+            assertFalse(owner.write("x".encodeToByteArray()))
+        }
+        assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
+        capture("unconfirmed-route")
+        press("terminal-continue")
+        waitFor("explicit resumption") { owner.issue == null && owner.view?.inputEnabled == true }
+        ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
+        waitFor("second deliberate key confirmed") {
+            owner.screen?.text?.contains("Mark 2") == true && !host.bridge!!.awaitingInput
+        }
+        assertEquals(2, events("prompt-events-${owner.id}").count { it == "mark" })
+    }
+
+    @Test fun directForegroundHandoverDoesNotAcceptInputWhileAwaitingProof() {
+        val owner = open(true)
+        waitFor("command confirmed") { !host.bridge!!.awaitingInput }
+        val original = ui.runOnUiThread { host.bridge!! }
+        marker("quiet", owner)
+        waitEvent(owner, "quiet")
+        ui.runOnUiThread {
+            host.foreground(false)
+            assertFalse(owner.paste("x"))
+            host.foreground(true)
+            assertFalse(owner.write(byteArrayOf(120)))
+            assertFalse(original.write(owner.id, byteArrayOf(120)))
+        }
+        waitFor("return from background validated on replacement route") {
+            host.health.handovers == 1 && host.interactive && session === owner && owner.ready &&
+                owner.view?.inputEnabled == true && owner.issue == null && host.bridge !== original
+        }
+        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
+        assertPromptKeys(owner)
+        assertFalse("mark" in events("prompt-events-${owner.id}"))
     }
 }
