@@ -57,6 +57,11 @@ speed or ease of use by performing the task under the same conditions.
   describes managing forwards across hosts. Test a port created in one
   session from another session. Include an interrupted connection,
   cancellation and a filter that hides another port.
+- Check the terminal and preview independently. Interrupt the preview
+  route during output, then switch networks while both are active.
+  Verify the selected terminal and the original preview address.
+  Delay the web server after it accepts a request and check it receives
+  the request just once. Include a file transfer during the delay.
 - Test both an explicit choice and the empty state. Type a port while
   the list is loading. Return on an empty result, changing HTTP to HTTPS
   or pressing Escape should never make a request to a candidate server.

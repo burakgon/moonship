@@ -1,5 +1,6 @@
 import Foundation
 import MoonshipLink
+import NIOSSH
 import Network
 
 /// A listener forwards a single remote loopback port. Neither the address
@@ -165,6 +166,17 @@ public final class PortForward {
         observe(source)
     }
 
+    /// Hand over a live listener before the silent SSH socket is closed.
+    /// Already relaying clients stay bound to their original channel. A
+    /// connection that has not yet sent a byte may finish opening below.
+    public func replace(_ old: SSHSession, with new: SSHSession) {
+        guard lifetime == .recoverable, session === old, old !== new, new.active,
+            new.account == account, localPort != 0
+        else { return }
+        session = new
+        observe(new)
+    }
+
     public func resume(preview incoming: DirectPreview) throws {
         if preview == incoming, active { return }
         guard lifetime == .recoverable, localPort != 0, let deadline, deadline > .now, incoming.ticket.valid,
@@ -226,8 +238,23 @@ public final class PortForward {
                     return
                 }
                 guard let session else { return }
-                let pipe = try await session.open(.forward(port: remotePort, ipv6: ipv6))
+                let request = SSHRequest.forward(port: remotePort, ipv6: ipv6)
+                let pipe: SSHPipe
+                do {
+                    pipe = try await session.open(request)
+                } catch {
+                    // No local bytes have been read. Never replay a write,
+                    // reconnect a closed listener or retry a server refusal.
+                    guard !Task.isCancelled, !(error is CancellationError), !session.active,
+                        (error as? NIOSSHError)?.type != .channelSetupRejected,
+                        let self, self.lifetime == .recoverable, self.localPort != 0,
+                        let replacement = self.session, replacement.active,
+                        replacement !== session, replacement.account == session.account
+                    else { throw error }
+                    pipe = try await replacement.open(request)
+                }
                 defer { pipe.close() }
+                try Task.checkCancellation()
                 try await Self.relay(client, pipe)
             } catch {
                 // Connection errors are surfaced to the WebView by closing

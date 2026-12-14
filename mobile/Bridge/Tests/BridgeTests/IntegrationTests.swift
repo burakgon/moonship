@@ -630,6 +630,8 @@ private func credentials() throws -> (Endpoint, Credential) {
         }
         let borrowed = try await PreparedBridge.borrowing(original.session, on: endpoint, greeting: greeting)
         #expect(borrowed.session === original.session && borrowed.bridge.ready && borrowed.bridge.sentBytes == 9)
+        #expect(await original.session.responds(withinMilliseconds: 800))
+        #expect(activeFile.active && original.client.ready)
         borrowed.pipe.close()
         try await original.session.probe()
         #expect(activeFile.active && original.client.ready)
@@ -1046,9 +1048,12 @@ private func credentials() throws -> (Endpoint, Credential) {
         let session = try await SSHSession.connect(to: endpoint, using: credential)
         defer { session.close() }
         let fixture = """
-            import http.server,socket
+            import http.server,socket,time
             class Handler(http.server.BaseHTTPRequestHandler):
                 def do_GET(self):
+                    if self.path == '/slow':
+                        print('accepted')
+                        time.sleep(1)
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write('Moonship ✓'.encode())
@@ -1057,7 +1062,7 @@ private func credentials() throws -> (Endpoint, Credential) {
             server = Local(('\(ipv6 ? "::1":"127.0.0.1")',0),Handler)
             print(server.server_port)
             server.timeout = 10
-            for _ in range(3):
+            for _ in range(4):
                 server.handle_request()
             """
         let server = try await session.open(.execute("python3 -I -u -c " + Shell.quote(fixture)))
@@ -1084,6 +1089,18 @@ private func credentials() throws -> (Endpoint, Credential) {
         let request = URLRequest(url: testURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
         let (page, _) = try await URLSession.shared.data(for: request)
         #expect(page == content)
+        let slowURL = try #require(URL(string: "http://127.0.0.1:\(before)/slow"))
+        async let slow = URLSession.shared.data(for: URLRequest(url: slowURL, timeoutInterval: 5))
+        for try await event in server.output {
+            guard case .bytes(let bytes) = event else { continue }
+            try #require(String(decoding: bytes, as: UTF8.self).contains("accepted"))
+            break
+        }
+        try await Task.sleep(for: .milliseconds(550))
+        #expect(first.hasEstablishedChannels)
+        #expect(!first.hasStalledForward)
+        let (delayed, _) = try await slow
+        #expect(delayed == content)
         first.close()
         await first.waitUntilClosed()
         retained.suspend()
@@ -1196,6 +1213,15 @@ private func credentials() throws -> (Endpoint, Credential) {
         try await relay.send(Data("stop\n".utf8))
         guard case .bytes(let muted) = try await reader.next() else { throw BridgeFailure.ended }
         #expect(muted == Data("muted\n".utf8))
+        let stalled = Task { try await link.session.open(.forward(port: port, ipv6: false)) }
+        defer { stalled.cancel() }
+        try await Task.sleep(for: .milliseconds(550))
+        #expect(link.session.hasEstablishedChannels)
+        #expect(link.session.hasStalledForward)
+        let probe = ContinuousClock.now
+        #expect(!(await link.session.responds(withinMilliseconds: 200)))
+        #expect(probe.duration(to: .now) < .seconds(1))
+        #expect(link.session.active && link.client.ready && child.active)
         let start = ContinuousClock.now
         link.client.close(BridgeFailure.timeout)
         await link.reader?.value
@@ -1208,6 +1234,12 @@ private func credentials() throws -> (Endpoint, Credential) {
         await child.waitUntilClosed()
         let total = start.duration(to: .now)
         #expect(total < .seconds(1))
+        stalled.cancel()
+        if let opened = try? await stalled.value {
+            opened.close()
+            Issue.record("A silent, cancelled forward opened")
+        }
+        #expect(!link.session.hasStalledForward)
         print("timing • local close during silence, Bridge \(pipeTime), including jump \(total)")
         try? await relay.send(Data("done\n".utf8))
     }

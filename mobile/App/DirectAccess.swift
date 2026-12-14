@@ -104,18 +104,28 @@ struct DirectRetry {
     private var last: ContinuousClock.Instant?
     private var earliest: ContinuousClock.Instant?
     private var shortLived = false
+    private var alternate: (excluding: String, after: ContinuousClock.Instant)?
+    private var identityHold: ContinuousClock.Instant?
 
-    // Give the first interruption a quick return. Two consecutive short
-    // connections are evidence of a flapping path. A sustained session
-    // earns a fresh retry budget, even after a long spell on SSH.
-    mutating func lost(after liveFor: Duration, at now: ContinuousClock.Instant = .now, conserving: Bool) {
-        guard liveFor < .seconds(10) else {
-            self = Self()
+    // A live terminal has proved the route, even if the previous dial
+    // needed minutes of backoff. Protect a repeatedly failing address
+    // without making a second paired address inherit the same penalty.
+    mutating func lost(
+        on host: String, after liveFor: Duration, at now: ContinuousClock.Instant = .now, conserving: Bool
+    ) {
+        failures = 0
+        alternate = nil
+        if liveFor >= .seconds(10) {
+            last = nil
+            earliest = nil
+            shortLived = false
             return
         }
-        let delay: Duration = shortLived || conserving ? .seconds(15) : .seconds(3)
+        if shortLived && !conserving {
+            alternate = (host, now + .seconds(3))
+        }
+        earliest = now + .seconds(shortLived || conserving ? 15 : 3)
         shortLived = true
-        earliest = max(earliest ?? now, now + delay)
     }
 
     mutating func pathChanged(at now: ContinuousClock.Instant = .now) {
@@ -123,20 +133,44 @@ struct DirectRetry {
         if let last, now - last < .seconds(3) { return }
         failures = 0
         shortLived = false
+        alternate = nil
         earliest = now
     }
 
-    mutating func begin(at now: ContinuousClock.Instant = .now, conserving: Bool) -> Bool {
-        guard earliest.map({ now >= $0 }) ?? true else { return false }
+    /// The caller resolves an explicit Direct address before asking.
+    /// A failed alternate check leaves the normal retry deadline intact.
+    mutating func begin(
+        _ routes: [Endpoint], at now: ContinuousClock.Instant = .now, conserving: Bool
+    ) -> [Endpoint] {
+        guard !routes.isEmpty, identityHold.map({ now >= $0 }) ?? true else { return [] }
+        if let earliest, now < earliest {
+            guard !conserving, let alternate, now >= alternate.after,
+                earliest - now >= .seconds(3),
+                let other = routes.first(where: { !Self.sameHost($0.host, alternate.excluding) })
+            else { return [] }
+            self.alternate = nil
+            last = now
+            return [other]
+        }
+        alternate = nil
         last = now
         let seconds = min(120, (conserving ? 12 : 4) << failures)
         earliest = now + .seconds(seconds)
         failures = min(5, failures + 1)
-        return true
+        return routes
+    }
+
+    private static func sameHost(_ first: String, _ second: String) -> Bool {
+        let brackets = CharacterSet(charactersIn: "[]")
+        let a = first.trimmingCharacters(in: brackets)
+        let b = second.trimmingCharacters(in: brackets)
+        if let address = IPv6Address(a) { return address == IPv6Address(b) }
+        return a.caseInsensitiveCompare(b) == .orderedSame
     }
 
     mutating func deferRetry(until date: ContinuousClock.Instant) {
-        earliest = date
+        identityHold = date
+        alternate = nil
     }
 }
 
@@ -172,11 +206,10 @@ struct DirectConnection: Sendable {
     }
 
     static func open(
-        using access: DirectAccess, routes: [Endpoint], keeper: Data?, selected: TerminalID?,
+        using access: DirectAccess, destinations endpoints: [Endpoint], keeper: Data?, selected: TerminalID?,
         budget: Duration
     ) async throws -> Self? {
         let start = ContinuousClock.now
-        let endpoints = access.routes(routes)
         let timeout = budget
         return try await withThrowingTaskGroup(of: Self?.self) { group in
             for (index, route) in endpoints.prefix(2).enumerated() {

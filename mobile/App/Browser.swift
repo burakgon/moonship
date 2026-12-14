@@ -222,6 +222,10 @@ final class Browser {
         for page in pages where !keepingSSH || page.forward?.usesDirect == true { page.forward?.suspend() }
     }
 
+    func replaceSSHPreviews(_ old: SSHSession, with new: SSHSession) {
+        for page in pages { page.forward?.replace(old, with: new) }
+    }
+
     func resumePreviews(direct: DirectDestination) {
         for page in pages {
             guard let forward = page.forward, let server = forward.developmentServer, forward.localPort != 0,
