@@ -24,10 +24,14 @@ internal class ProgramScroll(
     private val alternate = screen.alternate
     private val columns = screen.columns
     private val rows = screen.rows
+    private val generation = view.inputGeneration
+    private val painter = view.painter
+    private val scale = view.projection?.scale
+    private val animate = !view.style.reduceMotion && (!view.isHardwareAccelerated || Build.VERSION.SDK_INT >= 28)
     private var previous: Picture? = null
     private var current: Picture? = null
     private var band: RowTranslation? = null
-    private var text = screen.text.split('\n')
+    private var text = if (screen.synchronizedDrawing) emptyList() else screen.text.split('\n')
     private var travel = 0f
     private var displayed = 0f
     private var dirty = false
@@ -35,9 +39,12 @@ internal class ProgramScroll(
     private var lastResponse = 0L
     private var lastRequest = 0L
     private var coast = 0.0
+    private var following = false
     val isReleased get() = released != 0L
+    val needsFrame get() = isReleased || following
 
-    private val valid get() = view.screen === screen && view.acceptsPointer && view.programScrollEnabled &&
+    private val valid get() = view.screen === screen && view.inputGeneration == generation && view.painter === painter &&
+        view.acceptsPointer && view.programScrollEnabled && view.projection?.scale == scale &&
         !view.readingHistory && view.selection == null && screen.alternate == alternate &&
         screen.tracksMouse && screen.columns == columns && screen.rows == rows
 
@@ -47,6 +54,11 @@ internal class ProgramScroll(
         val steps = motion.advance(pixels / rowHeight)
         motion.constrain(band?.distance ?: 0)
         if (steps == 0) return true
+        // A local or very fast remote program may reply synchronously,
+        // before Android has drawn the first frame of this drag.
+        if (lastRequest == 0L && animate && current == null) {
+            screen.displayFrame?.takeIf { it.imageCount == 0 }?.let { current = record(it) }
+        }
         lastRequest = SystemClock.uptimeMillis()
         return view.sendWheel(steps, point)
     }
@@ -59,6 +71,7 @@ internal class ProgramScroll(
     }
 
     private fun receive(now: Long) {
+        if (screen.synchronizedDrawing) return
         dirty = false
         val next = screen.text.split('\n')
         if (text != next) {
@@ -102,25 +115,25 @@ internal class ProgramScroll(
         displayed = (displayed + (target - displayed) * follow)
             .coerceIn(minOf(-overlap, 0).toFloat(), maxOf(-overlap, 0).toFloat())
         if (abs(displayed - target) * rowHeight < 0.5f) displayed = target
+        following = displayed != target
         view.invalidate()
         return !settling || displayed != 0f
     }
 
+    private fun record(f: TerminalFrame) = Picture().also {
+        val canvas = it.beginRecording(columns * painter.cellWidth, rows * painter.cellHeight)
+        try {
+            painter.drawGrid(canvas, screen, f, true)
+            painter.caret(canvas, f, "", android.graphics.RectF())
+        } finally { it.endRecording() }
+    }
+
     fun draw(canvas: Canvas, page: TerminalScreen, f: TerminalFrame): Boolean {
-        if (page !== screen || !valid || view.style.reduceMotion || f.imageCount != 0 ||
+        if (page !== screen || !valid || !animate || f.imageCount != 0 ||
             canvas.isHardwareAccelerated && Build.VERSION.SDK_INT < 28) return false
         if (dirty) receive(SystemClock.uptimeMillis())
-        val painter = view.painter
         val width = columns * painter.cellWidth
-        val height = rows * painter.cellHeight
-        val picture = current ?: Picture().also {
-            val record = it.beginRecording(width, height)
-            try {
-                painter.drawGrid(record, page, f, true)
-                painter.caret(record, f, "", android.graphics.RectF())
-            } finally { it.endRecording() }
-            current = it
-        }
+        val picture = current ?: record(f).also { current = it }
         val area = band
         val old = previous
         canvas.drawPicture(picture)

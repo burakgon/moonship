@@ -192,7 +192,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         view.clearSelection()
         val hit = contact
         when {
-            ownsWheel && screen.tracksMouse && hit != null -> {
+            ownsWheel && screen.tracksMouse && hit != null && screen.columns * screen.rows <= 65536 -> {
                 mode = Mode.PROGRAM
                 program = ProgramScroll(view, screen, hit, rowHeight)
             }
@@ -350,7 +350,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val program = program
         if (program != null) {
             if (!program.tick(dt)) stop()
-            else if (program.isReleased) wake()
+            else if (program.needsFrame) wake()
         } else if (pages.moving) {
             val dragging = mode == Mode.PAN
             val delta = if (!dragging && isGliding()) -velocity.travel(dt) / rowHeight else 0.0
