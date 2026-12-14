@@ -1,0 +1,33 @@
+<resources>
+    <string name="discover_title">Bilgisayar bul</string>
+    <string name="discover_hint">Yerel ağ veya Tailscale</string>
+    <string name="discover_local">Yakında</string>
+    <string name="discover_local_hint">Bu ağda Moonship veya SSH paylaşan bilgisayarları bulun. Bu ekrandan ayrılınca arama durur.</string>
+    <string name="discover_start">Bu ağda ara</string>
+    <string name="discover_stop">Aramayı durdur</string>
+    <string name="discover_wait">Bilgisayarlar aranıyor. Bilgisayarda Moonship’i açık tutun veya aşağıdan adresini girin.</string>
+    <string name="discover_local_failed">Yakındaki bilgisayarlar bulunamıyor. Yerel ağ iznini kontrol edin veya adresi kendiniz girin.</string>
+    <string name="discover_resolve_failed">Bu bilgisayardan kullanılabilir bir yerel adres alınamadı. Tekrar deneyin veya adresini girin.</string>
+    <string name="discover_tail_hint">Tailscale ağındaki çevrimiçi cihazları görmek için bağlı bir bilgisayar seçin. Bir durum dosyası da açabilirsiniz.</string>
+    <string name="discover_tail_failed">Tailscale durumu okunamadı. Seçtiğiniz bilgisayarda Tailscale’in çalıştığını kontrol edin.</string>
+    <string name="discover_source_changed">Kaynak bağlantısı değişti. Bilgisayarı tekrar seçin.</string>
+    <string name="discover_source">Bilgisayardan al</string>
+    <string name="discover_import">Durum dosyası aç</string>
+    <string name="discover_imported">Dosyadan alınan durum</string>
+    <string name="discover_import_hint">%1$s çıktısını içeren bir dosya seçin. Moonship dosyayı bu cihazda okur ve kopyasını saklamaz.</string>
+    <string name="discover_file_failed">En fazla 4 MB olan güncel bir Tailscale durum JSON dosyası seçin.</string>
+    <string name="discover_review">Adres seçimi bağlantı formunu doldurur. Giriş yapmadan önce bilgisayarı doğrularsınız.</string>
+    <string name="discover_change">Kaynağı değiştir</string>
+    <string name="discover_servers">Geliştirme sunucularını bul</string>
+    <string name="discover_verified_only">Yalnızca doğrulananlar</string>
+    <string name="discover_online">Çevrimiçi bilgisayarlar</string>
+    <string name="discover_export">Dosya alındığında çevrimiçi</string>
+    <string name="discover_tail_services">Çevrimiçi, Tailscale’e bağlı demektir. Otomatik kontrol yalnızca daha önce eşleştirdiğiniz bilgisayarlarda yapılır.</string>
+    <string name="discover_offline">Bu adresler bir dosyadan alındı. Bağlantılar kontrol edilmedi.</string>
+    <string name="discover_not_checked">Hizmet doğrulanmadı</string>
+    <string name="discover_confirmed">Doğrulandı · %1$s</string>
+    <string name="discover_advertised">SSH anahtarı duyuruldu</string>
+    <string name="discover_direct_hint">Direct ile eşleştirmek için bu bilgisayardaki kodu tarayın veya adresi SSH bağlantısında kullanın.</string>
+    <string name="discover_use">Adresi SSH için kullan</string>
+    <string name="discover_open">%1$s bilgisayarını aç</string>
+</resources>

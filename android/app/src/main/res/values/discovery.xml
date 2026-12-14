@@ -1,0 +1,33 @@
+<resources>
+    <string name="discover_title">Find computers</string>
+    <string name="discover_hint">Local network or Tailscale</string>
+    <string name="discover_local">Nearby</string>
+    <string name="discover_local_hint">Find computers sharing Moonship or SSH on this network. Discovery stops when you leave this screen.</string>
+    <string name="discover_start">Search this network</string>
+    <string name="discover_stop">Stop searching</string>
+    <string name="discover_wait">Looking for computers. Keep Moonship open on the computer, or enter its address below.</string>
+    <string name="discover_local_failed">Local discovery is unavailable. Check local network access or enter the address manually.</string>
+    <string name="discover_resolve_failed">This computer didn’t return a usable local address. Try again or enter its address.</string>
+    <string name="discover_tail_hint">Choose a connected computer to see online devices in its Tailscale network. You can also import a status file.</string>
+    <string name="discover_tail_failed">Couldn’t read Tailscale status. Check that Tailscale is running on the selected computer.</string>
+    <string name="discover_source_changed">The source connection changed. Choose the computer again.</string>
+    <string name="discover_source">Read from a computer</string>
+    <string name="discover_import">Open status file</string>
+    <string name="discover_imported">Imported status</string>
+    <string name="discover_import_hint">Use a file from %1$s. Moonship reads it on this device and doesn’t keep a copy.</string>
+    <string name="discover_file_failed">Choose a current Tailscale status JSON file up to 4 MB.</string>
+    <string name="discover_review">Selecting an address fills the connection form. You’ll verify the computer before signing in.</string>
+    <string name="discover_change">Change source</string>
+    <string name="discover_servers">Find development servers</string>
+    <string name="discover_verified_only">Verified computers only</string>
+    <string name="discover_online">Online computers</string>
+    <string name="discover_export">Online at export</string>
+    <string name="discover_tail_services">Online means connected to Tailscale. Only previously paired computers can be checked automatically.</string>
+    <string name="discover_offline">These addresses are from a file. No connections have been checked.</string>
+    <string name="discover_not_checked">Service unverified</string>
+    <string name="discover_confirmed">Verified · %1$s</string>
+    <string name="discover_advertised">SSH key advertised</string>
+    <string name="discover_direct_hint">Scan the code on this computer to pair with Direct, or use its address to connect with SSH.</string>
+    <string name="discover_use">Use address for SSH</string>
+    <string name="discover_open">Open %1$s</string>
+</resources>

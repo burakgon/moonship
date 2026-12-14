@@ -296,6 +296,11 @@ func enrollFixture(auth *testAuthority, port uint16, command string) []byte {
 	return response
 }
 
+// Synthetic directory reports. The fixture never calls the computer's real
+// Tailscale client or reads its sockets, credentials or configuration.
+const fixtureTailStatus = `{"BackendState":"Running","Self":{"HostName":"Studio","DNSName":"studio.lab.example.","Online":true,"OS":"linux","TailscaleIPs":["100.90.1.4"]},"Peer":{"a":{"HostName":"Gökyüzü","Online":true,"OS":"macOS","TailscaleIPs":["100.81.3.2"],"sshHostKeys":["example"]},"b":{"HostName":"Mobile","Online":true,"OS":"android","TailscaleIPs":["100.80.1.9"]}}}`
+const fixtureTailDirectory = `[{"name":"Studio","address":"100.90.1.4","dns":"studio.lab.example","system":"linux","publishedSSH":false,"source":true},{"name":"Gökyüzü","address":"100.81.3.2","system":"macOS","publishedSSH":true,"source":false}]`
+
 func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request, auth *testAuthority, port uint16) {
 	defer stream.Close()
 	for msg := range messages {
@@ -318,6 +323,9 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 					return
 				}
 				switch {
+				case strings.HasPrefix(payload.Text, "for tool in \"$HOME/.local/bin/tailscale\" ") &&
+					strings.Contains(payload.Text, "exec \"$tool\" status --json;"):
+					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", fixtureTailStatus)
 				case strings.HasPrefix(payload.Text, "for tool in /usr/sbin/lsof") && strings.Contains(payload.Text, "-iTCP -sTCP:LISTEN -Fpcnt"):
 					cmd = exec.CommandContext(ctx, "/usr/bin/printf", "%s", previewReport)
 				case strings.HasPrefix(payload.Text, "exec xcrun ") ||
@@ -466,6 +474,9 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 2:
 		_, _ = s.Write([]byte{1})
 		_, _ = io.CopyN(output, s, 8)
+	case 3:
+		_, _ = s.Write([]byte{1})
+		_, _ = (testFrameWriter{s}).Write([]byte(fixtureTailDirectory))
 	case 4, 5, 6:
 		screens.serve(conn.Context(), s, head[9], leaf.RawSubjectPublicKeyInfo)
 	case 7:

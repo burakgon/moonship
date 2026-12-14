@@ -61,26 +61,27 @@ private fun Sky(centerX: Float = 0.5f, centerY: Float = 0.29f) {
 }
 
 @Composable
-private fun Brand(short: Boolean) {
+private fun Brand(short: Boolean, compact: Boolean = false) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        val width = if (short) 156.dp else 250.dp
+        val width = if (compact) 118.dp else if (short) 156.dp else 250.dp
         Image(
             painterResource(R.drawable.moonship_mark), null,
             Modifier.size(width, width * 0.54f).wrapContentSize(unbounded = true).requiredSize(width),
         )
         Spacer(Modifier.height(if (short) 4.dp else 14.dp))
-        Text("Moonship", Modifier.semantics { heading() }, fontSize = if (largeText) 30.sp else 39.sp,
-            lineHeight = if (largeText) 38.sp else 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.25).sp)
-        Spacer(Modifier.height(9.dp))
+        Text("Moonship", Modifier.semantics { heading() }, fontSize = if (largeText) 30.sp else if (compact) 34.sp else 39.sp,
+            lineHeight = if (largeText || compact) 38.sp else 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.25).sp)
+        Spacer(Modifier.height(if (compact) 4.dp else 9.dp))
         Text(
             t(R.string.welcome_tag), Modifier.widthIn(max = 306.dp).padding(horizontal = 8.dp),
-            color = ink.muted, fontSize = 17.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
+            color = ink.muted, fontSize = if (compact) 15.sp else 17.sp,
+            lineHeight = if (compact) 20.sp else 24.sp, textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
-private fun NewConnection(fleet: Fleet, primary: Boolean) {
+private fun NewConnection(fleet: Fleet, primary: Boolean, compact: Boolean = false) {
     val scan = { fleet.open(Pairing(scanner = true)) }
     if (primary) {
         CopyText(t(R.string.start_pair), Modifier.padding(horizontal = 4.dp))
@@ -95,9 +96,13 @@ private fun NewConnection(fleet: Fleet, primary: Boolean) {
             fleet.open(Pairing())
         }
         Rule()
-        Detail(t(R.string.sign_in_ssh), subtitle = t(R.string.ssh_hint), icon = G.KeyRound, modifier = Modifier.testTag("sign-in-ssh")) {
+        Detail(t(R.string.sign_in_ssh), subtitle = if (compact) null else t(R.string.ssh_hint), icon = G.KeyRound, modifier = Modifier.testTag("sign-in-ssh")) {
             fleet.open(Address())
         }
+        Rule()
+        Detail(t(R.string.discover_title), Modifier.testTag("welcome-discover"),
+            subtitle = if (compact) null else t(R.string.discover_hint), icon = G.Wifi,
+        ) { fleet.open(DiscoveryPage(fleet)) }
     }
 }
 
@@ -109,7 +114,8 @@ internal fun Welcome(fleet: Fleet) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth > 720.dp && (maxHeight < 620.dp || maxWidth >= 900.dp) && !largeText
-        val short = maxHeight < 686.dp || largeText
+        val short = maxHeight < 716.dp || largeText
+        val compact = maxHeight < 636.dp || largeText
         val height = maxHeight
         Sky(if (sideBySide) 0.27f else 0.5f, if (sideBySide) 0.4f else if (short) 0.26f else 0.29f)
         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
@@ -127,13 +133,13 @@ internal fun Welcome(fleet: Fleet) {
             } else {
                 Column(
                     Modifier.widthIn(max = 454.dp).fillMaxWidth().heightIn(min = height)
-                        .padding(horizontal = if (largeText) 16.dp else 24.dp, vertical = 38.dp),
+                        .padding(horizontal = if (largeText) 16.dp else 24.dp, vertical = if (compact) 14.dp else 38.dp),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Brand(short)
-                    Spacer(Modifier.height(if (short) 28.dp else 52.dp))
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        NewConnection(fleet, primary = true)
+                    Brand(short, compact)
+                    Spacer(Modifier.height(if (compact) 14.dp else if (short) 28.dp else 52.dp))
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
+                        NewConnection(fleet, primary = true, compact = compact)
                     }
                 }
             }

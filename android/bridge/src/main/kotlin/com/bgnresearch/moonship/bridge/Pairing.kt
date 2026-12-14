@@ -3,6 +3,7 @@ package com.bgnresearch.moonship.bridge
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -45,6 +46,38 @@ internal fun JSONObject.number(name: String): Long = when (val n = get(name)) {
     is Int -> n.toLong()
     is Long -> n
     else -> throw LinkException(Failure.Invalid)
+}
+
+// Android's JSONTokener recurses through containers and accepts comments and
+// single quotes. Bound nesting and reject those extensions on external files
+// and QR cards before handing them to either the Android or JVM decoder.
+internal fun boundedJson(bytes: ByteArray, maximum: Int): Any {
+    verify(bytes.size <= maximum, Failure.Overflow)
+    val text = bytes.decodeToString(throwOnInvalidSequence = true)
+    var depth = 0
+    var separators = 0
+    var quote = false
+    var escape = false
+    for (c in text) {
+        if (quote) {
+            if (escape) escape = false
+            else if (c == '\\') escape = true
+            else if (c == '"') quote = false
+            else verify(c.code >= 32)
+        } else when (c) {
+            '"' -> quote = true
+            '[', '{' -> verify(++depth <= 48, Failure.Overflow)
+            ']', '}' -> verify(--depth >= 0)
+            ',', ':' -> verify(++separators <= 320_000, Failure.Overflow)
+            '/', '#', '\'', '\u0000', '\\' -> throw LinkException(Failure.Invalid)
+            else -> Unit
+        }
+    }
+    verify(depth == 0 && !quote)
+    val input = JSONTokener(text)
+    val result = input.nextValue()
+    verify(input.nextClean() == '\u0000')
+    return result
 }
 
 internal fun String.safeLabel(maximum: Int = 128): Boolean =
@@ -148,7 +181,7 @@ sealed interface ConnectionCard {
         const val LIMIT = 8192
         fun parse(bytes: ByteArray, now: Long = System.currentTimeMillis() / 1000): ConnectionCard = validated {
             verify(bytes.size in 1 until LIMIT)
-            val json = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+            val json = boundedJson(bytes, LIMIT) as? JSONObject ?: throw LinkException(Failure.Invalid)
             val name = json.text("name")
             verify(name.safeLabel())
             val alternate = if (json.isNull("alternate")) "" else json.text("alternate")
