@@ -319,10 +319,11 @@ existing Chromium pages and **Live screens** streams pixels from a window.
 - Open **Key bar** from the keyboard’s + menu or Settings. Choose keys
   for each side of the hinge, change their order and adjust arrow repeat
   speed. To keep Backspace handy, choose **Navigation → Backspace**.
-  The bar scrolls to the new key. Press and hold it to keep deleting,
-  even with the system keyboard hidden. The two sets scroll together
-  on the cover. Enable **Keep keyboard when
-  switching panes** to type across terminals without reopening the keyboard.
+  The preview and terminal use the same symbols. The bar scrolls to
+  the key you add or move. Hold Backspace to keep deleting, even with
+  the system keyboard hidden. The two sets scroll together on the cover.
+  Enable **Keep keyboard when switching panes** to type across terminals
+  without reopening the keyboard.
 - Drag over terminal output to read at your own pace. Flick to coast
   and touch to stop. A partial row stays in place in scrollback. In
   mouse-aware programs such as Codex, the phone sends wheel events and
@@ -432,8 +433,9 @@ checkmark to return to the tools. Your note stays open when text size
 changes. When sharing, the note accompanies the image as separate text.
 Before uploading a PNG or a recording over SSH, review the file size,
 computer, login and destination folder. Choose **Upload** to send the
-file. For a screenshot, **Add to agent draft** includes your note and
-the positions of the marks. Sending the draft is a separate step.
+file. For a screenshot, **Add to agent draft** includes the note and
+mark positions from the moment you reviewed that image. Later edits
+stay in the editor. Sending the draft is a separate step.
 
 Choose **Resume mark up** in the same browser tab to edit the most
 recent capture again. Capturing a new image replaces the tab's previous
