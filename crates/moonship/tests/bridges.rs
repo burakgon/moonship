@@ -1011,6 +1011,84 @@ impl App {
 
 
 #[test]
+fn change_review_compares_commits_and_branches_without_staging_historical_lines(){
+    let pair=Pair::new();
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"),"theme = light\n").unwrap();
+    let project=pair.there.0.join("Orbit");
+    std::fs::create_dir_all(project.join("Sources")).unwrap();
+    let git=|args:&[&str]|{
+        let out=Command::new("/usr/bin/git").current_dir(&project)
+            .env_clear().env("HOME",&pair.there.0).env("PATH","/usr/bin:/bin")
+            .args(["-c","user.name=Alex","-c","user.email=alex@example.invalid","-c","commit.gpgsign=false"])
+            .args(args).output().unwrap();
+        assert!(out.status.success(),"{:?}",out.stderr);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init","-q","-b","main"]);
+    let path=project.join("Sources/App.swift");
+    std::fs::write(&path,"let title = \"Orbit\"\n").unwrap();
+    git(&["add","."]);
+    git(&["commit","-qm","Start the Orbit project"]);
+    git(&["checkout","-qb","feature/active-tab"]);
+    for (body,title) in [
+        ("let title = \"Workspace\"\n","Show the workspace name"),
+        ("let title = \"Workspace\"\nlet active = true\n","Track the active tab"),
+        ("let title = \"Workspace\"\nlet active = true\nlet city = \"İstanbul\"\n","Remember the selected city"),
+    ]{
+        std::fs::write(&path,body).unwrap();
+        git(&["commit","-qam",title]);
+    }
+    git(&["branch","feature/sidebar","HEAD~1"]);
+    std::fs::write(&path,"let title = \"Private draft\"\n").unwrap();
+    let remote=pair.there.command(&["open","--","/bin/cat"]).current_dir(&project).output().unwrap();
+    assert!(remote.status.success());
+    let remote=String::from_utf8(remote.stdout).unwrap();
+    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
+    app.ask("resize 1120 754");
+    let it=format!("button {}.changes",remote.trim());
+    until(||app.scene().contains(&it));
+    app.click(&it);
+    until(||app.scene().contains("change stage "));
+    app.click("change history");
+    until(||app.scene().contains("change-revision 3 "));
+    maybe_save_frame(&mut app,&pair.here.0,"review-history");
+    app.ask("paste alex active");
+    assert!(!app.scene().contains("change-revision 1 "));
+    send_key(&mut app,0x24,0);
+    until(||app.scene().contains("change-line 2 "));
+    assert!(!app.scene().contains("change stage "));
+    let selected=app.ask("copy");
+    assert!(selected.contains("+let active")&&!selected.contains("İstanbul")&&!selected.contains("Private"),"{selected}");
+    app.click("change-line 2");
+    assert!(app.ask("copy").contains("Commit "));
+    app.click("change comment");
+    app.ask("commit Why did this become the default?");
+    app.click("change save");
+    app.click("change history");
+    app.click("change branches");
+    until(||app.scene().contains("change-revision 1 "));
+    maybe_save_frame(&mut app,&pair.here.0,"review-bases");
+    app.click("change-revision 0");
+    until(||app.scene().contains("change-line 4 "));
+    assert!(!app.scene().contains("change stage "));
+    let selected=app.ask("copy");
+    assert!(selected.contains("+let active")&&selected.contains("İstanbul")&&!selected.contains("Private"),"{selected}");
+    maybe_save_frame(&mut app,&pair.here.0,"review-comparison");
+    app.ask("resize 355 513");
+    app.click("change history");
+    app.click("change commits");
+    until(||app.scene().contains("change-revision 3 "));
+    maybe_save_frame(&mut app,&pair.here.0,"review-history-compact");
+    app.click("change current");
+    app.ask("resize 1120 754");
+    until(||app.scene().contains("change stage "));
+    assert!(app.ask("copy").contains("Private draft"));
+    assert!(git(&["diff","--cached"]).is_empty());
+    assert!(pair.there.ok(&["read",remote.trim()]).trim().is_empty());
+}
+
+#[test]
 fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     let pair = Pair::new();
     let project = pair.there.0.join("Orbit");
@@ -1059,6 +1137,70 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     until(|| app.scene().contains("change stage "));
     assert!(app.ask("copy").contains("activeID"));
     maybe_save_frame(&mut app, &pair.here.0, "review-studio");
+    app.ask("find");
+    app.ask("paste active");
+    until(|| app.scene().contains(" 1 / 2 "));
+    app.click("change allfiles");
+    until(|| app.scene().contains(" 1 / 3 Searched 4 changes"));
+    app.ask("find-next");
+    app.ask("find-next");
+    until(|| app.scene().contains(" 3 / 3 Searched 4 changes"));
+    maybe_save_frame(&mut app, &pair.here.0, "review-search-all");
+    app.ask("resize 360 520");
+    maybe_save_frame(&mut app, &pair.here.0, "review-search-compact");
+    app.ask("find-previous");
+    until(|| app.scene().contains(" 2 / 3 Searched 4 changes"));
+    app.ask("select-all");
+    app.ask("commit activeID");
+    until(|| app.scene().contains(" 1 / 2 Searched 4 changes"));
+    app.ask("select-all");
+    app.ask("commit no-match");
+    until(|| app.scene().contains("No match Searched 4 changes"));
+    app.click("change endfind");
+    app.ask("resize 1160 792");
+    app.click("change-scope staged");
+    assert!(app.scene().contains("change-file 1 ") && !app.scene().contains("change-file 2 "));
+    app.click("change-scope unstaged");
+    app.click("change-file 0");
+    until(|| app.scene().contains("change-line 9 "));
+    app.click("change-line 7");
+    let [x,y,w,h]=rect_of(&app.scene(),"change-line 8 ");
+    app.ask(&format!("click {} {} 0 shift",x+w/2,y+h/2));
+    let copied=app.ask("copy");
+    assert!(copied.contains("tabs.first") && copied.contains("activeID") && !copied.contains("var name"),"{copied}");
+    maybe_save_frame(&mut app, &pair.here.0, "review-range");
+    app.click("change comment");
+    app.ask("commit Could the fallback select a different workspace?");
+    send_key(&mut app,0x24,1<<17);
+    app.ask("paste Check the case where the active tab was closed.");
+    maybe_save_frame(&mut app, &pair.here.0, "review-edit");
+    app.click("change save");
+    app.click("change-file 1");
+    until(|| app.scene().contains("change stage ") && !app.scene().contains("change-line 4 "));
+    app.click("change-line 2");
+    app.click("change comment");
+    app.ask("commit Add a test for closing the last tab.");
+    app.ask("resize 474 529");
+    maybe_save_frame(&mut app, &pair.here.0, "review-edit-compact");
+    send_key(&mut app,0x24,0);
+    app.click("change notes");
+    maybe_save_frame(&mut app, &pair.here.0, "review-notes-compact");
+    app.click("change-remove 0");
+    assert!(!app.scene().contains("change-edit 1 "));
+    app.click("change undo");
+    assert!(app.scene().contains("change-edit 1 "));
+    app.click("change-edit 1");
+    app.ask("select-all");
+    assert!(app.ask("copy").contains("closing the last tab"));
+    app.ask("paste Test closing the last tab on an empty window.");
+    app.click("change save");
+    app.ask("resize 1160 792");
+    maybe_save_frame(&mut app, &pair.here.0, "review-notes");
+    app.click("change cancel");
+    app.click("change-scope all");
+    app.click("change-file 0");
+    until(|| app.scene().contains("change-line 9 "));
+    maybe_save_frame(&mut app, &pair.here.0, "review-annotated");
     app.click("change stage");
     until(|| app.scene().contains("change confirm "));
     assert!(!git(&["show", ":Sources/Workspace.swift"]).contains("activeID"));
@@ -1077,6 +1219,25 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     app.click("change close");
     until(|| !app.scene().contains("change stage "));
     assert!(pair.here.ok(&["read", local.trim()]).trim().is_empty());
+    assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
+
+    // A binary file sorts first. Search must still reach the other files.
+    std::fs::write(project.join("A.bin"),[1,0,3,5,0,7]).unwrap();
+    app.ask("resize 1000 650");
+    app.click(&it);
+    until(|| app.scene().contains("change find "));
+    app.click("change find");
+    app.ask("paste active");
+    until(|| app.scene().contains(" 1 / 3+ 3 searched · 1 unavailable"));
+    maybe_save_frame(&mut app,&pair.here.0,"review-search-unavailable");
+    app.click("change endfind");
+    app.click("change-scope staged");
+    until(|| app.scene().contains("change stage "));
+    app.click("change find");
+    app.ask("paste activeID");
+    until(|| app.scene().contains(" 1 / 2 Searched 2 changes"));
+    app.click("change endfind");
+    app.click("change close");
     assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
 }
 

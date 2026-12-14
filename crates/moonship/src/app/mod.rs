@@ -18,6 +18,7 @@ mod forwards;
 mod hook_card;
 pub mod icons;
 mod menus;
+mod multiline;
 mod rename_card;
 mod search;
 mod settings_screen;

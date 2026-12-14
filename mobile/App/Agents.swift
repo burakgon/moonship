@@ -138,6 +138,7 @@ struct AgentsView: View {
     @State private var recalling: Turn?
     @State private var revision = UUID()
     @State private var showingInbox = false
+    @State private var expanded = false
     @State private var updating = false
     @State private var showIndex = false
     @State private var quote: ResponseQuote?
@@ -221,6 +222,24 @@ struct AgentsView: View {
         }
         .onChange(of: draft.provider) { _, _ in modelRevision = UUID() }
         .webDestinations($webLink)
+        .sheet(isPresented: $expanded) {
+            NavigationStack {
+                TextEditor(text: $draft.text)
+                    .literalInput().font(.body)
+                    .accessibilityIdentifier("expanded-agent-message")
+                    .padding(.horizontal, 12).scrollDismissesKeyboard(.interactively)
+                    .contentMargins(for: .container, edges: .trailing)
+                    .navigationTitle("Draft").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "checkmark") { expanded = false }
+                                .tint(Color.commandAccent)
+                                .keyboardShortcut(.cancelAction)
+                                .accessibilityIdentifier("collapse-agent-message")
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $showIndex) {
             NavigationStack {
                 ConversationIndex(
@@ -586,17 +605,26 @@ struct AgentsView: View {
                 TextField("Message", text: $draft.text, axis: .vertical).focused($composing).lineLimit(1...5)
                     .padding(.vertical, 11).padding(.horizontal, 14).background(.quinary, in: .rect(cornerRadius: 20))
                     .accessibilityIdentifier("agent-message")
-                Button(action: send) {
-                    if draft.sending {
-                        ProgressView().controlSize(.small).frame(width: 44, height: 44)
-                    } else {
-                        Image(systemName: "arrow.up").font(.headline.weight(.bold))
-                            .foregroundStyle(theme.sheet).frame(width: 44, height: 44)
-                            .background(theme.tint, in: .circle)
+                VStack(spacing: 2) {
+                    if draft.text.contains("\n") || draft.text.utf8.count > 72 {
+                        Button("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right") {
+                            composing = false
+                            expanded = true
+                        }.buttonStyle(IconAction()).labelStyle(.iconOnly)
+                            .accessibilityIdentifier("expand-agent-message")
                     }
-                }.buttonStyle(.plain).disabled(!available).opacity(available || draft.sending ? 1 : 0.45)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .accessibilityLabel("Send").accessibilityIdentifier("agent-send")
+                    Button(action: send) {
+                        if draft.sending {
+                            ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                        } else {
+                            Image(systemName: "arrow.up").font(.headline.weight(.bold))
+                                .foregroundStyle(theme.sheet).frame(width: 44, height: 44)
+                                .background(theme.tint, in: .circle)
+                        }
+                    }.buttonStyle(.plain).disabled(!available).opacity(available || draft.sending ? 1 : 0.45)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .accessibilityLabel("Send").accessibilityIdentifier("agent-send")
+                }
             }
         }.padding(.horizontal, 14).padding(.vertical, 10).background(.bar).disabled(draft.sending)
     }

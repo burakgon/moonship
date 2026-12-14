@@ -406,6 +406,17 @@ existing Chromium pages and **Live screens** streams pixels from a window.
   computer's real index. In a Moonship workspace, tap a line and use the
   speech bubble to add it to an agent draft. The context menu can add the
   surrounding change. Sending requires another action.
+  - Tap the magnifying glass or press ⌘F to search the open patch.
+    Use the arrows to move between matching lines.
+  - Tap **Add note** for a comment. For a range, hold the first line,
+    choose **Select lines**, then tap the last line in the same change.
+    The note count opens the original lines and comments across files.
+    Edit, remove, undo or choose **Add to draft**. The draft keeps any
+    existing text. Notes stay in memory for this terminal and folder
+    until you transfer them or close the terminal or app.
+  - **History** needs Moonship 0.9 or later on the computer. Choose a
+    commit or compare the current branch with another branch. Local
+    edits stay separate. Choose **Working tree** to return to them.
 - **Browser** previews a site through a local forward. Enter a
   port, paste a URL or choose a recent local address visible in the
   terminal. Suggestions contain only the scheme, localhost and port.

@@ -144,6 +144,7 @@ final class Terminal: Identifiable {
     var shellIssue: String?
     @ObservationIgnored var shellReader: Task<Void, Never>?
     let agent = AgentDraft()
+    let review = ReviewBook()
     let browser = Browser()
     var keyboard = false
     @ObservationIgnored weak var inputOwner: TerminalInput?

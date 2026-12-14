@@ -43,13 +43,15 @@ pub struct Prompt {
     pub text: String,
     pub selected: bool,
     pub message: Option<FirstMessage>,
+    pub draft: super::multiline::Editor,
+    pub review: Option<super::changes::Origin>,
     pub cursor: usize,
     edited: bool,
 }
 
 impl Prompt {
     pub fn new(id: u32, name: String) -> Prompt {
-        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None }
+        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None }
     }
 
     pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
@@ -58,14 +60,15 @@ impl Prompt {
     }
 
     pub fn type_in(&mut self, typed: &str) {
-        let line: String = match &mut self.message {
-            Some(message) => {
-                if message.waiting.is_some() || message.filter(typed) { return; }
-                message.error.clear();
-                typed.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| !c.is_control() || matches!(*c, '\n' | '\t')).collect()
+        if let Some(message) = &mut self.message {
+            if message.waiting.is_some() || message.filter(typed) { return; }
+            message.error.clear();
+            if !self.draft.insert(typed) {
+                message.error = "This text exceeds the 16 KB draft limit.".into();
             }
-            None => typed.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()).collect(),
-        };
+            return;
+        }
+        let line: String = typed.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
         if line.is_empty() {
             return;
         }
@@ -99,22 +102,6 @@ impl Prompt {
         else { left.char_indices().next_back().map_or(0, |(i, _)| i) }
     }
 
-    pub fn arrow(&mut self, right: bool, word: bool, edge: bool) {
-        if self.message.is_some() {
-            let end = self.text.len();
-            self.cursor = if self.selected || edge {
-                if right { end } else { 0 }
-            } else if !right {
-                self.before(word, false)
-            } else if word {
-                end - self.text[self.cursor..].trim_start_matches(|c: char| !c.is_alphanumeric()).trim_start_matches(char::is_alphanumeric).len()
-            } else {
-                self.cursor + self.text[self.cursor..].chars().next().map_or(0, char::len_utf8)
-            };
-        }
-        self.deselect();
-    }
-
     /// An arrow: nothing is selected any more, and the caret is at the end.
     pub fn deselect(&mut self) {
         self.selected = false;
@@ -123,11 +110,16 @@ impl Prompt {
 
     /// Select All: all the field says is selected again.
     pub fn select_all(&mut self) {
+        if self.message.is_some() {
+            self.draft.select_all();
+            return;
+        }
         self.selected = true;
     }
 
     /// What Copy copies: all the field says, while all of it is selected.
     pub fn copied(&self) -> Option<&str> {
+        if self.message.is_some() {return self.draft.field.selected_text();}
         (self.selected && !self.text.is_empty()).then_some(self.text.as_str())
     }
 
@@ -139,12 +131,13 @@ impl Prompt {
     }
 
     pub fn describe(&self, panel: Rect) -> String {
-        let selected = if self.selected { " selected" } else { "" };
+        let selected = if self.selected || self.draft.field.selection().is_some() { " selected" } else { "" };
+        let text = if self.message.is_some() { &self.draft.field.value } else { &self.text };
         let (action, reason) = match &self.message {
             None => ("rename", String::new()),
             Some(m) => (if m.task { "assign" } else { "ask" }, format!(" {}", m.error)),
         };
-        format!("{action} card {panel} terminal {} text {}{selected}{reason}\n", self.id, self.text.replace('\n', "↵"))
+        format!("{action} card {panel} terminal {} text {}{selected}{reason}\n", self.id, text.replace('\n', "↵"))
     }
 }
 
@@ -234,7 +227,7 @@ mod tests {
     fn an_agent_message_keeps_all_the_lines_of_a_paste() {
         let mut field = Prompt::provider(1, crate::directory::Provider { agent: "codex".into(), model: String::new() }, "/project");
         field.type_in("Change these files\r\nLeave this one alone.");
-        assert_eq!(field.text, "Change these files\nLeave this one alone.");
+        assert_eq!(field.draft.field.value, "Change these files\nLeave this one alone.");
     }
 
     #[test]

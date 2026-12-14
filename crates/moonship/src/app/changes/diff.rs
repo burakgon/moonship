@@ -124,26 +124,66 @@ impl Diff {
         })
     }
 
+    // A diff skips unchanged lines between hunks. Never describe that
+    // discontinuity as if the user had selected the intervening code.
+    pub fn extend(&self, anchor: usize, to: usize) -> usize {
+        let i = self.hunks.partition_point(|&h| h <= anchor);
+        if i == 0 || self.lines[anchor].kind == Kind::Hunk {
+            return anchor;
+        }
+        let last = self.hunks.get(i).copied().unwrap_or(self.lines.len()) - 1;
+        to.clamp(self.hunks[i - 1] + 1, last)
+    }
+
+    #[cfg(test)]
     pub fn excerpt(&self, at: usize, whole: bool) -> Result<String, &'static str> {
+        self.selection(at, at, whole).map(|(_, quote)| quote)
+    }
+
+    pub fn selection(
+        &self,
+        at: usize,
+        last: usize,
+        whole: bool,
+    ) -> Result<(String, String), &'static str> {
         let file = &self.patch.file;
         let chosen = &self.lines[at];
-        let number = chosen.new.or(chosen.old);
+        let number = |line: &Line| {
+            line.new
+                .or(line.old)
+                .map(|n| format!("#{n}{}", if line.new.is_none() { " (old)" } else { "" }))
+                .unwrap_or_default()
+        };
         let hunk = self.hunks.partition_point(|&i| i <= at);
         let end = self.hunks.get(hunk).copied().unwrap_or(self.lines.len());
         let region = if whole {
             self.hunks.get(hunk.wrapping_sub(1)).copied().unwrap_or(0)..end
         } else {
-            at..at + 1
+            at..last + 1
         };
         let side = if file.staged { "Staged" } else { "Unstaged" };
         let location = if whole {
-            String::new()
-        } else {
-            number
-                .map(|n| format!("#{n}{}", if chosen.new.is_none() { " (old)" } else { "" }))
+            self.lines
+                .get(region.start)
+                .filter(|l| l.kind == Kind::Hunk)
+                .map(|l| {
+                    format!(
+                        "  {}",
+                        l.text
+                            .split(" @@")
+                            .next()
+                            .unwrap_or_default()
+                            .trim_start_matches("@@ ")
+                    )
+                })
                 .unwrap_or_default()
+        } else if last != at {
+            format!("{}–{}", number(chosen), number(&self.lines[last]))
+        } else {
+            number(chosen)
         };
-        let mut text = format!("{side} · {}{location}\n", visible(&file.path));
+        let title = format!("{side} · {}{location}", visible(&file.path));
+        let mut text = format!("{title}\n");
         for line in &self.lines[region] {
             let mark = match line.kind {
                 Kind::Add => "+",
@@ -156,7 +196,10 @@ impl Diff {
                 return Err("Select a shorter change or a single line.");
             }
         }
-        Ok(text)
+        Ok((
+            format!("{}{location}  ·  {side}", visible(&file.path)),
+            text,
+        ))
     }
 }
 
@@ -206,6 +249,13 @@ mod tests {
         };
         let diff = Diff::read(patch).unwrap();
         assert_eq!(diff.hunks, [0, 4]);
+        assert_eq!(diff.extend(2, 6), 3);
+        assert_eq!(diff.extend(6, 0), 5);
+        assert_eq!(diff.extend(4, 5), 4);
+        let (title, quote) = diff.selection(1, 2, false).unwrap();
+        assert!(title.contains("#3 (old)–#3"));
+        assert!(quote.contains("> -previous\n> +new"));
+        assert!(!quote.contains("one"));
         assert_eq!((diff.plus, diff.minus), (2, 2));
         assert_eq!(diff.lines[1].old, Some(3));
         assert_eq!(diff.lines[3].new, Some(4));

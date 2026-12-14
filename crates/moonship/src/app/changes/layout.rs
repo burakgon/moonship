@@ -1,4 +1,7 @@
 use super::{Action, Changes, Kind, Modal, diff::visible};
+mod annotations;
+mod find;
+mod history;
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -69,7 +72,8 @@ impl Geometry {
         };
         let y = panel.y + px(62.);
         let bot = bottom(panel) - px(52.);
-        let list = box_at(panel.x, y + px(51.), split, bot - y - px(51.));
+        let tabs = if bot - y >= px(156.) { px(36.) } else { 0 };
+        let list = box_at(panel.x, y + px(51.) + tabs, split, bot - y - px(51.) - tabs);
         let code = box_at(
             panel.x + split,
             y + px(51.),
@@ -77,9 +81,9 @@ impl Geometry {
             bot - y - px(51.),
         );
         let gutter = if code.width < px(480.) {
-            px(58.)
+            px(87.)
         } else {
-            px(94.)
+            px(132.)
         };
         let columns = (((code.width - gutter - px(20.)).max(0) as f64)
             / (scale * if cfg!(target_os = "linux") { 8.4 } else { 7.9 }))
@@ -125,8 +129,21 @@ impl Scene {
         for (action, rect) in &self.hits {
             let (label, n) = match *action {
                 Action::File(i) => ("change-file", i.to_string()),
+                Action::Revision(i) => ("change-revision", i.to_string()),
                 Action::Line(i) => ("change-line", i.to_string()),
                 Action::Agent(i) => ("change-agent", i.to_string()),
+                Action::Edit(i) => ("change-edit", i.to_string()),
+                Action::Remove(i) => ("change-remove", i.to_string()),
+                Action::CommentAt(i) => ("change-comment", i.to_string()),
+                Action::Scope(s) => (
+                    "change-scope",
+                    match s {
+                        None => "all",
+                        Some(true) => "staged",
+                        Some(false) => "unstaged",
+                    }
+                    .into(),
+                ),
                 _ => ("change", format!("{action:?}").to_lowercase()),
             };
             let _ = writeln!(text, "{label} {n} {rect}");
@@ -230,8 +247,16 @@ impl Canvas<'_> {
 
 impl Changes {
     pub(super) fn fit(&mut self, g: Geometry) {
+        if self.modal == Modal::History {
+            let h = g.history(self.history.rows());
+            self.history.scroll = self.history.scroll.clamp(
+                0.,
+                (self.history.filtered.len() as f64 - h.list.height as f64 / h.row as f64).max(0.),
+            );
+        }
         if g.code.width > 0 {
-            self.prepare(g.columns)
+            self.prepare(g.columns);
+            self.reveal_match(g)
         }
         self.files_scroll = self
             .files_scroll
@@ -270,11 +295,49 @@ impl Changes {
         let control_y = panel.y + px(15.);
         let close = box_at(right - px(29.), control_y, px(29.), px(29.));
         c.icon(Action::Close, close, Icon::Close);
-        let refresh = box_at(close.x - px(82.), control_y, px(76.), px(29.));
+        let mut refresh = box_at(close.x - px(82.), control_y, px(76.), px(29.));
+        let small =
+            panel.width < px(462.) || panel.width < px(550.) && !self.review.notes.is_empty();
+        if small {
+            refresh.width = px(30.);
+            refresh.x = close.x - px(35.);
+        }
         if !self.busy() {
-            c.button(Action::Refresh, refresh, "Refresh", false)
+            c.button(
+                Action::Refresh,
+                refresh,
+                if small { "↻" } else { "Refresh" },
+                false,
+            )
+        }
+        let mut title_end = refresh.x;
+        if !self.review.notes.is_empty() || self.review.removed.is_some() {
+            let w = px(if small { 70. } else { 94. });
+            let b = box_at(refresh.x - px(7.) - w, control_y, w, refresh.height);
+            title_end = b.x;
+            c.button(
+                Action::Notes,
+                b,
+                &format!("Notes  {}", self.review.notes.len()),
+                false,
+            );
         }
         let back = g.narrow && self.detail;
+        if !self.busy() && (!back || panel.width >= px(522.)) {
+            let w = px(if panel.width < px(406.) { 65. } else { 87. });
+            let b = box_at(title_end - px(6.) - w, control_y, w, refresh.height);
+            title_end = b.x;
+            c.button(
+                Action::History,
+                b,
+                if panel.width < px(406.) {
+                    "History"
+                } else {
+                    "History  ▾"
+                },
+                self.call.historical(),
+            );
+        }
         let name_x = if back {
             c.button(
                 Action::Files,
@@ -283,6 +346,8 @@ impl Changes {
                 false,
             );
             x + px(68.)
+        } else if small {
+            x
         } else {
             let icon = box_at(x, control_y, px(31.), px(31.));
             c.p.fill(icon, 9., tint(c.accent, 28));
@@ -292,10 +357,35 @@ impl Changes {
         let name = box_at(
             name_x,
             panel.y + px(9.),
-            refresh.x - name_x - px(6.),
+            title_end - name_x - px(6.),
             px(22.),
         );
-        c.p.text(name, "Changes", Style::Dialog, Align::Start, chrome.label);
+        let searching_file = self.file.as_ref().filter(|_| self.find.open);
+        let default = if self.call.historical() {
+            if self.history.comparing && name.width < px(145.) {
+                "Branch"
+            } else if self.history.comparing {
+                "Branch changes"
+            } else {
+                "Commit"
+            }
+        } else {
+            "Changes"
+        };
+        let label = searching_file.map_or(default.to_string(), |f| {
+            visible(f.path.rsplit('/').next().unwrap_or(""))
+        });
+        c.p.text(
+            name,
+            &label,
+            if searching_file.is_some() {
+                Style::Heading
+            } else {
+                Style::Dialog
+            },
+            Align::Start,
+            chrome.label,
+        );
         let host = if self.connection.remote() {
             self.connection.name()
         } else {
@@ -309,7 +399,21 @@ impl Changes {
             .next()
             .unwrap_or_default();
         let mut location = format!("{}  /  {}", visible(host), visible(folder));
-        if let Some(list) = &self.list {
+        if g.narrow
+            && let Some(summary) = self.find.progress()
+        {
+            location = summary;
+        } else if let Some(f) = searching_file
+            && !self.call.historical()
+        {
+            location = format!(
+                "{}  ·  {location}",
+                if f.staged { "Staged" } else { "Unstaged" }
+            );
+        }
+        if let Some(list) = &self.list
+            && !(self.find.open && g.narrow)
+        {
             location.push_str(&format!("  ·  {}", visible(&list.branch)))
         }
         c.p.text(
@@ -372,60 +476,46 @@ impl Changes {
                     filter.width - px(57.),
                     filter.height,
                 );
-                let v = &self.filter.value;
-                let f = &self.filter;
-                let placeholder = v.is_empty() && f.composing.is_empty() && !self.searching;
-                if placeholder {
-                    c.p.text(
-                        field,
-                        "Filter files",
-                        Style::Entry,
-                        Align::Start,
-                        chrome.secondary,
-                    )
-                } else {
-                    let n = (field.width / px(8.).max(1)).max(2) as usize;
-                    let pre = &v[..f.cursor];
-                    let start = pre.char_indices().rev().nth(n - 2).map_or(0, |(i, _)| i);
-                    let text = format!("{}{}{}", &v[start..f.cursor], f.composing, &v[f.cursor..]);
-                    if self.searching {
-                        let caret = |i: usize| {
-                            box_at(
-                                field.x
-                                    + (v[start..i.max(start)].chars().count() as i32 * px(7.6))
-                                        .min(field.width),
-                                field.y + px(7.),
-                                px(1.).max(1),
-                                field.height - px(14.),
-                            )
-                        };
-                        let at = caret(f.cursor);
-                        scene.cursor = Some(at);
-                        if let Some((a, b)) = f.selection() {
-                            c.p.fill(
-                                Rect {
-                                    width: caret(b).x - caret(a).x,
-                                    ..caret(a)
-                                },
-                                2.,
-                                tint(c.accent, 70),
-                            )
-                        } else {
-                            c.p.fill(at, 0., tint(chrome.status[1], 255))
-                        }
-                    }
-                    c.p.text(field, &text, Style::Diff, Align::Start, chrome.label);
-                }
-                if !v.is_empty() {
+                scene.cursor = c.query(field, &self.filter, self.searching, "Filter files");
+                if !self.filter.value.is_empty() {
                     c.icon(
                         Action::Clear,
                         box_at(end(filter) - px(27.), filter.y + px(3.), px(26.), px(26.)),
                         Icon::Close,
                     )
                 }
+                if g.list.y > top + px(60.) {
+                    if self.call.historical() {
+                        c.button(
+                            Action::Current,
+                            Rect {
+                                y: filter.y + px(40.),
+                                height: px(28.),
+                                ..filter
+                            },
+                            "‹  Working tree",
+                            false,
+                        );
+                    } else {
+                        self.scopes(&mut c, g, filter);
+                    }
+                }
                 if self.filtered.is_empty() {
                     let labels = if list.files.is_empty() {
-                        ("No changes", "Your working tree is clean.")
+                        if self.call.historical() {
+                            ("No differences", "No files changed in this comparison.")
+                        } else {
+                            ("No changes", "Your working tree is clean.")
+                        }
+                    } else if self.scope.is_some() && self.filter.value.is_empty() {
+                        (
+                            if self.scope == Some(true) {
+                                "Nothing staged"
+                            } else {
+                                "No unstaged changes"
+                            },
+                            "Choose All to see every change.",
+                        )
                     } else {
                         ("No matching files", "Try part of a path.")
                     };
@@ -434,14 +524,23 @@ impl Changes {
                     self.file_rows(&mut c, g, list);
                 }
                 let count = self.filtered.len();
-                let summary = format!(
-                    "{count} {}  ·  {} staged",
-                    if count == 1 { "change" } else { "changes" },
-                    self.filtered
-                        .iter()
-                        .filter(|&&i| list.files[i].staged)
-                        .count()
-                );
+                let summary = self.find.progress().unwrap_or_else(|| {
+                    if self.call.historical() {
+                        return format!(
+                            "{} file{}  ·  Read only",
+                            count,
+                            if count == 1 { "" } else { "s" }
+                        );
+                    }
+                    format!(
+                        "{count} {}  ·  {} staged",
+                        if count == 1 { "change" } else { "changes" },
+                        self.filtered
+                            .iter()
+                            .filter(|&&i| list.files[i].staged)
+                            .count()
+                    )
+                });
                 c.p.text(
                     box_at(x, footer.y, g.list.width - px(28.), footer.height),
                     self.notice.as_deref().unwrap_or(&summary),
@@ -452,6 +551,9 @@ impl Changes {
             }
             if g.code.width > 0 {
                 self.content(&mut c, g, footer);
+                if self.find.open && self.file.is_some() {
+                    scene.cursor = self.find_bar(&mut c, g)
+                }
             }
         } else if let Some(error) = &self.problem {
             c.message(area, "Changes unavailable", error)
@@ -460,7 +562,14 @@ impl Changes {
         }
         if self.modal != Modal::None {
             c.hits.clear();
-            self.dialog(&mut c, g);
+            scene.cursor = None;
+            c.p.fill(g.panel, card::RADIUS, [0, 0, 0, 98]);
+            match self.modal {
+                Modal::History => scene.cursor = self.history_panel(&mut c, g),
+                Modal::Notes => self.notes_dialog(&mut c, g),
+                Modal::Edit => scene.cursor = self.edit_dialog(&mut c, g),
+                _ => self.dialog(&mut c, g),
+            }
         } else if self.busy() {
             c.hits.retain(|(a, _)| *a == Action::Close)
         }
@@ -502,14 +611,41 @@ impl Changes {
             let badge = box_at(r.x + px(9.), y + px(13.), px(22.), px(22.));
             c.p.fill(badge, 6., tint(color, 27));
             c.p.text(badge, status, Style::Caption, Align::Center, color);
+            let count = if self.find.open && self.find.all {
+                self.find.count(at)
+            } else {
+                self.review
+                    .notes
+                    .iter()
+                    .filter(|n| n.file == *path && n.source == self.call)
+                    .count()
+            };
+            if count > 0 {
+                let chip = box_at(end(r) - px(31.), y + px(7.), px(23.), px(17.));
+                c.p.fill(chip, 8., tint(chrome.status[1], 32));
+                c.p.text(
+                    chip,
+                    &count.to_string(),
+                    Style::Caption,
+                    Align::Center,
+                    chrome.status[1],
+                );
+            }
             let label = box_at(
                 end(badge) + px(9.),
                 r.y + px(5.),
-                end(r) - end(badge) - px(18.),
+                end(r) - end(badge) - px(if count > 0 { 44. } else { 18. }),
                 px(20.),
             );
             let (folder, name) = path.path.rsplit_once('/').unwrap_or(("", &path.path));
-            let stage = if path.staged {
+            let stage = if self.call.historical() {
+                match path.status {
+                    'R' => "Renamed",
+                    'A' => "Added",
+                    'D' => "Deleted",
+                    _ => "Modified",
+                }
+            } else if path.staged {
                 "Staged"
             } else if path.status == '?' {
                 "New file"
@@ -563,13 +699,23 @@ impl Changes {
             return;
         };
         let Some(d) = &self.diff else {
-            c.p.text(
-                title,
-                &visible(&file.path),
-                Style::Heading,
-                Align::Start,
-                chrome.label,
-            );
+            if !self.find.open {
+                c.p.text(
+                    Rect {
+                        width: title.width - px(38.),
+                        ..title
+                    },
+                    &visible(&file.path),
+                    Style::Heading,
+                    Align::Start,
+                    chrome.label,
+                );
+                c.icon(
+                    Find,
+                    box_at(end(title) - px(32.), title.y + px(4.), px(30.), px(30.)),
+                    Icon::Search,
+                );
+            }
             c.message(
                 code,
                 if self.problem.is_some() {
@@ -581,92 +727,101 @@ impl Changes {
             );
             return;
         };
-        let compact = code.width < px(470.);
-        let navigation = d.hunks.len() > 1;
-        let mut right = end(title);
-        if navigation {
-            right -= px(28.);
-            c.button(
-                Next,
-                box_at(right, title.y + px(5.), px(28.), px(28.)),
-                "↓",
-                false,
-            );
-            right -= px(31.);
-            c.button(
-                Previous,
-                box_at(right, title.y + px(5.), px(28.), px(28.)),
-                "↑",
-                false,
-            );
-            right -= px(7.);
-        }
-        if !compact {
+        if !self.find.open {
+            let compact = code.width < px(470.);
+            let navigation = d.hunks.len() > 1;
+            let mut right = end(title);
+            if navigation {
+                right -= px(28.);
+                c.button(
+                    Next,
+                    box_at(right, title.y + px(5.), px(28.), px(28.)),
+                    "↓",
+                    false,
+                );
+                right -= px(31.);
+                c.button(
+                    Previous,
+                    box_at(right, title.y + px(5.), px(28.), px(28.)),
+                    "↑",
+                    false,
+                );
+                right -= px(7.);
+            }
+            if !compact || code.width < px(420.) {
+                c.icon(
+                    Copy,
+                    box_at(right - px(29.), title.y + px(5.), px(29.), px(28.)),
+                    Icon::Copy,
+                );
+                right -= px(36.);
+            }
             c.icon(
-                Copy,
+                Find,
                 box_at(right - px(29.), title.y + px(5.), px(29.), px(28.)),
-                Icon::Copy,
+                Icon::Search,
             );
-            right -= px(36.);
+            right -= px(33.);
+            let counts = box_at(right - px(112.), title.y, px(112.), title.height);
+            if compact {
+                c.p.text(
+                    Rect {
+                        width: right - title.x,
+                        ..title
+                    },
+                    &visible(file.path.rsplit('/').next().unwrap_or("")),
+                    Style::Title,
+                    Align::Start,
+                    chrome.label,
+                );
+            } else {
+                c.p.text(
+                    Rect {
+                        width: counts.x - title.x,
+                        ..title
+                    },
+                    &visible(&file.path),
+                    Style::Heading,
+                    Align::Start,
+                    chrome.label,
+                );
+                c.p.text(
+                    Rect {
+                        width: px(52.),
+                        ..counts
+                    },
+                    &format!("+{}", d.plus),
+                    Style::Code,
+                    Align::End,
+                    c.plus,
+                );
+                c.p.text(
+                    Rect {
+                        x: counts.x + px(53.),
+                        width: px(55.),
+                        ..counts
+                    },
+                    &format!("−{}", d.minus),
+                    Style::Code,
+                    Align::End,
+                    c.minus,
+                );
+            }
         }
-        let counts = box_at(right - px(112.), title.y, px(112.), title.height);
-        if compact {
-            c.p.text(
-                Rect {
-                    width: right - title.x,
-                    ..title
-                },
-                &visible(file.path.rsplit('/').next().unwrap_or("")),
-                Style::Title,
-                Align::Start,
-                chrome.label,
-            );
-        } else {
-            c.p.text(
-                Rect {
-                    width: counts.x - title.x,
-                    ..title
-                },
-                &visible(&file.path),
-                Style::Heading,
-                Align::Start,
-                chrome.label,
-            );
-            c.p.text(
-                Rect {
-                    width: px(52.),
-                    ..counts
-                },
-                &format!("+{}", d.plus),
-                Style::Code,
-                Align::End,
-                c.plus,
-            );
-            c.p.text(
-                Rect {
-                    x: counts.x + px(53.),
-                    width: px(55.),
-                    ..counts
-                },
-                &format!("−{}", d.minus),
-                Style::Code,
-                Align::End,
-                c.minus,
-            );
-        }
+        let file_index = self.find.open.then(|| self.current()).flatten();
         let first = self.scroll.floor() as usize;
         let row = px(LINE);
         let mut y = code.y - (self.scroll.fract() * row as f64).round() as i32;
         c.p.marks.push(Mark::Clip(Some(code)));
         c.p.fill(code, 0., tint(c.theme.background, 146));
-        let numbers = g.gutter - px(19.);
+        let numbers = g.gutter - px(49.);
         for r in self.rows.iter().skip(first) {
             if y >= bottom(code) {
                 break;
             }
             let line = &d.lines[r.line];
             let action = Line(r.line);
-            let left = box_at(code.x, y, numbers, row);
+            let left = box_at(code.x + px(30.), y, numbers, row);
             let body = box_at(code.x + g.gutter, y, code.width - g.gutter - px(9.), row);
             let band = box_at(code.x, y, code.width, row);
             let (label, color, intensity) = match line.kind {
@@ -679,8 +834,9 @@ impl Changes {
             if intensity > 0 {
                 c.p.fill(band, 0., tint(color, intensity));
             }
-            if self.selected == Some(r.line) || c.hover == Some(action) {
-                let active = self.selected == Some(r.line);
+            let active = self.span().is_some_and(|(a, b)| a <= r.line && r.line <= b);
+            let over = matches!(c.hover,Some(Line(i)|CommentAt(i)) if i==r.line);
+            if active || over {
                 c.p.fill(band, 0., tint(c.accent, if active { 48 } else { 20 }));
                 c.p.fill(
                     Rect {
@@ -693,7 +849,7 @@ impl Changes {
             }
             if r.from == 0 {
                 let num = |n: Option<u32>| n.map(|i| i.to_string()).unwrap_or_default();
-                if g.gutter > px(60.) {
+                if g.gutter > px(90.) {
                     c.p.text(
                         Rect {
                             width: numbers / 2,
@@ -732,6 +888,9 @@ impl Changes {
                     color,
                 );
             }
+            if let Some(index) = file_index {
+                self.highlights(c, r, body, &line.text, index);
+            }
             let ink = if matches!(line.kind, Kind::Info | Kind::Hunk) {
                 chrome.secondary
             } else {
@@ -745,67 +904,46 @@ impl Changes {
                 ink,
             );
             c.row(code, band, action);
+            let saved = self.note_at(r.line);
+            if let Some(i) = saved
+                && self.review.notes[i].start < r.line
+            {
+                c.p.fill(
+                    box_at(code.x + px(15.), y, px(2.), row),
+                    0.,
+                    tint(chrome.status[1], 140),
+                );
+            } else if r.from == 0 && (over || saved.is_some()) && !self.dragging {
+                let chip = box_at(code.x + px(4.), y + px(1.), px(24.), row - px(2.));
+                let text = saved.map_or("+".into(), |i| (i + 1).to_string());
+                c.p.fill(chip, 5., tint(c.accent, 255));
+                c.p.text(
+                    chip,
+                    &text,
+                    if saved.is_some() {
+                        Style::Caption
+                    } else {
+                        Style::Heading
+                    },
+                    Align::Center,
+                    [255; 3],
+                );
+                let a = saved.map_or(CommentAt(r.line), Edit);
+                c.row(
+                    code,
+                    Rect {
+                        y,
+                        height: row,
+                        ..chip
+                    },
+                    a,
+                )
+            }
             y += row;
         }
         c.p.marks.push(Mark::Clip(None));
         c.scroll_bar(code, self.scroll, self.rows.len(), g.page(false));
-        let end_x = end(code) - px(12.);
-        let stage = box_at(end_x - px(111.), footer.y + px(10.), px(111.), px(32.));
-        let draft = box_at(stage.x - px(129.), stage.y, px(120.), stage.height);
-        let line = self.selected.is_some_and(|i| d.lines[i].kind != Kind::Hunk);
-        c.button(
-            Draft,
-            draft,
-            if line {
-                "Ask about line"
-            } else {
-                "Ask agent…"
-            },
-            true,
-        );
-        c.button(
-            Stage,
-            stage,
-            if self.busy() {
-                "Updating…"
-            } else if file.staged {
-                "Unstage file…"
-            } else {
-                "Stage file…"
-            },
-            false,
-        );
-        if compact {
-            if draft.x > code.x + px(44.) {
-                c.icon(
-                    Copy,
-                    box_at(code.x + px(7.), stage.y, px(32.), stage.height),
-                    Icon::Copy,
-                )
-            }
-        } else {
-            let note = if self.selected.is_some() {
-                "Click again to clear selection"
-            } else {
-                "Select a line to ask about it"
-            };
-            c.p.text(
-                box_at(
-                    code.x + px(15.),
-                    footer.y,
-                    draft.x - code.x - px(23.),
-                    footer.height,
-                ),
-                if g.narrow {
-                    self.notice.as_deref().unwrap_or(note)
-                } else {
-                    note
-                },
-                Style::Message,
-                Align::Start,
-                chrome.secondary,
-            )
-        }
+        self.review_footer(c, g, footer, file);
     }
 
     fn dialog(&self, c: &mut Canvas, g: Geometry) {
@@ -828,13 +966,12 @@ impl Changes {
             width,
             h,
         );
-        c.p.fill(p, card::RADIUS, [0, 0, 0, 95]);
         card::frame(dialog, g.scale, c.theme, c.p.marks);
         let area = c.p.inset(dialog, 17., 14.);
-        let Some(f) = self.file.as_ref() else { return };
+        let staged = self.file.as_ref().is_some_and(|f| f.staged);
         let caption = if choose {
             "Choose an agent"
-        } else if f.staged {
+        } else if staged {
             "Unstage this file?"
         } else {
             "Stage this file?"
@@ -859,7 +996,21 @@ impl Changes {
             &format!(
                 "{}  ·  {}",
                 visible(self.connection.name()),
-                visible(&f.path)
+                if choose && !self.review.notes.is_empty() {
+                    format!(
+                        "{} review note{}",
+                        self.review.notes.len(),
+                        if self.review.notes.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        }
+                    )
+                } else {
+                    self.file
+                        .as_ref()
+                        .map_or_else(String::new, |f| visible(&f.path))
+                }
             ),
             Style::Entry,
             Align::Start,
@@ -933,7 +1084,7 @@ impl Changes {
                     height: px(19.),
                     ..area
                 },
-                if f.staged {
+                if staged {
                     "Remove this change from the next commit."
                 } else {
                     "Include this change in the next commit."
@@ -956,11 +1107,7 @@ impl Changes {
             c.button(
                 Confirm,
                 box_at(end(row) - px(113.), row.y, px(113.), row.height),
-                if f.staged {
-                    "Unstage file"
-                } else {
-                    "Stage file"
-                },
+                if staged { "Unstage file" } else { "Stage file" },
                 true,
             )
         }

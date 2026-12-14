@@ -762,3 +762,33 @@ private let unfolded = WindowSize(
         b.close()
     }
 }
+
+@Test func historyNeverEncodesApprovalAndRejectsAmbiguousRevisionMenus() async throws {
+    let stamp = Data(repeating: 8, count: 32)
+    var call = try GitReview(3, folder: "/folder", greeting: Greeting(hello))
+    call.source = .revision(stamp)
+    call.selection = Data(repeating: 4, count: 32)
+    var one = Writer()
+    call.encode(into: &one)
+    call.digest = Data(repeating: 1, count: 32)
+    var two = Writer()
+    call.encode(into: &two)
+    #expect(one.data == two.data && one.data.count <= 128)
+    var menu = Writer()
+    menu.tag(4, 0, 2)
+    for _ in 0..<2 {
+        menu.blob(stamp)
+        menu.string("Same name")
+        menu.string("A person")
+        menu.string("1abcdef02")
+    }
+    call.source = .history
+    let request = call
+    let duplicate = menu.data
+    await #expect(throws: BridgeFailure.malformed) { try await request.catalog(duplicate) }
+    var oversized = Writer()
+    oversized.tag(4, 201, 0)
+    let tooMany = oversized.data
+    await #expect(throws: BridgeFailure.self) { try await request.catalog(tooMany) }
+    await #expect(throws: BridgeFailure.self) { try await request.catalog(Data([4, 0, 0, 0, 0, 0, 0, 0, 0, 1])) }
+}

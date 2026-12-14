@@ -10,6 +10,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod history;
+pub use history::{Catalog, Revision};
 mod transport;
 pub use transport::{Answer, Call, run, serve};
 #[cfg(test)]
@@ -218,15 +220,19 @@ fn status(root: String, data: &[u8]) -> Result<List> {
     })
 }
 
-fn list(folder: &Path) -> Result<List> {
+fn repository(folder: &Path) -> Result<String> {
     let data = git(folder, &["rev-parse", "--show-toplevel"], None, NOT_REPO)?;
     let root =
         std::str::from_utf8(data.strip_suffix(b"\n").ok_or(FAILED)?).map_err(|_| UNSUPPORTED)?;
     if !Path::new(root).is_absolute() {
         return Err(FAILED);
     }
+    Ok(root.to_owned())
+}
+fn list(folder: &Path) -> Result<List> {
+    let root = repository(folder)?;
     let data = git(
-        Path::new(root),
+        Path::new(&root),
         &[
             "status",
             "--porcelain=v1",
@@ -238,7 +244,7 @@ fn list(folder: &Path) -> Result<List> {
         None,
         FAILED,
     )?;
-    status(root.to_string(), &data)
+    status(root, &data)
 }
 
 // Reject links, special files and unmerged entries. The two paths of
@@ -285,6 +291,9 @@ fn patch(root: &Path, file: &File) -> Result<Patch> {
     }
     args.push(&file.path);
     let data = git(root, &args, None, FAILED)?;
+    finish_patch(root, file, data)
+}
+fn finish_patch(root: &Path, file: &File, data: Vec<u8>) -> Result<Patch> {
     let text = String::from_utf8(data).map_err(|_| UNSUPPORTED)?;
     if text.is_empty() {
         return Err(STALE);

@@ -1,0 +1,536 @@
+//! One editing surface for multiline drafts. Coordinates use the same
+//! font, line breaks and scroll offset for drawing, IME and pointer input.
+use super::{
+    card::{Paint, tint},
+    glyphs::Style,
+    renderer::Align,
+    sidebar::Rect,
+    text_field::TextField,
+    theme::Theme,
+};
+use desktop::{
+    font::Font,
+    window::{Key, Mouse, MouseKind, View, modifiers},
+};
+use std::{
+    cell::{Cell, Ref, RefCell},
+    ops::Range,
+};
+
+const LINE: f64 = 21.;
+thread_local! {
+    static FONT: Option<Font>=Font::system(Style::Entry.font().0,0.0).ok();
+}
+fn width(s: &str) -> f64 {
+    if s.is_empty() {
+        return 0.;
+    }
+    FONT.with(|font| {
+        font.as_ref()
+            .and_then(|f| f.line(s))
+            .map_or_else(|| s.chars().count() as f64 * 7., |l| l.bounds().0)
+    })
+}
+
+#[derive(Default, Debug)]
+struct Layout {
+    text: String,
+    room: i32,
+    scale: f64,
+    rows: Vec<Range<usize>>,
+}
+
+#[derive(Debug)]
+pub(super) struct Editor {
+    pub field: TextField,
+    offset: Cell<f64>,
+    reveal: Cell<bool>,
+    column: Option<f64>,
+    layout: RefCell<Layout>,
+    undo: Vec<TextField>,
+    redo: Vec<TextField>,
+}
+
+#[derive(Clone, Copy)]
+struct Area {
+    r: Rect,
+    scale: f64,
+    line: i32,
+}
+impl Area {
+    fn new(r: Rect, scale: f64) -> Self {
+        let line = (scale * LINE).round() as i32;
+        let dx = (scale * 12.).round() as i32;
+        let dy = (scale * 9.).round() as i32;
+        let y = dy.min(((r.height - line) / 2).max(0));
+        Self {
+            r: Rect {
+                x: r.x + dx,
+                y: r.y + y,
+                width: (r.width - 2 * dx).max(1),
+                height: (r.height - 2 * y).max(1),
+            },
+            line: line.max(1),
+            scale,
+        }
+    }
+    fn page(self) -> f64 {
+        (self.r.height as f64 / self.line as f64).max(1.)
+    }
+}
+
+fn wrap(text: &str, room: f64, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for part in text.split('\n') {
+        let end = start + part.len();
+        while start < end {
+            let mut bounds = vec![start];
+            let mut stop = start;
+            // Only measure a bounded prefix, even for a single large paste.
+            for cluster in vt::graphemes(&text[start..end]).take((room.ceil() as usize + 4).max(16))
+            {
+                stop += cluster.len();
+                bounds.push(stop);
+            }
+            let mut next = stop;
+            if measure(&text[start..stop]) > room {
+                let count = bounds.partition_point(|&i| measure(&text[start..i]) <= room);
+                next = bounds[count.saturating_sub(1).max(1)];
+                if let Some((i, ch)) = text[start..next]
+                    .char_indices()
+                    .rev()
+                    .find(|(_, ch)| ch.is_whitespace())
+                {
+                    let space = start + i + ch.len_utf8();
+                    if space > start + (next - start) / 3 {
+                        next = space;
+                    }
+                }
+            }
+            rows.push(start..next);
+            start = next;
+        }
+        if part.is_empty() {
+            rows.push(start..start);
+        }
+        start = end + 1;
+    }
+    rows
+}
+
+impl Layout {
+    fn row(&self, pos: usize) -> usize {
+        self.rows
+            .partition_point(|r| r.start <= pos)
+            .saturating_sub(1)
+    }
+    fn x(&self, i: usize, pos: usize) -> f64 {
+        let r = &self.rows[i];
+        width(&self.text[r.start..pos.clamp(r.start, r.end)]) * self.scale
+    }
+    fn pos(&self, i: usize, x: f64) -> usize {
+        let r = &self.rows[i];
+        if x <= 0. {
+            return r.start;
+        }
+        let mut positions = vec![r.start];
+        let mut n = r.start;
+        for s in vt::graphemes(&self.text[r.clone()]) {
+            n += s.len();
+            positions.push(n);
+        }
+        if positions.len() > 1 && self.rows.get(i + 1).is_some_and(|next| next.start == r.end) {
+            positions.pop();
+        }
+        let k = positions.partition_point(|&j| self.x(i, j) <= x);
+        let a = positions[k.saturating_sub(1)];
+        if let Some(&b) = positions.get(k)
+            && x * 2. > self.x(i, a) + self.x(i, b)
+        {
+            b
+        } else {
+            a
+        }
+    }
+}
+
+impl Editor {
+    pub fn new(text: String) -> Self {
+        Self {
+            field: TextField::new(text, false),
+            offset: Cell::new(0.),
+            reveal: Cell::new(true),
+            column: None,
+            layout: RefCell::default(),
+            undo: vec![],
+            redo: vec![],
+        }
+    }
+    fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
+        let f = &self.field;
+        let cursor = f.cursor
+            + f.composing
+                .chars()
+                .take(f.composing_cursor)
+                .map(char::len_utf8)
+                .sum::<usize>();
+        {
+            let mut cached = self.layout.borrow_mut();
+            if cached.room != a.r.width
+                || cached.scale != a.scale
+                || !f.composing.is_empty()
+                || cached.text != f.value
+            {
+                let mut text = f.value.clone();
+                text.insert_str(f.cursor, &f.composing);
+                let rows = wrap(&text, (a.r.width as f64 / a.scale - 3.).max(3.), width);
+                *cached = Layout {
+                    text,
+                    room: a.r.width,
+                    scale: a.scale,
+                    rows,
+                };
+                self.reveal.set(true);
+            }
+            let row = cached.row(cursor);
+            let max = (cached.rows.len() as f64 - a.page()).max(0.);
+            let mut top = self.offset.get().clamp(0., max);
+            if self.reveal.replace(false) {
+                top = top.clamp(
+                    (row as f64 + 1. - a.page().floor()).max(0.).min(max),
+                    row as f64,
+                );
+            }
+            self.offset.set(top);
+        }
+        (self.layout.borrow(), cursor)
+    }
+    fn changed(&mut self) {
+        self.column = None;
+        self.reveal.set(true);
+        self.field.clear_composing();
+    }
+    fn remember(&mut self, before: TextField) {
+        if before.value == self.field.value {
+            return;
+        }
+        if self.undo.len() >= 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(before);
+        self.redo.clear();
+    }
+    pub fn insert(&mut self, text: &str) -> bool {
+        self.changed();
+        let s: String = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|c| !c.is_control() || matches!(*c, '\t' | '\n'))
+            .collect();
+        if s.is_empty() {
+            return true;
+        }
+        let cut = self.field.selected_text().map_or(0, str::len);
+        if self.field.value.len() - cut + s.len() > crate::consult::QUESTION {
+            return false;
+        }
+        let before = self.field.clone();
+        self.field.delete_selection();
+        let at = self.field.cursor;
+        self.field.value.insert_str(at, &s);
+        self.field.set_cursor(at + s.len(), false);
+        self.remember(before);
+        true
+    }
+    pub fn select_all(&mut self) {
+        self.changed();
+        self.field.select_all();
+    }
+    pub fn scroll(&self, dy: f64, precise: bool, rect: Rect, scale: f64) {
+        let a = Area::new(rect, scale);
+        let (l, _) = self.layout(a);
+        let by = if precise { dy / LINE } else { dy };
+        self.offset
+            .set((self.offset.get() - by).clamp(0., (l.rows.len() as f64 - a.page()).max(0.)));
+    }
+    pub fn mouse(&mut self, m: &Mouse, rect: Rect, scale: f64) -> bool {
+        if m.button != 0 {
+            return false;
+        }
+        if m.kind == MouseKind::Up && self.field.dragging {
+            self.field.dragging = false;
+            return true;
+        }
+        let drag = m.kind == MouseKind::Dragged && self.field.dragging;
+        if !drag && !(m.kind == MouseKind::Down && rect.contains(m.x, m.y)) {
+            return false;
+        }
+        let a = Area::new(rect, scale);
+        self.field.clear_composing();
+        let (l, _) = self.layout(a);
+        let y = (m.y - a.r.y as f64) / a.line as f64;
+        let i = (y + self.offset.get()).floor().max(0.) as usize;
+        let at = l.pos(i.min(l.rows.len() - 1), m.x - a.r.x as f64);
+        drop(l);
+        self.changed();
+        self.field.dragging = true;
+        match (drag, m.clicks) {
+            (false, 2) => self.field.select_word_at(at),
+            (false, 3..) => self.field.select_all(),
+            _ => self
+                .field
+                .set_cursor(at, drag || m.modifiers & modifiers::SHIFT != 0),
+        }
+        true
+    }
+    fn vertical(&mut self, dir: isize, extend: bool, rect: Rect, scale: f64) {
+        let (l, pos) = self.layout(Area::new(rect, scale));
+        let row = l.row(pos);
+        let x = self.column.unwrap_or_else(|| l.x(row, pos));
+        let at = if dir < 0 && row == 0 {
+            0
+        } else if dir > 0 && row + 1 >= l.rows.len() {
+            l.text.len()
+        } else {
+            l.pos(row.saturating_add_signed(dir).min(l.rows.len() - 1), x)
+        };
+        drop(l);
+        self.column = Some(x);
+        self.field.set_cursor(at, extend);
+    }
+    pub fn key(&mut self, view: View, key: &Key, rect: Rect, scale: f64) -> bool {
+        let held = key.modifiers;
+        let shift = held & modifiers::SHIFT != 0;
+        let ctrl = held & modifiers::CONTROL != 0;
+        let cmd = held & modifiers::COMMAND != 0;
+        let primary = cmd || cfg!(target_os = "linux") && ctrl;
+        let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
+        self.field.clear_composing();
+        self.reveal.set(true);
+        if key.composing {
+            return self.insert(&key.text);
+        }
+        if matches!(key.code, 0x7d | 0x7e) && !cmd {
+            self.vertical(if key.code == 0x7e { -1 } else { 1 }, shift, rect, scale);
+            return true;
+        }
+        self.column = None;
+        let base = key.base.to_ascii_lowercase();
+        if primary {
+            match base.as_str() {
+                "a" => {
+                    self.select_all();
+                    return true;
+                }
+                "z" | "y" => {
+                    let (from, to) = if shift || base == "y" {
+                        (&mut self.redo, &mut self.undo)
+                    } else {
+                        (&mut self.undo, &mut self.redo)
+                    };
+                    if let Some(prev) = from.pop() {
+                        to.push(std::mem::replace(&mut self.field, prev));
+                        self.field.dragging = false;
+                    }
+                    return true;
+                }
+                "v" => {
+                    #[cfg(target_os = "linux")]
+                    view.read_paste();
+                    return true;
+                }
+                "x" | "c" => {
+                    if let Some(s) = self.field.selected_text()
+                        && view.set_pasteboard_text(s).is_ok()
+                        && base == "x"
+                    {
+                        let before = self.field.clone();
+                        self.field.delete_selection();
+                        self.remember(before);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if matches!(
+            key.code,
+            0x7b | 0x7c | 0x33 | 0x75 | 0x73 | 0x77 | 0x7e | 0x7d
+        ) {
+            let before = self.field.clone();
+            let f = &mut self.field;
+            let left = matches!(key.code, 0x7b | 0x33 | 0x73 | 0x7e);
+            let deleting = matches!(key.code, 0x33 | 0x75);
+            if deleting && f.delete_selection() {
+                self.remember(before);
+                return true;
+            }
+            let to = if matches!(key.code, 0x7e | 0x7d)
+                || (primary && matches!(key.code, 0x73 | 0x77))
+            {
+                if left { 0 } else { f.value.len() }
+            } else if cmd || matches!(key.code, 0x73 | 0x77) {
+                if left {
+                    f.value[..f.cursor].rfind('\n').map_or(0, |n| n + 1)
+                } else {
+                    f.value[f.cursor..]
+                        .find('\n')
+                        .map_or(f.value.len(), |n| f.cursor + n)
+                }
+            } else if word {
+                let mut probe = f.clone();
+                if left {
+                    probe.move_left(false, true, false)
+                } else {
+                    probe.move_right(false, true, false)
+                }
+                probe.cursor
+            } else if !shift && let Some((a, b)) = f.selection() {
+                if left { a } else { b }
+            } else if left {
+                vt::graphemes(&f.value[..f.cursor])
+                    .last()
+                    .map_or(0, |s| f.cursor - s.len())
+            } else {
+                f.cursor
+                    + vt::graphemes(&f.value[f.cursor..])
+                        .next()
+                        .map_or(0, str::len)
+            };
+            f.set_cursor(to, shift || deleting);
+            if deleting {
+                f.delete_selection();
+            }
+            self.remember(before);
+            return true;
+        }
+        if matches!(key.code, 0x24 | 0x4c) && shift {
+            return self.insert("\n");
+        }
+        primary || ctrl || self.insert(&key.text)
+    }
+    pub fn draw(
+        &self,
+        p: &mut Paint<'_, '_>,
+        rect: Rect,
+        theme: &Theme,
+        placeholder: &str,
+    ) -> Rect {
+        let a = Area::new(rect, p.scale);
+        let (l, pos) = self.layout(a);
+        let top = self.offset.get();
+        let accent = theme.chrome.status[1];
+        let mut caret = Rect {
+            x: a.r.x,
+            y: a.r.y,
+            width: p.px(1.5).max(1),
+            height: p.px(17.).min(a.line),
+        };
+        p.marks.push(super::renderer::Mark::Clip(Some(a.r)));
+        let first = top.floor() as usize;
+        let focus = l.row(pos);
+        for (i, row) in l
+            .rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(a.page().ceil() as usize + 1)
+        {
+            let r = Rect {
+                y: a.r.y + ((i as f64 - top) * a.line as f64).round() as i32,
+                height: a.line,
+                ..a.r
+            };
+            if let Some((s, e)) = self
+                .field
+                .selection()
+                .filter(|_| self.field.composing.is_empty())
+                && s < row.end
+                && row.start < e
+            {
+                let x = l.x(i, s).round() as i32;
+                p.fill(
+                    Rect {
+                        x: r.x + x,
+                        width: (l.x(i, e).round() as i32 - x).max(1),
+                        ..r
+                    },
+                    2.,
+                    tint(theme.selection, 255),
+                );
+            }
+            if i == focus {
+                caret.x = r.x + l.x(i, pos).round() as i32;
+                caret.y = r.y + (r.height - caret.height) / 2;
+                if self.field.selection().is_none() || !self.field.composing.is_empty() {
+                    p.fill(caret, 0., tint(accent, 255));
+                }
+            }
+            if l.text.is_empty() {
+                p.text(
+                    Rect {
+                        x: r.x + p.px(4.),
+                        width: r.width - p.px(4.),
+                        ..r
+                    },
+                    placeholder,
+                    Style::Entry,
+                    Align::Start,
+                    theme.chrome.secondary,
+                );
+            } else {
+                p.text(
+                    r,
+                    &l.text[row.clone()],
+                    Style::Entry,
+                    Align::Start,
+                    theme.chrome.label,
+                );
+            }
+        }
+        p.marks.push(super::renderer::Mark::Clip(None));
+        let max = l.rows.len() as f64 - a.page();
+        if max > 0. {
+            let h = ((a.r.height as f64 * a.page() / l.rows.len() as f64).round() as i32)
+                .max(p.px(15.))
+                .min(a.r.height);
+            let offset = ((a.r.height - h) as f64 * top / max).round() as i32;
+            p.fill(
+                Rect {
+                    x: rect.x + rect.width - p.px(7.),
+                    y: a.r.y + offset,
+                    width: p.px(3.),
+                    height: h,
+                },
+                1.5,
+                tint(theme.chrome.secondary, 110),
+            );
+        }
+        caret
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wraps_graphemes_keeps_all_bytes_and_includes_empty_rows() {
+        let text = "a🧑🏽‍💻b\n\ne\u{301}a\n";
+        let rows = wrap(text, 1., |s| vt::graphemes(s).count() as f64);
+        assert_eq!(
+            rows.into_iter().map(|r| &text[r]).collect::<Vec<_>>(),
+            ["a", "🧑🏽‍💻", "b", "", "e\u{301}", "a", ""]
+        );
+    }
+    #[test]
+    fn replacing_selection_never_truncates_or_overwrites_on_limit() {
+        let mut e = Editor::new("Çöz\n问题".into());
+        e.select_all();
+        assert!(!e.insert(&"a".repeat(crate::consult::QUESTION + 1)));
+        assert_eq!(e.field.selected_text(), Some("Çöz\n问题"));
+        assert!(e.insert("one\r\ntwo\rthree"));
+        assert_eq!(e.field.value, "one\ntwo\nthree");
+    }
+}

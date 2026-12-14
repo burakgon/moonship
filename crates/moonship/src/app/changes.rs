@@ -1,8 +1,13 @@
 //! Git review stays attached to its opening terminal, including when
 //! another computer has a terminal with the same number.
 mod diff;
+mod find;
+mod history;
 mod input;
 mod layout;
+mod notes;
+#[cfg(test)]
+mod tests;
 use super::{connection::Connection, search::fold, text_field::TextField};
 use crate::{
     directory::Provider,
@@ -10,7 +15,8 @@ use crate::{
 };
 use desktop::window::View;
 use diff::{Diff, Kind, Row};
-use std::sync::mpsc;
+pub use notes::{Notebooks, Origin};
+use std::sync::{Arc, mpsc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -18,9 +24,31 @@ enum Action {
     Refresh,
     Files,
     Search,
+    Find,
+    AllFiles,
+    EndFind,
+    NextMatch,
+    PrevMatch,
     Clear,
+    History,
+    Current,
+    Branches,
+    Commits,
+    Revision(usize),
+    HistoryFilter,
+    ClearHistory,
     File(usize),
     Line(usize),
+    Extend(usize),
+    Comment,
+    CommentAt(usize),
+    Edit(usize),
+    Remove(usize),
+    Notes,
+    Save,
+    Undo,
+    Body,
+    Scope(Option<bool>),
     Previous,
     Next,
     Copy,
@@ -37,6 +65,9 @@ enum Modal {
     None,
     Confirm,
     Agent,
+    Notes,
+    Edit,
+    History,
 }
 
 pub enum Outcome {
@@ -62,13 +93,20 @@ pub struct Changes {
     pub folder: String,
     pub connection: Connection,
     call: Call,
+    history: history::History,
     list: Option<List>,
     filtered: Vec<usize>,
     filter: TextField,
+    find: find::Find,
     pending: Option<Pending>,
-    diff: Option<Diff>,
+    diff: Option<Arc<Diff>>,
     file: Option<File>,
     selected: Option<usize>,
+    anchor: Option<usize>,
+    dragging: bool,
+    scope: Option<bool>,
+    review: notes::Review,
+    from_notes: bool,
     rows: Vec<Row>,
     columns: usize,
     scroll: f64,
@@ -86,18 +124,30 @@ pub struct Changes {
 
 impl Changes {
     pub fn open(view: View, id: u32, folder: String, connection: Connection) -> Self {
-        let mut ui = Self {
+        let mut ui = Self::new(id, folder, connection);
+        ui.refresh(view);
+        ui
+    }
+    fn new(id: u32, folder: String, connection: Connection) -> Self {
+        Self {
             id,
             call: Call::list(id, &folder),
+            history: history::History::default(),
             folder,
             connection,
             list: None,
             filtered: vec![],
             filter: TextField::new(String::new(), false),
+            find: find::Find::default(),
             pending: None,
             diff: None,
             file: None,
             selected: None,
+            anchor: None,
+            dragging: false,
+            scope: None,
+            review: notes::Review::default(),
+            from_notes: false,
             rows: vec![],
             columns: 0,
             scroll: 0.,
@@ -111,9 +161,7 @@ impl Changes {
             detail: false,
             problem: None,
             notice: None,
-        };
-        ui.refresh(view);
-        ui
+        }
     }
 
     fn busy(&self) -> bool {
@@ -139,6 +187,9 @@ impl Changes {
                         .map_err(|_| "Computer unavailable. Refresh to try again.")?;
                     match review::run(stream, connection.remote(), call)? {
                         Answer::Files(l) => Ok(Page::List(l)),
+                        Answer::Catalog(_) => {
+                            Err("Unexpected history response. Refresh the changes.")
+                        }
                         Answer::Preview(p) => Diff::read(p).map(Page::Patch),
                         Answer::Updated => Ok(Page::Updated),
                     }
@@ -159,6 +210,7 @@ impl Changes {
             return;
         }
         self.modal = Modal::None;
+        self.find.close();
         self.clear_diff();
         self.list = None;
         self.filtered.clear();
@@ -172,12 +224,16 @@ impl Changes {
     fn clear_diff(&mut self) {
         self.diff = None;
         self.selected = None;
+        self.dragging = false;
+        self.anchor = None;
         self.rows.clear();
         self.scroll = 0.;
         self.columns = 0;
     }
 
     pub fn wake(&mut self, view: View) {
+        self.poll_history(view);
+        self.find_wake(view);
         let Some(p) = &self.pending else { return };
         let result = match p.receiver.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
@@ -202,7 +258,10 @@ impl Changes {
             }
             Ok(Page::Patch(d)) => {
                 if self.file.as_ref() == Some(&d.patch.file) {
-                    self.diff = Some(d)
+                    self.diff = Some(Arc::new(d));
+                    if self.find.open {
+                        self.scan(view);
+                    }
                 } else {
                     self.problem = Some("The file list changed. Refresh to review it again.")
                 }
@@ -225,6 +284,9 @@ impl Changes {
                 }
                 self.notice = None;
                 self.problem = Some(error);
+                if self.find.open && self.find.all {
+                    self.scan(view)
+                }
             }
         }
         view.request_frame()
@@ -247,6 +309,9 @@ impl Changes {
             .iter()
             .enumerate()
             .filter(|(_, f)| {
+                if self.scope.is_some_and(|staged| staged != f.staged) {
+                    return false;
+                }
                 if query.is_empty() {
                     return true;
                 }
@@ -304,19 +369,7 @@ impl Changes {
     }
 
     fn quote(&self) -> Result<String, &'static str> {
-        let d = self.diff.as_ref().ok_or("Open a patch first.")?;
-        let line = self
-            .selected
-            .or_else(|| {
-                let visible = self.rows.get(self.scroll.floor() as usize)?.line;
-                d.hunks.iter().copied().rev().find(|&at| at <= visible)
-            })
-            .or_else(|| d.hunks.first().copied())
-            .unwrap_or(0);
-        d.excerpt(
-            line,
-            self.selected.is_none() || d.lines[line].kind == Kind::Hunk,
-        )
+        self.snapshot().map(|n| n.quote)
     }
     fn activate(&mut self, view: View, action: Action) -> Outcome {
         use Action::*;
@@ -326,6 +379,31 @@ impl Changes {
         self.pressed = None;
         self.hovering = None;
         self.notice = None;
+        if !matches!(action, Find | AllFiles | NextMatch | PrevMatch) {
+            self.find.typing = false;
+        }
+        if matches!(
+            action,
+            History
+                | Search
+                | Clear
+                | Files
+                | Scope(_)
+                | Refresh
+                | File(_)
+                | Stage
+                | Comment
+                | CommentAt(_)
+                | Notes
+                | Edit(_)
+                | Draft
+                | Line(_)
+                | Extend(_)
+                | Previous
+                | Next
+        ) {
+            self.find.close()
+        }
         match action {
             Close => return Outcome::Close,
             Files => {
@@ -333,7 +411,24 @@ impl Changes {
                 self.searching = false;
                 self.modal = Modal::None;
             }
+            History => self.open_history(view),
+            Current => self.change_source(view, None),
+            Branches | Commits => {
+                self.history.branches = action == Branches;
+                self.history.clear_query();
+            }
+            Revision(i) => self.change_source(view, Some(i)),
+            HistoryFilter => self.history.query.select_all(),
+            ClearHistory => self.history.clear_query(),
             Refresh => self.refresh(view),
+            Find => self.start_find(view),
+            AllFiles => {
+                self.find.all = !self.find.all || self.diff.is_none();
+                self.find.typing = true;
+                self.scan(view);
+            }
+            NextMatch | PrevMatch => self.step_hit(action == PrevMatch),
+            EndFind => self.find.close(),
             Search => {
                 self.detail = false;
                 self.searching = true;
@@ -345,15 +440,31 @@ impl Changes {
                 self.filter_changed(view)
             }
             File(at) => self.choose(view, at, true),
-            Line(i) => {
-                self.selected = if self.selected == Some(i) {
-                    None
-                } else {
-                    Some(i)
-                };
-                self.detail = true;
+            Scope(which) => {
+                if self.scope != which {
+                    self.scope = which;
+                    self.filter_changed(view)
+                }
+            }
+            Line(i) if self.span() == Some((i, i)) => {
+                self.selected = None;
+                self.anchor = None;
+            }
+            Line(i) => self.select(i, false),
+            Extend(i) => self.select(i, true),
+            Comment => self.edit(None),
+            CommentAt(i) => {
+                self.select(i, false);
+                self.edit(None)
+            }
+            Notes => {
+                self.modal = Modal::Notes;
                 self.searching = false;
             }
+            Save if self.modal == Modal::Edit => self.save_note(),
+            Edit(i) => self.edit(Some(i)),
+            Remove(i) if self.modal == Modal::Notes => self.remove_note(i),
+            Undo => self.undo_remove(),
             Previous | Next => {
                 if let Some(d) = &self.diff
                     && !d.hunks.is_empty()
@@ -378,7 +489,7 @@ impl Changes {
                             .unwrap_or(*d.hunks.last().unwrap())
                     };
                     self.scroll = self.rows.partition_point(|r| r.line < h) as f64;
-                    self.selected = Some(h);
+                    self.select(h, false);
                     self.searching = false;
                 }
             }
@@ -406,12 +517,18 @@ impl Changes {
                     );
                 }
             }
-            Stage if self.diff.is_some() => {
+            Stage if self.diff.is_some() && !self.call.historical() => {
                 self.modal = Modal::Confirm;
                 self.searching = false;
             }
+            Cancel if self.modal == Modal::Edit => self.end_edit(),
+            Cancel if self.modal == Modal::History => {
+                self.modal = Modal::None;
+                self.history.pending = None;
+            }
+            Cancel if self.modal == Modal::Agent && self.from_notes => self.modal = Modal::Notes,
             Cancel => self.modal = Modal::None,
-            Confirm if self.modal == Modal::Confirm => {
+            Confirm if self.modal == Modal::Confirm && !self.call.historical() => {
                 self.modal = Modal::None;
                 if let (Some(d), Some(list)) = (&self.diff, &self.list) {
                     self.request(
@@ -423,17 +540,18 @@ impl Changes {
                 }
             }
             Draft => {
-                if let Err(e) = self.quote() {
+                if let Err(e) = self.draft() {
                     self.notice = Some(e.to_string())
                 } else {
                     self.agents = Provider::choices(self.connection.programs());
                     self.agent = 0;
                     self.searching = false;
+                    self.from_notes = self.modal == Modal::Notes;
                     self.modal = Modal::Agent;
                 }
             }
             Agent(at) if self.modal == Modal::Agent => {
-                if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.quote()) {
+                if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.draft()) {
                     return Outcome::Draft(provider.clone(), format!("{quote}\n"));
                 }
             }

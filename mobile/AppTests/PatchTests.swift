@@ -79,3 +79,62 @@ struct PatchTests {
         #expect(draft.body == before)
     }
 }
+
+extension PatchTests {
+    @Test func rangeNotesUseTheReviewedPatchAndKeepTheOriginalLineNumbers() async throws {
+        let body = """
+            @@ -4 +18 @@
+            -İstanbul
+            +London
+            @@ -14 +44 @@
+            -Tokyo
+            +İSTANBUL
+            """
+        let patch = try ReviewPatch(body, untracked: false)
+        let quote = try patch.excerpt(
+            at: 2, file: "Cities\n.swift", staged: true, wholeChange: false,
+            through: 1, revision: "main → 42")
+        #expect(quote.contains("main → 42") && quote.contains("4") && quote.contains("18"))
+        #expect(!quote.contains("Tokyo") && !quote.hasPrefix("Cities\n"))
+        #expect(quote.hasSuffix("    -İstanbul\n    +London"))
+        #expect(try await patch.matches(in: "istanbul") == [1, 5])
+        #expect(try await patch.matches(in: "") == [])
+        #expect(throws: BridgeFailure.self) { try patch.selection(1, through: 5) }
+        #expect(throws: BridgeFailure.self) { try patch.selection(-1, through: 2) }
+        #expect(throws: BridgeFailure.self) { try patch.selection(3, through: 4) }
+        let changed = try ReviewPatch(body + "\n+one", untracked: false)
+        #expect(changed.fingerprint != patch.fingerprint)
+    }
+
+    @Test @MainActor func notesFollowOneTerminalFolderAndDraftAtomically() throws {
+        let book = ReviewBook()
+        let folder = "/app/Café"
+        let source = ReviewSource("A", staged: false, version: nil)
+        let stamp = Data(repeating: 4, count: 32)
+        var first = ReviewComment(source: source, fingerprint: stamp, range: 4...5, quote: "A\n\n    +title")
+        first.text = "Explain this name"
+        let second = ReviewComment(
+            source: ReviewSource("B", staged: true, version: nil), fingerprint: stamp,
+            range: 7...7, quote: "B\n\n    -line", text: "Why remove this?")
+        try book.save(first, in: folder)
+        try book.save(second, in: folder)
+        #expect(book.notes(in: "/app/Cafe\u{301}").isEmpty && ReviewBook().notes(in: folder).isEmpty)
+        #expect(first.source != ReviewSource("A", staged: true, version: nil))
+        #expect(first.source != ReviewSource("A", staged: false, version: Data([3])))
+        first.text = "Explain this title"
+        try book.save(first, in: folder)
+        book.remove(first, in: folder)
+        #expect(book.notes(in: folder) == [second] && book.canUndo(in: folder))
+        book.restore(in: folder)
+        let draft = AgentDraft()
+        draft.text = String(repeating: "0", count: 16_380)
+        let previous = draft.body
+        #expect(throws: BridgeFailure.self) { try book.transfer(in: folder, to: draft) }
+        #expect(draft.body == previous && book.notes(in: folder) == [first, second])
+        draft.text = "Already here"
+        try book.transfer(in: folder, to: draft)
+        #expect(draft.body == "Already here\n\n" + first.message + "\n\n" + second.message)
+        #expect(book.notes(in: folder).isEmpty && !book.canUndo(in: folder))
+        #expect(!draft.sending && !draft.editing && draft.last == nil)
+    }
+}

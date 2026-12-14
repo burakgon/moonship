@@ -105,6 +105,20 @@ with the same terminal number as a local one. Confirm a stage operation,
 check both Git indexes, then unstage. Disconnect before sending a draft.
 Check the recipient before retrying.
 
+Compare [Orca’s review comments](https://orca.dev/docs/review/annotate-ai-diff)
+with a review across two files. Search for a repeated identifier and
+visit the last result. Include a binary file in the list. Select a
+range that crosses a deletion and an addition, add a multiline note,
+then add another in a different file. Remove and restore the first
+note. Change a file on disk and refresh. Its old note must still show
+the original excerpt and must never mark the new line as reviewed.
+Open the draft, cancel, and verify that neither terminal received text.
+
+Open History with local edits pending. Compare two branches and search
+a commit by author. Check a root commit and a renamed file. The index,
+working tree and HEAD should be unchanged. Move a branch before opening
+a file. The reader should ask you to choose the revision again.
+
 ## Verify what changed
 
 Use the smallest supported phone, a regular phone, both Duo displays, a

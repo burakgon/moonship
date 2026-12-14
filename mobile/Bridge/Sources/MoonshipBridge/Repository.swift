@@ -15,6 +15,7 @@ public struct Repository: Sendable {
     public let changes: [Change]
     var review: GitReview?
     public var usesBridge: Bool { review != nil }
+    public var readOnly: Bool { review.map { $0.source != .working } ?? false }
 
     static func parse(_ data: Data, root: String) throws -> Self {
         var pieces = data.split(separator: 0).makeIterator()

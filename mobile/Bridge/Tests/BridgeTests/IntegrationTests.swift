@@ -1053,6 +1053,26 @@ private func credentials() throws -> (Endpoint, Credential) {
         try await client.apply(index)
         #expect(try await link.session.repository(in: dir).changes.first?.untracked == true)
         #expect(try await link.session.download(path) == Data("first\nnext\nlater\n".utf8))
+        await #expect(throws: BridgeFailure.self) { try await client.history(terminal: id, in: dir) }
+        let commit = "git -c user.name=Test -c user.email=fixture@example.invalid commit -qam "
+        _ = try await link.session.run(
+            "cd " + Shell.quote(dir) + " && git add -A && " + commit + "Start && git branch base && echo shared >> "
+                + Shell.quote(path) + " && " + commit + "Update && echo dirty >> " + Shell.quote(path))
+        let menu = try await client.history(terminal: id, in: dir)
+        #expect(menu.commits.map(\.name) == ["Update", "Start"])
+        let base = try #require(menu.branches.first { $0.name == "base" })
+        let first = try #require(menu.commits.last)
+        for choice in [first, base] {
+            let archive = try await client.compare(choice, terminal: id, in: dir)
+            #expect(archive.readOnly && !repo.readOnly)
+            let row = try #require(archive.changes.first)
+            let patch = try await client.preview(row, in: archive)
+            #expect(patch.text.contains("+shared") == choice.isBranch)
+            #expect(!patch.text.contains("dirty"))
+            await #expect(throws: BridgeFailure.self) { try await client.apply(patch) }
+        }
+        let current = try await client.repository(terminal: id, in: dir)
+        #expect(current.changes.count == 1 && current.changes.first?.modified == true)
         #expect(try await client.request(.close(id, [])) == .done)
     }
 

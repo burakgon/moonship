@@ -13,6 +13,9 @@ const CHANGED: &str = "Terminal folder changed. Reopen Changes from the terminal
 const OVERLOAD: &str = "Another review is loading. Try again in a moment.";
 const UNKNOWN: &str = "Update not confirmed. Refresh before trying again.";
 const ERRORS: &[&str] = &[
+    history::MISSING,
+    history::UNRELATED,
+    history::NO_HISTORY,
     MANY,
     LARGE,
     STALE,
@@ -29,7 +32,15 @@ const ERRORS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Working,
+    Catalog,
+    Revision([u8; 32]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Call {
+    source: Source,
     id: u32,
     folder: [u8; 32],
     selected: Option<[u8; 32]>,
@@ -39,10 +50,30 @@ impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
         Self {
             id,
+            source: Source::Working,
             folder: sys::sha256(folder.as_bytes()),
             selected: None,
             digest: None,
         }
+    }
+    pub fn catalog(self) -> Self {
+        Self {
+            source: Source::Catalog,
+            selected: None,
+            digest: None,
+            ..self
+        }
+    }
+    pub fn compare(self, key: [u8; 32]) -> Self {
+        Self {
+            source: Source::Revision(key),
+            selected: None,
+            digest: None,
+            ..self
+        }
+    }
+    pub fn historical(self) -> bool {
+        matches!(self.source, Source::Revision(_))
     }
     pub fn select(self, list: &List, file: &File) -> Self {
         Self {
@@ -62,6 +93,18 @@ impl Call {
     }
     pub fn write(self, w: &mut Writer) {
         w.u32(self.id).bytes(&self.folder);
+        // Invalid selection lengths for pre-history hosts. An older
+        // reader must reject these requests, never treat them as Apply.
+        match self.source {
+            Source::Working => {}
+            Source::Catalog => {
+                w.bytes(&[1]);
+                return;
+            }
+            Source::Revision(key) => {
+                w.bytes(&[2]).bytes(&key);
+            }
+        }
         if let Some(hash) = self.selected {
             w.bytes(&hash);
         }
@@ -72,17 +115,36 @@ impl Call {
     pub fn read(r: &mut Reader) -> Option<Self> {
         let id = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
+        let mut source = Source::Working;
         let selected = if r.0.is_empty() {
             None
         } else {
-            Some(r.bytes()?.try_into().ok()?)
+            match r.bytes()? {
+                [1] if r.0.is_empty() => {
+                    source = Source::Catalog;
+                    None
+                }
+                [2] => {
+                    source = Source::Revision(r.bytes()?.try_into().ok()?);
+                    if r.0.is_empty() {
+                        None
+                    } else {
+                        Some(r.bytes()?.try_into().ok()?)
+                    }
+                }
+                hash => Some(hash.try_into().ok()?),
+            }
         };
+        if source != Source::Working && !r.0.is_empty() {
+            return None;
+        }
         let digest = if r.0.is_empty() {
             None
         } else {
             Some(r.bytes()?.try_into().ok()?)
         };
         Some(Self {
+            source,
             id,
             folder,
             selected,
@@ -93,6 +155,7 @@ impl Call {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
+    Catalog(Catalog),
     Files(List),
     Preview(Patch),
     Updated,
@@ -139,6 +202,15 @@ fn encode(reply: Result<Answer>) -> Vec<u8> {
         Err(reason) => {
             w.tag(0).str(reason);
         }
+        Ok(Answer::Catalog(menu)) => {
+            w.tag(4);
+            for rows in [&menu.branches, &menu.commits] {
+                w.u32(rows.len() as u32);
+                for r in rows {
+                    w.bytes(&r.key).str(&r.name).str(&r.detail).str(&r.short);
+                }
+            }
+        }
         Ok(Answer::Files(list)) => {
             w.tag(1)
                 .str(&list.root)
@@ -166,7 +238,37 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
             let reason = r.bytes()?;
             Err(*ERRORS.iter().find(|e| e.as_bytes() == reason)?)
         }
-        1 if call.selected.is_none() => {
+        4 if call.source == Source::Catalog => {
+            let mut rows = |max| {
+                let n = r.u32()? as usize;
+                if n > max {
+                    return None;
+                }
+                (0..n)
+                    .map(|_| {
+                        let item = Revision {
+                            key: r.bytes()?.try_into().ok()?,
+                            name: r.str()?,
+                            detail: r.str()?,
+                            short: r.str()?,
+                        };
+                        if item.name.len() > 2048
+                            || item.detail.len() > 1280
+                            || item.short.len() != 9
+                            || !item.short.bytes().all(|c| c.is_ascii_hexdigit())
+                        {
+                            return None;
+                        }
+                        Some(item)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            };
+            Ok(Answer::Catalog(Catalog {
+                branches: rows(history::MAX_REFS)?,
+                commits: rows(history::MAX_COMMITS)?,
+            }))
+        }
+        1 if call.source != Source::Catalog && call.selected.is_none() => {
             let root = r.str()?;
             let branch = r.str()?;
             let n = r.u32()?;
@@ -180,7 +282,7 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
                 files,
             }))
         }
-        2 if call.selected.is_some() && !call.applying() => {
+        2 if call.source != Source::Catalog && call.selected.is_some() && !call.applying() => {
             let file = read_file(&mut r)?;
             let text = r.str()?;
             let digest = r.bytes()?.try_into().ok()?;
@@ -189,7 +291,7 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
             }
             Ok(Answer::Preview(Patch { file, text, digest }))
         }
-        3 if call.applying() => Ok(Answer::Updated),
+        3 if call.source == Source::Working && call.applying() => Ok(Answer::Updated),
         _ => return None,
     };
     r.end(answer)
@@ -226,6 +328,26 @@ fn folder(mut stream: UnixStream, call: Call) -> Result<String> {
 }
 
 fn perform(folder: &Path, call: Call) -> Result<Answer> {
+    if call.source != Source::Working {
+        if call.applying() {
+            return Err(STALE);
+        }
+        let root = repository(folder)?;
+        let Source::Revision(rev) = call.source else {
+            return history::catalog(&root).map(Answer::Catalog);
+        };
+        let comparison = history::Comparison::resolve(&root, rev)?;
+        let Some(hash) = call.selected else {
+            return Ok(Answer::Files(comparison.list));
+        };
+        let file = comparison
+            .list
+            .files
+            .iter()
+            .find(|f| key(&comparison.list, f) == hash)
+            .ok_or(STALE)?;
+        return comparison.preview(file).map(Answer::Preview);
+    }
     let files = list(folder)?;
     let Some(hash) = call.selected else {
         return Ok(Answer::Files(files));
