@@ -1430,10 +1430,8 @@ impl Viewer {
                     }
                     return;
                 }
-                Event::Left | Event::Focus(false) => {
-                    if screen.unpoint(matches!(event, Event::Focus(false))) {
-                        view.request_frame();
-                    }
+                Event::Left | Event::Focus(false) if screen.unpoint(matches!(event, Event::Focus(false))) => {
+                    view.request_frame();
                 }
                 _ => {}
             }
