@@ -1267,6 +1267,29 @@ struct EngineTests {
         #expect(capture.summary.contains("cover (42, 22) → (145, 99)"))
     }
 
+    @Test func reviewedPictureKeepsItsNoteAndCoveredPixelsWhileEditingContinues() throws {
+        let size = CGSize(width: 100, height: 60)
+        let capture = Capture(image: referenceImage(size))
+        capture.note = "Ready to share"
+        capture.tool = .cover
+        capture.draw(.init(x: 25, y: 15), in: size)
+        capture.draw(.init(x: 75, y: 45), in: size)
+        #expect(throws: CocoaError.self) { try Attachment.picture(capture) }
+        capture.finishDrawing()
+        let expected = capture.summary
+        let picture = try Attachment.picture(capture)
+        capture.note = "Private follow-up"
+        capture.undo()
+        #expect(capture.summary != expected)
+        #expect(picture.name == "Preview.png")
+        #expect(picture.screenSummary == expected)
+        #expect(expected.contains("Ready to share"))
+        #expect(expected.contains("cover (50, 30) → (150, 90)"))
+        let pixels = try #require(UIImage(data: picture.bytes)?.cgImage)
+        #expect(try colorSample(pixels, x: 100, y: 60) == [0, 0, 0, 255])
+        #expect(try Attachment.image(picture.bytes, named: "Imported").screenSummary == nil)
+    }
+
     @Test func markupExportsOpaqueRedactionsAndPixelCoordinates() throws {
         let size = CGSize(width: 100, height: 60)
         let capture = Capture(image: referenceImage(size))
