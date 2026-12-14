@@ -1588,7 +1588,7 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
         here.ok(&["write", &id.to_string(), "\r"]);
     }
     until(|| app.ask("badge").trim() == "ok 7");
-    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (490, 239, 1)] {
+    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (520, 239, 1)] {
         app.ask(&format!("resize {w} {h}"));
         let scene = app.scene();
         let layout = scene.trim_start_matches("ok ");
@@ -1602,6 +1602,16 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
         assert!(y + height <= toolbar, "{scene}");
         maybe_save_frame(&mut app, &here.0, &format!("jump_backlog_{w}_{h}"));
     }
+    app.ask("resize 490 239");
+    let narrow = app.scene();
+    assert!(!narrow.contains("row 1 ") && narrow.contains("button terminals "), "{narrow}");
+    app.click("button terminals");
+    app.ask("commit izin");
+    let compact = app.scene();
+    assert_eq!(compact.matches("\nchoice ").count(), 2, "{compact}");
+    assert!(compact.contains("choice 3 ") && compact.contains("choice 6 "), "{compact}");
+    maybe_save_frame(&mut app, &here.0, "jump_backlog_compact");
+    send_key(&mut app, 0x35, 0);
     app.ask("resize 960 544");
     let scene = app.scene();
     let ids: Vec<_> = scene
@@ -2697,7 +2707,8 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
     let mut app=App::start(&here,&["app","--control"]);
     until(||app.scene().contains("pane 1 "));
     app.ask("resize 320 240");
-    app.click("add-computer sidebar");
+    app.click("button computers");
+    app.click("add computer");
     for expected in [" add\n","map error "]{
         let s=app.scene();
         assert!(s.contains(expected),"{s}");
