@@ -415,6 +415,8 @@ pub struct Inbox {
     launcher: Option<launcher::Launcher>,
     tasks: Vec<task::Task>,
     composing: Option<usize>,
+    /// A new task or tab was asked for outside this page.
+    direct: bool,
     opened: Option<u32>,
     help: bool,
     help_scroll: f64,
@@ -441,6 +443,7 @@ impl Inbox {
             launcher: None,
             tasks: vec![],
             composing: None,
+            direct: false,
             opened: None,
             help: false,
             help_scroll: 0.,
@@ -454,6 +457,7 @@ impl Inbox {
         self.source = None;
         self.awaiting_source = None;
         self.composing = None;
+        self.direct = false;
         self.launcher = None;
         self.detail = None;
         self.query = TextField::new(String::new(), false);
@@ -461,6 +465,14 @@ impl Inbox {
         self.scroll = 0.;
         self.selection = None;
         self.refresh();
+    }
+    pub fn started_elsewhere(&mut self) {
+        self.direct = true;
+    }
+    /// The page in front was opened from elsewhere, so Escape returns
+    /// there. The list is only a step for those who came through it.
+    fn direct(&self) -> bool {
+        self.direct && (self.composing.is_some() || self.launcher.is_some())
     }
     pub fn ticking(&self) -> bool {
         self.visible || self.sending.is_some() || self.tasks.iter().any(task::Task::busy)
@@ -946,7 +958,10 @@ impl Inbox {
                 self.launcher = None;
                 return Outcome::Close;
             }
-            NewTask => self.new_task(view),
+            NewTask => {
+                self.direct = false;
+                self.new_task(view)
+            }
             Submit => return Outcome::Start,
             Seed(_) | Providers | Provider(_) | PickModel | PickEffort | Pick(_) | TabMode
             | ReadOnly | AllowEdits | RetryTask | PickBack => {
@@ -954,7 +969,10 @@ impl Inbox {
                     task.action(view, a);
                 }
             }
-            NewTab => self.launch(view),
+            NewTab => {
+                self.direct = false;
+                self.launch(view)
+            }
             Choose(_) | Other | ReloadApps | BrowserSwitch | ReviewSwitch | QuestionSwitch
             | CopyMcp | StartTab => self.launch_action(view, a),
             Back => {

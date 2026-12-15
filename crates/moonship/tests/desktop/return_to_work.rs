@@ -329,16 +329,11 @@ fn github_navigation_follows_columns_and_uses_actual_list_order_at_narrow_width(
     assert!(!host.0.join("5.closed").exists() && !host.0.join("2.open").exists());
 }
 
-/// Puts away what is in front, a level at a time as a person would.
+/// One Escape leaves a tool, however far inside it was opened.
 #[track_caller]
 fn escape_to_the_file(app: &mut App, tool: &str) {
-    for _ in 0..3 {
-        send_key(app, 0x35, 0);
-        if app.scene().contains("files-lines ") {
-            return;
-        }
-    }
-    panic!("{tool} did not give the file back\n{}", app.scene());
+    send_key(app, 0x35, 0);
+    assert!(app.scene().contains("files-lines "), "{tool} did not give the file back\n{}", app.scene());
 }
 
 #[test]

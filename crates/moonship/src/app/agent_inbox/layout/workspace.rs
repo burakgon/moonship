@@ -21,7 +21,9 @@ impl Inbox {
                 .hosts
                 .iter()
                 .any(|h| h.loading.is_some() || h.issue.is_some());
-        let split = panel.width >= px(701.) && populated;
+        // Asked for elsewhere, a new task or tab stands alone. The list
+        // would arrive a moment later and push the page aside.
+        let split = panel.width >= px(701.) && populated && !self.direct();
         let gap = px(if tight {
             8.
         } else if small {
@@ -143,7 +145,8 @@ impl Canvas<'_> {
         let mut right = r.x + r.width - h;
         self.icon(Close, rect(right, y, h, h), Icon::Close);
         right -= px(8.);
-        if nested {
+        // From elsewhere, the close button already goes where Back would.
+        if nested && !self.ui.direct() {
             let w = px(if split { 85. } else { 56. });
             self.button(
                 Back,

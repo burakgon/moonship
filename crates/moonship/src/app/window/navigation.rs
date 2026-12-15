@@ -162,6 +162,7 @@ impl Viewer {
         {
             inbox.set_source(&self.connection, id, folder);
             inbox.new_task(view);
+            inbox.started_elsewhere();
         }
     }
 

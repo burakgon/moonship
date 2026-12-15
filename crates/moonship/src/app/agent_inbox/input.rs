@@ -88,12 +88,14 @@ impl Inbox {
         }
     }
     fn esc(&self) -> Action {
-        if let Some(t) = self.task() {
-            if t.picking() {
-                Action::PickBack
-            } else {
-                Action::Back
-            }
+        if let Some(t) = self.task()
+            && t.picking()
+        {
+            Action::PickBack
+        } else if self.direct() {
+            Action::Close
+        } else if self.composing.is_some() {
+            Action::Back
         } else if self.detail.as_ref().is_some_and(|d| d.confirm) {
             Action::Keep
         } else if self.detail.is_some() || self.help {

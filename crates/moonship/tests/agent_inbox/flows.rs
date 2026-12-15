@@ -469,11 +469,59 @@ fn other_clients_can_copy_stdio_setup_and_recheck_before_their_first_launch() {
     see(&mut app, "inbox starttab ");
     send_key(&mut app, 0x30, 0);
     maybe_save_frame(&mut app, &c.0, "launch-tiny");
-    send_key(&mut app, 0x35, 0);
-    see(&mut app, "inbox newtab ");
+    // Opened from the terminal, so one Escape goes back there.
     send_key(&mut app, 0x35, 0);
     assert!(!app.scene().contains("agent-inbox "));
     assert!(!c.0.join("launch-count").exists());
+}
+
+/// Through the list, Escape goes back to the list. Asked for anywhere
+/// else, it goes back there at once.
+#[test]
+fn escape_from_a_new_task_or_tab_returns_to_where_it_was_asked_for() {
+    let c = Client::new();
+    provider(&c);
+    let parent = c.ok(&["open", "--", "cat"]).trim().to_owned();
+    background(&c, &parent, "Check the parser");
+    let mut app = App::start(&c, &["app", "--control"]);
+    see(&mut app, &format!("pane {parent} "));
+    for width in [1400, 640] {
+        app.ask(&format!("resize {width} 720"));
+        for page in ["inbox newtask", "inbox newtab"] {
+            app.ask("agent-inbox");
+            see(&mut app, "inbox row local ");
+            see(&mut app, &format!("{page} "));
+            app.click(page);
+            assert!(!app.scene().contains("inbox newtask "), "{page} did not open at {width}");
+            assert!(app.scene().contains("inbox back "), "{page} at {width}");
+            send_key(&mut app, 0x35, 0);
+            assert!(app.scene().contains("inbox newtask "), "{page} at {width} skipped the list");
+            send_key(&mut app, 0x35, 0);
+            assert!(!app.scene().contains("agent-inbox "), "{page} at {width}");
+        }
+        for page in ["command 73", "agent-tab"] {
+            app.ask(page);
+            // The list loads meanwhile and must not push the page aside.
+            // Only its height may change, with the options of the agent.
+            let place = |scene: &str| {
+                let write = scene.lines().find(|l| l.starts_with("inbox write "))?;
+                write.rsplit_once(' ').map(|(place, _)| place.to_owned())
+            };
+            let first = place(&app.scene());
+            assert_eq!(first.is_some(), page == "command 73");
+            for _ in 0..40 {
+                let scene = app.scene();
+                assert!(scene.contains("agent-inbox "), "{page} at {width}\n{scene}");
+                for other in ["inbox row ", "inbox back ", "inbox newtask "] {
+                    assert!(!scene.contains(other), "{page} at {width}: {other}\n{scene}");
+                }
+                assert_eq!(place(&scene), first, "{page} moved at {width}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            send_key(&mut app, 0x35, 0);
+            assert!(!app.scene().contains("agent-inbox "), "{page} at {width} stopped at the list");
+        }
+    }
 }
 
 #[test]

@@ -389,6 +389,8 @@ pub struct Map {
     scroll: usize,
     scroll_accum: f64,
     mode: Mode,
+    /// Opened on the form itself, which Cancel then leaves altogether.
+    direct: bool,
     feedback: Feedback,
     pending: Option<PendingJob>,
     refresh: Instant,
@@ -408,6 +410,7 @@ impl Map {
             scroll: 0,
             scroll_accum: 0.0,
             mode: Mode::List,
+            direct: false,
             feedback: Feedback::None,
             pending: None,
             refresh: Instant::now(),
@@ -425,6 +428,7 @@ impl Map {
     pub fn adding(view: View) -> Self {
         let mut map = Self::new(view);
         map.mode = Mode::Edit(Editor::adding());
+        map.direct = true;
         view.request_frame();
         map
     }
@@ -868,6 +872,7 @@ impl Map {
             }
             Action::Add => {
                 self.clear_feedback();
+                self.direct = false;
                 self.mode = Mode::Edit(Editor::adding());
             }
             Action::Cancel => {
@@ -877,6 +882,9 @@ impl Map {
                     self.pending = None;
                 }
                 if let Mode::Edit(e) = &self.mode {
+                    if self.direct && !e.saved {
+                        return false;
+                    }
                     let saved_name = e.saved.then(|| e.name.value.trim().to_owned());
                     self.mode = Mode::List;
                     self.clear_feedback();

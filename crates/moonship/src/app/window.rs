@@ -1280,6 +1280,7 @@ impl Viewer {
             && let Some(inbox) = &mut self.inbox {
             inbox.set_source(&self.connection, id, folder);
             inbox.launch(view);
+            inbox.started_elsewhere();
         }
     }
 
