@@ -535,6 +535,7 @@ impl Window {
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
                     pasteboard_name: RefCell::new(None),
                     pasteboard: RefCell::new(None),
+                    pasteboard_stand_in: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
                     selection_arrows: Cell::new(false),
                     layout: RefCell::new(None),
@@ -1123,6 +1124,7 @@ impl View {
     pub fn release_private_pasteboard(self) {
         let state = state_of(self.0);
         state.pasteboard_name.borrow_mut().take();
+        state.pasteboard_stand_in.borrow_mut().take();
         if let Some(pasteboard) = state.pasteboard.borrow_mut().take() {
             // SAFETY: a live pasteboard.
             unsafe { release_globally(pasteboard.id()) }
@@ -1151,7 +1153,9 @@ impl View {
     /// The text on the pasteboard Paste uses.
     pub fn pasteboard_text(self) -> Option<String> {
         let kind = cf::string(PLAIN_TEXT).ok()?;
-        let pasteboard = self.pasteboard().ok()?;
+        let Ok(pasteboard) = self.pasteboard() else {
+            return state_of(self.0).pasteboard_stand_in.borrow().clone();
+        };
         objc::autoreleasepool(|| {
             // SAFETY: a live pasteboard; the string it returns is
             // autoreleased, read within the pool.
@@ -1165,7 +1169,15 @@ impl View {
     /// Puts text on the pasteboard Copy uses, as plain text.
     pub fn set_pasteboard_text(self, text: &str) -> Result<(), String> {
         let (kind, string) = (cf::string(PLAIN_TEXT)?, cf::string(text)?);
-        let pasteboard = self.pasteboard()?;
+        let pasteboard = match self.pasteboard() {
+            Ok(pasteboard) => pasteboard,
+            // Never in place of the user's: only a test has one of its own.
+            Err(_) if state_of(self.0).pasteboard_name.borrow().is_some() => {
+                *state_of(self.0).pasteboard_stand_in.borrow_mut() = Some(text.to_owned());
+                return Ok(());
+            }
+            Err(reason) => return Err(reason),
+        };
         objc::autoreleasepool(|| {
             // SAFETY: a live pasteboard and strings.
             unsafe {
@@ -1451,6 +1463,9 @@ struct State {
     /// user's otherwise. Its name, and the pasteboard once it is made.
     pasteboard_name: RefCell<Option<String>>,
     pasteboard: RefCell<Option<Retained>>,
+    /// What that pasteboard holds where macOS has no server to make one:
+    /// in a session without a desktop login, as over SSH.
+    pasteboard_stand_in: RefCell<Option<String>>,
     option: Cell<OptionKey>,
     /// Whether copy mode takes Command and Shift with the arrows.
     selection_arrows: Cell<bool>,
