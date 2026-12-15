@@ -532,6 +532,7 @@ impl Window {
                     composed: Cell::new(false),
                     cursor: Cell::new(CGRect::default()),
                     size: Cell::new((0, 0, 1.0)),
+                    fixed_scale: readable.then_some(2.0),
                     wake: Arc::new(Wake { view: view.id() as usize, pending: AtomicBool::new(false) }),
                     pasteboard_name: RefCell::new(None),
                     pasteboard: RefCell::new(None),
@@ -1458,6 +1459,9 @@ struct State {
     /// The text cursor, in points from the view's top left.
     cursor: Cell<CGRect>,
     size: Cell<(usize, usize, f64)>,
+    /// A test's window draws as on a Retina screen, whatever screen there
+    /// is. Without a desktop login there is none.
+    fixed_scale: Option<f64>,
     wake: Arc<Wake>,
     /// A pasteboard of the view's own, for tests: Copy and Paste use the
     /// user's otherwise. Its name, and the pasteboard once it is made.
@@ -1706,6 +1710,9 @@ pub fn serve_through(name: &str, kind: &str, value: &str) -> Result<(), String> 
                 return Err("no delegate".into());
             }
             let pasteboard = pasteboard_with_name(class, name.as_id());
+            if pasteboard.is_null() {
+                return Err("no pasteboard".into());
+            }
             clear_contents(pasteboard);
             set_string_for_type(pasteboard, value.as_id(), kind.as_id());
             open_folder(delegate, objc::sel(c"openFolder:userData:error:"), pasteboard, std::ptr::null_mut(), std::ptr::null_mut());
@@ -1862,7 +1869,8 @@ fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
 fn fit(view: Id) {
     let state = state_of(view);
     // SAFETY: a live view in a live window, and its live layer.
-    let (bounds, scale) = unsafe { (bounds(view), backing_scale_factor(view_window(view))) };
+    let (bounds, screen) = unsafe { (bounds(view), backing_scale_factor(view_window(view))) };
+    let scale = state.fixed_scale.unwrap_or(screen);
     let size = ((bounds.size.width * scale).round() as usize, (bounds.size.height * scale).round() as usize, scale);
     if size == state.size.get() {
         return;
