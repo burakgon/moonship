@@ -411,6 +411,7 @@ pub struct Inbox {
     pressed: Option<Action>,
     notice: Option<String>,
     source: Option<launcher::Source>,
+    awaiting_source: Option<launcher::AwaitingSource>,
     launcher: Option<launcher::Launcher>,
     tasks: Vec<task::Task>,
     composing: Option<usize>,
@@ -436,6 +437,7 @@ impl Inbox {
             pressed: None,
             notice: None,
             source: None,
+            awaiting_source: None,
             launcher: None,
             tasks: vec![],
             composing: None,
@@ -450,6 +452,7 @@ impl Inbox {
         self.pressed = None;
         self.help = false;
         self.source = None;
+        self.awaiting_source = None;
         self.composing = None;
         self.launcher = None;
         self.detail = None;

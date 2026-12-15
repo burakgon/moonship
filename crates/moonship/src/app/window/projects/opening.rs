@@ -10,6 +10,9 @@ use pane::Input;
 
 const INPUT_WAIT: Duration = Duration::from_secs(3);
 const OPEN_WAIT: Duration = Duration::from_secs(15);
+// A cold login script can leave the kernel echoing input for most of
+// a second. A shell with an intentionally empty prompt must still work.
+const SILENT_SHELL_WAIT: Duration = Duration::from_millis(1200);
 
 // A split or helper can change the host's focus before its reply reaches
 // this window. When another launch supersedes it, keep only the receipt.
@@ -78,7 +81,10 @@ impl Opening {
         }
         let now = Instant::now();
         now < *self.blank_until.get_or_insert_with(|| {
-            let limit = Duration::from_millis(200);
+            // A slow connection may already have used most of the input
+            // deadline. Leave time to send the line to a confirmed pane.
+            let remaining = self.deadline.saturating_duration_since(now);
+            let limit = SILENT_SHELL_WAIT.min(remaining.saturating_sub(Duration::from_millis(100)));
             view.waker().wake_after(limit + Duration::from_millis(1));
             now + limit
         })

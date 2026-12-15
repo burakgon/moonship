@@ -465,7 +465,11 @@ again. Moonship won't automatically repeat the launch.
   ⌘⇧E opens the composer. ⌘⇧T cancels a pending close. Customize keys,
   gestures, themes and cursor style in **Settings**. The composer keeps
   one editor when the controls move above it in landscape. **Insert**
-  pastes, and **Send** also presses Return. The **Draw shortcut** guide
+  pastes, and **Send** also presses Return. Some shells treat a pasted
+  line break as Return. In those shells, review the destination and
+  text before pasting multiple lines. **Cancel** keeps your draft.
+  **Insert** still pastes directly when the program has enabled
+  bracketed paste. The **Draw shortcut** guide
   sits beside the pad on a wide screen and uses the other panel when
   the display is divided.
 - Tap the center of the direction pad to show four arrow keys and Return.

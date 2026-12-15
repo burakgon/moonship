@@ -65,9 +65,12 @@ extension Shortcut {
 }
 
 extension Terminal {
-    func run(_ shortcut: Shortcut) {
-        guard let live, let bytes = shortcut.encoded(on: live) else { return }
-        _ = send(bytes)
+    @discardableResult
+    func run(_ shortcut: Shortcut, source: PasteSource = .terminal) -> Bool {
+        guard shortcut.valid, let live else { return false }
+        if shortcut.sequence == nil { return paste(shortcut.text, enter: shortcut.enter, source: source) }
+        guard let bytes = shortcut.encoded(on: live) else { return false }
+        return send(bytes)
     }
 }
 

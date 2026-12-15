@@ -345,7 +345,8 @@ internal class ProjectContinuityTest : ProjectClient() {
             assertFalse("draft " in original.screen!!.text || "unexpected" in original.screen!!.text)
         }
         capture("returned-command")
-        ui.onNodeWithText(context.getString(R.string.compose_insert)).performScrollTo().performClick()
+        ui.onNodeWithTag("compose-insert").performScrollTo().performClick()
+        if (ui.runOnUiThread { original.screen?.bracketedPaste != true }) press("confirm-action")
         waitFor("insert consumed only this draft") {
             session === original && session.draft.isEmpty() && host.sessions.getValue(second).draft == "Other tab"
         }

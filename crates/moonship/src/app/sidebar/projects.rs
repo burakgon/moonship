@@ -49,6 +49,8 @@ impl Bar {
         };
         let changed = self.projects.sync(route, view) || preview;
         if changed {
+            self.number_matching_panes();
+            self.measured = false;
             self.drawn.clear();
             if self.project_mode() && self.lines.is_empty() {
                 self.reveal = self.focus();
@@ -518,7 +520,7 @@ impl Bar {
                         out,
                         "project-terminal {id} {} {status} {} {detail}",
                         row.rect,
-                        self.name(id)
+                        self.pane_title(id)
                     );
                     continue;
                 }
@@ -599,7 +601,7 @@ impl Bar {
 
     pub(super) fn project_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {
         if let Some(id) = self.tab_at(x, y) {
-            return Some(self.name(id));
+            return Some(self.pane_title(id));
         }
         let row = self.place_at(x, y)?;
         let ws = &self.projects.workspaces[row.index];

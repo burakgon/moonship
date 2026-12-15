@@ -19,6 +19,10 @@
     <string name="release_ahead">GitHub’daki sürüm, yüklü %1$s sürümünden daha yeni.</string>
     <string name="release_equal">Sürüm numarası yüklü %1$s ile aynı.</string>
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
+    <string name="release_paste">Yapıştırmadan önce komutları inceleyin</string>
+    <string name="release_paste_hint">Bazı programlar her satırı hemen çalıştırır. Moonship bu durumda önce terminali ve metni gösterir. Vazgeçerseniz taslağınız korunur.</string>
+    <string name="release_comparison">Sürüm notlarını karşılaştırın</string>
+    <string name="release_comparison_hint">Güncellemeden önce GitHub’daki son sürümü Moonship’te inceleyin. Notlar yalnızca siz istediğinizde alınır.</string>
     <string name="release_history">Çevrimdışı sürüm geçmişi</string>
     <string name="release_history_hint">Ayarlar’daki kısayol, notları okuyunca kaybolur. Notlara Hakkında bölümünden tekrar ulaşabilirsiniz.</string>
     <string name="release_input">Sekme ve bölmelerde güvenli giriş</string>

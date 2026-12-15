@@ -127,6 +127,8 @@ interface TerminalCallbacks {
     fun onActivate() {}
     fun onLink(url: String) {}
     fun onCopy(text: String) {}
+    /** The program would receive Return for line breaks. Nothing has been written. */
+    fun onPasteReview(text: String): Boolean = false
     fun onSelection(selection: TerminalSelection?) {}
     fun onModifiers(modifiers: Int) {}
     fun onHistory(position: TerminalHistoryPosition?) {}

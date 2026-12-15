@@ -6,6 +6,72 @@ import XCTest
 
 @MainActor
 final class WindowTests: XCTestCase {
+    func testLongPasteCanBeReadToTheEndWithoutTypingIntoTheShell() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let fleet = Fleet()
+        let host = Computer(
+            Profile(name: "Studio", endpoint: .init(host: "test.invalid", user: "tester"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let pipe = EngineTests.CapturePipe()
+        host.terminals[1] = terminal
+        host.selected = 1
+        terminal.rawPipe = pipe
+        terminal.ingest(.attached(45, 21, 0))
+
+        func preview(in view: UIView) -> UITextView? {
+            if view.accessibilityIdentifier == "paste-preview" { return view as? UITextView }
+            for child in view.subviews {
+                if let text = preview(in: child) { return text }
+            }
+            return nil
+        }
+
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        for large in [false, true] {
+            window.traitOverrides.preferredContentSizeCategory = large ? .accessibilityExtraExtraLarge : .large
+            let content = Color.clear
+                .modifier(PasteConfirmation(terminal: terminal, source: .draft))
+                .environment(fleet)
+                .environment(\.locale, Locale(identifier: large ? "tr" : "en"))
+                .preferredColorScheme(large ? .light : .dark)
+            let host = UIHostingController(rootView: content)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            let sample = "echo one\recho two\r\necho \u{202E}last"
+            terminal.draft = large ? sample : String(repeating: "echo abcdefghij\n", count: 65_536) + sample
+            XCTAssertFalse(terminal.paste(terminal.draft, source: .draft))
+            for _ in 0..<24 {
+                try await Task.sleep(for: .milliseconds(100))
+                if host.presentedViewController?.transitionCoordinator == nil, preview(in: window) != nil { break }
+            }
+            let text = try XCTUnwrap(preview(in: window))
+            XCTAssertFalse(text.isEditable)
+            XCTAssertGreaterThan(text.bounds.height, 45)
+            XCTAssertTrue(text.text.hasSuffix("echo one\necho two\necho ⟨U+202E⟩last"))
+            text.scrollRangeToVisible(NSRange(location: text.text.utf16.count - 1, length: 1))
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertGreaterThanOrEqual(text.bounds.maxY + 12, text.contentSize.height)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = large ? "Large type paste" : "Last line of long paste"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            terminal.pasteReview = nil
+            XCTAssertTrue(pipe.received.isEmpty)
+            XCTAssertTrue(terminal.draft.hasSuffix(sample))
+            host.dismiss(animated: false)
+        }
+    }
+
     func testSidebarStatusKeepsTheWholeStateWhenTheAgentNameDoesNotFit() throws {
         var facts = Facts(id: 4)
         facts.status = "blocked"

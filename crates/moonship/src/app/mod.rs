@@ -72,6 +72,7 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -
         pictures: (screen, 0),
         grid,
         cursor: true,
+        focused: true,
         copy_cursor: None,
         composing: ("", 0),
         selection: None,

@@ -19,6 +19,10 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
+    <string name="release_paste">Review commands before pasting</string>
+    <string name="release_paste_hint">If a program could run each line immediately, check the terminal and text before pasting. Cancel keeps your draft.</string>
+    <string name="release_comparison">Compare release notes</string>
+    <string name="release_comparison_hint">Read the latest GitHub release in Moonship before updating. The app fetches it only when you ask.</string>
     <string name="release_history">Offline release history</string>
     <string name="release_history_hint">The Settings shortcut disappears after you open What’s New. Find the notes again under About.</string>
     <string name="release_input">Safer tabs and splits</string>

@@ -61,7 +61,7 @@ private struct ReleaseNotes: View {
                             .accessibilityIdentifier("installed-release")
                     }
                     Text(
-                        "Read the latest GitHub release notes here before updating. Installed notes still work offline."
+                        "Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft."
                     )
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -87,6 +87,10 @@ private struct ReleaseNotes: View {
                 .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Section("Earlier versions") {
+                previous(
+                    "0.15.6 (93)",
+                    "Read the latest GitHub release notes here before updating. Installed notes still work offline."
+                )
                 VStack(alignment: .leading, spacing: 10) {
                     Text(verbatim: "0.15.5 (92)").font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
                     feature("square.stack.3d.up", "Tap a workspace in **Projects** to return to its last terminal.")

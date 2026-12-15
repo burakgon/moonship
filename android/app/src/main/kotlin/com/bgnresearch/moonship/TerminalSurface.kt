@@ -63,8 +63,14 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         private set
 
     override fun onSize(size: TerminalSize) = session.onSize(size)
-    override fun onWrite(bytes: ByteArray, wheel: Boolean) = session.write(bytes, wheel)
-    override fun onInputRejected() = session.reportMissed()
+    // A second key can arrive before Compose mounts the confirmation window.
+    override fun onWrite(bytes: ByteArray, wheel: Boolean) = workspace.paste == null && session.write(bytes, wheel)
+    override fun onInputRejected() { if (workspace.paste == null) session.reportMissed() }
+    override fun onPasteReview(text: String): Boolean {
+        if (!workspace.keyBarAvailable || !session.acceptsInput) return false
+        workspace.paste(session, text)
+        return true
+    }
     override fun onActivate() {
         if (host.sessions[id] !== session || host.overview || session.closing) return
         if (!session.active) host.select(id)
@@ -156,7 +162,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         if (session === host.sessions[id] && workspace.keyBarAvailable) host.overview(true)
     }
 
-    override fun onShortcut(event: KeyEvent) = workspace.shortcut(event)
+    override fun onShortcut(event: KeyEvent) = workspace.paste != null || workspace.shortcut(event)
 }
 
 @Composable

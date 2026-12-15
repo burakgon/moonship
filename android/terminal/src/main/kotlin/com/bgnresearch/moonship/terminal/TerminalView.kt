@@ -598,16 +598,28 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
+    /** Caller has reviewed this input. Keyboard and clipboard use userPaste instead. */
     fun paste(text: String, enter: Boolean = false): Boolean {
         if (text.isEmpty() || !input.finishBeforeCommand()) return false
         return submit(TerminalCommand.Paste(text, enter), consume = false)
+    }
+
+    internal fun userPaste(text: String): Boolean {
+        if (text.isEmpty() || !input.finishBeforeCommand()) return false
+        if (!acceptsInput) return reject()
+        if (text.any { it == '\r' || it == '\n' }) {
+            // Never queue lines for a program whose input mode is still unknown.
+            if (awaitingScreen) return reject()
+            if (screen?.bracketedPaste != true) return callbacks.onPasteReview(text)
+        }
+        return submit(TerminalCommand.Paste(text, enter = false), consume = false)
     }
 
     internal fun pasteClipboard(): Boolean {
         if (!acceptsInput) return reject()
         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return false
         if (clip.itemCount == 0) return false
-        return paste(clip.getItemAt(0).text?.toString() ?: return false)
+        return userPaste(clip.getItemAt(0).text?.toString() ?: return false)
     }
 
     private fun reject(): Boolean {

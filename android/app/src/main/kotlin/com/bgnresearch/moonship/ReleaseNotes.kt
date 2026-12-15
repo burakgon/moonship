@@ -65,6 +65,9 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
         }
         CopyText(t(R.string.release_offline_hint), Modifier.padding(horizontal = 5.dp))
         Group {
+            Detail(t(R.string.release_paste), Modifier.testTag("release-paste"),
+                subtitle = t(R.string.release_paste_hint), icon = icon(G.ClipboardPaste))
+            Rule(inset)
             Detail(t(R.string.release_preview), Modifier.testTag("release-preview"),
                 subtitle = t(R.string.release_github_hint), icon = icon(G.BookOpen),
                 end = {
@@ -72,7 +75,11 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 },
             ) { preview = true }
         }
-        Section(t(R.string.release_previous, "0.15.5-dev (4)"), Modifier.testTag("previous-release"))
+        Section(t(R.string.release_previous, "0.15.6-dev (5)"), Modifier.testTag("previous-release"))
+        Group {
+            Detail(t(R.string.release_comparison), subtitle = t(R.string.release_comparison_hint), icon = icon(G.BookOpen))
+        }
+        Section(t(R.string.release_previous, "0.15.5-dev (4)"))
         Group {
             Detail(t(R.string.release_history), subtitle = t(R.string.release_history_hint), icon = icon(G.Info))
         }

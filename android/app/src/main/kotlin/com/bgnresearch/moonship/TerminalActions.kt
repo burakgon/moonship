@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -11,10 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -321,22 +327,28 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     }
     state.link?.let { link -> WebReview(link) { state.link = null } }
     state.paste?.let { paste ->
-        val session = paste.target.session
-        val cancel = { state.paste = null }
-        Sheet(t(R.string.terminal_paste), cancel) {
-            CopyText(t(R.string.terminal_paste_hint, session.facts.label))
+        val cancel = { if (state.paste === paste) state.paste = null }
+        fun approve() {
+            if (state.paste !== paste) return
+            cancel()
+            if (!paste.current || !paste.session.paste(paste.text)) host.notice = R.string.target_changed
+        }
+        var review by remember(paste) { mutableStateOf(paste.needsReview) }
+        if (review) PasteConfirmation(paste, cancel, ::approve)
+        else Sheet(t(R.string.terminal_paste), cancel) {
             SelectionContainer {
-                Text(paste.text, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+                PasteContents(paste) { CopyText(t(R.string.terminal_paste_hint, visibleText(paste.session.facts.label))) }
             }
-            if (!paste.target.selected) ErrorNote(t(R.string.target_changed))
-            Action(t(R.string.compose_insert), icon = G.ClipboardPaste, enabled = paste.target.selected && session.acceptsInput) {
-                if (paste.target.selected && session.paste(paste.text)) cancel()
+            if (!paste.current) ErrorNote(t(R.string.target_changed))
+            Action(t(if (paste.multiline) R.string.paste_text else R.string.compose_insert),
+                icon = G.ClipboardPaste, enabled = paste.current) {
+                if (paste.needsReview) review = true else approve()
             }
         }
     }
     state.composing?.let { target -> Composer(target) { state.composing = null } }
     val terminal = host.selectedSession
-    if (state.actions == null && state.composing == null) terminal?.clipboard?.let { text ->
+    if (state.actions == null && state.composing == null && state.paste == null) terminal?.clipboard?.let { text ->
         Confirm(t(R.string.terminal_clipboard), text.take(1_024), t(R.string.copy),
             { terminal.clipboard = null }) { context.copy(text); terminal.clipboard = null }
     }
@@ -409,12 +421,13 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     val session = target.session
     val host = target.host
     val ready = target.selected && session.acceptsInput && session.draft.isNotEmpty()
-    var send by remember { mutableStateOf(false) }
+    var review by remember(target) { mutableStateOf<PasteTarget?>(null) }
     var voice by remember(target) { mutableStateOf(false) }
     var attach by remember(target) { mutableStateOf(false) }
     val title = t(R.string.compose_target, session.facts.label, host.profile.name)
-    fun insert(enter: Boolean) {
-        if (target.selected && session.paste(session.draft, enter)) {
+    fun insert(paste: PasteTarget) {
+        review = null
+        if (paste.current && session.draft == paste.text && session.paste(paste.text, paste.enter)) {
             session.draft = ""
             cancel()
         } else host.notice = R.string.target_changed
@@ -440,9 +453,89 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
         if (voice) VoiceDialog(remember(target) { DraftDestination.command(target) }, { voice = false })
         if (attach) AttachmentPicker(remember(target) { DraftDestination.command(target) }, { attach = false })
         if (!target.selected) ErrorNote(t(R.string.target_changed))
-        Action(t(R.string.compose_insert), icon = G.ClipboardPaste, enabled = ready) { insert(false) }
-        Action(t(R.string.compose_send), icon = G.Send, enabled = ready, secondary = true) { send = true }
-        if (send) Confirm(t(R.string.compose_confirm, session.facts.label), t(R.string.compose_enter_hint),
-            t(R.string.compose_send), { send = false }) { send = false; insert(true) }
+        val multiline = remember(session.draft) { session.draft.hasLineBreak() }
+        Action(t(if (multiline) R.string.paste_text else R.string.compose_insert), Modifier.testTag("compose-insert"),
+            icon = G.ClipboardPaste, enabled = ready) {
+            val paste = PasteTarget(target, session.draft)
+            if (paste.needsReview) review = paste else insert(paste)
+        }
+        Action(t(R.string.compose_send), icon = G.Send, enabled = ready, secondary = true) {
+            review = PasteTarget(target, session.draft, enter = true)
+        }
+        review?.let { paste ->
+            val dismiss = { review = null }
+            if (paste.multiline) PasteConfirmation(paste, dismiss) { if (review === paste) insert(paste) }
+            else Confirm(t(R.string.compose_confirm, session.facts.label), t(R.string.compose_enter_hint),
+                t(R.string.compose_send), dismiss) { if (review === paste) insert(paste) }
+        }
+    }
+}
+
+@Composable
+private fun PasteConfirmation(paste: PasteTarget, cancel: () -> Unit, approve: () -> Unit) {
+    if (!paste.current) {
+        LaunchedEffect(paste) {
+            cancel()
+            paste.target.host.notice = R.string.target_changed
+        }
+        return
+    }
+    val dismiss = remember(paste) { FocusRequester() }
+    val target = "${visibleText(paste.target.host.profile.name)} · #${paste.target.id} · ${visibleText(paste.session.facts.label)}"
+    val window = LocalWindowInfo.current.containerDpSize
+    var wraps by remember(target, window, LocalDensity.current.fontScale) { mutableStateOf(false) }
+    val pinTarget = window.height >= 640.dp && !largeText && !wraps
+    AlertDialog(
+        onDismissRequest = cancel, containerColor = ink.layer,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t(if (paste.enter) R.string.paste_send_confirm else R.string.paste_confirm))
+                if (pinTarget) Text(target, style = MaterialTheme.typography.bodyMedium, color = ink.muted,
+                    maxLines = 1, onTextLayout = { if (it.hasVisualOverflow) wraps = true })
+            }
+        },
+        text = {
+            PasteContents(paste) {
+                if (!pinTarget) Text(target)
+                Text(t(if (paste.enter) R.string.paste_send_warning else R.string.paste_warning), color = ink.warning)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = cancel, modifier = Modifier.focusRequester(dismiss)) {
+                Text(t(R.string.cancel))
+            }
+            LaunchedEffect(dismiss) { dismiss.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = approve, modifier = Modifier.testTag("confirm-action")) {
+                Text(t(if (paste.enter) R.string.paste_send_anyway else R.string.paste_anyway),
+                    color = ink.danger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
+}
+
+@Composable
+private fun PasteContents(paste: PasteTarget, heading: @Composable () -> Unit) {
+    val preview = remember(paste) { PastePreview(paste.text) }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("paste-blocks")) {
+        item {
+            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                heading()
+                if (preview.escaped) CopyText(t(R.string.paste_hidden))
+                if (preview.size > 1) {
+                    val bytes = remember(paste) { paste.text.encodeToByteArray().size }
+                    CopyText(t(R.string.paste_length, bytes))
+                }
+                HorizontalDivider(color = ink.hairline)
+            }
+        }
+        items(preview.size) { index ->
+            Text(remember(preview, index) { preview[index] },
+                if (index == 0) Modifier.testTag("paste-preview") else Modifier,
+                fontSize = 14.sp, fontFamily = FontFamily.Monospace,
+                style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
+        }
+        if (preview.size > 1) item("tail") { CopyText(t(R.string.paste_end), Modifier.padding(top = 12.dp)) }
     }
 }

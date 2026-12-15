@@ -1,5 +1,19 @@
 # Moonship release notes
 
+## 0.15.8 · 2026-12-15
+
+### Return to the right terminal
+
+- For matching terminal titles, look for the same number in the sidebar and tab. Type it with # in Quick open to return to that terminal. In a split, a mark on the active header shows where typing goes, even when a program hides its cursor.
+- Changing window size used to leave part of a command on screen or erase earlier output. Moonship now recognizes common zsh and Bash redraws when bracketed paste is on.
+- New tabs give slow shells more time to show a prompt, so the first line is less likely to appear twice.
+- Open Agents while a remote project is loading. New task becomes available when the selected terminal’s folder arrives.
+
+### Paste on a phone or tablet
+
+- On iPhone, iPad and Android, review multiple lines before pasting into a program that could run them immediately. Cancel to keep editing. Check the computer and terminal before you confirm.
+- Mobile changes require the new mobile build. These GitHub downloads update Mac and Linux. Mobile source is included in this release.
+
 ## 0.15.7 · 2026-12-15
 
 ### Updates on Mac and Linux

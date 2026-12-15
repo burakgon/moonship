@@ -292,7 +292,11 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
 ## Klavye ve ekran boyutu
 
 - **Yaz**’da **Ekle** metni terminale yapıştırır. **Gönder** ayrıca
-  Return tuşuna basar. Telefonu yatay çevirirken taslağın ve imlecin
+  Return tuşuna basar. Bazı kabuklar yapıştırılan her satır sonunu
+  Return olarak algılar. Bu durumda birden fazla satırı göndermeden
+  önce bilgisayarı, terminali ve metni kontrol et. **Vazgeç** taslağını
+  korur. Program çok satırlı yapıştırma desteğini açtıysa **Ekle**
+  metni doğrudan yapıştırır. Telefonu yatay çevirirken taslağın ve imlecin
   korunur. Kısa ekranda bu düğmeler metnin üstüne taşınır.
 - **+ → Kestirme çiz**’de turuncu noktadan başlayarak bir şekil çiz.
   Geniş ekranda örnekleri çizim alanının yanında, dar ekranda altta

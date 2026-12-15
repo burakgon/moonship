@@ -96,7 +96,7 @@ impl Bar {
     pub(super) fn tab_summary(&self, id: u32) -> TabSummary {
         let mut tab = TabSummary {
             id,
-            title: self.name(id).into_owned(),
+            title: self.pane_title(id).into_owned(),
             status: self.status(id),
             inferred: self.guessed(id),
             browser: self.browsers.anchor(id).is_some(),

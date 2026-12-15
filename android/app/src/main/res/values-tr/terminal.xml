@@ -66,6 +66,16 @@
     <string name="terminal_paste_hint">Birden çok satırı %1$s terminaline eklemeden önce gözden geçirin.</string>
     <string name="clipboard_empty">Panoda metin yok.</string>
     <string name="compose_message">Mesaj veya komut yazın</string>
+    <string name="paste_send_confirm">Satırlar Enter ile gönderilsin mi?</string>
+    <string name="paste_text">Metni yapıştır</string>
+    <string name="paste_send_warning">Metin gönderilir ve Enter’a basılır. Program her satırı ayrı bir komut olarak çalıştırabilir.</string>
+    <string name="paste_confirm">Satırlar yapıştırılsın mı?</string>
+    <string name="paste_warning">Her satır hemen çalışabilir. Metnin tamamını kontrol edin.</string>
+    <string name="paste_anyway">Yine de yapıştır</string>
+    <string name="paste_send_anyway">Yine de gönder</string>
+    <string name="paste_hidden">Gizli karakterler ⟨U+…⟩ biçiminde gösterilir. Terminal bazı denetim karakterlerini atlar.</string>
+    <string name="paste_length">Metnin tamamını incelemek için kaydırın (%1$,d bayt).</string>
+    <string name="paste_end">Metnin sonu</string>
     <string name="compose_insert">Enter tuşuna basmadan ekle</string>
     <string name="compose_send">Enter ile gönder</string>
     <string name="compose_target">%2$s bilgisayarında %1$s hedefine</string>

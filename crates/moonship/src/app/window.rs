@@ -1275,10 +1275,9 @@ impl Viewer {
         if let Some(inbox) = &mut self.inbox { inbox.reopen(); }
         else { self.inbox = Some(Inbox::new()); }
         self.pressed = None;
-        if let Some(id) = self.bar.as_ref().and_then(Bar::focus)
-            && let Some(folder) = self.bar.as_ref().and_then(|bar| bar.works_in(id))
-            && let Some(inbox) = &mut self.inbox {
-            inbox.set_source(&self.connection, id, folder);
+        let id = self.bar.as_ref().and_then(Bar::focus);
+        if (!self.told || id.is_some()) && let Some(inbox) = &mut self.inbox {
+            inbox.await_source(&self.connection, id);
         }
         self.sync_inbox(view);
         view.request_frame();
@@ -3095,6 +3094,8 @@ impl Viewer {
             if !std::mem::replace(&mut self.told, true) {
                 // Wait for the first project snapshot before adding a shell.
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
+                    // A later shell is a separate choice, even on this computer.
+                    if let Some(inbox) = &mut self.inbox { inbox.cancel_pending_source(); }
                     self.project_actions.startup = Some(self.connection.clone());
                 }
                 if !self.connection.remote() {
@@ -4481,7 +4482,12 @@ impl Viewer {
             .zip(&lives)
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
-            .map(|(i, (pane, live))| pane.view(live, if i == self.focused { marked } else { ("", 0) }))
+            .map(|(i, (pane, live))| {
+                let focused = i == self.focused;
+                let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
+                terminal.focused = focused;
+                terminal
+            })
             .collect();
         // Input methods put their candidates by the cursor.
         if self.opening() {

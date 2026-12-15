@@ -32,9 +32,11 @@ internal class ReleaseNotesTest : EmulatorClient() {
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
+        ui.onNodeWithTag("release-paste").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("release-preview").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
-            .assertTextContains("0.15.5-dev (4)", substring = true)
+            .assertTextContains("0.15.6-dev (5)", substring = true)
+        ui.onNodeWithText("0.15.5-dev (4)", substring = true).performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("release-since").performScrollTo().assertTextContains("0.14.0", substring = true)
         for (name in listOf("projects", "tasks", "bots", "host")) {
             ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()

@@ -8,6 +8,14 @@ use crate::{
 };
 use std::{io, sync::mpsc, time::Duration};
 
+// The sidebar and the selected terminal's folder arrive separately.
+// Never resolve a late folder against another connection or terminal.
+pub(super) struct AwaitingSource {
+    route: Connection,
+    epoch: u64,
+    id: Option<u32>,
+}
+
 #[derive(Clone)]
 pub(super) struct Source {
     pub route: Connection,
@@ -317,7 +325,20 @@ fn exchange(source: &Source, request: Request) -> Event {
 }
 
 impl Inbox {
+    pub fn await_source(&mut self, route: &Connection, id: Option<u32>) {
+        self.awaiting_source = Some(AwaitingSource {
+            route: route.clone(),
+            epoch: route.interruptions(),
+            id,
+        });
+    }
+
+    pub fn cancel_pending_source(&mut self) {
+        self.awaiting_source = None;
+    }
+
     pub fn set_source(&mut self, route: &Connection, id: u32, folder: &str) {
+        self.awaiting_source = None;
         self.source = Some(Source {
             route: route.clone(),
             epoch: route.interruptions(),
@@ -348,6 +369,30 @@ impl Inbox {
     pub(super) fn update_launcher(&mut self, view: View, sources: &[(&Connection, &Bar)]) {
         if !self.visible {
             return;
+        }
+        if let Some(mut waiting) = self.awaiting_source.take()
+            && let Some(&(route, bar)) = sources.first()
+            && waiting.route.same(route)
+            && !route.retired()
+            && !route.disconnected()
+            && waiting.epoch == route.interruptions()
+            && waiting.id.is_none_or(|id| Some(id) == bar.focus())
+        {
+            waiting.id = bar.focus();
+            if let Some(id) = waiting.id
+                && let Some(folder) = bar.works_in(id)
+                && !route.stale()
+            {
+                self.source = Some(Source {
+                    route: waiting.route,
+                    epoch: waiting.epoch,
+                    id,
+                    folder: folder.into(),
+                });
+                view.request_frame();
+            } else {
+                self.awaiting_source = Some(waiting);
+            }
         }
         if let Some(l) = &mut self.launcher {
             if let Some(id) = l.update(view, sources) {

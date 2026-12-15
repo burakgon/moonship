@@ -544,6 +544,7 @@ pub struct Bar {
     /// For each Terminal with a row, its name, and how wide that is in its
     /// row and in its card's header, in pixels.
     names: HashMap<u32, (String, i32, i32)>,
+    numbered: HashSet<u32>,
     /// Names and folders need measuring only when Facts or scale change.
     measured: bool,
     /// How wide each Status's name is written, in pixels: idle, working,
@@ -610,6 +611,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             folders: HashMap::new(),
             names: HashMap::new(),
+            numbered: HashSet::new(),
             measured: false,
             words: [0; 5],
             update: None,
@@ -643,10 +645,10 @@ impl Bar {
         self.measured = true;
         self.names.retain(|id, _| self.facts.contains_key(id));
         for &id in self.facts.keys() {
-            if self.names.get(&id).is_some_and(|(known, ..)| *known == self.name(id)) {
+            if self.names.get(&id).is_some_and(|(known, ..)| *known == self.pane_title(id)) {
                 continue;
             }
-            let name = self.name(id).into_owned();
+            let name = self.pane_title(id).into_owned();
             let mut width = |style| (glyphs.width(&name, style) * self.scale).ceil() as i32;
             let (row, header) = (width(Style::Title), width(Style::Heading));
             self.names.insert(id, (name, row, header));
@@ -1366,6 +1368,7 @@ impl Bar {
         self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
         drop(told);
+        self.number_matching_panes();
         // The Core may coalesce a focus and a close into one report.
         // A vanished choice must not swallow the return to its opener.
         if self.focus.is_some_and(|id| !self.sidebar.contains(id)) {
@@ -2131,7 +2134,7 @@ impl Bar {
         };
         let (text, color) = match self.browsers.activity(id) {
             Some(who) => (Cow::Owned(format!("{who} · {}", self.name(id))), chrome.status[1]),
-            None => (self.name(id), chrome.label),
+            None => (self.pane_title(id), chrome.label),
         };
         marks.push(Mark::Label { text, style: Style::Title, x: text_x, y: base, width: title_room, align: Align::Start, color });
         let message = if told { self.row_subtitle(id) } else { "" };
@@ -2236,6 +2239,19 @@ impl Bar {
         card_face(shown.part, self.scale, theme, marks);
         self.draw_footer(shown, theme, marks);
         let header = shown.header;
+        // Keep the key target visible even when a program hides its cursor.
+        if self.shown.len() > 1 && self.selection() == Some(shown.id)
+            && header.height >= px(20.) && header.width >= px(24.)
+        {
+            let [r, g, b] = theme.accent();
+            let cue = Rect {
+                x: header.x + px(4.),
+                y: header.y + (header.height - px(16.)) / 2,
+                width: px(2.).max(1),
+                height: px(16.),
+            };
+            marks.push(super::card::filled(cue, 1., self.scale, [r, g, b, 255]));
+        }
         if self.tab_header(shown) {
             return;
         }
@@ -2267,7 +2283,7 @@ impl Bar {
             self.button_mark(button, rect, theme, marks);
             rect.x - px(size::FOLDER_GAP)
         } else { end };
-        marks.push(Mark::Label { text: self.name(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
+        marks.push(Mark::Label { text: self.pane_title(shown.id), style: Style::Heading, x: text_x, y: base, width: (name_end - text_x).max(0) as u16, align: Align::Start, color: chrome.label });
     }
 
     /// The pane whose row is at a pixel of the window.
@@ -2292,6 +2308,48 @@ impl Bar {
 
     pub fn conversation(&self, id: u32) -> bool {
         self.facts.get(&id).is_some_and(|f| f.conversation)
+    }
+
+    /// Match automatic titles within a workspace and within a split,
+    /// including before the project list arrives. Moving focus or
+    /// zooming must not change the numbering.
+    fn number_matching_panes(&mut self) {
+        self.numbered.clear();
+        let mut members = Vec::new();
+        let mut seen = HashMap::new();
+        let mut tabs = HashMap::new();
+        for row in &self.sidebar.rows {
+            row.terminals(&mut members);
+            seen.clear();
+            for id in members.drain(..) {
+                let Some(f) = self.facts.get(&id) else { continue };
+                if f.conversation || !f.name.is_empty() {
+                    continue;
+                }
+                let title = if f.title.is_empty() { &f.program } else { &f.title };
+                if title.is_empty() {
+                    continue;
+                }
+                if let Some(other) = seen.insert(title, id) {
+                    self.numbered.extend([id, other]);
+                }
+                if let Some(ws) = self.projects.workspace_index(id)
+                    && let Some(other) = tabs.insert((ws, title), id)
+                {
+                    self.numbered.extend([id, other]);
+                }
+            }
+        }
+    }
+
+    /// Put the distinguishing number first so narrow headers can show it.
+    fn pane_title(&self, id: u32) -> Cow<'_, str> {
+        let name = self.name(id);
+        if self.numbered.contains(&id) {
+            Cow::Owned(format!("#{id} {name}"))
+        } else {
+            name
+        }
     }
 
     /// What a Terminal is called: the name the user gave it, else the title
@@ -3005,6 +3063,57 @@ mod tests {
                 end = rect.x;
             }
         }
+    }
+
+    #[test]
+    fn matching_shells_in_a_split_share_their_quick_open_numbers_with_project_rows() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        {
+            let mut t = lock(&told);
+            t.sidebar.rows = vec![
+                Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(12), 500_000)]),
+                Node::Terminal(3),
+                Node::Terminal(4),
+            ];
+            for id in [1, 12, 3, 4] {
+                t.facts.insert(id, Facts { id, program: "zsh".into(), ..Facts::default() });
+            }
+            t.sidebar.focus = Some(12);
+            t.changed = true;
+        }
+        bar.take();
+        bar.lay_out((820, 620), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let theme = Theme::named("dark").unwrap();
+        for id in [1, 12] {
+            let label = format!("#{id} zsh");
+            assert_eq!(bar.tab_summary(id).title, label);
+            assert!(bar.marks(&theme).iter().any(|m| matches!(m, Mark::Label {
+                text, style: Style::Heading, ..
+            } if **text == label)));
+            // The editable name, commands and saved state remain unchanged.
+            assert_eq!(bar.name(id), "zsh");
+        }
+        assert_eq!(bar.tab_summary(3).title, "zsh");
+        {
+            let mut t = lock(&told);
+            t.facts.get_mut(&12).unwrap().name = "Build".to_owned();
+            t.changed = true;
+        }
+        bar.take();
+        assert_eq!(bar.tab_summary(1).title, "zsh");
+        assert_eq!(bar.tab_summary(12).title, "Build");
+        // A late workspace list can link another tab to this split.
+        assert!(bar.projects.preview([1, 12, 3, 4].into_iter().map(|id| {
+            let folder = if id == 4 { "/Atlas" } else { "/Orbit" };
+            (id, id, folder.to_owned())
+        })));
+        bar.number_matching_panes();
+        assert_eq!(bar.tab_summary(1).title, "#1 zsh");
+        assert_eq!(bar.tab_summary(3).title, "#3 zsh");
+        assert_eq!(bar.tab_summary(4).title, "zsh");
+        assert_eq!(bar.tab_summary(12).title, "Build");
     }
 
     #[test]

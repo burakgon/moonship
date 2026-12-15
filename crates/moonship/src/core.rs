@@ -5,6 +5,7 @@
 
 mod agent_tab;
 mod conversations;
+mod line_editor;
 mod projects;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
@@ -86,6 +87,7 @@ struct Terminal {
     cols: u16,
     rows: u16,
     screen: vt::Screen,
+    repaint: Option<line_editor::Repaint>,
     received: u64,
     checkpointed: u64,
     exit_status: Option<i32>,
@@ -1151,7 +1153,12 @@ impl Core {
         if colors.is_some() {
             t.screen.set_colors(colors);
         }
-        t.screen.resize(cols, rows);
+        if matches!(self.layout.program(id), "zsh" | "bash") {
+            line_editor::Repaint::resize(&mut t.repaint, &mut t.screen, cols, rows);
+        } else {
+            t.repaint = None;
+            t.screen.resize(cols, rows);
+        }
         (t.cols, t.rows) = t.screen.size();
         t.checkpointed = t.received;
         let (cols, rows, upto, screen) = (
@@ -1445,12 +1452,20 @@ impl Core {
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let (before, before_title) = (t.screen.records_version(), t.screen.title_version());
+        // Watchers and the Keeper count the original PTY bytes. Only the
+        // screen and viewers see a redraw aligned to the new columns.
+        let adjusted = if t.repaint.is_some() {
+            line_editor::Repaint::output(&mut t.repaint, self.layout.program(id), &t.screen, bytes)
+        } else {
+            None
+        };
+        let display = adjusted.as_deref().unwrap_or(bytes);
         // What a program reports now is no gone program's: if these bytes carry
         // a status report, drop what the gone program left and keep only it.
         let dropped_gone = if self.layout.gone(id) {
-            t.screen.feed_replacing_records(bytes)
+            t.screen.feed_replacing_records(display)
         } else {
-            t.screen.feed(bytes);
+            t.screen.feed(display);
             false
         };
         t.received += bytes.len() as u64;
@@ -1511,7 +1526,7 @@ impl Core {
         // would come back where the image was.
         let owed = t.received - t.checkpointed;
         let due = owed >= CHECKPOINT_EVERY.max(t.last_checkpoint * CHECKPOINT_SHARE).min(CHECKPOINT_AT_MOST) && (!t.screen.image_loading() || owed >= CHECKPOINT_AT_MOST);
-        let checkpoint = due.then(|| {
+        let checkpoint = (due || adjusted.is_some()).then(|| {
             t.checkpointed = t.received;
             let screen = checkpoint(&t.screen, t.last_checkpoint as usize);
             t.last_checkpoint = screen.len() as u64;
@@ -1522,7 +1537,7 @@ impl Core {
         if !viewers.is_empty() || !watchers.is_empty() {
             for fd in viewers {
                 if let Some(client) = self.clients.get_mut(&fd) {
-                    for piece in bytes.chunks(VIEWER_PIECE) {
+                    for piece in display.chunks(VIEWER_PIECE) {
                         client.queue_output(piece);
                         if client.behind() {
                             // Mark it before flush: a reader can catch up
@@ -1804,6 +1819,7 @@ impl Core {
                 cols: COLS,
                 rows: ROWS,
                 screen: vt::Screen::new(COLS, ROWS),
+                repaint: None,
                 received: 0,
                 checkpointed: 0,
                 exit_status: None,
@@ -2023,6 +2039,7 @@ impl Core {
                 cols: t.cols,
                 rows: t.rows,
                 screen,
+                repaint: None,
                 received: t.received,
                 checkpointed: t.checkpointed,
                 exit_status: t.exit_status,
@@ -2119,6 +2136,7 @@ fn rebuild(held: Held) -> Terminal {
         cols: held.cols,
         rows: held.rows,
         screen,
+        repaint: None,
         received,
         checkpointed: held.upto,
         exit_status: held.exit_status,

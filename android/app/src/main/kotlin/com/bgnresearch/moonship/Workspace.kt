@@ -50,7 +50,17 @@ import com.bgnresearch.moonship.bridge.Side
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-internal data class PasteTarget(val target: Target, val text: String)
+internal fun String.hasLineBreak() = '\n' in this || '\r' in this
+
+/** Keep the exact reviewed text pinned to this input session, even after a round trip to another tab. */
+internal class PasteTarget(val target: Target, val text: String, val enter: Boolean = false) {
+    val session get() = target.session
+    private val epoch = session.inputEpoch
+    val current get() = target.selected && session.inputEpoch == epoch && session.acceptsInput &&
+        session.screen?.isClosed == false && session.view?.screen === session.screen && session.view?.awaitingScreen == false
+    val multiline = text.hasLineBreak()
+    val needsReview get() = enter || multiline && session.screen?.bracketedPaste != true
+}
 
 internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     val touch = WorkspaceTouch(this)

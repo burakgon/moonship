@@ -12,6 +12,8 @@ Switch tabs by touch, Ctrl+Tab or Alt+number. **All terminals** also shows termi
 
 While a new terminal opens, Moonship pauses input and ignores key presses, including Enter. Wait for the selected tab or pane to become ready before typing. If you switch to another tab, file or conversation during the pause, the new terminal opens in the background.
 
+**Write a command** lets you review text before sending it. If a program treats line breaks as Return, Moonship shows the computer, terminal and text before a multiline paste. Choose **Cancel** to keep editing, or **Paste anyway** only if every line can run now. **Send anyway** also presses Return at the end. Programs using bracketed paste receive the lines together.
+
 Switching tabs preserves your reading position in each live session. A terminal can return to the same row while it remains in history and the column count stays the same. A conversation returns to the earlier answer while it remains available. Choose **Back to live** or **Jump to latest message** to resume following new output. Reading positions stay in memory and expire with the session.
 
 **Board** tracks each workspace on this computer. Long-press and drag a card to a stage or choose a stage from its menu. With a keyboard, use Tab to focus the card, Shift+F10 to access its menu and Enter to select a stage or open the workspace.

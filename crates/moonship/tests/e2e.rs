@@ -1146,6 +1146,51 @@ fn a_resized_terminal_tells_its_program_and_keeps_its_size_through_a_crash_and_a
     ms.wait_for_screen(&id, |rows| rows.contains(&"20 90"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn resizing_a_zsh_prompt_keeps_the_previous_output_and_a_single_draft() {
+    let ms = Moonship::new();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".zshrc"), "PS1='local-file-abcdefgh> '\n").unwrap();
+    let opened = ms.command(&["open", "--", "/bin/zsh", "-d", "-i"])
+        .current_dir(&home).env("ZDOTDIR", &home).output().unwrap();
+    assert!(opened.status.success());
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows[0].starts_with("local-file-abcdefgh>"));
+    ms.ok(&["write", &id, "echo kept$((40+2))\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"kept42"));
+    let draft = "printf 1 >> receipt";
+    ms.ok(&["write", &id, draft]);
+    ms.wait_for_screen(&id, |rows| rows[2].ends_with(draft));
+    let before = ms.ok(&["read", &id]);
+    for width in ["31", "80"] {
+        // Wait for the actual redraw. Reading immediately after resize
+        // would just see the original line rewrapped at the new width.
+        let file = ms.dir.join(format!("redraw-{width}"));
+        let mut watcher = ms.watch_to(&id, std::fs::File::create(&file).unwrap());
+        ms.ok(&["resize", &id, width, "24"]);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_to_string(&file).unwrap().contains(draft) {
+            assert!(Instant::now() < end, "zsh never repainted its draft");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        watcher.kill().unwrap();
+        watcher.wait().unwrap();
+        // The raw stream still reports ZLE's own movement.
+        let raw = std::fs::read(&file).unwrap();
+        assert_eq!(raw.starts_with(b"\x1b[A"), width == "80");
+        assert_eq!(ms.ok(&["read", &id]).replace('\n', ""), before.replace('\n', ""), "after resizing to {width}");
+        ms.crash_core();
+        assert_eq!(ms.ok(&["read", &id]).replace('\n', ""), before.replace('\n', ""), "after recovering at {width}");
+    }
+    let receipt = home.join("receipt");
+    assert!(!receipt.exists());
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[3].starts_with("local-file-abcdefgh>"));
+    assert_eq!(std::fs::read(receipt).unwrap(), b"1");
+}
+
 #[test]
 fn attach_shows_a_terminal_inside_another_and_types_into_it_until_detached() {
     let ms = Moonship::new();
@@ -5743,6 +5788,34 @@ fn the_app_shows_a_split_as_panes_side_by_side_and_keys_go_to_the_one_clicked() 
     ms.wait_for_screen(&b, |rows| rows[0] == "rightx");
     assert_eq!(ms.ok(&["read", &a]).lines().next(), Some("left"), "the other Pane got nothing");
     app.shows_as_rendered(&ms, &b, right, cell);
+}
+
+#[test]
+fn only_the_pane_receiving_keys_has_a_filled_cursor() {
+    let ms = Moonship::new();
+    let left = ms.open(&["sh", "-c", "printf A; exec cat"]);
+    let right = ms.open(&["sh", "-c", "printf B; exec cat"]);
+    ms.ok(&["join", &right, &left, "right"]);
+    ms.wait_for_screen(&left, |rows| rows[0] == "A");
+    ms.wait_for_screen(&right, |rows| rows[0] == "B");
+    let (cw, ch) = Picture::render(&ms, &left, 80, 24).cell;
+    let mut app = AppWindow::open_app(&ms);
+    let d = app.describe_until(|d| d.find("pane", &left).is_some() && d.find("pane", &right).is_some());
+    for (active, other) in [(&left, &right), (&right, &left)] {
+        app.click_at(d.center("pane", active));
+        app.shows_as_rendered(&ms, active, d.find("pane", active).unwrap(), (cw, ch));
+        let (width, _, pixels) = app.frame(&ms);
+        for id in [&left, &right] {
+            let [x, y, ..] = d.find("pane", id).unwrap();
+            let pixel = |dx| pixel_at(&pixels, width, (x + cw + dx, y + ch / 2));
+            let blank = pixel(2 * cw);
+            assert_ne!(pixel(0), blank, "the cursor still marks the insertion point in {id}");
+            assert_eq!(pixel(cw / 2) == blank, id == other, "focus {active}, cursor in {id}");
+        }
+    }
+    assert_eq!(app.ask("commit target"), "ok");
+    ms.wait_for_screen(&right, |rows| rows[0] == "Btarget");
+    assert_eq!(ms.ok(&["read", &left]).lines().next(), Some("A"));
 }
 
 #[test]
@@ -15385,8 +15458,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     };
 
     // Three Panes (a, b, c) in a Split, plus a standalone Tab t and an extra Tab e,
-    // all running kitty keyboard protocol with cursor hidden and identical title so
-    // the zoomed Pane's pixels can be compared directly against Tab t's Main area.
+    // all running kitty keyboard protocol with the cursor hidden.
     let script = "printf '\\033]0;same\\007\\033[?25l\\033[>1uready'; stty raw -echo; exec cat -v";
     let ids: Vec<String> = (0..5).map(|_| ms.open(&["sh", "-c", script])).collect();
     for id in &ids {
@@ -15396,6 +15468,10 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     let cell = Picture::render(&ms, t, 80, 24).cell;
     ms.ok(&["join", b, a, "right"]);
     ms.ok(&["join", c, b, "down"]);
+    // A duplicate title keeps its terminal number even while zoomed.
+    // Give the standalone reference the same visible title so the
+    // comparison below still checks every pixel of the main area.
+    ms.ok(&["rename", t, &format!("#{a} same")]);
     ms.ok(&["focus", t]);
     let mut app = AppWindow::open_terminal_list(&ms);
     let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());

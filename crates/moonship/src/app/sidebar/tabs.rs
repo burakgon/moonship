@@ -162,7 +162,7 @@ impl Bar {
         let available = end - x - side - px(6.);
         let mut ideal = 0;
         for &key in ids {
-            ideal += preferred(&self.name(key), self.scale);
+            ideal += preferred(&self.pane_title(key), self.scale);
             if ideal >= available {
                 break;
             }
@@ -175,7 +175,7 @@ impl Bar {
         let skip = (selected + 1).saturating_sub(count);
         let visible = &ids[skip..skip + count];
         let widths = fit(
-            visible.iter().map(|&key| preferred(&self.name(key), self.scale)),
+            visible.iter().map(|&key| preferred(&self.pane_title(key), self.scale)),
             available - if more { side } else { 0 },
         );
         for (&key, width) in visible.iter().zip(widths) {
@@ -378,7 +378,7 @@ impl Bar {
                     width: r.width - px(31.),
                     ..r
                 },
-                &self.name(key),
+                &self.pane_title(key),
                 Style::Entry,
                 Align::Start,
                 ink,
@@ -392,7 +392,7 @@ impl Bar {
     pub(super) fn describe_tabs(&self, out: &mut String) {
         self.describe_documents(out);
         for &(key, r) in self.tabs.items.iter().chain(&self.tabs.panes) {
-            let _ = writeln!(out, "tab {key} {r} {}", self.name(key));
+            let _ = writeln!(out, "tab {key} {r} {}", self.pane_title(key));
         }
         if self.tabs.inline.is_none() {
             for &(b, r) in &self.tabs.actions {

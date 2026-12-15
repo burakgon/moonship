@@ -999,6 +999,7 @@
 "Partially selected" = "Kısmen seçili";
 "Password" = "Parola";
 "Paste" = "Yapıştır";
+"Paste anyway" = "Yine de yapıştır";
 "Paste and Match Style" = "Yapıştır ve stili eşleştir";
 "Paste image" = "Görüntü yapıştır";
 "Paste into the terminal and press Return." = "Metni terminale yapıştırır ve Enter tuşuna basar.";
@@ -1179,6 +1180,7 @@
 "Retry models" = "Modelleri yenile";
 "Return" = "Return";
 "Review" = "İncele";
+"Review %lld lines" = "%lld satırı incele";
 "Review Trusted screens in Remote desktop." = "Uzak masaüstü bölümünde Güvenilen ekranlar’ı incele.";
 "Review again" = "Yeniden incele";
 "Review changes" = "Değişiklikleri incele";
@@ -1275,6 +1277,7 @@
 "Selected text" = "Seçili metin";
 "Selection" = "Seçim";
 "Send" = "Gönder";
+"Send anyway" = "Yine de gönder";
 "Send Clipboard" = "Panoyu gönder";
 "Send Files…" = "Dosya gönder…";
 "Send System Shortcuts" = "Sistem kestirmelerini gönder";
@@ -2213,6 +2216,7 @@
 "On this device · %@" = "Bu cihazda · %@";
 "Read the latest GitHub release notes here before updating. Installed notes still work offline." = "Güncellemeden önce GitHub’daki son sürümün notlarını artık buradan okuyabilirsin. Yüklü sürümün notları çevrimdışı da açılır.";
 "Preview release notes" = "Sürüm notlarını önizle";
+"Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft." = "Bazı terminaller yapıştırılan satırları hemen çalıştırır. Bu durumda **Ekle** ve **Gönder** önce onay ister. Vazgeçtiğinde taslağın korunur.";
 "Opening the preview fetches notes from GitHub. The release includes desktop packages and mobile source code." = "Önizlemeyi açtığında Moonship notları GitHub’dan alır. Sürümde masaüstü paketleri ve mobil kaynak kodu bulunur.";
 "Loading release notes…" = "Sürüm notları yükleniyor…";
 "Couldn’t load release notes" = "Sürüm notları yüklenemedi";

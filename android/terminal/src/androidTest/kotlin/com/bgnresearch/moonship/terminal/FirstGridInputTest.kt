@@ -55,6 +55,33 @@ class FirstGridInputTest {
         }
     }
 
+    @Test fun multilineCommitWaitsForAUserDecisionOnlyOnAVerifiedUnbracketedScreen() = onMain {
+        val events = object : Events() {
+            var review: String? = null
+            override fun onPasteReview(text: String): Boolean {
+                review = text
+                return true
+            }
+        }
+        val view = waiting(events)
+        val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+        assertFalse(ime.commitText("first\nsecond", 1))
+        assertEquals(1, events.rejected)
+        assertNull(events.review)
+        TerminalScreen(30, 5).use { ready ->
+            view.screen = ready
+            view.awaitingScreen = false
+            assertTrue(events.writes.isEmpty())
+            assertTrue(ime.commitText("a\rb", 1))
+            assertEquals("a\rb", events.review)
+            assertTrue(events.writes.isEmpty())
+            ready.feed("\u001b[?2004h".encodeToByteArray())
+            assertTrue(ime.commitText("a\nb", 1))
+            assertEquals("\u001b[200~a\nb\u001b[201~", events.writes.single())
+            view.release()
+        }
+    }
+
     @Test fun previousGridNeverEncodesOrReceivesWheelDuringHandoff() = onMain {
         val events = Events()
         TerminalScreen(12, 3, initial = "\u001b[?1000h\u001b[?1006h\u001b[?1h".encodeToByteArray()).use { stale ->

@@ -89,7 +89,11 @@ final class Computer: Identifiable {
     var inspectorTool: InspectorTool = .files
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
-    var selected: TerminalID?
+    var selected: TerminalID? {
+        didSet {
+            if oldValue != selected, let oldValue { terminals[oldValue]?.pasteReview = nil }
+        }
+    }
     private var documentID: UUID?
     var activeDocument: ProjectDraft? {
         guard let documentID else { return nil }
@@ -1293,6 +1297,7 @@ final class Computer: Identifiable {
             if showing != oldValue { fitOnShow = showing }
             bridge?.interactive = showing
             if !showing {
+                selectedTerminal?.pasteReview = nil
                 selectionCheck?.cancel()
                 cancelUpgrade()
                 overview.interrupt(host: self)

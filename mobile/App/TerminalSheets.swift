@@ -305,12 +305,14 @@ struct Composer: View {
         .onAppear { focused = true }
         .onDisappear { terminal.recovery.flush() }
         .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
+        .modifier(PasteConfirmation(terminal: terminal, source: .draft, sent: sent))
     }
     private func commit(_ enter: Bool) {
-        if terminal.paste(terminal.draft, enter: enter) {
-            terminal.draft = ""
-            dismiss()
-        }
+        if terminal.paste(terminal.draft, enter: enter, source: .draft) { sent() }
+    }
+    private func sent() {
+        terminal.draft = ""
+        dismiss()
     }
 }
 

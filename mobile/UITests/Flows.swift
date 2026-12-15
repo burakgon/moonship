@@ -278,7 +278,9 @@ final class Flows: XCTestCase {
         let installed = app.staticTexts["installed-release"].firstMatch
         XCTAssertEqual(installed.label, title)
         XCTAssertTrue(installed.isHittable)
-        checkReleaseSummary(["Preview release notes", "desktop", "mobile source code"])
+        checkReleaseSummary([
+            "Insert", "Send", "keep your draft", "Preview release notes", "desktop", "mobile source code",
+        ])
         XCTAssertTrue(button("preview-release-notes").isHittable)
         capture("Installed release", fold: false, fullDisplay: true)
     }
@@ -307,10 +309,11 @@ final class Flows: XCTestCase {
         XCTAssertEqual(preview.label, "Sürüm notlarını önizle")
         XCTAssertGreaterThanOrEqual(preview.frame.height, 44)
         XCTAssertFalse(app.staticTexts["published-release"].exists)
+        checkReleaseSummary(["Ekle", "Gönder", "taslağın korunur"])
         capture("Yenilikler", fold: false, fullDisplay: true)
         presentedContent().swipeUp(velocity: .slow)
         checkReleaseSummary(["Projeler", "GitHub görevleri", "Botlar", "bilgisayarda da Moonship’i güncelle"])
-        for version in ["0.15.5 (92)", "0.15.1 (91)", "0.15.0 (90)"] {
+        for version in ["0.15.6 (93)", "0.15.5 (92)", "0.15.1 (91)", "0.15.0 (90)"] {
             let row = app.staticTexts[version].firstMatch
             XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 3), version)
         }
@@ -378,7 +381,7 @@ final class Flows: XCTestCase {
     }
 
     func testReadReleaseSurvivesRelaunch() throws {
-        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.5 (92)"])
+        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.6 (93)"])
         let unread = try XCTUnwrap(previous.value as? String)
         XCTAssertTrue(unread.hasPrefix("Okunmamış · "))
         capture("Unread release TR", fold: false, fullDisplay: true)
@@ -779,6 +782,112 @@ final class Flows: XCTestCase {
             capture(streaming ? "New live rows" : "Back at last row")
         }
         endTestTerminal(grid)
+    }
+
+    func testInsertSeveralLinesWaitsForApprovalBeforeTheShellRuns() throws {
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        button("compose").tap()
+        let editor = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        let draft = "echo early$((40+2))\necho second"
+        editor.tap()
+        editor.typeText(draft)
+        XCTAssertEqual(editor.value as? String, draft)
+        capture("Draft before insert")
+        button("insert-command").tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        let warned = cancel.waitForExistence(timeout: 2)
+        if warned {
+            XCTAssertTrue(cancel.isHittable)
+            XCTAssertTrue(button("Paste anyway").isHittable)
+            capture("Shell may run lines", fold: false, fullDisplay: true)
+            cancel.tap()
+            XCTAssertEqual(editor.value as? String, draft)
+            button("insert-command").tap()
+            XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 4))
+            connectSimulatedKeyboard()
+            app.typeKey(.return, modifierFlags: [])
+            // Return may dismiss the sheet or leave it open. It must
+            // never authorize sending the text or change the draft.
+            if !cancel.waitForNonExistence(timeout: 1) {
+                capture("Return preserves the review", fold: false, fullDisplay: true)
+                cancel.tap()
+            }
+            XCTAssertEqual(editor.value as? String, draft)
+            button("Close").tap()
+        }
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        capture("Terminal after insert without approval")
+        let output = try XCTUnwrap(grid.value as? String)
+        XCTAssertFalse(output.contains("early$"), "The command reached the shell before approval.")
+        XCTAssertFalse(output.contains("early42"), "The shell ran the first line before approval. \(output)")
+        XCTAssertTrue(warned)
+    }
+
+    func testMultiLineSendInTurkishOnlyRunsAfterConfirmation() throws {
+        try start(turkish: true, large: true)
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        button("compose").tap()
+        let editor = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        let draft = "echo first$((31+11))\necho second$((30+13))"
+        editor.tap()
+        editor.typeText(draft)
+        button("send-command").tap()
+        XCTAssertTrue(button("Vazgeç").isHittable)
+        capture("Gönderme onayı", fold: false, fullDisplay: true)
+        button("Yine de gönder").tap()
+        let delivered = NSPredicate { _, _ in
+            let output = grid.value as? String ?? ""
+            return output.contains("first42") && output.contains("second43")
+        }
+        wait(for: [expectation(for: delivered, evaluatedWith: grid)], timeout: 5)
+        capture("Onaylanan iki satır", fold: false, fullDisplay: true)
+        button("compose").tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        XCTAssertFalse(button("send-command").isEnabled)
+    }
+
+    func testSingleLineAndBracketedPasteReachTheShellWithoutExtraReturn() throws {
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let editor = app.textViews["compose-message"].firstMatch
+        func compose(_ draft: String, send: Bool = false) {
+            button("compose").tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 4))
+            editor.tap()
+            editor.typeText(draft)
+            XCTAssertEqual(editor.value as? String, draft)
+            button(send ? "send-command" : "insert-command").tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
+        }
+        func expect(_ text: String) {
+            let match = NSPredicate { _, _ in
+                (grid.value as? String ?? "").filter { !$0.isWhitespace }.contains(text)
+            }
+            wait(for: [expectation(for: match, evaluatedWith: grid)], timeout: 5)
+        }
+        compose("echo once$((4+7))")
+        expect("echoonce$((4+7))")
+        XCTAssertFalse((grid.value as? String ?? "").contains("once11"))
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText("\n")
+        expect("once11")
+        button("keyboard").tap()
+        // Ask the test shell to advertise bracketed paste, then read the
+        // two markers and seven payload bytes without the tty rewriting LF.
+        compose(
+            #"stty raw -echo; printf '\033[?2004hready%s' 42; dd bs=1 count=19 2>/dev/null | od -An -tx1 | tr -d ' \n'; printf '\033[?2004l'; stty sane"#,
+            send: true)
+        expect("ready42")
+        compose("ONE\nTWO")
+        expect("1b5b3230307e4f4e450a54574f1b5b3230317e")
+        capture("Bracketed paste on the wire", fold: false, fullDisplay: true)
     }
 
     func testBackspaceAndDeleteEachEraseOneCharacter() throws {

@@ -65,6 +65,8 @@ pub struct View<'a> {
     pub(super) grid: Grid,
     /// Whether to draw its cursor.
     pub cursor: bool,
+    /// An inactive split keeps its place without showing a second insertion cursor.
+    pub focused: bool,
     /// The cell copy mode marks in place of the program's cursor, if shown.
     pub copy_cursor: Option<vt::Cursor>,
     /// Text an input method is composing, drawn over the cells from the
@@ -749,7 +751,7 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
                 (fg, bg) = theme.found();
             }
             let at_cursor = show_cursor && row == cursor.row && col == cursor.col;
-            if at_cursor && shape == CursorShape::Block {
+            if at_cursor && view.focused && shape == CursorShape::Block {
                 (fg, bg) = (theme.background, theme.cursor);
             }
             colors.push(pack(bg));
@@ -790,7 +792,20 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             if style.attrs.contains(Attrs::OVERLINE) {
                 quads.push(solid(x, y, cw as u16, thick, pack(fg)));
             }
-            if at_cursor {
+            if at_cursor && !view.focused {
+                // Preserve the glyph underneath and never cover an entire
+                // cell when a remote grid has been scaled down to fit.
+                if cw >= 3 && ch >= 3 {
+                    let ink = pack(theme.chrome.secondary);
+                    let edge = (cw.min(ch) / 8).clamp(1, 2);
+                    for dy in [0, ch - edge] {
+                        quads.push(solid(x, y + dy, cw as u16, edge as u16, ink));
+                    }
+                    for dx in [0, cw - edge] {
+                        quads.push(solid(x + dx, y, edge as u16, ch as u16, ink));
+                    }
+                }
+            } else if at_cursor {
                 let bar = cursor_width;
                 match shape {
                     CursorShape::Block => {}

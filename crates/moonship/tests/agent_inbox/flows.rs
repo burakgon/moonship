@@ -502,6 +502,101 @@ fn changing_directory_with_the_picker_open_drops_all_choices_before_launch() {
 }
 
 #[test]
+fn agents_opened_before_an_empty_snapshot_does_not_adopt_a_later_terminal() {
+    empty_inbox(true);
+}
+
+#[test]
+fn agents_opened_over_a_saved_project_does_not_adopt_a_later_terminal() {
+    empty_inbox(false);
+}
+
+fn empty_inbox(before_snapshot: bool) {
+    let pair = Pair::new();
+    let folder = pair.there.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    pair.there.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let paused = before_snapshot.then(|| pause_bridge(&pair));
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1160 720");
+    if !before_snapshot {
+        see(&mut app, "project-row Orbit ");
+    }
+    see(&mut app, "button nav-agents ");
+    app.click("button nav-agents");
+    see(&mut app, "agent-inbox ");
+    drop(paused);
+    see(&mut app, "project-row Orbit ");
+    assert!(!app.scene().contains("inbox newtask "));
+    pair.there.ok(&["open", "--", "cat"]);
+    see(&mut app, "pane 1 ");
+    see(&mut app, "folder 1 ");
+    let scene = app.scene();
+    assert!(scene.contains("agent-inbox "));
+    assert!(!scene.contains("inbox newtask "), "{scene}");
+    app.click("inbox close");
+    app.click("button nav-agents");
+    see(&mut app, "inbox newtask ");
+}
+
+#[test]
+fn opening_agents_before_the_first_snapshot_waits_for_the_selected_remote_project() {
+    task_before_first_snapshot(false);
+}
+
+#[test]
+fn changing_computers_cancels_the_pending_inbox_project() {
+    task_before_first_snapshot(true);
+}
+
+fn task_before_first_snapshot(switch: bool) {
+    let pair = Pair::new();
+    for (host, agent) in [(&pair.here, "local-only"), (&pair.there, "studio-review")] {
+        let cmd = host.0.join(".config/moonship/agents").join(agent);
+        std::fs::create_dir_all(cmd.parent().unwrap()).unwrap();
+        std::fs::write(&cmd, "#!/bin/sh\ncat >/dev/null\npwd -P > \"$HOME/launched-in\"\necho 'Reviewed'\n").unwrap();
+        std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Both computers have terminal 1 and the same project name.
+        let folder = host.0.join("Orbit");
+        std::fs::create_dir_all(&folder).unwrap();
+        let out = host.command(&["open", "--", "cat"]).current_dir(folder).output().unwrap();
+        assert!(out.status.success());
+    }
+    let paused = pause_bridge(&pair);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1160 720");
+    see(&mut app, "button nav-agents ");
+    app.click("button nav-agents");
+    see(&mut app, "agent-inbox ");
+    assert!(!app.scene().contains("inbox newtask "));
+    let (selected, other, expected_provider, other_provider) = if switch {
+        app.click("inbox close");
+        see(&mut app, "machine local ");
+        app.click("machine local");
+        see(&mut app, "active-computer local ");
+        see(&mut app, "pane 1 ");
+        app.click("button nav-agents");
+        (&pair.here, &pair.there, "local-only", "studio-review")
+    } else {
+        (&pair.there, &pair.here, "studio-review", "local-only")
+    };
+    drop(paused);
+    see(&mut app, "pane 1 ");
+    see(&mut app, "inbox newtask ");
+    app.click("inbox newtask");
+    see(&mut app, &format!("inbox provider {expected_provider} "));
+    assert!(!app.scene().contains(&format!("inbox provider {other_provider} ")));
+    app.ask("paste Check the selected folder");
+    see(&mut app, "inbox submit ");
+    app.click("inbox submit");
+    let expected = selected.0.join("Orbit").canonicalize().unwrap();
+    until(|| std::fs::read_to_string(selected.0.join("launched-in"))
+        .is_ok_and(|path| std::path::Path::new(path.trim()) == expected));
+    assert!(!other.0.join("launched-in").exists());
+    assert!(other.ok(&["read", "1"]).trim().is_empty());
+}
+
+#[test]
 fn inline_task_opens_in_selected_project_and_a_stationary_pointer_never_cancels_navigation() {
     let pair = Pair::new();
     for (host, name) in [(&pair.here, "local-only"), (&pair.there, "studio-review")] {

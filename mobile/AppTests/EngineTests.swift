@@ -913,13 +913,86 @@ struct EngineTests {
         #expect(fleet.snapshot == FleetActivity.ContentState())
     }
 
-    @MainActor private final class CapturePipe: TerminalPipe {
+    @MainActor final class CapturePipe: TerminalPipe {
         let output = AsyncThrowingStream<SSHOutput, Error> { $0.finish() }
         var active = true
         var received = [Data]()
         func writeInput(_ data: Data) { received.append(data) }
         func resize(columns: Int, rows: Int, width: Int, height: Int) {}
         func close() { active = false }
+    }
+
+    @Test func multilineTextShortcutNeedsApprovalOnAPlainTerminal() throws {
+        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let pipe = CapturePipe()
+        host.terminals[1] = terminal
+        host.selected = 1
+        terminal.rawPipe = pipe
+        terminal.ingest(.attached(45, 21, 0))
+        terminal.draft = "my draft"
+        terminal.run(Shortcut(label: "Two lines", text: "one\rtwo"))
+        #expect(pipe.received.isEmpty)
+        let request = try #require(terminal.pasteReview)
+        #expect(terminal.approvePaste(request))
+        #expect(pipe.received == [Data("one\rtwo".utf8)])
+        #expect(terminal.draft == "my draft")
+    }
+
+    @Test func pasteReviewShowsHiddenLineBreaksAndDirectionMarksWithoutChangingInput() throws {
+        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        host.terminals[1] = terminal
+        host.selected = 1
+        let pipe = CapturePipe()
+        terminal.rawPipe = pipe
+        terminal.ingest(.attached(45, 21, 0))
+        let text = "one\rtwo\r\nthree\nfour\u{202E}abc\u{2066}L"
+        terminal.paste(text, source: .clipboard)
+        let request = try #require(terminal.pasteReview)
+        #expect(request.preview.lines == 4)
+        #expect(request.preview.text == "one\ntwo\nthree\nfour⟨U+202E⟩abc⟨U+2066⟩L")
+        #expect(pipe.received.isEmpty)
+        #expect(request.text.utf8.elementsEqual(text.utf8))
+        #expect(terminal.approvePaste(request))
+        #expect(pipe.received == [Data("one\rtwo\rthree\rfour\u{202E}abc\u{2066}L".utf8)])
+        #expect(!terminal.approvePaste(request))
+        terminal.type("\r\n")
+        #expect(terminal.pasteReview?.preview.lines == 2)
+        #expect(pipe.received.count == 1)
+    }
+
+    @Test func approvalCannotFollowAnotherTerminalOrConnectionOrOverwriteANewDraft() throws {
+        let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let first = CapturePipe()
+        let replacement = CapturePipe()
+        host.terminals[1] = terminal
+        host.terminals[2] = Terminal(id: 2, host: host)
+        host.selected = 1
+        terminal.rawPipe = first
+        terminal.ingest(.attached(45, 21, 0))
+        terminal.draft = "one\ntwo"
+        func review() throws -> Terminal.PasteReview {
+            #expect(!terminal.paste(terminal.draft, enter: true, source: .draft))
+            return try #require(terminal.pasteReview)
+        }
+        let beforeSwitch = try review()
+        host.selected = 2
+        host.selected = 1
+        #expect(!terminal.approvePaste(beforeSwitch))
+        let beforeReconnect = try review()
+        terminal.rawPipe = replacement
+        #expect(!terminal.approvePaste(beforeReconnect))
+        terminal.pasteReview = nil
+        let beforeEdit = try review()
+        terminal.draft += " edited"
+        #expect(!terminal.approvePaste(beforeEdit))
+        #expect(first.received.isEmpty && replacement.received.isEmpty)
+        #expect(terminal.draft == "one\ntwo edited")
     }
 
     @Test func backspaceKeepsRepeatingWithoutHoldingTheUsersText() throws {

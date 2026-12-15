@@ -958,6 +958,7 @@ impl Pane {
             pictures,
             grid,
             cursor: !self.copying() && self.back.is_none(),
+            focused: true,
             copy_cursor,
             composing,
             selection,

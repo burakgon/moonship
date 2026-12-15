@@ -479,6 +479,7 @@ final class Terminal: Identifiable {
     }
 
     func detach() {
+        pasteReview = nil
         pendingOpen = nil
         endKeyPresses()
         stopRetry()
@@ -833,13 +834,75 @@ final class Terminal: Identifiable {
         case "\t": key(3)
         case "\u{7f}", "\u{8}": key(4)
         default:
-            if text.count == 1 { key(0, text: text) } else { _ = paste(text) }
+            if text.count == 1 && text != "\r\n" { key(0, text: text) } else { paste(text) }
         }
     }
 
+    // Without bracketed paste a line break is itself a Return. Keep the
+    // exact input and its destination together while the user decides.
+    enum PasteSource {
+        case terminal, clipboard, draft, shortcut
+    }
+
+    @MainActor final class PasteReview: Identifiable {
+        let text: String
+        let enter: Bool
+        let source: PasteSource
+        let preview: PastePreview
+        let destination: String
+        fileprivate let input: UInt64
+        fileprivate weak var connection: AnyObject?
+
+        fileprivate init(
+            _ text: String, enter: Bool, source: PasteSource, terminal: Terminal, host: Computer, connection: AnyObject
+        ) {
+            self.text = text
+            self.enter = enter
+            self.source = source
+            preview = PastePreview(text)
+            self.connection = connection
+            input = terminal.inputGeneration
+            let name = terminal.menuName.isEmpty ? terminal.facts.displayName : terminal.menuName
+            destination = host.profile.name + " · " + name + " #" + String(terminal.id)
+        }
+    }
+
+    var pasteReview: PasteReview?
+
+    private var inputConnection: AnyObject? {
+        if raw { return rawPipe }
+        return host?.bridge
+    }
+
     @discardableResult
-    func paste(_ text: String, enter: Bool = false) -> Bool {
-        guard let live, !text.isEmpty else { return false }
+    func paste(_ text: String, enter: Bool = false, source: PasteSource = .terminal) -> Bool {
+        guard let live, !text.isEmpty, pasteReview == nil else { return false }
+        if text.utf8.contains(where: { $0 == 10 || $0 == 13 }),
+            source == .clipboard || live.frame.bracketedPaste == 0
+        {
+            guard canType, let host, host.selectedTerminal === self, let inputConnection else { return false }
+            pasteReview = PasteReview(
+                text, enter: enter, source: source, terminal: self, host: host, connection: inputConnection)
+            return false
+        }
+        return writePaste(text, enter: enter)
+    }
+
+    func canApprovePaste(_ review: PasteReview) -> Bool {
+        guard let connection = review.connection, connection === inputConnection,
+            pasteReview === review, host?.selectedTerminal === self, canType, inputGeneration == review.input
+        else { return false }
+        return review.source != .draft || draft.utf8.elementsEqual(review.text.utf8)
+    }
+
+    func approvePaste(_ review: PasteReview) -> Bool {
+        guard canApprovePaste(review) else { return false }
+        pasteReview = nil
+        return writePaste(review.text, enter: review.enter)
+    }
+
+    private func writePaste(_ text: String, enter: Bool) -> Bool {
+        guard let live else { return false }
         var data = live.paste(text)
         if enter { data.append(live.key(2, 0, "", 0)) }
         return send(data)

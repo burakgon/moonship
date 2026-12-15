@@ -109,6 +109,9 @@ fn typing_after_a_blank_shell_has_attached_waits_for_its_prompt() {
         &shell,
         r#"#!/bin/sh
 while [ ! -e "$HOME/start" ]; do sleep 0.01; done
+# A login script can keep a newly attached shell blank for a while.
+# Wait after the keystrokes to exercise this even on a fast machine.
+sleep 0.35
 stty -echo
 printf 'ready> '
 IFS= read -r line

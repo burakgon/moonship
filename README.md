@@ -49,6 +49,10 @@ one project heading. The computer’s name stays with the project.
 - **Find your way back.** Search **Quick open** with ⌘P on Mac or
   Ctrl+Shift+O on Linux. Type a computer and folder, branch or terminal name.
   If an agent is waiting, you can also search for words in its question.
+  When two terminals share an automatic title in a workspace or split,
+  the sidebar and tabs show their numbers. Type `#12` in Quick open
+  to find terminal 12. In a split, the short mark on the active header
+  follows the keyboard even when a program hides its cursor.
   Press Escape to return to the file you were editing.
   **View → Show Terminal List** shows individual Terminals and Helpers.
 - **Keep files nearby.** Expand a folder in the right panel and select a

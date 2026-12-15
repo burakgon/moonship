@@ -99,7 +99,7 @@ internal class TerminalInput(private val view: TerminalView) {
                     one
                 })
                 if (single && !value[0].isISOControl()) key(TerminalKey.CHAR, value)
-                else view.paste(value)
+                else view.userPaste(value)
             }
         }
     }

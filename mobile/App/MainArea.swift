@@ -837,7 +837,6 @@ struct PaneView: View {
     let terminal: Terminal
     let host: Computer
     let multiple: Bool
-    @State private var pasted: String?
     @State private var webLink: WebInvitation?
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
@@ -893,7 +892,6 @@ struct PaneView: View {
             terminal.outerFrame = $0.frame
         }
         .onChange(of: ObjectIdentifier(terminal)) {
-            pasted = nil
             webLink = nil
         }
         .overlay {
@@ -902,18 +900,7 @@ struct PaneView: View {
                     .allowsHitTesting(false)
             }
         }
-        .confirmationDialog(
-            "Paste multiple lines?", isPresented: Binding(get: { pasted != nil }, set: { if !$0 { pasted = nil } }),
-            titleVisibility: .visible, presenting: pasted
-        ) { value in
-            Button("Paste") { terminal.paste(value) }
-            Button("Review") {
-                terminal.draft = value
-                fleet.panel = .compose(host.id, terminal.id)
-            }
-        } message: { _ in
-            Text("A shell may execute pasted lines immediately.")
-        }
+        .modifier(PasteConfirmation(terminal: terminal, source: .terminal))
     }
 
     private var grid: some View {
@@ -923,9 +910,7 @@ struct PaneView: View {
                 openURL: { url in
                     webLink = WebInvitation(url, host: host, terminal: terminal)
                 }, activate: { host.select(terminal.id) }, overview: { fleet.panel = .overview },
-                paste: { text in
-                    if text.contains(where: \.isNewline) { pasted = text } else { terminal.paste(text) }
-                }
+                paste: { terminal.paste($0, source: .clipboard) }
             )
             .accessibilityIdentifier("terminal-canvas-\(terminal.id)")
             .onGeometryChange(for: Measured.self) {

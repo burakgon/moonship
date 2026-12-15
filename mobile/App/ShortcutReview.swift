@@ -55,8 +55,7 @@ struct ShortcutReview: View {
         .safeAreaInset(edge: .bottom) {
             Button {
                 guard ready else { return }
-                terminal.run(value)
-                dismiss()
+                if terminal.run(value, source: .shortcut) { dismiss() }
             } label: {
                 Label("Send to terminal", systemImage: "arrow.up").frame(maxWidth: .infinity)
             }
@@ -64,6 +63,7 @@ struct ShortcutReview: View {
             .accessibilityIdentifier("send-shortcut")
             .padding()
         }
+        .modifier(PasteConfirmation(terminal: terminal, source: .shortcut) { dismiss() })
         .sheetTitle("Review shortcut")
         .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
     }
