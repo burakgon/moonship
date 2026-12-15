@@ -259,8 +259,7 @@ fn keyboard_selection_stays_visible_on_long_boards_and_lists() {
     assert!(app.scene().contains("board-card Notes-10 "));
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains("pane 2 ") && !app.scene().contains("board open "));
-    host.ok(&["write", "2", "pwd\r"]);
-    until(|| host.ok(&["read", "2"]).contains("/Notes-10"));
+    assert_terminal_folder(&host, "2", "Notes-10");
 }
 
 #[test]

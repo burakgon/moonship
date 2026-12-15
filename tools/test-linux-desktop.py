@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import shlex
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -129,8 +130,35 @@ def exercise(cli, home, output):
         capture("computers")
         xdo("key", "Escape")
         time.sleep(.2)
-        xdo("key", "ctrl+shift+t")
-        wait_for(lambda: ms("layout").count("tab ") == 2)
+        # The user asks for a new tab and a paste. Make the clipboard
+        # slower than the new tab, without touching another process.
+        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env,
+                         cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        try:
+            marker = "# delayed clipboard"
+            owner.stdin.write(marker)
+            owner.stdin.close()
+            wait_for(lambda: run("xclip", "-selection", "clipboard", "-o") == marker)
+            owner.send_signal(signal.SIGSTOP)
+            core = int((home / "run/core.pid").read_text())
+            assert core > 1 and f"MOONSHIP_RUNTIME_DIR={home}/run".encode() in (
+                Path(f"/proc/{core}/environ").read_bytes().split(b"\0"))
+            os.kill(core, signal.SIGSTOP)
+            try:
+                xdo("key", "ctrl+shift+t", "ctrl+shift+v")
+                time.sleep(.2)
+            finally:
+                os.kill(core, signal.SIGCONT)
+            wait_for(lambda: ms("layout").count("tab ") == 2 and "focus 2" in ms("layout"))
+            time.sleep(.25)
+            owner.send_signal(signal.SIGCONT)
+            wait_for(lambda: marker in ms("read", "2"))
+            assert marker not in ms("read", ident)
+            xdo("key", "ctrl+u")
+        finally:
+            owner.send_signal(signal.SIGCONT)
+            owner.terminate()
+            owner.wait(timeout=5)
         xdo("key", "ctrl+shift+d")
         wait_for(lambda: "split row(" in ms("layout"))
         xdo("key", "ctrl+alt+shift+d")

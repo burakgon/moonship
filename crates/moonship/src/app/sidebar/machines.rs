@@ -652,7 +652,11 @@ impl Bar {
         } else {
             if over { p.fill(r, 6., c.tile); }
             let unread = self.machines.unread;
-            let title = if unread && r.width >= px(104.) { "What’s New" } else { concat!("v", env!("CARGO_PKG_VERSION")) };
+            let title = if unread && r.width >= px(104.) {
+                concat!("New in ", env!("CARGO_PKG_VERSION"))
+            } else {
+                concat!("v", env!("CARGO_PKG_VERSION"))
+            };
             let ink = if over { c.label } else if unread { accent } else { c.secondary };
             if unread {
                 p.fill(Rect { x: r.x + px(8.), y: cy - px(2.5), width: px(5.), height: px(5.) }, 3., alpha(ink, 255));

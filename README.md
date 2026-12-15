@@ -298,12 +298,15 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 - **Reflow** of the screen and its history when a pane changes width, the cursor keeping its place. One line wrapped over 48,000 rows goes from 4 columns to 80 and back in 8 ms.
 - **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates.
 - **What programs ask of a modern terminal**: synchronized output, truecolor, OSC 8 hyperlinks, bracketed paste, focus events and the mouse in every encoding.
+- **Check a paste before it runs.** On desktop, if the program hasn’t enabled bracketed paste, Moonship asks before pasting text with a line break. This includes a single command with a trailing newline. Check the terminal and computer, then choose **Paste** or press Escape to cancel.
 - **Lines that meet.** Box drawing and block elements are drawn by Moonship, not taken from the font, so they join without a gap.
 - **Quiet at rest.** The terminal draws frames only when something changes. Chromium starts when you first use the browser.
 
 ## What ships in Moonship
 
-**Release notes.** Choose **What’s New** or click the version beside **Add computer** to read recent [changes](CHANGELOG.md) offline. The first launch marks new notes there and leaves your keyboard in the workspace. You can also search for “changelog” in the command palette. On iPhone, iPad and Android, open **Settings → About → What’s New**.
+**Release notes.** Choose **What’s New** or click the version beside **Add computer** to read recent [changes](CHANGELOG.md) offline. The version stays visible while the unread dot is there. You can also search for “changelog” in the command palette.
+
+**On iPhone, iPad and Android** open **Settings → About → What’s New**. Installed notes work offline. Choose the GitHub release to load its notes on demand. GitHub hosts desktop downloads and the mobile source code.
 
 **Before an update.** On Mac or Linux choose **Check for Updates** or click **Update** in the sidebar to review the next version. Close returns to your work. With automatic updates, a downloaded release still installs on quit. Choose **Ask** in Settings before a download if you prefer to approve it first. Save open edits, browser work and unsent replies before restarting. The first in-app preview is available from 0.15.5 onward. Earlier versions can read the [GitHub release](https://github.com/burakgon/moonship/releases/latest) before upgrading.
 

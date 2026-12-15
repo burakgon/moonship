@@ -231,6 +231,40 @@ pub fn cache() -> PathBuf {
     home.join("Library/Caches/com.bgnresearch.moonship/updates")
 }
 
+/// Older windows can install a download on quit without checking what is
+/// on disk. On Handoff from one, move only its obsolete package out of
+/// reach before acknowledging the install. The installer can still hold
+/// the update lock. Leave the files for macOS to evict with other caches.
+pub fn retire_old_downloads() {
+    if !std::env::var_os("HOME").is_some_and(|home| Path::new(&home).is_absolute()) || running_bundle().is_none() {
+        return;
+    }
+    let cache = cache();
+    let directory = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.is_dir());
+    if !directory(&cache) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(cache) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(version) = name.to_str().and_then(Version::parse) else { continue };
+        if version >= Version::current() || name != version.to_string().as_str() || !directory(&entry.path()) {
+            continue;
+        }
+        let ready = entry.path().join("unpacked");
+        let app = ready.join("Moonship.app");
+        let info = app.join("Contents/Info.plist");
+        if directory(&ready)
+            && directory(&app)
+            && info.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 512 * 1024)
+            && bundle_version(&app) == Some(version)
+            && let Err(error) = fs::rename(&ready, entry.path().join("superseded"))
+        {
+            eprintln!("moonship: could not retire the {version} download: {error}");
+        }
+    }
+}
+
 /// Older feeds have only a ZIP. Newer ones also advertise an xz archive
 /// and, when small enough, deltas from specific installed versions.
 #[derive(Clone, Copy)]
@@ -367,6 +401,11 @@ pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) ->
         let new = stage.join(name);
         run("/usr/bin/ditto", &[app, &new])?;
         let version = verify(source, &new, expected)?;
+        // Another window, the CLI or Finder may have updated the bundle
+        // since this window downloaded its copy.
+        if bundle_version(bundle) != Some(Version::current()) {
+            return Err("Moonship changed on disk. Reopen it to check for updates.".into());
+        }
         let old = stage.join("replaced.app");
         std::fs::rename(bundle, &old).map_err(|e| format!("cannot move {} aside: {e}", bundle.display()))?;
         if let Err(e) = std::fs::rename(&new, bundle) {

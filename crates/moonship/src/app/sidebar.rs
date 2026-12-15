@@ -360,7 +360,8 @@ fn lock(told: &Shared) -> MutexGuard<'_, Told> {
 /// time something is told; from the next Core too, when this one crashes
 /// or hands off, which tells it all again.
 pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connection, restore: bool) {
-    route.follow(false);
+    // A fresh route already awaits its first sidebar. Counting the start
+    // as a disconnect would discard input queued before this thread ran.
     let mut next = route.stream(false).ok().or_else(||route.reconnect(||true));
     // Order Restore and Sidebar on one connection. GPU setup and opening
     // the initial window do not have to wait for a preliminary round trip.

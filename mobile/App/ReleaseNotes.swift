@@ -60,33 +60,43 @@ private struct ReleaseNotes: View {
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("installed-release")
                     }
-                    feature("square.stack.3d.up", "Tap a workspace in **Projects** to return to its last terminal.")
-                    feature("checklist", "Link an issue to a workspace in **GitHub tasks**.")
-                    feature("cpu", "Save instructions for recurring work in **Bots**.")
+                    Text(
+                        "Read the latest GitHub release notes here before updating. Installed notes still work offline."
+                    )
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 6)
             } header: {
                 Text("Installed version")
-            } footer: {
-                Text("For the new project tools, update Moonship on the computer you connect to.")
-                    .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                if let latest = URL(string: "https://github.com/burakgon/moonship/releases/latest") {
-                    Link(destination: latest) {
-                        Label("GitHub release notes", systemImage: "arrow.up.right.square")
-                            .labelStyle(FormActionLabel())
-                    }
-                    .accessibilityIdentifier("github-release-notes")
+                NavigationLink {
+                    PublishedRelease()
+                } label: {
+                    Label("Preview release notes", systemImage: "doc.text.magnifyingglass")
+                        .labelStyle(FormActionLabel())
                 }
+                .accessibilityIdentifier("preview-release-notes")
+                GitHubReleaseLink()
             } header: {
                 Text("Before you update")
             } footer: {
-                Text("This page works offline. Open GitHub for the desktop release and mobile source code.")
-                    .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Opening the preview fetches notes from GitHub. The release includes desktop packages and mobile source code."
+                )
+                .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Section("Earlier versions") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: "0.15.5 (92)").font(.headline.monospacedDigit()).accessibilityAddTraits(.isHeader)
+                    feature("square.stack.3d.up", "Tap a workspace in **Projects** to return to its last terminal.")
+                    feature("checklist", "Link an issue to a workspace in **GitHub tasks**.")
+                    feature("cpu", "Save instructions for recurring work in **Bots**.")
+                    Text("For the new project tools, update Moonship on the computer you connect to.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
                 previous(
                     "0.15.1 (91)",
                     "Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft."
@@ -100,5 +110,95 @@ private struct ReleaseNotes: View {
         .listSectionSpacing(.compact)
         .navigationTitle("What’s New")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct GitHubReleaseLink: View {
+    var body: some View {
+        if let latest = URL(string: "https://github.com/burakgon/moonship/releases/latest") {
+            Link(destination: latest) {
+                Label("Open on GitHub", systemImage: "arrow.up.right.square")
+                    .labelStyle(FormActionLabel())
+            }
+            .accessibilityIdentifier("github-release-notes")
+        }
+    }
+}
+
+private struct PublishedRelease: View {
+    private enum Status {
+        case loading
+        case ready(ReleasePreview)
+        case failed
+    }
+
+    @State private var status: Status = .loading
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch status {
+            case .loading:
+                ProgressView("Loading release notes…")
+            case .failed:
+                ContentUnavailableView {
+                    Label("Couldn’t load release notes", systemImage: "doc.text.magnifyingglass")
+                } description: {
+                    Text("Check your connection or open the release on GitHub.")
+                } actions: {
+                    Button("Try again") {
+                        status = .loading
+                        attempt += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                    GitHubReleaseLink()
+                }
+            case .ready(let notes):
+                content(notes)
+            }
+        }
+        .navigationTitle("GitHub release notes")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: attempt) {
+            guard case .loading = status else { return }
+            do {
+                let notes = try await ReleasePreview.fetch()
+                if !Task.isCancelled { status = .ready(notes) }
+            } catch {
+                if !Task.isCancelled { status = .failed }
+            }
+        }
+    }
+
+    private func content(_ notes: ReleasePreview) -> some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: "GitHub · " + notes.version)
+                        .font(.title2.bold().monospacedDigit())
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("published-release")
+                    Text(verbatim: notes.date).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("On this device · \(Diagnostics.version)")
+                        .font(.subheadline.monospacedDigit())
+                        .accessibilityIdentifier("preview-installed-version")
+                    Text("Mac and Linux packages and mobile source code.").font(.subheadline)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+            }
+            Section {
+                ForEach(notes.entries.indices, id: \.self) { index in
+                    switch notes.entries[index] {
+                    case .heading(let title):
+                        Text(verbatim: title).font(.headline).accessibilityAddTraits(.isHeader)
+                    case .change(let text):
+                        Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            GitHubReleaseLink()
+        }
+        .listSectionSpacing(.compact)
     }
 }

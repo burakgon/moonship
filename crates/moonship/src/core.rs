@@ -2054,6 +2054,8 @@ impl Core {
             core.follow(fd);
         }
         core.flush_keeper();
+        #[cfg(target_os = "macos")]
+        crate::update::retire_old_downloads();
         if let Some(requester) = state.requester {
             core.send(requester, &Reply::Done);
         }

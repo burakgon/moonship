@@ -11,12 +11,14 @@ Users must not miss an update, and an update must not cost them a Terminal (ADR-
 - **Trust.** The unpacked app is installed only if `codesign --verify --deep --strict` finds that it satisfies the designated requirement of a Moonship.app signed with BGN Research's Developer ID: identifier `com.bgnresearch.moonship`, Apple's Developer ID chain, team `QCB78CL77T`. The version in the signed Info.plist must match the requested version and be newer than the running one.
   - A feed can therefore point only at a version BGN Research signed, and never at an older one.
   - No key of our own needs keeping beside the Developer ID.
-- **Installing.** The new app is copied beside the running bundle and checked again there. Then the old bundle is renamed out and the new one renamed in. Then the Keeper and the Core hand off to it (ADR-0005), so every Terminal runs on in the new code. The App then opens anew from the new bundle.
+- **Installing.** The new app is copied beside the running bundle and checked again there. Immediately before replacement, the version on disk must still match the running client. A window left open during a separate upgrade can otherwise install an older download on quit. Then the old bundle is renamed out and the new one renamed in. The Keeper and the Core hand off to it (ADR-0005), so every Terminal runs on in the new code. The App then opens anew from the new bundle.
 - **Modes.** The settings' `updates` follows Ghostty's `auto-update`:
   - `download` (the default) fetches by itself and shows the new version beside Add computer. A click opens the preview. Install now starts the installation. Quitting also installs a ready update.
   - `check` only tells.
   - `off` looks only when asked, through Check for Updates….
 - **Builds that update by hand.** A build BGN Research did not sign never updates itself. Such a build, and only such a build, takes its feed and its requirement from `MOONSHIP_UPDATE_FEED` and `MOONSHIP_UPDATE_TRUST`, which is how the tests run the whole flow on bundles signed ad hoc. A signed build never reads them, so no environment can lead it to install anything else.
+
+Windows older than 0.15.6 lack the final check on Mac. On Handoff, the new Core moves the unpacked directory of an older queued package to `superseded` inside the update cache. Its version must agree with its cache directory. The old window can no longer find that download on quit. A Finder copy alone does not run Handoff. Quit an older client before replacing it by hand.
 
 ## Release notes
 

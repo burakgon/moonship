@@ -92,4 +92,7 @@ Never generate a replacement key as part of a build.
 4. Bring the archive and `linux-x86_64.txt` to the Mac. Run
    `sh tools/sign-linux.sh target/linux-VERSION` there. Verify against
    the checked-in public key. Publish the archive, manifest and detached
-   `.sig` together with the macOS artifacts.
+   `.sig` together with the macOS artifacts. Compare the Linux
+   `release-notes.md` against the one exported on macOS. Attach one
+   identical copy to the release so the desktop preview and GitHub
+   release body describe the same build.

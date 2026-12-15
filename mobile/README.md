@@ -61,9 +61,11 @@ screen or a workspace. The version and build identify the installed
 app. Its notes and earlier changes are available offline. A dot beside
 **What’s New** disappears when you open the notes for this build.
 
-Before updating, tap **GitHub release notes** to open the latest
-desktop release and mobile source code on GitHub. The app never
-checks GitHub in the background for release notes.
+Under **Before you update**, tap **Preview release notes** to read the
+latest public release in Moonship. The app contacts GitHub for these
+notes only when you request a preview. If it fails, tap **Try again**
+or **Open on GitHub**. The GitHub release includes Mac and Linux packages
+and the source code for the mobile apps.
 
 ## Connect a computer
 
@@ -1016,6 +1018,19 @@ MS_TEST_PROJECT_FILES=1 MS_TEST_FIXED_POSTURE=cover \
   -only-testing:MoonshipUITests/Flows/testProjectFilesOverDirect \
   -only-testing:MoonshipUITests/Flows/testProjectFileConflictDoesNotOverwriteOrLoseEdits \
   -only-testing:MoonshipUITests/Flows/testWorkingSourceFromPatch
+```
+
+The release preview tests contact GitHub only when you provide the
+published version. The example reads the latest tag with the GitHub
+CLI. You can also copy the numeric version from the latest release and
+set `MS_TEST_RELEASE_PREVIEW` manually, without the leading `v`. Use the
+published version even if you’re testing a newer local build.
+
+```sh
+tag=$(gh release view --repo burakgon/moonship --json tagName --jq .tagName)
+MS_TEST_RELEASE_PREVIEW="${tag#v}" mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testPublicReleasePreviewOnRequest \
+  -only-testing:MoonshipUITests/Flows/testPublicReleasePreviewAtLargeType
 ```
 
 On a phone simulator, check that dragging through terminal history sends

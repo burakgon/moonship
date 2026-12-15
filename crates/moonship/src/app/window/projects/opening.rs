@@ -19,31 +19,84 @@ enum EarlierFocus {
     Selected(u32),
 }
 
+#[derive(Clone, Copy)]
+pub(in super::super) enum Shortcut {
+    Tab,
+    Split(u32),
+    Helper,
+}
+
+enum Launch {
+    Restoring(Shortcut),
+    Sent {
+        result: mpsc::Receiver<Result<u32, String>>,
+        selects: bool,
+    },
+    Opened(u32),
+}
+
 pub(in super::super) struct Opening {
     route: Connection,
     interruptions: u64,
     label: String,
     from: Option<u32>,
-    result: mpsc::Receiver<Result<u32, String>>,
-    target: Option<u32>,
-    selects_on_open: bool,
+    launch: Launch,
     earlier: Vec<EarlierFocus>,
     deadline: Instant,
+    blank_until: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    previous_paste: Option<usize>,
     held: Vec<Input>,
     bytes: usize,
 }
 
 impl Opening {
+    fn limit_input(&mut self, view: View) {
+        self.deadline = self.deadline.min(Instant::now() + INPUT_WAIT);
+        view.waker().wake_after(INPUT_WAIT + Duration::from_millis(1));
+    }
+
+    // A login shell can attach before its editor disables kernel echo.
+    // Release type-ahead when it draws a prompt, enables bracketed paste,
+    // or enters its alternate screen. Bound the wait for a silent shell.
+    // Only the actual terminal mode can authorize a multiline paste.
+    fn awaiting_prompt(&mut self, view: View, pane: &pane::Pane, bar: Option<&Bar>) -> bool {
+        // Keep an empty queue until the prompt too. A keystroke can land
+        // just after the initial blank screen has attached.
+        if !bar
+            .and_then(|b| b.terminal_facts(pane.id))
+            .is_some_and(|f| crate::core::SHELLS.contains(&f.program.as_str()))
+        {
+            return false;
+        }
+        let live = lock(&pane.live);
+        let cursor = live.screen.cursor();
+        let modes = live.screen.modes();
+        drop(live);
+        if cursor.row != 0 || cursor.col != 0 || modes.bracketed_paste || modes.alt_screen {
+            return false;
+        }
+        let now = Instant::now();
+        now < *self.blank_until.get_or_insert_with(|| {
+            let limit = Duration::from_millis(200);
+            view.waker().wake_after(limit + Duration::from_millis(1));
+            now + limit
+        })
+    }
+
     fn superseded(mut self) -> Vec<EarlierFocus> {
         // Bound a continuous run of shortcuts on a stalled connection.
         // Unknown changes to focus still stop input delivery.
         if self.earlier.len() == 32 {
             self.earlier.remove(0);
         }
-        if let Some(id) = self.target {
-            self.earlier.push(EarlierFocus::Selected(id));
-        } else if self.selects_on_open {
-            self.earlier.push(EarlierFocus::Waiting(self.result));
+        match self.launch {
+            Launch::Opened(id) => self.earlier.push(EarlierFocus::Selected(id)),
+            Launch::Sent {
+                result,
+                selects: true,
+            } => self.earlier.push(EarlierFocus::Waiting(result)),
+            _ => {}
         }
         self.earlier
     }
@@ -85,8 +138,34 @@ impl Viewer {
             || self.fleet.connecting_to().is_some()
     }
 
-    fn begin_opening(&mut self, view: View, label: String, selects_on_open: bool) -> mpsc::Sender<Result<u32, String>> {
-        let (tx, result) = mpsc::channel();
+    // A shortcut can arrive before the first restored layout. Resolving
+    // it against the empty window would open a shell in the home folder.
+    pub(in super::super) fn open_from_selection(&mut self, view: View, shortcut: Shortcut) {
+        if self.wait_for_selection(shortcut) {
+            self.track_opening(view, "restored workspace".into(), Launch::Restoring(shortcut));
+            return;
+        }
+        match shortcut {
+            Shortcut::Tab => self.new_tab(view),
+            Shortcut::Split(side) => self.new_pane(view, side),
+            Shortcut::Helper => match self.bar.as_ref().and_then(Bar::focus) {
+                Some(id) => self.new_helper(view, id, None),
+                None => self.new_terminal(view),
+            },
+        }
+    }
+
+    fn wait_for_selection(&self, shortcut: Shortcut) -> bool {
+        self.bar.as_ref().is_some_and(|bar| {
+            !self.told
+                || (matches!(shortcut, Shortcut::Tab)
+                    && bar.project_mode()
+                    && !bar.projects.ready
+                    && bar.projects.busy())
+        })
+    }
+
+    fn track_opening(&mut self, view: View, label: String, launch: Launch) {
         let interruptions = self.connection.interruptions();
         let earlier = self
             .project_actions
@@ -103,16 +182,41 @@ impl Viewer {
             interruptions,
             label,
             from: self.bar.as_ref().and_then(Bar::focus),
-            result,
-            target: None,
-            selects_on_open,
+            launch,
             earlier,
             deadline: Instant::now() + OPEN_WAIT,
+            blank_until: None,
+            #[cfg(target_os = "linux")]
+            previous_paste: view.pending_paste(),
             held: Vec::new(),
             bytes: 0,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.request_frame();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in super::super) fn check_pending_paste(&mut self, view: View, moved: bool) {
+        let Some(job) = &self.project_actions.opening else {
+            if moved {
+                view.cancel_paste();
+            }
+            return;
+        };
+        let Some(ticket) = view.pending_paste() else { return };
+        // Only the launch receipt can authorize crossing a pane change.
+        let selected = matches!(job.launch, Launch::Opened(id)
+            if self.panes.get(self.focused).is_some_and(|pane| pane.id == id));
+        if job.previous_paste == Some(ticket) || !self.opening() || (moved && !selected) {
+            view.cancel_paste();
+        } else if view.claim_opening_paste() && let Some(job) = &mut self.project_actions.opening {
+            job.limit_input(view);
+        }
+    }
+
+    fn begin_opening(&mut self, view: View, label: String, selects: bool) -> mpsc::Sender<Result<u32, String>> {
+        let (tx, result) = mpsc::channel();
+        self.track_opening(view, label, Launch::Sent { result, selects });
         tx
     }
 
@@ -170,6 +274,8 @@ impl Viewer {
     // Even the *next* Return may submit a draft that belongs to the old shell.
     // Leave the guard in place until the user acknowledges or navigates.
     pub(in super::super) fn opening_failed(&mut self, view: View, message: &str) {
+        #[cfg(target_os = "linux")]
+        view.cancel_paste();
         self.project_actions.opening = None;
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
@@ -255,8 +361,7 @@ impl Viewer {
             _ => return false,
         };
         if job.held.is_empty() {
-            job.deadline = job.deadline.min(Instant::now() + INPUT_WAIT);
-            view.waker().wake_after(INPUT_WAIT + Duration::from_millis(1));
+            job.limit_input(view);
             view.request_frame();
         }
         job.bytes = job.bytes.saturating_add(input.size());
@@ -266,6 +371,10 @@ impl Viewer {
             job.held.push(input);
         }
         true
+    }
+
+    pub(in super::super) fn waiting_for_prompt(&self) -> bool {
+        self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
 
     pub(in super::super) fn settle_opening(&mut self, view: View) {
@@ -289,10 +398,33 @@ impl Viewer {
             return;
         }
         let focus = self.bar.as_ref().and_then(Bar::focus);
-        if job.target.is_none() {
-            match job.result.try_recv() {
+        let target = match &job.launch {
+            Launch::Restoring(shortcut) => {
+                if job.from.is_some() && !job.expected(focus) {
+                    self.opening_failed(view, "Focus changed · input discarded");
+                    return;
+                }
+                if self.wait_for_selection(*shortcut) {
+                    job.from = focus;
+                    self.project_actions.opening = Some(job);
+                    return;
+                }
+                self.open_from_selection(view, *shortcut);
+                if let Some(next) = &mut self.project_actions.opening {
+                    #[cfg(target_os = "linux")]
+                    {
+                        next.previous_paste = job.previous_paste;
+                    }
+                    next.held = job.held;
+                    next.bytes = job.bytes;
+                    next.deadline = job.deadline;
+                }
+                return;
+            }
+            Launch::Opened(id) => *id,
+            Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
-                    job.target = Some(id);
+                    job.launch = Launch::Opened(id);
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.
                     if (job.expected(focus) || job.from.is_none() && focus == Some(id))
@@ -301,6 +433,7 @@ impl Viewer {
                         self.opening_failed(view, "Could not select new terminal.");
                         return;
                     }
+                    id
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     self.project_actions.opening = Some(job);
@@ -310,18 +443,39 @@ impl Viewer {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return self.opening_failed(view, "Could not confirm terminal.");
                 }
-            }
-        }
-        if let Some(pane) = self
+            },
+        };
+        if self
             .panes
-            .get_mut(self.focused)
-            .filter(|p| Some(p.id) == job.target && lock(&p.live).accepting().is_some())
+            .get(self.focused)
+            .is_some_and(|p| p.id == target && lock(&p.live).accepting().is_some())
         {
-            for input in job.held {
-                pane.queue(input);
+            // An open reply and its focus can reach the sidebar separately.
+            // If that looked like a selection from another device, the pane
+            // is following its old grid. This launch was requested here.
+            // Fit it before the first line, just as for a local tab click.
+            self.panes[self.focused].reclaim_size();
+            // GTK reads the clipboard asynchronously. Keep the request
+            // under the same deadline and route as typed input until the
+            // provider finishes. Never adopt an older paste.
+            #[cfg(target_os = "linux")]
+            if view.pending_paste().is_some_and(|ticket| Some(ticket) != job.previous_paste) {
+                self.project_actions.opening = Some(job);
+                return;
+            }
+            if job.awaiting_prompt(view, &self.panes[self.focused], self.bar.as_ref()) {
+                self.project_actions.opening = Some(job);
+                return;
+            }
+            if job.held.iter().any(Input::multiline_paste) {
+                self.paste_batch(view, self.focused, job.held, None);
+            } else {
+                for input in job.held {
+                    self.panes[self.focused].queue(input);
+                }
             }
             view.request_frame();
-        } else if job.expected(focus) || focus == job.target {
+        } else if job.expected(focus) || focus == Some(target) {
             self.project_actions.opening = Some(job);
         } else {
             self.opening_failed(view, "Focus changed · input discarded");

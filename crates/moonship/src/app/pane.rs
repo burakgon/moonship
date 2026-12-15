@@ -185,7 +185,17 @@ pub(super) enum Input {
     Keys(Vec<u8>),
 }
 
+pub(super) enum PasteResult {
+    Sent,
+    Review(Subscription, Vec<Input>),
+    Gone,
+}
+
 impl Input {
+    pub(super) fn multiline_paste(&self) -> bool {
+        matches!(self, Self::Paste(text) if text.contains(['\r', '\n']))
+    }
+
     pub(super) fn size(&self) -> usize {
         match self {
             Self::Physical(key) => key.characters.len() + key.text.len() + key.shifted.len() + key.base.len(),
@@ -1515,6 +1525,31 @@ impl Pane {
         self.queue(Input::Paste(text));
     }
 
+    // An attached screen can be empty while the shell is still starting.
+    // Unless the program asked for bracketed paste, even a trailing newline
+    // could act as Return. Decide and encode with the same snapshot of modes.
+    pub(super) fn paste_batch(&mut self, inputs: Vec<Input>, approved: Option<Subscription>) -> PasteResult {
+        let (subscription, modes, ready) = {
+            let live = lock(&self.live);
+            let Some(key) = live.subscription() else { return PasteResult::Gone };
+            (key, live.screen.modes(), !live.incomplete())
+        };
+        if approved.is_none() && (!ready || !modes.bracketed_paste) {
+            return PasteResult::Review(subscription, inputs);
+        }
+        if !ready || approved.is_some_and(|key| key != subscription) {
+            return PasteResult::Gone;
+        }
+        let origin = self.remote.then_some(subscription);
+        if !self.pending.is_empty() && (self.waiting_on != origin || !self.drain(origin, modes)) {
+            return PasteResult::Gone;
+        }
+        for input in inputs {
+            self.deliver(input, modes, origin);
+        }
+        PasteResult::Sent
+    }
+
     fn flush_input(&mut self) {
         let modes = {
             let live = lock(&self.live);
@@ -1666,6 +1701,28 @@ mod tests {
         pane.resume_reading_if_ready();
         pane.resume_reading_if_ready();
         assert_eq!(rx.try_recv().unwrap().0, Request::Scrollback { id: 42, top: 42 });
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_paste_uses_the_programs_mode_at_the_time_of_approval() {
+        let (mut pane, rx) = attaching();
+        lock(&pane.live).owed = 0;
+        let paste = || vec![Input::Paste("a\nb".into())];
+        let PasteResult::Review(key, held) = pane.paste_batch(paste(), None) else { panic!() };
+        assert!(rx.try_recv().is_err());
+
+        // The shell finished starting while the user was reading the card.
+        lock(&pane.live).screen.feed(b"\x1b[?2004h");
+        assert!(matches!(pane.paste_batch(held, Some(key)), PasteResult::Sent));
+        assert!(matches!(pane.paste_batch(paste(), None), PasteResult::Sent));
+        for _ in 0..2 {
+            let (request, origin) = rx.try_recv().unwrap();
+            assert_eq!(request, Request::Write { id: 42, bytes: b"\x1b[200~a\nb\x1b[201~".to_vec() });
+            assert!(matches!(origin, Some(Asker::Input(_, current)) if current == key));
+        }
+        lock(&pane.live).screen.feed(b"\x1b[?2004l");
+        assert!(matches!(pane.paste_batch(paste(), None), PasteResult::Review(..)));
         assert!(rx.try_recv().is_err());
     }
 

@@ -18,6 +18,7 @@ mod explorer;
 mod services;
 mod projects;
 mod pages;
+mod confirm;
 mod quit;
 mod notes;
 
@@ -457,7 +458,7 @@ fn open(
         screen: None,
         told: false,
         closing: None,
-        quit_prompt: None,
+        confirmation: None,
         notes: None,
         switching: None,
         renaming: None,
@@ -1079,7 +1080,7 @@ struct Viewer {
     /// The card that asks before a Terminal closes, while it shows; and
     /// what the Core tells of the programs in Terminals to close.
     closing: Option<CloseCard>,
-    quit_prompt: Option<quit::Prompt>,
+    confirmation: Option<confirm::Prompt>,
     notes: Option<notes::Panel>,
     /// The switcher, while it shows: ⌘P's card, to choose a Terminal by
     /// typing.
@@ -1189,6 +1190,9 @@ impl Handler for Viewer {
         };
         let navigating = self.navigating(&event);
         let wake = matches!(event, Event::Wake);
+        // A prompt can arrive between the wake for the initial blank
+        // screen and its frame. The stream coalesces those two wakes.
+        let prompt = matches!(event, Event::Frame) && self.waiting_for_prompt();
         if claim_before && !navigating {
             self.claim_size();
         }
@@ -1196,12 +1200,19 @@ impl Handler for Viewer {
             || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Moved);
         let press = matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down);
         let release = matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Up);
+        #[cfg(target_os = "linux")]
+        if press || matches!(event, Event::Focus(false) | Event::Visible(false) | Event::Close) {
+            view.cancel_paste();
+        }
         self.handle(view, event);
         if release {
             self.project_actions.pressed_launch = None;
         }
-        if wake {
+        if wake || prompt {
             self.settle_opening(view);
+        }
+        if wake {
+            self.check_paste_target(view);
         }
         if !passive {
             self.sync_document_tabs(view);
@@ -1229,7 +1240,7 @@ impl Handler for Viewer {
                 || self.hooking.is_some()
                 || self.closing.is_some()
                 || self.notes.is_some()
-                || self.quit_prompt.is_some();
+                || self.confirmation.is_some();
             bar.browsers.sync(view, covered, self.glyphs.scale, bar.dragging());
         }
         if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
@@ -1240,9 +1251,10 @@ impl Handler for Viewer {
         }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
-        if self.panes.get(self.focused).map(|pane| pane.id) != looked_at {
-            #[cfg(target_os = "linux")]
-            view.cancel_paste();
+        let moved = self.panes.get(self.focused).map(|pane| pane.id) != looked_at;
+        #[cfg(target_os = "linux")]
+        self.check_pending_paste(view, moved);
+        if moved {
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
         view.take_selection_arrows(self.panes.get(self.focused).is_some_and(Pane::copying));
@@ -1484,7 +1496,7 @@ impl Viewer {
     }
 
     fn handle(&mut self, view: View, event: Event) {
-        if self.quit_input(view, &event) || self.notes_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) {
@@ -1494,10 +1506,6 @@ impl Viewer {
             && (matches!(event, Event::Close) ||
                 matches!(&event,Event::Command(n) if Command::numbered(*n)==Some(Command::Quit))) {
             return;
-        }
-        #[cfg(target_os = "linux")]
-        if matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down) {
-            view.cancel_paste();
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.services_input(view, &event) { return; }
@@ -1823,11 +1831,8 @@ impl Viewer {
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
                         Command::Quit => self.quit(view),
-                        Command::NewTerminal => self.new_tab(view),
-                        Command::NewHelper => match self.bar.as_ref().and_then(Bar::focus) {
-                            Some(id) => self.new_helper(view, id, None),
-                            None => self.new_terminal(view),
-                        },
+                        Command::NewTerminal => self.open_from_selection(view, projects::Shortcut::Tab),
+                        Command::NewHelper => self.open_from_selection(view, projects::Shortcut::Helper),
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.start_rename(view, id);
@@ -1922,8 +1927,8 @@ impl Viewer {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) { self.new_agent_tab(view, id); }
                         }
                         Command::ShowWaitingAgent => self.show_waiting(view),
-                        Command::NewPaneRight => self.new_pane(view, 1),
-                        Command::NewPaneBelow => self.new_pane(view, 3),
+                        Command::NewPaneRight => self.open_from_selection(view, projects::Shortcut::Split(1)),
+                        Command::NewPaneBelow => self.open_from_selection(view, projects::Shortcut::Split(3)),
                         Command::NextTerminal => self.step_terminal(view, 1),
                         Command::PreviousTerminal => self.step_terminal(view, -1),
                         Command::Terminal1 => self.show_terminal(view, Some(0)),
@@ -2615,15 +2620,10 @@ impl Viewer {
                         Dropped::Text(text) => text,
                     })
                     .collect();
-                if let Some(pane) = self.panes.get_mut(target) {
-                    pane.leave_history(view);
-                    pane.paste(text.join(" "));
-                }
+                self.terminal_paste(view, target, text.join(" "));
             }
             Event::Paste(text) => {
-                let Some(pane) = self.panes.get_mut(self.focused) else { return };
-                pane.leave_history(view);
-                pane.paste(text);
+                self.terminal_paste(view, self.focused, text);
                 if self.control {
                     self.stats.typed = Some(Instant::now());
                 }
@@ -3876,7 +3876,7 @@ impl Viewer {
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         if let Some(n) = &self.notes { n.describe(&mut rows); }
-        if let Some(prompt) = &self.quit_prompt { prompt.describe(self.size, self.glyphs.scale, &mut rows); }
+        if let Some(prompt) = &self.confirmation { prompt.describe(self.size, self.glyphs.scale, &mut rows); }
         rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
 
@@ -4681,7 +4681,7 @@ impl Viewer {
         }
         self.draw_opening(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
-        if let Some(prompt) = &self.quit_prompt {
+        if let Some(prompt) = &self.confirmation {
             prompt.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         // With the Sidebar, the window is its color under the cards; alone,
@@ -4806,7 +4806,7 @@ impl Viewer {
         if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
             return;
         }
-        if self.unsaved_files() || self.unsent().is_some() || self.quit_prompt.is_some() {
+        if self.unsaved_files() || self.unsent().is_some() || self.confirmation.is_some() {
             return;
         }
         let Some(updater) = &self.updater else { return };

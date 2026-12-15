@@ -61,7 +61,7 @@ impl Viewer {
     }
 
     pub(super) fn has_dialog(&self) -> bool {
-        self.quit_prompt.is_some()
+        self.confirmation.is_some()
             || self.notes.is_some()
             || self.closing.is_some()
             || self.hooking.is_some()

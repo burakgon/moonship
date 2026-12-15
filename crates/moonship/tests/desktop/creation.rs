@@ -165,6 +165,8 @@ fn a_moved_base_requires_an_explicit_retry_and_keeps_the_selected_branch_agent_a
     app.ask("resize 1160 680");
     until(|| app.scene().contains("project-row Orbit "));
     hover(&mut app, "project-row Orbit");
+    // A local preview row can precede the host's Git workspace.
+    until(|| app.scene().contains("project-create Orbit "));
     app.click("project-create Orbit");
     until(|| app.scene().contains("workspace title "));
     app.ask("commit Launch notes");

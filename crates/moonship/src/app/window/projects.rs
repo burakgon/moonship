@@ -3,6 +3,7 @@
 use super::*;
 mod opening;
 use opening::Opening;
+pub(super) use opening::Shortcut;
 use crate::app::sidebar::ProjectTarget;
 
 #[derive(Default)]
@@ -22,7 +23,12 @@ impl Viewer {
             return;
         };
         let Some(bar) = &self.bar else { return };
-        if !original.same(&self.connection) || original.retired() || original.stale() || bar.focus().is_some() {
+        if !original.same(&self.connection)
+            || original.retired()
+            || original.stale()
+            || bar.focus().is_some()
+            || self.project_actions.opening.is_some()
+        {
             self.project_actions.startup = None;
         } else if !bar.projects.busy() {
             self.project_actions.startup = None;

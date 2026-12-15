@@ -2210,6 +2210,13 @@
 "Earlier versions" = "Önceki sürümler";
 "Before you update" = "Güncelleme öncesi";
 "GitHub release notes" = "GitHub sürüm notları";
-"This page works offline. Open GitHub for the desktop release and mobile source code." = "Bu sayfayı çevrimdışı okuyabilirsin. Masaüstü sürümü ve mobil uygulamaların kaynak kodu için GitHub’ı aç.";
+"On this device · %@" = "Bu cihazda · %@";
+"Read the latest GitHub release notes here before updating. Installed notes still work offline." = "Güncellemeden önce GitHub’daki son sürümün notlarını artık buradan okuyabilirsin. Yüklü sürümün notları çevrimdışı da açılır.";
+"Preview release notes" = "Sürüm notlarını önizle";
+"Opening the preview fetches notes from GitHub. The release includes desktop packages and mobile source code." = "Önizlemeyi açtığında Moonship notları GitHub’dan alır. Sürümde masaüstü paketleri ve mobil kaynak kodu bulunur.";
+"Loading release notes…" = "Sürüm notları yükleniyor…";
+"Couldn’t load release notes" = "Sürüm notları yüklenemedi";
+"Check your connection or open the release on GitHub." = "Bağlantını kontrol et veya sürümü GitHub’da aç.";
+"Mac and Linux packages and mobile source code." = "Mac ve Linux paketleri ile mobil kaynak kodu.";
 "Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni terminal’i seç. Sekme açılırken bastığın tuşlar önceki terminale gitmez. Ajana yazdığın yanıt taslak olarak kalır.";
 "Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminalde yukarı kaydırıp birkaç sekme değiştir. Geri döndüğünde okuduğun satır yerinde kalır.";

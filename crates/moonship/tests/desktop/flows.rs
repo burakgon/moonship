@@ -126,6 +126,19 @@ fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
     id
 }
 
+// Terminal rows wrap at the active window's width. Check the actual
+// directory instead of looking for part of an absolute path on one row.
+fn assert_terminal_folder(host: &Client, id: &str, folder: &str) {
+    let receipt = host.0.join("working-directory");
+    host.ok(&["write", id, "pwd -P > \"$HOME/working-directory\"\r"]);
+    until(|| std::fs::read_to_string(&receipt).is_ok_and(|s| s.ends_with('\n')));
+    let actual = std::fs::read_to_string(receipt).unwrap();
+    assert_eq!(
+        std::path::Path::new(actual.trim_end()),
+        host.0.join(folder).canonicalize().unwrap()
+    );
+}
+
 #[test]
 fn a_saved_project_opens_a_new_shell_after_the_last_terminal_closes() {
     let host = Client::new();
@@ -142,8 +155,7 @@ fn a_saved_project_opens_a_new_shell_after_the_last_terminal_closes() {
     });
     app.click("project-row Orbit");
     until(|| app.scene().contains("tab 3 ") && app.scene().contains("pane 3 "));
-    host.ok(&["write", "3", "pwd\r"]);
-    until(|| host.ok(&["read", "3"]).contains("/Orbit"));
+    assert_terminal_folder(&host, "3", "Orbit");
 }
 
 fn install_in(home: &Client, relative: &str, script: &str) {
@@ -173,8 +185,7 @@ fn open_folder_still_works_after_closing_the_last_terminal_on_another_computer()
     until(|| app.scene().contains("workspace up ") && app.scene().contains("workspace openfolder "));
     app.click("workspace openfolder");
     until(|| app.scene().contains("pane 2 ") && app.scene().contains("project-row Atlas "));
-    pair.there.ok(&["write", "2", "pwd\r"]);
-    until(|| pair.there.ok(&["read", "2"]).contains("/Atlas"));
+    assert_terminal_folder(&pair.there, "2", "Atlas");
     assert!(!pair.here.ok(&["layout"]).contains("tab "));
 }
 
@@ -229,14 +240,14 @@ fn the_status_bar_shows_the_current_computer_and_branch_and_opens_agent_activity
     }
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1320 706");
-    until(|| app.scene().contains("project-row Orbit "));
-    let scene = app.scene();
-    assert!(
-        scene
-            .lines()
-            .any(|s| s.starts_with("bar-info host ") && s.ends_with(" studio")),
-        "{scene}"
-    );
+    // The project can arrive while the computer list is still syncing.
+    until(|| {
+        let scene = app.scene();
+        scene.contains("project-row Orbit ")
+            && scene
+                .lines()
+                .any(|s| s.starts_with("bar-info host ") && s.ends_with(" studio"))
+    });
     until(|| {
         app.scene()
             .lines()
@@ -327,8 +338,7 @@ fn quick_open_finds_a_closed_project_on_the_right_computer_without_running_it_as
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 2 "));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    pair.there.ok(&["write", "2", "pwd\r"]);
-    until(|| pair.there.ok(&["read", "2"]).contains("/Orbit"));
+    assert_terminal_folder(&pair.there, "2", "Orbit");
 }
 
 #[test]

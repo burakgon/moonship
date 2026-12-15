@@ -162,7 +162,8 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
             Group { Detail(t(R.string.manage_computers), icon = G.Laptop) { fleet.open(Panel.Computers) } }
         }
         val showNotes = match(R.string.about, R.string.release_title, R.string.release_github,
-            R.string.release_installed, R.string.release_offline_hint) || installedRelease.contains(query.trim(), ignoreCase = true)
+            R.string.release_version, R.string.release_preview, R.string.release_installed, R.string.release_offline_hint) ||
+            installedRelease.contains(query.trim(), ignoreCase = true)
         val showLicenses = match(R.string.about, R.string.licenses)
         if (showNotes || showLicenses) {
             Section(t(R.string.about))

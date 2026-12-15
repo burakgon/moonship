@@ -1,5 +1,21 @@
 # Moonship release notes
 
+## 0.15.6 · 2026-12-15
+
+### Start in the right workspace
+
+- Open a tab or split as Moonship starts. It now waits for your restored selection before choosing a folder. Your first line goes to the new terminal once it is ready.
+- If a paste includes a line break and the program hasn’t enabled bracketed paste, Moonship asks first. Press Escape to cancel or choose Paste to continue.
+- The bottom of the sidebar now shows your version even when there are unread notes. Click it or choose What’s New from the menu to read them.
+- Coming from 0.14? Open a project to resume its last tab. Find projects, branches and computers with ⌘P on Mac or Ctrl+Shift+O on Linux. The 0.15.5 entry in What’s New covers code review, GitHub tasks and bots.
+
+### Read before updating
+
+- Save edits, browser work and unsent replies before restarting. Terminal programs stay connected during the upgrade.
+- On Mac, a live upgrade now clears older downloads from the install queue. If you replace Moonship through Finder, quit older windows first.
+- On iPhone, iPad and Android, open What’s New in Settings to preview the latest GitHub release. The app fetches the notes only when you request them. Installed notes work offline.
+- GitHub downloads are for Mac and Linux. This release also includes the mobile source code.
+
 ## 0.15.5 · 2026-12-15
 
 ### Pick up where you left off

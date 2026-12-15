@@ -185,6 +185,7 @@ struct State {
     clipboard: RefCell<Option<String>>,
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
+    opening_paste: Cell<bool>,
     after_paste: RefCell<VecDeque<Event>>,
     menus: RefCell<Vec<(&'static str, &'static [MenuItem])>>,
     dock: Cell<&'static [MenuItem]>,
@@ -509,6 +510,7 @@ impl Window {
                 fullscreen: Cell::new(false),
                 clipboard: RefCell::default(),
                 pasting: Cell::default(),
+                opening_paste: Cell::default(),
                 after_paste: RefCell::default(),
                 menus: RefCell::default(),
                 dock: Cell::new(&[]),
@@ -856,6 +858,14 @@ impl View {
         s.pasting.set(0);
         s.after_paste.borrow_mut().clear();
     }
+    pub fn pending_paste(self) -> Option<usize> {
+        let ticket = state().pasting.get();
+        (ticket != 0).then_some(ticket)
+    }
+    /// Only the first claim starts the launch's input deadline.
+    pub fn claim_opening_paste(self) -> bool {
+        !state().opening_paste.replace(true)
+    }
     pub fn read_paste(self) {
         if let Some(content) = self.pasteboard_text() {
             emit(Event::Paste(content));
@@ -867,6 +877,13 @@ impl View {
             static NEXT: AtomicUsize = AtomicUsize::new(1);
             let ticket = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
             s.pasting.set(ticket);
+            s.opening_paste.set(false);
+            // Let a pending launch take ownership before the provider
+            // responds, even when the request produces no more GTK input.
+            emit(Event::Wake);
+            if s.pasting.get() != ticket {
+                return;
+            }
             unsafe {
                 gdk_clipboard_read_text_async(
                     gtk_widget_get_clipboard(s.area),
@@ -883,11 +900,21 @@ extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
     if let Some(s) = current().filter(|s| s.pasting.get() == ticket as usize) {
         s.pasting.set(0);
-        if !value.is_null() {
-            emit(Event::Paste(unsafe { text(value) }));
+        let opening = s.opening_paste.get();
+        let content = (!value.is_null()).then(|| unsafe { text(value) });
+        if opening && content.as_ref().is_none_or(String::is_empty) {
+            // A queued Return must not run by itself if this read failed.
+            s.after_paste.borrow_mut().clear();
+        } else if let Some(text) = content {
+            emit(Event::Paste(text));
         }
         for event in s.after_paste.take() {
             emit(event);
+        }
+        // Settle an opening even if the provider returned no text. A
+        // queued shortcut may have replaced the launch in the meantime.
+        if opening {
+            emit(Event::Wake);
         }
     }
     unsafe {

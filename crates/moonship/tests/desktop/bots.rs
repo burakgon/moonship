@@ -390,10 +390,15 @@ fn an_unsent_message_belongs_to_one_bot_on_one_computer() {
     app.ask("select-all");
     assert_eq!(app.ask("copy"), "ok Only for local Scout\n");
     app.click("machine-workspace studio.Orbit");
-    until(|| app.scene().contains("active-computer studio "));
+    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 1 "));
+    // A pending paste cannot bypass the earlier draft guard on quit.
+    app.ask("paste never\rforward");
+    until(|| app.scene().contains("paste confirm "));
     app.ask("command 23");
     until(|| app.scene().contains("quit bots "));
     send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("paste review "));
+    assert!(!pair.there.ok(&["read", "1"]).contains("never"));
     app.click("button nav-bots");
     until(|| app.scene().contains("bot-row Scout "));
     app.click("bot-row Scout");

@@ -35,6 +35,8 @@ if [ "${1:-}" = signed ]; then
     test "$bytes" = "$(stat -c %s "$root/bin/moonship")"
     test "$sha" = "$(sha256sum "$root/bin/moonship" | cut -d' ' -f1)"
     cp "$out/client.txt" "$out/client.txt.sig" "$root/"
+    python3 -I tools/release-notes.py "$version" > "$scratch/release-notes.md"
+    mv "$scratch/release-notes.md" "$out/release-notes.md"
 fi
 # Reuse the exact paths in the platform icon's layers and its brand colors.
 {

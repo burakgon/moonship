@@ -278,14 +278,16 @@ final class Flows: XCTestCase {
         let installed = app.staticTexts["installed-release"].firstMatch
         XCTAssertEqual(installed.label, title)
         XCTAssertTrue(installed.isHittable)
-        checkReleaseSummary(["Projects", "GitHub tasks", "Bots", "update Moonship on the computer"])
+        checkReleaseSummary(["Preview release notes", "desktop", "mobile source code"])
+        XCTAssertTrue(button("preview-release-notes").isHittable)
         capture("Installed release", fold: false, fullDisplay: true)
     }
 
-    private func offlineAbout(extra: [String] = []) -> XCUIElement {
+    private func offlineAbout(turkish: Bool = true, extra: [String] = []) -> XCUIElement {
         continueAfterFailure = false
         app.launchArguments = [
-            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", turkish ? "(tr)" : "(en)",
+            "-AppleLocale", turkish ? "tr_TR" : "en_US",
         ]
         app.launchArguments += extra
         app.launch()
@@ -294,23 +296,66 @@ final class Flows: XCTestCase {
         visibleButton("settings-about").tap()
         let notes = button("settings-whats-new")
         XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
-        XCTAssertEqual(notes.label, "Yenilikler")
+        XCTAssertEqual(notes.label, turkish ? "Yenilikler" : "What’s New")
         return notes
     }
 
     func testEarlierReleaseNotesOfflineInTurkish() {
         offlineAbout().tap()
         XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
-        checkReleaseSummary(["Projeler", "GitHub görevleri", "Botlar", "bilgisayarda da Moonship’i güncelle"])
+        let preview = button("preview-release-notes")
+        XCTAssertEqual(preview.label, "Sürüm notlarını önizle")
+        XCTAssertGreaterThanOrEqual(preview.frame.height, 44)
+        XCTAssertFalse(app.staticTexts["published-release"].exists)
         capture("Yenilikler", fold: false, fullDisplay: true)
         presentedContent().swipeUp(velocity: .slow)
-        for version in ["0.15.1 (91)", "0.15.0 (90)"] {
+        checkReleaseSummary(["Projeler", "GitHub görevleri", "Botlar", "bilgisayarda da Moonship’i güncelle"])
+        for version in ["0.15.5 (92)", "0.15.1 (91)", "0.15.0 (90)"] {
             let row = app.staticTexts[version].firstMatch
             XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 3), version)
         }
         let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'okuduğun satır'")).firstMatch
         XCTAssertTrue(last.isHittable)
         capture("Previous releases TR", fold: false, fullDisplay: true)
+    }
+
+    func testPublicReleasePreviewOnRequest() throws {
+        try publicReleasePreview(turkish: true)
+    }
+
+    func testPublicReleasePreviewAtLargeType() throws {
+        try publicReleasePreview(turkish: false, large: true)
+    }
+
+    private func publicReleasePreview(turkish: Bool, large: Bool = false) throws {
+        guard let version = ProcessInfo.processInfo.environment["MS_TEST_RELEASE_PREVIEW"], !version.isEmpty else {
+            throw XCTSkip("Opt in with the published GitHub version to check the live release.")
+        }
+        let extra =
+            large ? ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue] : []
+        offlineAbout(turkish: turkish, extra: extra).tap()
+        let installed = app.staticTexts["installed-release"].firstMatch
+        XCTAssertTrue(installed.waitForExistence(timeout: 4))
+        let title = installed.label
+        let preview = app.buttons["preview-release-notes"].firstMatch
+        for _ in 0..<4 where !preview.exists || !preview.isHittable {
+            presentedContent().swipeUp(velocity: .slow)
+        }
+        preview.tap()
+        let release = app.staticTexts["published-release"].firstMatch
+        XCTAssertTrue(release.waitForExistence(timeout: 16))
+        XCTAssertEqual(release.label, "GitHub · " + version)
+        XCTAssertTrue(release.isHittable)
+        let current = app.staticTexts["preview-installed-version"].firstMatch
+        XCTAssertEqual(current.label, (turkish ? "Bu cihazda · " : "On this device · ") + title)
+        XCTAssertTrue(current.isHittable)
+        checkReleaseSummary([turkish ? "mobil kaynak kodu" : "mobile source code"])
+        let language = turkish ? "TR" : "EN"
+        capture("Published release \(language)", fold: false, fullDisplay: true)
+        presentedContent().swipeUp(velocity: .slow)
+        capture("Published entries \(language)", fold: false, fullDisplay: true)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(button("preview-release-notes").isHittable)
     }
 
     func testGitHubReleaseNotesAtLargeType() {
@@ -326,14 +371,14 @@ final class Flows: XCTestCase {
             presentedContent().swipeUp(velocity: .slow)
         }
         XCTAssertTrue(link.isHittable)
-        XCTAssertEqual(link.label, "GitHub sürüm notları")
+        XCTAssertEqual(link.label, "GitHub’da aç")
         XCTAssertGreaterThanOrEqual(link.frame.height, 44)
         // Leave external navigation up to the reader.
         capture("Before update large TR", fold: false, fullDisplay: true)
     }
 
     func testReadReleaseSurvivesRelaunch() throws {
-        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.1 (91)"])
+        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.5 (92)"])
         let unread = try XCTUnwrap(previous.value as? String)
         XCTAssertTrue(unread.hasPrefix("Okunmamış · "))
         capture("Unread release TR", fold: false, fullDisplay: true)
@@ -4070,11 +4115,7 @@ final class Flows: XCTestCase {
     func testConsultationTabKeepsItsQuestionAndDraftWhenSwitchingToTerminal() throws {
         try start()
         button("agents").tap()
-        let provider = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS 'local' OR label CONTAINS 'orbit-check' OR label CONTAINS 'codex'")
-        ).firstMatch
-        XCTAssertTrue(provider.waitForExistence(timeout: 5), app.debugDescription)
-        provider.tap()
+        button("agent-provider").tap()
         button("orbit-check").tap()
         app.descendants(matching: .any)["agent-new-tab"].firstMatch.tap()
         let field = app.descendants(matching: .any)["agent-message"].firstMatch

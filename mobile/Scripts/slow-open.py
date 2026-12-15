@@ -56,7 +56,9 @@ def relay(bridge):
                     if kind == 2 and opening(packet[9:]):
                         held[stream] = (time.monotonic() + 7, bytearray())
                     write(bridge.stdin.fileno(), packet)
-                elif stream in held:
+                # Only DATA and CLOSE belong to the delayed reply. PONG
+                # and MARK have independent counters that can reuse its ID.
+                elif kind in (2, 3) and stream in held:
                     held[stream][1].extend(packet)
                 else:
                     write(1, packet)

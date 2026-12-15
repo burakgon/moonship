@@ -6243,7 +6243,7 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     let y = height / 2;
     assert_eq!(app.ask(&format!("mouse down 0 {} {y}", 255 * scale)), "ok");
     assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", 215 * scale)), "ok");
-    // The compact footer replaces “What’s New” with the version. Draw
+    // The compact footer shortens the unread version label. Draw
     // both captions once before measuring all 140 changes of width.
     app.frame(&ms);
     let before = uploaded(&mut app);
@@ -14724,6 +14724,59 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     let card = app.describe();
     app.click_at(card.center("notes", "close"));
     assert!(app.describe().find("notes", "installed").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn quitting_an_old_window_cannot_install_over_a_newer_app() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let release = ms.dir.join("release");
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    app.describe_until(|d| d.find("update", "ready").is_some());
+    // A Finder replacement can happen after the download, before quit.
+    std::fs::rename(&installed, ms.dir.join("previous.app")).unwrap();
+    make_bundle(&installed, "100.0.0", BUNDLE_ID);
+    assert_eq!(app.ask("quit"), "");
+    assert!(app.child.wait().unwrap().success());
+    assert_eq!(bundle_version(&installed), "100.0.0");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_newly_installed_core_retires_only_older_queued_apps() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    let current = env!("CARGO_PKG_VERSION");
+    make_bundle(&installed, current, BUNDLE_ID);
+    let output = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 60"]).output().unwrap();
+    let id = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    let cache = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates");
+    let queued = |v: &str| cache.join(v).join("unpacked/Moonship.app");
+    for version in ["0.14.0", current, "99.0.0"] {
+        make_bundle(&queued(version), version, BUNDLE_ID);
+    }
+    make_bundle(&queued("0.12.0"), current, BUNDLE_ID);
+    let external = ms.dir.join("other");
+    make_bundle(&external.join("unpacked/Moonship.app"), "0.13.0", BUNDLE_ID);
+    std::os::unix::fs::symlink(&external, cache.join("0.13.0")).unwrap();
+    assert!(ms.command_from(&binary, &["handoff"]).status().unwrap().success());
+    assert!(!queued("0.14.0").exists());
+    assert_eq!(bundle_version(&cache.join("0.14.0/superseded/Moonship.app")), "0.14.0");
+    assert!(queued("0.12.0").exists());
+    assert!(queued("0.13.0").exists());
+    assert!(queued(current).exists());
+    assert!(queued("99.0.0").exists());
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
 }
 
 #[cfg(target_os = "macos")]

@@ -33,7 +33,7 @@ tar, xz and sha256sum. The desktop libraries are loaded on demand.
 ## Install the release
 
 Download the Linux archive and both manifest files from the
-[release](https://github.com/burakgon/moonship/releases/tag/v0.15.5).
+[release](https://github.com/burakgon/moonship/releases/tag/v0.15.6).
 These commands fetch and check them in a private temporary directory.
 Check the public key digest against a trusted checkout of
 [linux-release.pem](../tools/linux-release.pem) before your first install.
@@ -45,7 +45,7 @@ Check the public key digest against a trusted checkout of
   trap 'rm -rf "$d"' EXIT
   cd "$d"
   repo=https://github.com/burakgon/moonship
-  version=0.15.5
+  version=0.15.6
   base=$repo/releases/download/v$version
   get() { curl --proto '=https' --proto-redir '=https' -fLsS "$1" -o "$2"; }
   get "https://raw.githubusercontent.com/burakgon/moonship/v$version/tools/linux-release.pem" public.pem

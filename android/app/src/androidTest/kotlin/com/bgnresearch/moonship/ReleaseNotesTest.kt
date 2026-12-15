@@ -4,7 +4,13 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
+import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -26,15 +32,82 @@ internal class ReleaseNotesTest : EmulatorClient() {
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
+        ui.onNodeWithTag("release-preview").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
+            .assertTextContains("0.15.5-dev (4)", substring = true)
         ui.onNodeWithTag("release-since").performScrollTo().assertTextContains("0.14.0", substring = true)
         for (name in listOf("projects", "tasks", "bots", "host")) {
             ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
         }
         capture("release-projects")
-        ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("earlier-release").performScrollTo().assertIsDisplayed()
             .assertTextContains("0.15.2-dev (3)", substring = true)
         ui.onNodeWithTag("release-workspace").performScrollTo().assertIsDisplayed()
         capture("previous-release")
+    }
+
+    @Test fun openingHistoryDoesNotFetchAndOnlyExplicitRetryLoadsAnotherPreview() {
+        settings()
+        val waiting = CompletableDeferred<PublicRelease?>()
+        val example = "## 0.15.7 · 2026-12-16\n### Preview\n- Example release text."
+        var requests = 0
+        ui.runOnUiThread {
+            val source = fleet
+            ui.activity.setContent {
+                MoonTheme(source.settings) {
+                    CompositionLocalProvider(LocalFleet provides source) {
+                        Box(Modifier.safeDrawingPadding()) {
+                            ReleaseNotes(load = {
+                                if (++requests == 1) waiting.await()
+                                else PublicRelease.parse("0.15.7", example.encodeToByteArray())
+                            }) {}
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithTag("release-version").assertIsDisplayed()
+        assertEquals(0, requests)
+        click("release-preview")
+        ui.onNodeWithTag("preview-loading").assertIsDisplayed()
+        capture("preview-loading")
+        assertEquals(1, requests)
+        waiting.complete(null)
+        ui.waitUntil(4_000) { ui.onAllNodesWithTag("preview-retry").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("release-github").performScrollTo().assertIsDisplayed()
+        capture("preview-retry")
+        assertEquals(1, requests)
+        click("preview-retry")
+        ui.onNodeWithTag("preview-version").assertTextContains("0.15.7", substring = true)
+        ui.onNodeWithText("Example release text.").performScrollTo().assertIsDisplayed()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("release-version").assertIsDisplayed()
+        assertEquals(2, requests)
+    }
+
+    /** Public, anonymous network check. Supply the exact published version only when requested. */
+    @Test fun previewThePublishedReleaseThenReturnToInstalledNotes() {
+        val expected = options.getString("publicRelease").orEmpty()
+        assumeTrue(PublicRelease.validVersion(expected))
+        settings()
+        click("settings-release")
+        ui.onNodeWithTag("preview-version").assertDoesNotExist()
+        click("release-preview")
+        ui.waitUntil(16_000) {
+            ui.onAllNodes(hasTestTag("preview-version") or hasTestTag("preview-retry"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        capture("public")
+        ui.onNodeWithTag("preview-version").assertIsDisplayed().assertTextContains(expected, substring = true)
+        ui.onNodeWithTag("preview-comparison").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("release-github").performScrollTo().assertIsDisplayed()
+        options.getString("heading")?.let { heading ->
+            ui.onNodeWithText(heading).performScrollTo().assertIsDisplayed()
+            capture("public-heading")
+        }
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("release-version").assertIsDisplayed()
+        capture("public-return")
     }
 
     @Test fun githubReleaseNotesOpenOnlyOnRequestAndCarryNoProfileData() {

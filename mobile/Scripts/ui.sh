@@ -18,7 +18,7 @@ xcodebuild -project mobile/Moonship.xcodeproj -scheme MoonshipFlows -configurati
 xcrun simctl install "$sim" target/ios/Build/Products/Debug-iphonesimulator/Moonship.app
 tests=$(find target/ios/Build/Products -maxdepth 1 -name "MoonshipFlows_iphonesimulator$(xcrun --sdk iphonesimulator --show-sdk-version)-*.xctestrun" -print -quit)
 if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty ||
-      "${MS_TEST_PROJECT_FILES:-}" == 1 ||
+      "${MS_TEST_PROJECT_FILES:-}" == 1 || -n "${MS_TEST_RELEASE_PREVIEW:-}" ||
       "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ]]; then
     # Keep the test runner in sync with this temporary computer. Only
     # enable Tasks and Bots with the isolated service fixtures.
@@ -26,6 +26,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TE
     trap 'rm -f "$copy" "$copy.xctestrun"' EXIT
     cp "$tests" "$copy.xctestrun"
     tests="$copy.xctestrun"
+    if [[ -n "${MS_TEST_RELEASE_PREVIEW:-}" ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_RELEASE_PREVIEW -string "$MS_TEST_RELEASE_PREVIEW" "$tests"
+    fi
     if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_DELAY_OPEN -string 1 "$tests"
     fi

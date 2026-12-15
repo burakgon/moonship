@@ -20,9 +20,11 @@ Karşılama ekranında veya çalışma alanında **Ayarlar → Moonship hakkınd
 görebilir, bu sürümün ve önceki sürümlerin notlarını çevrimdışı
 okuyabilirsin. **Yenilikler**’in yanındaki nokta, notları açınca kaybolur.
 
-Güncellemeden önce **GitHub sürüm notları**’na dokunarak son masaüstü
-sürümünü ve mobil uygulamaların kaynak kodunu inceleyebilirsin.
-Moonship bu bağlantıyı yalnızca dokunduğunda açar.
+**Güncelleme öncesi** bölümünde **Sürüm notlarını önizle**’ye dokunarak
+son sürümü Moonship’ten ayrılmadan inceleyebilirsin. Moonship bu notları
+yalnızca önizlemeyi açtığında GitHub’dan alır. Notlar yüklenmezse
+**Tekrar dene** veya **GitHub’da aç** seçeneğine dokun. GitHub’da
+Mac ve Linux paketleri ile mobil uygulamaların kaynak kodu bulunur.
 
 ## Yanıt bekleyen terminali bul
 

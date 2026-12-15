@@ -1,6 +1,197 @@
 //! A user can type before a new shell's id and layout reach this window.
 use super::*;
 
+// Send the shortcut as soon as the window starts. The Core can already
+// have restored the selection while the first sidebar is still in flight.
+fn startup_shortcut(shortcut: &str) {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    let selected = terminal_in(&host, "Orbit", "Console");
+    host.ok(&["focus", &selected]);
+    host.ok(&["write", &selected, "old-draft"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask(shortcut);
+    app.ask(r#"commit pwd -P > "$HOME/received""#);
+    send_key(&mut app, 0x24, 0);
+    let received = host.0.join("received");
+    until(|| {
+        let scene = app.scene();
+        assert!(!scene.contains("opening failed "), "{}", host.ok(&["layout"]));
+        scene.contains("pane 3 ") && received.metadata().is_ok_and(|file| file.len() > 0)
+    });
+    let folder = std::fs::read_to_string(received).unwrap();
+    assert_eq!(
+        std::path::Path::new(folder.trim()),
+        host.0.join("Orbit").canonicalize().unwrap()
+    );
+    assert_eq!(host.ok(&["read", &selected]).trim(), "old-draft");
+    assert!(host.ok(&["read", "1"]).trim().is_empty());
+    let layout = host.ok(&["layout"]);
+    assert!(layout.contains("focus 3"), "{layout}");
+    assert_eq!(
+        layout.contains("split "),
+        shortcut != "new-terminal",
+        "{layout}"
+    );
+}
+
+#[test]
+fn a_new_tab_during_startup_uses_the_restored_project_and_takes_the_first_line() {
+    startup_shortcut("new-terminal");
+}
+
+#[test]
+fn a_split_during_startup_uses_the_restored_pane_and_takes_the_first_line() {
+    startup_shortcut("new-pane-right");
+}
+
+#[test]
+fn a_new_tab_receives_its_window_size_before_the_first_line() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("new-terminal");
+    app.ask("commit first");
+    until(|| app.scene().contains("pane 2 "));
+    let read = || host.ok(&["read", "2"]);
+    until(|| read().contains("first"));
+    // The next local edit must not resize the shell under its first
+    // line. Zsh can redraw part of a wrapped command when this happens.
+    let rows = read().lines().count();
+    app.ask("commit -second");
+    until(|| read().contains("-second"));
+    assert_eq!(rows, read().lines().count());
+}
+
+#[test]
+fn an_explicit_tab_on_first_launch_does_not_also_create_an_automatic_shell() {
+    let host = Client::new();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("new-terminal");
+    app.ask(r#"commit printf ready > "$HOME/received""#);
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(host.0.join("received")).is_ok_and(|s| s == "ready"));
+    until(|| app.scene().contains("project-row "));
+    assert_eq!(host.ok(&["layout"]).trim(), "tab 1\nfocus 1");
+}
+
+fn first_line_without_a_prompt(program: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let silent = host.0.join(program);
+    std::fs::write(
+        &silent,
+        "#!/bin/sh\nIFS= read -r line\nprintf %s \"$line\" > \"$HOME/received\"\nexec cat\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", silent));
+    app.ask("new-terminal");
+    app.ask("commit first");
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(host.0.join("received")).is_ok_and(|s| s == "first"));
+    until(|| !app.scene().contains("opening "));
+}
+
+#[test]
+fn a_program_that_waits_silently_for_a_line_receives_the_first_keystrokes() {
+    first_line_without_a_prompt("silent");
+    // A shell with a blank prompt must not be stuck waiting for output.
+    first_line_without_a_prompt("sh");
+}
+
+#[test]
+fn typing_after_a_blank_shell_has_attached_waits_for_its_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let shell = host.0.join("sh");
+    std::fs::write(
+        &shell,
+        r#"#!/bin/sh
+while [ ! -e "$HOME/start" ]; do sleep 0.01; done
+stty -echo
+printf 'ready> '
+IFS= read -r line
+printf %s "$line" > "$HOME/received"
+exec cat
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", shell));
+    app.ask("new-terminal");
+    until(|| app.scene().contains("pane 1 "));
+    // Nothing was queued while the window was attaching. A kernel echo
+    // before the line editor starts would put these keys on screen twice.
+    app.ask("commit first");
+    send_key(&mut app, 0x24, 0);
+    std::fs::write(host.0.join("start"), "").unwrap();
+    until(|| std::fs::read_to_string(host.0.join("received")).is_ok_and(|s| s == "first"));
+    until(|| host.ok(&["read", "1"]).contains("ready>"));
+    assert!(!host.ok(&["read", "1"]).contains("first"));
+}
+
+#[test]
+fn a_multiline_paste_cannot_run_a_command_as_a_terminal_opens() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    host.ok(&["write", "1", "old-draft"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    let path = host.0.join("Orbit/pasted");
+    // sh has not requested bracketed paste. Even a single carriage
+    // return in clipboard text could submit the first command.
+    app.ask("new-terminal");
+    app.ask("paste printf ONCE >> pasted\recho next");
+    until(|| app.scene().contains("paste confirm ") || path.exists());
+    assert!(!path.exists());
+    let scene = app.scene();
+    assert!(scene.contains("paste review ") && !scene.contains("ONCE"));
+    send_key(&mut app, 0x24, 0);
+    assert!(!app.scene().contains("paste confirm "));
+    assert!(!host.ok(&["read", "2"]).contains("ONCE"));
+    app.ask("paste printf ONCE >> pasted\recho next");
+    app.ask("resize 250 180");
+    assert!(app.scene().contains("paste confirm "));
+    send_key(&mut app, 0x30, 0);
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(&path).is_ok_and(|s| s == "ONCE"));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "old-draft");
+}
+
+#[test]
+fn multiline_paste_needs_the_same_terminal_and_an_explicit_choice() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    until(|| app.scene().contains("pane 1 "));
+    app.ask("paste plain");
+    until(|| host.ok(&["read", "1"]).contains("plain"));
+    app.ask("paste never\rfirst");
+    app.click("paste cancel");
+    app.ask("paste never\rsecond");
+    app.ask("focus out");
+    app.ask("focus in");
+    assert!(!app.scene().contains("paste confirm "));
+    app.ask("paste never\rthird");
+    send_key(&mut app, 0x35, 0);
+    app.ask("paste never\rfourth");
+    assert!(app.scene().contains("paste confirm "));
+    host.ok(&["focus", "2"]);
+    until(|| app.scene().contains("pane 2 "));
+    assert!(!app.scene().contains("paste confirm "));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "plain");
+    assert!(!host.ok(&["read", "2"]).contains("never"));
+    // A Return intended for the confirmation must not run a command in
+    // the terminal that took focus. Dismiss the notice deliberately.
+    assert!(app.scene().contains("opening failed "));
+    send_key(&mut app, 0x35, 0);
+    app.ask("paste allowed\rafter");
+    app.click("paste confirm");
+    until(|| host.ok(&["read", "2"]).contains("after"));
+}
+
 #[test]
 fn the_automatic_first_shell_cannot_take_text_from_an_open_settings_field() {
     let pair = Pair::new();
@@ -242,6 +433,24 @@ fn a_failed_open_cannot_submit_an_old_draft() {
     until(|| pair.there.ok(&["read", "1"]).contains("-continue"));
     assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft-continue");
     assert!(!app.scene().contains("opening failed "));
+}
+
+#[test]
+fn a_multiline_paste_review_cannot_follow_a_reconnection() {
+    let pair = Pair::new();
+    let mut app = studio(&pair);
+    app.ask("paste do-not\rsend");
+    until(|| app.scene().contains("paste confirm "));
+    send_key(&mut app, 0x30, 0);
+    pause_bridge(&pair).disconnect();
+    until(|| app.scene().contains("opening failed "));
+    assert!(!app.scene().contains("paste confirm "));
+    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
+    send_key(&mut app, 0x24, 0);
+    send_key(&mut app, 0x35, 0);
+    app.ask("commit -continued");
+    until(|| pair.there.ok(&["read", "1"]).contains("continued"));
+    assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft-continued");
 }
 
 #[test]

@@ -227,8 +227,7 @@ fn a_second_computer_groups_its_tabs_and_reopens_a_saved_project_on_that_compute
     app.click("machine-workspace studio.Orbit");
     until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 3 "));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    pair.there.ok(&["write", "3", "pwd\r"]);
-    until(|| pair.there.ok(&["read", "3"]).contains("/Orbit"));
+    assert_terminal_folder(&pair.there, "3", "Orbit");
 }
 
 #[test]
@@ -340,8 +339,7 @@ fn a_project_row_can_add_a_tab_without_first_focusing_that_workspace() {
     );
     app.click("project-add Orbit");
     until(|| app.scene().contains("pane 3 ") && app.scene().contains("tab 1 "));
-    host.ok(&["write", "3", "pwd\r"]);
-    until(|| host.ok(&["read", "3"]).contains("/Orbit"));
+    assert_terminal_folder(&host, "3", "Orbit");
     assert!(!app.scene().contains("tab 2 "));
 }
 
