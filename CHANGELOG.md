@@ -1,5 +1,18 @@
 # Moonship release notes
 
+## 0.15.7 · 2026-12-15
+
+### Updates on Mac and Linux
+
+- This is a desktop update. You can keep using 0.15.6 on iPhone, iPad and Android.
+- In What’s New, Running identifies the version in your window. Starting with 0.15.7, when another window or the command line installs a newer release, you can see both versions and read the new notes offline.
+- Save edits, browser work and drafts first. Choose Restart when you’re ready. If your window still shows 0.15.6 or earlier, quit and reopen Moonship. Terminal programs keep running through a live update.
+
+### Working across projects
+
+- Removing a saved computer in one window no longer hides the other computers while another window refreshes its list.
+- Skipped 0.15.6? New tabs wait for the right workspace at startup. Moonship also asks before pasting multiple lines into a program that might run them immediately.
+
 ## 0.15.6 · 2026-12-15
 
 ### Start in the right workspace

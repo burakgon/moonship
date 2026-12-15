@@ -8,9 +8,11 @@ use crate::{
     cli, sys,
     wire::{Reply, Request},
 };
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
+    cmp::Ordering,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -21,7 +23,19 @@ const CLIENT: &str = "moonship-linux-client-x86_64-v1";
 const TARGET: &str = "moonship-linux-x86_64-v1";
 
 #[derive(Clone, Debug)]
-pub struct Source;
+pub struct Source {
+    original: VersionFile,
+}
+
+// Only a hint to skip work on focus and layout changes. Never authorizes a client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VersionFile(u64, u64, i64, i64);
+
+fn version_file(bundle: &Path) -> Option<VersionFile> {
+    let file = bundle.join("VERSION").symlink_metadata().ok()?;
+    (file.is_file() && file.len() <= 64)
+        .then(|| VersionFile(file.dev(), file.ino(), file.ctime(), file.ctime_nsec()))
+}
 
 impl Source {
     pub fn of(bundle: &Path) -> Option<Self> {
@@ -30,19 +44,72 @@ impl Source {
         if !cfg!(target_arch = "x86_64") {
             return None;
         }
-        let manifest = fs::read(bundle.join("client.txt")).ok()?;
-        let signature = fs::read(bundle.join("client.txt.sig")).ok()?;
-        let dir = cache();
-        fs::DirBuilder::new().mode(0o700).recursive(true).create(&dir).ok()?;
-        let client = verify_for(CLIENT, manifest, signature, KEY, &dir).ok()?;
-        if client.version != Version::current()
-            || client.version.to_string() != fs::read_to_string(bundle.join("VERSION")).ok()?.trim()
-        {
+        let original = version_file(bundle)?;
+        installed_client(bundle, Ordering::Equal, KEY, &cache())?;
+        Some(Self { original })
+    }
+
+    pub fn replacement(&self, bundle: &Path) -> Option<Version> {
+        let now = version_file(bundle)?;
+        if self.original == now {
             return None;
         }
-        check_archive(&client, &bundle.join("bin/moonship")).ok()?;
-        Some(Self)
+        let version = installed_client(bundle, Ordering::Greater, KEY, &cache())?;
+        (version_file(bundle) == Some(now)).then_some(version)
     }
+
+    pub fn replacement_notes(&self, bundle: &Path) -> Option<Vec<u8>> {
+        let root = sys::document::folder(bundle).ok()?;
+        let bytes = local_file(&root, "CHANGELOG.md", 1 << 20)?;
+        let text = std::str::from_utf8(&bytes).ok()?;
+        let start = if text.starts_with("## ") { 0 } else { text.find("\n## ")? + 1 };
+        let section = text[start..].split("\n## ").next()?;
+        // Match the release export. The viewer still validates this
+        // untrusted text against the version from the signed client.
+        let mut lines = section.lines();
+        let header = lines.next()?.strip_prefix("## ")?;
+        Version::parse(header.split(" · ").next()?)?;
+        if section.len() > 32768 || !lines.any(|s| s.starts_with("- ")) {
+            return None;
+        }
+        let section = section.trim_end();
+        (section.len() < 32768).then(|| format!("{section}\n").into_bytes())
+    }
+}
+
+fn local_file(root: &fs::File, name: &str, limit: u64) -> Option<Vec<u8>> {
+    let file = sys::document::read(root, name).ok()?;
+    let info = file.metadata().ok()?;
+    if !info.is_file() || info.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn installed_client(bundle: &Path, order: Ordering, key: &str, dir: &Path) -> Option<Version> {
+    // VERSION can rule out a change without launching a verifier. It
+    // cannot by itself establish which client is installed.
+    let root = sys::document::folder(bundle).ok()?;
+    let bytes = local_file(&root, "VERSION", 64)?;
+    let text = std::str::from_utf8(&bytes).ok()?.trim();
+    let version = Version::parse(text)?;
+    if version.cmp(&Version::current()) != order || text != version.to_string() {
+        return None;
+    }
+    let manifest = local_file(&root, "client.txt", 1024)?;
+    let signature = local_file(&root, "client.txt.sig", 64)?;
+    fs::DirBuilder::new().mode(0o700).recursive(true).create(dir).ok()?;
+    let client = verify_for(CLIENT, manifest, signature, key, dir).ok()?;
+    if client.version != version || !bundle.join("bin").symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    check_archive(&client, &bundle.join("bin/moonship")).ok()?;
+    // A concurrent installer can exchange the entire directory.
+    let pinned = root.metadata().ok()?;
+    let live = bundle.symlink_metadata().ok()?;
+    (pinned.dev() == live.dev() && pinned.ino() == live.ino()).then_some(version)
 }
 
 #[derive(Debug, Clone)]
@@ -423,17 +490,111 @@ pub fn install_package() -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn unchanged_focus_checks_do_not_read_the_version_file() {
+        let temp = Temp::new(&std::env::temp_dir()).unwrap();
+        let file = temp.0.join("VERSION");
+        fs::write(&file, Version::current().to_string()).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        fs::File::open(&file).unwrap().set_times(fs::FileTimes::new().set_accessed(old)).unwrap();
+        let source = Source { original: version_file(&temp.0).unwrap() };
+        assert_eq!(source.replacement(&temp.0), None);
+        assert_eq!(fs::metadata(&file).unwrap().accessed().unwrap(), old);
+        let next = temp.0.join("next");
+        fs::write(&next, "99.3.8").unwrap();
+        fs::rename(next, &file).unwrap();
+        assert_ne!(version_file(&temp.0), Some(source.original));
+        assert_eq!(source.replacement(&temp.0), None, "an unsigned version is insufficient");
+    }
+
+    #[test]
+    fn the_offline_preview_contains_only_the_first_release() {
+        let temp = Temp::new(&std::env::temp_dir()).unwrap();
+        let file = temp.0.join("CHANGELOG.md");
+        let source = Source { original: VersionFile(0, 0, 0, 0) };
+        let notes = "## 99.3.8 · 2026-12-15\n\n### Changes\n\n- Keep the active tab.\n";
+        fs::write(&file, format!("# Moonship\n\n{notes}\n## 99.3.7\n\n- Older.\n")).unwrap();
+        assert_eq!(source.replacement_notes(&temp.0).as_deref(), Some(notes.as_bytes()));
+        fs::write(&file, notes).unwrap();
+        assert_eq!(source.replacement_notes(&temp.0).as_deref(), Some(notes.as_bytes()));
+    }
+
+    #[test]
+    fn a_missing_malformed_linked_or_oversized_changelog_has_no_preview() {
+        let temp = Temp::new(&std::env::temp_dir()).unwrap();
+        let file = temp.0.join("CHANGELOG.md");
+        let source = Source { original: VersionFile(0, 0, 0, 0) };
+        let notes = || source.replacement_notes(&temp.0);
+        assert!(notes().is_none());
+        for invalid in ["no release", "## not-a-version\n- Invalid", "## 1.2.3\n### Empty"] {
+            fs::write(&file, invalid).unwrap();
+            assert!(notes().is_none(), "{invalid}");
+        }
+        fs::write(&file, b"## 1.2.3\n- \xff").unwrap();
+        assert!(notes().is_none());
+        fs::write(&file, format!("## 1.2.3\n- {}", "a".repeat(32768))).unwrap();
+        assert!(notes().is_none());
+        fs::write(&file, "## 1.2.3\n- Valid\n").unwrap();
+        fs::rename(&file, temp.0.join("other")).unwrap();
+        std::os::unix::fs::symlink("other", &file).unwrap();
+        assert!(notes().is_none());
+    }
+
+    fn run(dir: &Path, bin: &str, args: &[&str]) -> Vec<u8> {
+        let o = Command::new(bin).args(args).current_dir(dir).output().unwrap();
+        assert!(o.status.success(), "{args:?} {}", String::from_utf8_lossy(&o.stderr));
+        o.stdout
+    }
+
+    #[test]
+    fn a_replacement_must_be_newer_and_match_the_signed_client() {
+        let temp = Temp::new(&std::env::temp_dir()).unwrap();
+        let dir = &temp.0;
+        let bundle = dir.join("moonship");
+        fs::create_dir_all(bundle.join("bin")).unwrap();
+        let file = bundle.join("bin/moonship");
+        fs::write(&file, "updated").unwrap();
+        let openssl = |args: &[&str]| run(dir, "openssl", args);
+        openssl(&["genpkey", "-algorithm", "ed25519", "-out", "signing"]);
+        let key = String::from_utf8(openssl(&["pkey", "-in", "signing", "-pubout"])).unwrap();
+        let digest = run(dir, "sha256sum", &["moonship/bin/moonship"]);
+        let sha = std::str::from_utf8(&digest[..64]).unwrap();
+        let publish = |version: Version| {
+            fs::write(bundle.join("VERSION"), version.to_string()).unwrap();
+            fs::write(bundle.join("client.txt"), format!("{CLIENT} {version} 7 {sha}\n")).unwrap();
+            let sig = openssl(&["pkeyutl", "-sign", "-rawin", "-inkey", "signing", "-in", "moonship/client.txt"]);
+            fs::write(bundle.join("client.txt.sig"), sig).unwrap();
+        };
+        let newer = || installed_client(&bundle, Ordering::Greater, &key, dir);
+        publish(Version::current());
+        let untouched = dir.join("unused-cache");
+        assert_eq!(installed_client(&bundle, Ordering::Greater, &key, &untouched), None);
+        assert!(!untouched.exists(), "the unchanged path must not start verification");
+        assert_eq!(installed_client(&bundle, Ordering::Equal, &key, dir), Some(Version::current()));
+        publish(Version([0, 0, 1]));
+        assert_eq!(newer(), None);
+        let version = Version::parse("99.3.8").unwrap();
+        publish(version);
+        assert_eq!(newer(), Some(version));
+        assert_eq!(installed_client(&bundle, Ordering::Equal, &key, dir), None);
+        assert_eq!(installed_client(&bundle, Ordering::Greater, KEY, dir), None);
+        fs::write(&file, "altered").unwrap();
+        assert_eq!(newer(), None);
+        fs::write(&file, "updated").unwrap();
+        fs::write(bundle.join("VERSION"), "99.3.9").unwrap();
+        assert_eq!(newer(), None);
+        fs::write(bundle.join("VERSION"), "99.3.8").unwrap();
+        fs::write(bundle.join("client.txt.sig"), [0; 64]).unwrap();
+        assert_eq!(newer(), None);
+    }
+
     // The real OpenSSL verifier and archive installer, with a disposable
     // key. Never sign an artificial version with a production key.
     #[test]
     fn only_a_matching_signed_archive_can_replace_the_installed_tree() {
         let temp = Temp::new(&std::env::temp_dir()).unwrap();
         let dir = &temp.0;
-        let run = |bin: &str, args: &[&str]| {
-            let o = Command::new(bin).args(args).current_dir(dir).output().unwrap();
-            assert!(o.status.success(), "{args:?} {}", String::from_utf8_lossy(&o.stderr));
-            o.stdout
-        };
+        let run = |bin: &str, args: &[&str]| run(dir, bin, args);
         run("openssl", &["genpkey", "-algorithm", "ed25519", "-out", "signing"]);
         let key = String::from_utf8(run("openssl", &["pkey", "-in", "signing", "-pubout"])).unwrap();
         let bundle = dir.join("live");

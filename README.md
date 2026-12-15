@@ -306,6 +306,8 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 **Release notes.** Choose **What’s New** or click the version beside **Add computer** to read recent [changes](CHANGELOG.md) offline. The version stays visible while the unread dot is there. You can also search for “changelog” in the command palette.
 
+**After an update.** **Running** is the version that opened this window. If another window or the command line has updated the app, **Installed** shows the newer version. Save your work and choose **Restart** when ready. This distinction appears in windows opened with 0.15.7 or later. To switch from an earlier window, quit and reopen Moonship.
+
 **On iPhone, iPad and Android** open **Settings → About → What’s New**. Installed notes work offline. Choose the GitHub release to load its notes on demand. GitHub hosts desktop downloads and the mobile source code.
 
 **Before an update.** On Mac or Linux choose **Check for Updates** or click **Update** in the sidebar to review the next version. Close returns to your work. With automatic updates, a downloaded release still installs on quit. Choose **Ask** in Settings before a download if you prefer to approve it first. Save open edits, browser work and unsent replies before restarting. The first in-app preview is available from 0.15.5 onward. Earlier versions can read the [GitHub release](https://github.com/burakgon/moonship/releases/latest) before upgrading.

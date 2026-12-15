@@ -2584,6 +2584,9 @@ impl Viewer {
                 // have allowed or turned off the notifications.
                 if focused {
                     self.notifications.refresh();
+                    if let Some(updater) = &self.updater {
+                        updater.inspect();
+                    }
                 }
                 // Clear stale hover until the next pointer movement.
                 if !focused {
@@ -3062,7 +3065,14 @@ impl Viewer {
         for (id, answer) in answers {
             self.close_or_ask(view, id, answer);
         }
-        if let Some(update) = self.bar.as_mut().and_then(Bar::take) {
+        if let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) {
+            // A CLI upgrade inside this window keeps every socket open.
+            // The new Core sends a fresh layout even if focus never moves.
+            if snapshot && !self.connection.remote() && let Some(updater) = &self.updater
+                && !matches!(updater.stage(), Stage::Replaced(_))
+            {
+                updater.inspect();
+            }
             if let Some(bar) = &mut self.bar {
                 bar.sync_browser_agents(view);
             }
@@ -4806,7 +4816,7 @@ impl Viewer {
         if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
             return;
         }
-        if self.unsaved_files() || self.unsent().is_some() || self.confirmation.is_some() {
+        if self.block_restart() || self.confirmation.is_some() {
             return;
         }
         let Some(updater) = &self.updater else { return };

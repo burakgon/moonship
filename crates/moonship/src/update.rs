@@ -118,6 +118,18 @@ pub struct Source {
     trust: String,
     /// The protocols curl may fetch them by.
     protocols: &'static str,
+    original: Option<Plist>,
+}
+
+/// Only a hint to skip work on focus. Never authorizes a replacement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plist(u64, u64, i64, i64);
+
+fn plist(bundle: &Path) -> Option<Plist> {
+    use std::os::unix::fs::MetadataExt as _;
+    let info = bundle.join("Contents/Info.plist").symlink_metadata().ok()?;
+    (info.is_file() && info.len() <= 1024 * 1024)
+        .then(|| Plist(info.dev(), info.ino(), info.ctime(), info.ctime_nsec()))
 }
 
 impl Source {
@@ -127,12 +139,30 @@ impl Source {
     /// do; else not at all. A signed build never reads them, so that no
     /// environment leads it to install what BGN Research did not sign.
     pub fn of(bundle: &Path) -> Option<Source> {
+        let original = plist(bundle).filter(|_| bundle_version(bundle) == Some(Version::current()));
         if signed(bundle, TRUST) {
-            return Some(Source { feed: FEED.into(), trust: TRUST.into(), protocols: "=https" });
+            return Some(Source { feed: FEED.into(), trust: TRUST.into(), protocols: "=https", original });
         }
         let feed = std::env::var("MOONSHIP_UPDATE_FEED").ok()?;
         let trust = std::env::var("MOONSHIP_UPDATE_TRUST").ok()?;
-        Some(Source { feed, trust, protocols: "=https,file" })
+        Some(Source { feed, trust, protocols: "=https,file", original })
+    }
+
+    /// The CLI or another window can update the bundle while this App
+    /// is still running. Check a changed copy under the original trust.
+    pub fn replacement(&self, bundle: &Path) -> Option<Version> {
+        let now = plist(bundle)?;
+        if self.original == Some(now) {
+            return None;
+        }
+        let version = bundle_version(bundle)?;
+        (version > Version::current() && signed(bundle, &self.trust) && plist(bundle) == Some(now))
+            .then_some(version)
+    }
+
+    pub fn replacement_notes(&self, bundle: &Path) -> Option<Vec<u8>> {
+        let bytes = property(bundle, "BGNMoonshipReleaseNotes")?;
+        (bytes.len() <= 32768).then_some(bytes)
     }
 }
 
@@ -162,14 +192,18 @@ pub fn signed(app: &Path, trust: &str) -> bool {
 
 /// The version `app`'s Info.plist tells.
 fn bundle_version(app: &Path) -> Option<Version> {
+    Version::parse(String::from_utf8_lossy(&property(app, "CFBundleShortVersionString")?).trim())
+}
+
+fn property(app: &Path, key: &str) -> Option<Vec<u8>> {
     let out = Command::new("/usr/bin/plutil")
-        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .args(["-extract", key, "raw", "-o", "-"])
         .arg(app.join("Contents/Info.plist"))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    Version::parse(String::from_utf8_lossy(&out.stdout).trim())
+    out.status.success().then_some(out.stdout)
 }
 
 /// Fetches `url` to `to`, or to memory with `to` none.

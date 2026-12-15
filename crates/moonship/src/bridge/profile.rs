@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv6Addr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Host {
@@ -144,11 +144,13 @@ impl Host {
         })
     }
     pub fn load(name: &str) -> Result<Self, String> {
-        let file = path(name)?;
+        Self::read(name, &path(name)?)
+    }
+    fn read(name: &str, file: &Path) -> Result<Self, String> {
         if !file.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 4096) {
             return Err(format!("missing or invalid bridge {name}"));
         }
-        let data = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let data = fs::read_to_string(file).map_err(|e| e.to_string())?;
         let fields: Vec<&str> = data.split_ascii_whitespace().collect();
         let (address, options) = fields.split_first().ok_or("empty bridge profile")?;
         Self::parse(name, address, options)
@@ -167,13 +169,59 @@ pub fn all() -> Result<Vec<Host>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.to_string()),
     };
+    listed_profiles(entries)
+}
+
+fn listed_profiles(
+    entries: impl IntoIterator<Item = io::Result<fs::DirEntry>>,
+) -> Result<Vec<Host>, String> {
     let mut hosts = Vec::new();
     for entry in entries {
-        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
         if let Some(name) = name.to_str().filter(|n| valid(n)) {
-            hosts.push(Host::load(name)?);
+            let file = entry.path();
+            match Host::read(name, &file) {
+                Ok(host) => hosts.push(host),
+                // Another window may have removed this profile after read_dir.
+                Err(_) if file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(hosts)
+}
+
+#[test]
+fn deleting_a_computer_during_a_refresh_keeps_the_remaining_profiles() {
+    let dir = std::env::temp_dir().join(format!("moonship-bridges-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("build"), "ops@build").unwrap();
+    let studio = dir.join("studio");
+    fs::write(&studio, "dev@studio").unwrap();
+    let entries: Vec<_> = fs::read_dir(&dir).unwrap().collect();
+    fs::remove_file(&studio).unwrap();
+    assert!(Host::read("studio", &studio).is_err());
+    let remaining = listed_profiles(entries);
+    fs::remove_dir_all(&dir).unwrap();
+    let remaining = remaining.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].name, "build");
+}
+
+#[test]
+fn a_refresh_still_reports_invalid_profiles_and_dangling_links() {
+    let dir = std::env::temp_dir().join(format!("moonship-bad-bridges-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("studio");
+    let list = || listed_profiles(fs::read_dir(&dir).unwrap());
+    fs::write(&file, "").unwrap();
+    assert!(list().is_err());
+    fs::write(&file, format!("dev@studio{}", " ".repeat(4096))).unwrap();
+    assert!(list().is_err());
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("missing", &file).unwrap();
+    assert!(list().is_err());
+    fs::remove_dir_all(&dir).unwrap();
 }

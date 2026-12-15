@@ -641,6 +641,7 @@ impl Bar {
                 "ready" | "available" if r.width < px(104.) => "Update…",
                 "fetching" => "Downloading…",
                 "installed" => "Restart",
+                "replaced" if r.width < px(104.) => "Restart",
                 _ => text,
             };
             if *active || over {

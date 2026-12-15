@@ -14,6 +14,7 @@ enum Action {
     Check,
     Retry,
     Install(Version),
+    Restart(Version),
 }
 
 impl Action {
@@ -24,6 +25,7 @@ impl Action {
             Self::Check => "check",
             Self::Retry => "retry",
             Self::Install(_) => "install",
+            Self::Restart(_) => "restart",
         }
     }
 }
@@ -49,6 +51,7 @@ impl Page {
         }
         actions.push(Action::Close);
         match self.stage {
+            Some(Stage::Replaced(v)) if !self.blocked => actions.push(Action::Restart(v)),
             Some(Stage::Ready(v) | Stage::Available(v))
                 if !self.blocked && !matches!(self.preview, Some(Preview::Loading)) =>
             {
@@ -183,15 +186,19 @@ impl Panel {
 
 impl Viewer {
     pub(super) fn open_version(&mut self, view: View) {
-        match self.updater.as_ref().map(Updater::stage) {
-            Some(stage) if stage != Stage::Quiet => self.present_notes(view, Some(stage), false),
-            _ => self.show_notes(view, false),
+        if let Some(u) = &self.updater && let stage = u.stage() && stage != Stage::Quiet {
+            if !matches!(stage, Stage::Replaced(_)) {
+                u.inspect();
+            }
+            self.present_notes(view, Some(stage), false);
+        } else {
+            self.show_notes(view, false);
         }
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
     }
 
-    fn block_restart(&self) -> bool {
+    pub(super) fn block_restart(&self) -> bool {
         self.unsaved_files()
             || self.unsent().is_some()
             || self.changes.as_ref().is_some_and(Changes::writing)
@@ -202,14 +209,16 @@ impl Viewer {
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }
-        let stage = check.then(|| {
-            if let Some(u) = &self.updater {
+        let stage = if let Some(u) = &self.updater {
+            if check {
                 u.check_now();
-                u.stage()
-            } else {
-                Stage::Manual
             }
-        });
+            u.inspect();
+            let stage = u.stage();
+            (check || matches!(stage, Stage::Replaced(_))).then_some(stage)
+        } else {
+            check.then_some(Stage::Manual)
+        };
         self.present_notes(view, stage, false);
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
@@ -246,7 +255,7 @@ impl Viewer {
         // Keep the outcome of a manual check until the reader closes the
         // overlay, even after its six-second sidebar message times out.
         if matches!(stage, Stage::Quiet)
-            || !self.notes.as_ref().is_some_and(|p| p.page.stage.is_some())
+            || !self.notes.as_ref().is_some_and(|p| p.page.stage.is_some() || matches!(stage, Stage::Replaced(_)))
         {
             return;
         }
@@ -264,10 +273,14 @@ impl Viewer {
             },
             Action::Retry => self.present_notes(view, panel.page.stage.clone(), true),
             Action::Check => self.show_notes(view, true),
-            Action::Install(version) => {
+            Action::Install(version) | Action::Restart(version) => {
                 if let Some(u) = &self.updater {
                     if !self.block_restart() {
-                        u.confirm(version);
+                        if matches!(action, Action::Restart(_)) {
+                            u.restart(version);
+                        } else {
+                            u.confirm(version);
+                        }
                     }
                     self.sync_notes(view, &u.stage());
                 }

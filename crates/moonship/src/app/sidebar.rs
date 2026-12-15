@@ -345,6 +345,8 @@ mod size {
 #[derive(Default)]
 pub struct Told {
     sidebar: Sidebar,
+    /// The Core sent a complete layout, as it does after a handoff.
+    snapshot: bool,
     facts: HashMap<u32, Facts>,
     /// Something was told since the window last took it.
     changed: bool,
@@ -381,6 +383,7 @@ pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connectio
                         // What a Terminal that is gone was, goes with it.
                         told.facts.retain(|&id, _| sidebar.contains(id));
                         told.sidebar = sidebar;
+                        told.snapshot = true;
                     }
                     Some(Reply::Facts(facts)) => {
                         told.facts.insert(facts.id, facts);
@@ -1328,10 +1331,15 @@ impl Bar {
     /// existing rows. The first screen, a new terminal, and returning from
     /// a closed helper still need their initial layout.
     pub fn take(&mut self) -> Option<Update> {
+        self.take_with_snapshot().map(|(update, _)| update)
+    }
+
+    pub fn take_with_snapshot(&mut self) -> Option<(Update, bool)> {
         let mut told = lock(&self.told);
         if !std::mem::take(&mut told.changed) {
             return None;
         }
+        let snapshot = std::mem::take(&mut told.snapshot);
         let before = self.focus();
         let following = told.sidebar.focus != before
             && before.is_some_and(|id| told.sidebar.contains(id))
@@ -1389,11 +1397,12 @@ impl Bar {
             self.reveal(id);
         }
         self.lay_out(self.size, self.scale);
-        Some(if following && self.focus() != before {
+        let update = if following && self.focus() != before {
             Update::Follow
         } else {
             Update::Refresh
-        })
+        };
+        Some((update, snapshot))
     }
 
     /// The Terminal keys go to: the one last looked at, else the first.

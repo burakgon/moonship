@@ -33,6 +33,10 @@ notes=${notes:-$out/release-notes.md}
 cargo build --locked --release -p moonship
 sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
+# An older, still open window can read the new release offline. Keep
+# the bundle's file layout compatible with existing delta updaters.
+/usr/bin/plutil -insert BGNMoonshipReleaseNotes -string "$(cat "$out/release-notes.md")" "$app/Contents/Info.plist"
+/usr/bin/plutil -extract BGNMoonshipReleaseNotes raw -o - "$app/Contents/Info.plist" | cmp - "$out/release-notes.md"
 # The hardened runtime and a secure timestamp, as notarization requires.
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict -R="$trust" "$app"

@@ -46,6 +46,8 @@ pub enum Stage {
     Installing(Version),
     /// In the bundle's place, the Terminals moved to it: the App opens anew.
     Installed(Version),
+    /// Already installed by another process. Only reopen on explicit request.
+    Replaced(Version),
     /// The user asked, and this is the newest.
     Newest,
     /// A local build without a configured update source.
@@ -57,7 +59,7 @@ pub enum Stage {
 impl Stage {
     pub(super) fn target(&self) -> Option<Version> {
         match self {
-            Self::Available(v) | Self::Fetching(v) | Self::Ready(v) | Self::Installing(v) | Self::Installed(v) => Some(*v),
+            Self::Available(v) | Self::Fetching(v) | Self::Ready(v) | Self::Installing(v) | Self::Installed(v) | Self::Replaced(v) => Some(*v),
             _ => None,
         }
     }
@@ -72,6 +74,7 @@ impl Stage {
             Stage::Ready(version) => ("ready", format!("Update {version}"), true),
             Stage::Installing(_) => ("installing", "Updating…".into(), false),
             Stage::Installed(_) => ("installed", "Restart to finish".into(), true),
+            Stage::Replaced(v) => ("replaced", format!("Restart · {v}"), true),
             Stage::Newest => ("newest", "Up to date".into(), false),
             Stage::Manual => ("manual", "Manual update".into(), true),
             Stage::Failed(_) => ("failed", "Update failed".into(), true),
@@ -83,6 +86,9 @@ impl Stage {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Asked {
     Nothing,
+    /// Check the local installation without consulting the feed.
+    Inspect,
+    Restart(Version),
     Check,
     /// Fetch what is out, then install it.
     Update,
@@ -161,6 +167,14 @@ impl Updater {
         self.shared.changed.notify_all();
     }
 
+    pub fn inspect(&self) {
+        let mut state = lock(&self.shared);
+        if state.asked == Asked::Nothing && !matches!(state.stage, Stage::Installing(_) | Stage::Installed(_)) {
+            state.asked = Asked::Inspect;
+            self.shared.changed.notify_all();
+        }
+    }
+
     /// Keep a pending review pinned to its version. In particular, a
     /// second click must not replace the package under an Install button.
     pub fn check_now(&self) {
@@ -175,7 +189,7 @@ impl Updater {
 
     pub fn confirm(&self, reviewed: Version) {
         let mut state = lock(&self.shared);
-        if state.asked != Asked::Nothing || state.stage.target() != Some(reviewed) {
+        if !matches!(state.asked, Asked::Nothing | Asked::Inspect) || state.stage.target() != Some(reviewed) {
             return;
         }
         (state.asked, state.stage) = match state.stage {
@@ -184,6 +198,16 @@ impl Updater {
             _ => return,
         };
         self.shared.changed.notify_all();
+    }
+
+    /// A restart and an install are separate approvals, even if the
+    /// version on the button happened to stay the same.
+    pub fn restart(&self, reviewed: Version) {
+        let mut state = lock(&self.shared);
+        if state.stage == Stage::Replaced(reviewed) && matches!(state.asked, Asked::Nothing | Asked::Inspect) {
+            state.asked = Asked::Restart(reviewed);
+            self.shared.changed.notify_all();
+        }
     }
 
     /// Only load a preview when the user asks. Keep a single request per
@@ -200,7 +224,7 @@ impl Updater {
         std::thread::spawn(move || {
             let loaded = releases::preview(version, source.release_notes(version));
             let mut state = lock(&shared);
-            if let Some((v, preview)) = &mut state.preview && *v == version {
+            if let Some((v, preview)) = &mut state.preview && *v == version && matches!(preview, Preview::Loading) {
                 *preview = loaded;
             }
             drop(state);
@@ -257,7 +281,7 @@ impl Worker {
         let Some(source) = Source::of(&self.bundle) else {
             // A build that updates by hand says so when asked.
             loop {
-                if self.wait(&mut next, waker) != Asked::Nothing {
+                if self.wait(&mut next, waker) == Asked::Check {
                     tell(Stage::Manual);
                 }
             }
@@ -265,8 +289,38 @@ impl Worker {
         lock(&self.shared).source = Some(source.clone());
         loop {
             let asked = self.wait(&mut next, waker);
+            // A focus notification queued during a download must not
+            // turn our own successful install into an external one.
+            if matches!(lock(&self.shared).stage, Stage::Installed(_)) {
+                return;
+            }
+            if let Some(version) = source.replacement(&self.bundle) {
+                if asked == Asked::Restart(version) {
+                    tell(Stage::Installed(version));
+                    return;
+                }
+                // Supersede a pending offer and its buttons as one change.
+                // The offline text is subject to the same checks as a preview.
+                let local = releases::preview(version, source.replacement_notes(&self.bundle));
+                let mut state = lock(&self.shared);
+                if !matches!(state.stage, Stage::Replaced(v) if v == version) {
+                    state.release = None;
+                    state.fetched = None;
+                    state.preview = Some((version, local));
+                    state.stage = Stage::Replaced(version);
+                    state.until = None;
+                    drop(state);
+                    waker.wake();
+                }
+                continue;
+            }
+            if matches!(asked, Asked::Restart(_)) || matches!(lock(&self.shared).stage, Stage::Replaced(_)) {
+                tell(Stage::Failed("The installed copy changed again. Check it before restarting.".into()));
+                continue;
+            }
             let manual = asked != Asked::Nothing;
             match asked {
+                Asked::Inspect | Asked::Restart(_) => continue,
                 Asked::Install => self.install(&source, &tell),
                 Asked::Update => {
                     if self.fetch(&source, &tell, true) {

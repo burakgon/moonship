@@ -14710,7 +14710,10 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     key(&mut app, "down", 0x07, 0, ["x", "x", "X"]);
     key(&mut app, "down", 0x77, 0, ["", "", ""]);
     let end = app.describe();
-    assert!(end.find("release", "0.12.0").is_some());
+    let oldest = include_str!("../../../CHANGELOG.md").lines()
+        .filter_map(|line| line.strip_prefix("## ")?.split_whitespace().next())
+        .take(6).last().unwrap();
+    assert!(end.find("release", oldest).is_some());
     key(&mut app, "down", 0x35, 0, ["", "", ""]);
     assert!(app.describe().find("notes", "installed").is_none());
     key(&mut app, "down", 0x0b, 0, ["b", "b", "B"]);
@@ -14724,6 +14727,92 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     let card = app.describe();
     app.click_at(card.center("notes", "close"));
     assert!(app.describe().find("notes", "installed").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_external_update_explains_both_versions_without_interrupting_a_draft() {
+    let ms = Moonship::new();
+    write_settings(&ms, "updates = off\n");
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    let current = env!("CARGO_PKG_VERSION");
+    make_bundle(&installed, current, BUNDLE_ID);
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}/offline", ms.dir.display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf ready; exec cat -v"]);
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    app.ask("commit draft");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"readydraft"));
+    app.ask("command 80");
+    app.describe_until(|d| d.find("notes", "installed").is_some());
+    app.ask("focus out");
+
+    // An external install happens with the offline history already open.
+    std::fs::rename(&installed, ms.dir.join("previous.app")).unwrap();
+    make_bundle(&installed, "99.0.0", BUNDLE_ID);
+    assert!(Command::new("plutil")
+        .args(["-insert", "BGNMoonshipReleaseNotes", "-string", "## 99.0.0\n- New offline notes.\n"])
+        .arg(installed.join("Contents/Info.plist")).status().unwrap().success());
+    assert!(Command::new("codesign").args(["--force", "--sign", "-", "--identifier", BUNDLE_ID])
+        .arg(&installed).output().unwrap().status.success());
+    app.ask("focus in");
+    let changed = app.describe_until(|d| d.find("notes", "replaced").is_some());
+    assert!(changed.find("release", "99.0.0").is_some());
+    assert!(changed.find("release", current).is_none());
+    assert!(changed.find("notes", "install").is_none());
+    assert!(changed.find("notes", "check").is_none());
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    // Closing is still the safe default. Neither focus nor Check may restart.
+    key(&mut app, "down", 0x24, 0, ["\r", "\r", "\r"]);
+    app.ask("commit -kept");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"readydraft-kept"));
+    app.ask("check-updates");
+    let changed = app.describe_until(|d| d.find("notes", "replaced").is_some());
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    app.click_at(changed.center("notes", "restart"));
+    app.describe_until(|d| d.find("update", "installed").is_some());
+    assert!(app.ask("relaunched").contains("Applications/Moonship.app"));
+    ms.wait_for_screen(&id, |rows| rows.contains(&"readydraft-kept"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_cli_handoff_retires_a_pending_offer_without_a_focus_change_and_restart_rechecks_trust() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let release = ms.dir.join("release");
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    app.ask("focus in");
+    app.describe_until(|d| d.find("update", "ready").is_some());
+    publish_release(&release, "100.0.0", "100.0.0", BUNDLE_ID);
+    let out = ms.command_from(&binary, &["update"]).envs(env).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(bundle_version(&installed), "100.0.0");
+    let status = app.describe_until(|d| d.find("update", "replaced").is_some());
+    assert!(status.find("notes", "replaced").is_none());
+    app.click_at(status.center("update", "replaced"));
+    let changed = app.describe_until(|d| d.find("notes", "restart").is_some());
+    assert!(changed.find("notes", "install").is_none());
+    assert_eq!(app.ask("relaunched").trim(), "ok");
+    // A different signature between review and restart must never launch.
+    std::fs::rename(&installed, ms.dir.join("valid.app")).unwrap();
+    make_bundle(&installed, "100.0.0", "com.example.another");
+    app.click_at(changed.center("notes", "restart"));
+    let rejected = app.describe_until(|d| d.find("notes", "failed").is_some());
+    assert!(rejected.find("notes", "restart").is_none());
+    assert_eq!(app.ask("relaunched").trim(), "ok");
 }
 
 #[cfg(target_os = "macos")]
