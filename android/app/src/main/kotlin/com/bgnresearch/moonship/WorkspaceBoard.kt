@@ -160,19 +160,14 @@ internal fun WorkspaceOptions(
     }
     Sheet(visibleText(workspace.title()), close) {
         CopyText(host.profile.name + " · " + visibleText(workspace.folder))
-        if (workspace.git) {
-            val source = workspace.terminals.mapNotNull(host.sessions::get).firstOrNull {
-                !it.closing && !it.ended && it.facts.exitStatus == null && it.facts.folder == workspace.folder
-            }
+        // The saved checkout is the source, never one of its terminals. The
+        // terminal in use stays selected until the new workspace opens.
+        if (workspace.git && workspace.id.isNotEmpty()) {
             Detail(t(R.string.project_new), Modifier.testTag("project-new-workspace"), icon = G.GitBranch,
                 enabled = library.available && !host.workspaceOpening) {
                 close()
-                if (source == null && fleet.selected === host && !fleet.locked) fleet.open(WorkspacePage(host, workspace))
-                else if (source != null && Target(source).valid && source.facts.folder == workspace.folder &&
-                    fleet.selected === host && !fleet.locked) {
-                    if (!source.active) host.select(source.id)
-                    fleet.open(WorkspacePage(source, createFirst = true))
-                } else host.notice = R.string.project_changed
+                if (fleet.selected === host && !fleet.locked) fleet.open(WorkspacePage(host, workspace))
+                else host.notice = R.string.project_changed
             }
         }
         Detail(t(R.string.github_tasks), Modifier.testTag("project-tasks"), icon = G.ListChecks,

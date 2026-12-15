@@ -111,10 +111,10 @@ private class SavedCheckout(
 internal enum class WorkspaceStep { List, Folders, Create, Bases, Sessions }
 
 internal class WorkspacePage private constructor(
-    val host: Computer, val terminal: Session?, val saved: WorkspaceInfo?, val task: GitHubTask?, private var createFirst: Boolean,
+    val host: Computer, val terminal: Session?, val saved: WorkspaceInfo?, val task: GitHubTask?,
 ) : TaskPanel() {
-    constructor(terminal: Session, createFirst: Boolean = false) : this(terminal.host, terminal, null, null, createFirst)
-    constructor(host: Computer, workspace: WorkspaceInfo, task: GitHubTask? = null) : this(host, null, workspace, task, true)
+    constructor(terminal: Session) : this(terminal.host, terminal, null, null)
+    constructor(host: Computer, workspace: WorkspaceInfo, task: GitHubTask? = null) : this(host, null, workspace, task)
     private var anchor by mutableStateOf<WorktreeSource>(
         if (terminal != null) ProjectAnchor(terminal) else SavedCheckout(host, requireNotNull(saved), task),
     )
@@ -157,8 +157,7 @@ internal class WorkspacePage private constructor(
             project = result
             base = result.bases.firstOrNull { it.key == base?.key } ?: result.bases.firstOrNull()
             if (agent !in result.agents) agent = null
-            if ((createFirst || saved != null) && base != null) step = WorkspaceStep.Create
-            createFirst = false
+            if (saved != null && base != null) step = WorkspaceStep.Create
         }
     }
 

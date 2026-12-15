@@ -277,6 +277,42 @@ internal class ProjectNavigationTest : ProjectClient() {
         waitFor("original checkout") { host.selected == id && session.facts.folder == project }
     }
 
+    @Test fun leavingANewWorkspaceStartedFromAnotherBranchKeepsTheTerminalInUse() {
+        assumeTrue(options.getString("projects") == "yes")
+        loginDirect()
+        assumeTrue(project.isNotEmpty())
+        val main = terminal(project, "Build")
+        press("workspace-projects")
+        press("project-actions")
+        click("project-new-workspace")
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("workspace-title").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("workspace-title").performTextReplacement("Docs sync")
+        click("workspace-create")
+        press("confirm-action")
+        waitFor("second branch in use") {
+            host.projects.active?.branch == "ms/docs-sync" && session.view?.inputEnabled == true
+        }
+        val inUse = ui.runOnUiThread { checkNotNull(host.selected) }
+        assertNotEquals(main, inUse)
+        press("workspace-projects")
+        // The first branch is not the one in use. Its menu must not move there.
+        ui.onAllNodesWithTag("project-actions")[0].performClick()
+        click("project-new-workspace")
+        ui.waitUntil(6_000) { ui.onAllNodesWithTag("workspace-title").fetchSemanticsNodes().isNotEmpty() }
+        capture("new-from-another-branch")
+        ui.runOnUiThread {
+            assertEquals(project, (fleet.panel as WorkspacePage).saved?.folder)
+            assertEquals("Opening the form must not change terminals", inUse, host.selected)
+            fleet.back()
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("ms/docs-sync").assertIsDisplayed()
+        ui.runOnUiThread {
+            assertEquals("Leaving the form must not change terminals", inUse, host.selected)
+            assertEquals(2, host.sessions.size)
+        }
+    }
+
     @Test fun switchProjectsAndReturnToTheExactTabAfterChangingDirectory() {
         loginDirect()
         assumeTrue(project.isNotEmpty())
