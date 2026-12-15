@@ -38,6 +38,9 @@ impl Workspaces {
             .describe(self.id, self.page, self.problem);
         if let Some(source) = &self.source {
             out.push_str(&format!("workspace-source {}\n", source.id));
+            if source.same_folder {
+                out.push_str(&format!("workspace-shared {}\n", source.id));
+            }
             if let Some(task) = &source.task {
                 out.push_str(&format!("workspace-link {}\n", task.link));
             }
@@ -75,9 +78,15 @@ impl Workspaces {
         if self.page != Page::Create {
             return;
         }
-        let cycle = [Title, Base, Program, Create];
+        let cycle: &[Action] = if self.sharing() && self.source.as_ref().is_some_and(|s| s.git) {
+            &[Title, Refresh, Create]
+        } else if self.sharing() {
+            &[Title, Create]
+        } else {
+            &[Title, Base, Program, Create]
+        };
         let i = cycle.iter().position(|f| *f == self.focus).unwrap_or(0);
-        self.focus = cycle[(i + if back { 3 } else { 1 }) % 4];
+        self.focus = cycle[(i + if back { cycle.len() - 1 } else { 1 }) % cycle.len()];
     }
     fn key(&mut self, view: View, k: &Key, scene: &Scene) -> Option<Action> {
         use Action::*;
@@ -107,7 +116,7 @@ impl Workspaces {
                 if self.page == Page::Browse && primary {
                     return Some(OpenFolder);
                 }
-                if self.project.is_none() && self.page != Page::Browse {
+                if self.project.is_none() && self.page != Page::Browse && !self.sharing() {
                     return Some(if self.source.is_none() && self.problem == Some(super::Issue::NotRepo) {
                         Browse
                     } else {

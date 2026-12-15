@@ -376,7 +376,16 @@ impl Core {
                 return Err("invalid Helper environment".into());
             }
             let argv = [self.exe.display().to_string(), "consult-helper".into()];
-            let workspace = self.projects.workspace_for(&question).map(String::from);
+            // A conversation can be a separate tab and still belong to
+            // its opener's workspace. Preserve explicitly different CLI
+            // directories and the bot's independently saved target.
+            let workspace = self.projects.workspace_for(&question).map(String::from).or_else(|| {
+                if tab && (user || self.layout.folder(parent) == Some(question.cwd.as_str())) {
+                    self.layout.workspaces.get(&parent).cloned()
+                } else {
+                    None
+                }
+            });
             self.open_in(&argv, &question.cwd, &env, (!tab).then_some(parent), workspace.as_deref()).map_err(|e| e.to_string())?;
         }
         let turn = Turn {

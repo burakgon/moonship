@@ -3,6 +3,28 @@
 use super::*;
 
 #[test]
+fn shared_folder_separate_conversation_inherits_its_openers_workspace() {
+    let ms = Moonship::with_agents();
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        "#!/bin/sh\ncat >/dev/null\necho 'received'\n",
+    ).unwrap();
+    let main = ms.ok(&["projects", "add", ms.dir.to_str().unwrap()]);
+    let id = main.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
+    ms.ok(&["projects", "open", id]);
+    ms.ok(&["projects", "share", id, "Shared notes"]);
+    let result = ms.command(&["assign", "--tab", "--parent", "2", "--async", "--key", "assign-8", "codex", "Read notes."])
+        .current_dir(ms.dir.canonicalize().unwrap())
+        .output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let list = ms.ok(&["projects", "list"]);
+    let (original, notes) = list.split_once(r#""name":"Shared notes""#).unwrap();
+    assert!(original.contains(r#""terminals":[1]"#) && notes.contains(r#""terminals":[2,3]"#), "{list}");
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["projects", "list"]), list);
+}
+
+#[test]
 fn a_delegated_tab_returns_to_its_opener_without_changing_focus_or_running_twice() {
     let ms = Moonship::with_agents();
     std::fs::write(

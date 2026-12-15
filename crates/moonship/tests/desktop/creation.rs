@@ -26,6 +26,86 @@ fn hover(app: &mut App, row: &str) {
 }
 
 #[test]
+fn visible_workspace_action_separates_terminals_in_one_plain_folder_without_making_a_repository() {
+    let host = Client::new();
+    let folder = host.0.join("Studio");
+    std::fs::create_dir(&folder).unwrap();
+    let out = host.command(&["open", "--", "cat"]).current_dir(&folder).output().unwrap();
+    assert!(out.status.success());
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 820 620");
+    until(|| app.scene().contains("project-create Studio "));
+    app.ask("commit old draft");
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-shared "));
+    assert!(!app.scene().contains("workspace base "));
+    app.ask("commit Sketch 1");
+    app.click("workspace create");
+    until(|| app.scene().contains("workspace-row Sketch 1 ") && app.scene().contains("pane 2 "));
+    app.ask("commit different draft");
+    until(|| host.ok(&["read", "2"]).contains("different draft"));
+    app.click("workspace-row Studio");
+    until(|| app.scene().contains("pane 1 "));
+    assert!(host.ok(&["read", "1"]).contains("old draft"));
+    assert!(!host.ok(&["read", "1"]).contains("different draft"));
+    app.click("project-create Studio");
+    until(|| app.scene().contains("workspace-shared "));
+    app.ask("commit sketch 1");
+    assert!(!app.scene().contains("workspace create "));
+    send_key(&mut app, 0x35, 0);
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
+#[test]
+fn return_creates_one_plain_workspace_and_does_not_fall_through_to_refresh() {
+    let host = Client::new();
+    terminal_in(&host, "Notes", "Original");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 820 620");
+    until(|| app.scene().contains("project-row Notes "));
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-shared "));
+    app.ask("commit Reading notes");
+    assert!(app.scene().contains("workspace create "));
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("workspace-row Reading notes ") && app.scene().contains("pane 2 "));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+    assert!(host.ok(&["projects", "list"]).contains("Reading notes"));
+}
+
+#[test]
+fn visible_workspace_action_opens_the_selected_project_and_preserves_the_written_name() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 820 620");
+    until(|| app.scene().contains("project-row Orbit "));
+    app.ask("leave");
+    until(|| app.scene().contains("button nav-new-workspace "));
+    let scene = app.scene();
+    assert!(scene.contains("project-create Orbit ") && !scene.contains("project-add Orbit "), "{scene}");
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace title "));
+    assert!(app.scene().contains("workspace-base main\n"));
+    app.ask("commit Sidebar review");
+    assert!(app.scene().contains("workspace-branch ms/sidebar-review"));
+    app.click("workspace create");
+    until(|| app.scene().contains("pane 2 "));
+    until(|| app.scene().contains("workspace-row Sidebar review "));
+    assert_eq!(git(&host, &["branch", "--show-current"]).trim(), "main");
+    app.click("workspace-row main");
+    until(|| app.scene().contains("pane 1 "));
+    app.click("workspace-row Sidebar review");
+    until(|| app.scene().contains("pane 2 "));
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base ms/sidebar-review\n"));
+    send_key(&mut app, 0x35, 0);
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
+#[test]
 fn cancelling_a_pull_request_workspace_keeps_tasks_and_creates_no_checkout_or_terminal() {
     let host = Client::new();
     github_fixture(&host);
@@ -246,7 +326,7 @@ fn a_saved_project_starts_an_agent_on_the_selected_computer_and_base_after_cd() 
 }
 
 #[test]
-fn a_closed_board_card_can_start_a_workspace_once_its_first_commit_exists() {
+fn a_closed_board_card_can_share_a_folder_or_create_a_worktree_after_the_first_commit() {
     let host = Client::new();
     github_fixture(&host);
     host.ok(&["close", "1"]);
@@ -261,14 +341,18 @@ fn a_closed_board_card_can_start_a_workspace_once_its_first_commit_exists() {
     app.click("button nav-board");
     until(|| app.scene().contains("board-card Notes "));
     app.click("board-card Notes");
-    assert!(!app.scene().contains("board new "));
+    app.click("board new");
+    until(|| app.scene().contains("workspace-shared "));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("board new "));
     app.click("board-card main");
     let scene = app.scene();
     assert!(scene.contains("board new "), "{scene}");
     maybe_save_frame(&mut app, &host.0, "new-from-board");
     app.click("board new");
-    until(|| app.scene().contains("workspace-error NoHistory"));
-    assert!(!app.scene().contains("workspace create "));
+    until(|| app.scene().contains("workspace-shared "));
+    assert!(app.scene().contains("workspace create "));
+    assert!(!app.scene().contains("workspace-branch "));
     maybe_save_frame(&mut app, &host.0, "first-commit");
     assert_eq!(host.ok(&["layout"]), "");
     commit(&host);
@@ -278,6 +362,45 @@ fn a_closed_board_card_can_start_a_workspace_once_its_first_commit_exists() {
     app.click("workspace create");
     until(|| app.scene().contains("pane 2 ") && !app.scene().contains("board-card "));
     assert!(host.ok(&["projects", "list"]).contains("ms/index-cleanup"));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+}
+
+#[test]
+fn board_creation_and_open_folder_preserve_the_selected_card_filter_and_other_terminal_on_cancel() {
+    let host = Client::new();
+    terminal_in(&host, "Studio", "Original");
+    let other = host.0.join("Notes");
+    std::fs::create_dir(&other).unwrap();
+    let all = host.ok(&["projects", "add", other.to_str().unwrap()]);
+    let notes = all.rsplit_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 820 620");
+    until(|| app.scene().contains("project-row Studio "));
+    app.ask("commit keep this draft");
+    app.click("button nav-board");
+    until(|| app.scene().contains("board-card Notes "));
+    app.click("board query");
+    app.ask("commit notes");
+    app.click("board-card Notes");
+    for width in [1280, 820, 389, 320] {
+        app.ask(&format!("resize {width} 620"));
+        let before = app.scene();
+        assert!(before.contains("page open-folder ") && before.contains("board new "), "{before}");
+        app.click("page open-folder");
+        until(|| app.scene().contains("workspace openfolder "));
+        send_key(&mut app, 0x35, 0);
+        let after = app.scene();
+        assert!(after.contains("board new ") && !after.contains("board-card Studio "), "{after}");
+        app.click("board new");
+        until(|| app.scene().contains(&format!("workspace-shared {notes}")));
+        send_key(&mut app, 0x35, 0);
+        let after = app.scene();
+        assert!(after.contains("board new ") && !after.contains("board-card Studio "), "{after}");
+        assert_eq!(host.ok(&["projects", "list"]), all);
+    }
+    app.click("page close");
+    app.ask("commit !");
+    until(|| host.ok(&["read", "1"]).contains("keep this draft!"));
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
 }
 

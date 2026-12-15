@@ -168,6 +168,7 @@ impl Scene {
         });
         let title = match tool {
             Tool::Bots if short && pages.bots.form.is_some() => "Bot details",
+            Tool::Board if area.width < px(355.) => "Board",
             Tool::Board => "Workspace board",
             Tool::Tasks => "GitHub tasks",
             _ => tool.label(),
@@ -197,10 +198,6 @@ impl Scene {
             x: close.x - px(34.),
             ..close
         };
-        let add = Rect {
-            x: refresh.x - px(33.),
-            ..close
-        };
         let can_add = bar.projects.ready
             && !bar.projects.workspaces.is_empty()
             && (tool == Tool::Board
@@ -208,31 +205,63 @@ impl Scene {
         for (button, key, r, icon) in [
             (Action::Close, "page close", close, Icon::Close),
             (Action::Refresh, "page refresh", refresh, Icon::Refresh),
-            (Action::Add, "page add", add, Icon::Plus),
         ] {
-            if button == Action::Add && !can_add {
-                continue;
-            }
             self.control(key, r, button.clone());
             let mut p = self.paint();
             if pages.hover.as_ref() == Some(&button) {
                 p.fill(r, 5., c.tile);
             }
-            p.icon(
-                r,
-                icon,
-                if button == Action::Add {
-                    theme.accent()
-                } else {
-                    c.secondary
-                },
+            p.icon(r, icon, c.secondary);
+        }
+        // A board creates a workspace. Opening a folder is a different
+        // action, including for a selected card with no Git checkout.
+        let mut add = refresh;
+        if can_add {
+            if tool == Tool::Board {
+                let wide = header.width >= px(512.);
+                let width = px(if wide { 108. } else { 28. });
+                add = Rect { x: add.x - px(7.) - width, width, ..close };
+                self.control("page open-folder", add, Action::OpenFolder);
+                if pages.hover == Some(Action::OpenFolder) {
+                    self.paint().fill(add, 5., c.tile);
+                }
+                self.paint().icon(Rect { width: px(28.), ..add }, Icon::Folder, c.secondary);
+                if wide {
+                    self.paint().text(
+                        Rect { x: add.x + px(27.), width: width - px(27.), ..add },
+                        "Open folder", Style::Message, Align::Start, c.label,
+                    );
+                }
+            }
+            let small = header.width < px(if tool == Tool::Board { 411. } else { 264. });
+            let (label, width) = match (small, tool) {
+                (true, _) => ("New", 62.),
+                (false, Tool::Board) => ("New workspace", 138.),
+                _ => ("New bot", 90.),
+            };
+            let width = px(width);
+            add = Rect { x: add.x - px(8.) - width, width, ..close };
+            let (key, button) = match (tool, &pages.selected) {
+                (Tool::Board, Some(id)) => ("board new", Action::NewWorkspace(id.clone())),
+                _ => ("page add", Action::Add),
+            };
+            let over = pages.hover.as_ref() == Some(&button);
+            self.control(key, add, button);
+            let mut p = self.paint();
+            let ink = theme.accent();
+            p.fill(add, 6., tint(ink, if over { 60 } else { 32 }));
+            p.icon(Rect { width: px(28.), ..add }, Icon::Plus, ink);
+            p.text(
+                Rect { x: add.x + px(26.), width: width - px(26.), ..add },
+                label, Style::Title, Align::Start, ink,
             );
         }
-        let add = if can_add { add } else { refresh };
         let width = (add.x - header.x - px(8.)).min(px(match tool {
             Tool::Bots if short => 96.,
             Tool::Bots => 62.,
             Tool::Tasks => 124.,
+            Tool::Board if area.width < px(355.) => 62.,
+            Tool::Board if compact => 136.,
             _ => 174.,
         }));
         self.paint().text(

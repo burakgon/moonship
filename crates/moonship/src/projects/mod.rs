@@ -15,6 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 pub const REQUEST_LIMIT: usize = 32 << 10;
+pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
@@ -34,11 +35,16 @@ fn valid_label(s: &str, limit: usize) -> bool {
         && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
+pub(crate) fn valid_title(s: &str) -> bool {
+    !s.is_empty() && s.trim() == s && valid_label(s, 512)
+}
+
 const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
   list                                  show saved workspaces, bots and agents
   add PATH                              remember a folder on this computer
   open ID                               start a shell in this workspace
+  share ID NAME                         start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
   create ID NAME [--base KEY] [--agent PROGRAM] [--link OWNER/REPO#N]
                                         create a worktree and open its first tab
@@ -102,8 +108,20 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn run(mut stream: UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
-    if matches!(args, ["folder" | "open-created" | "creation-slot", ..]) {
+pub fn run(stream: UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
+    dispatch(stream, if remote { Route::Remote } else { Route::Local }, args)
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Route {
+    Local,
+    Remote,
+    ServingBridge,
+}
+
+fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
+    let remote = route == Route::Remote;
+    if matches!(args, ["with-titles" | "folder" | "open-created" | "creation-slot", ..]) {
         return Err("Unknown Projects command.".into());
     }
     if !remote && let ["bases", id] = args {
@@ -128,7 +146,7 @@ pub fn run(mut stream: UnixStream, remote: bool, args: &[&str]) -> Result<String
         let folder = exchange(&mut stream, false, &["folder", id])?;
         github::check_link(&folder, link)?;
     }
-    exchange(&mut stream, remote, args)
+    transact(&mut stream, route, args)
 }
 
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
@@ -136,7 +154,18 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 }
 
 fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
-    let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
+    transact(stream, if remote { Route::Remote } else { Route::Local }, args)
+}
+
+fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
+    let remote = route == Route::Remote;
+    // Only the worker and its own Core use the binary snapshot. A Bridge
+    // continues to exchange ordinary commands and version-one JSON.
+    let titles = !remote && matches!(args.first().copied(),
+        Some("list" | "add" | "forget" | "move" | "link" | "bot-add" | "bot-edit" | "bot-remove" | "bot-stop" | "bot-schedule")
+    );
+    let prefix = titles.then_some("with-titles");
+    let request = Request::Projects(Call(prefix.into_iter().chain(args.iter().copied()).map(str::to_owned).collect()));
     let frame = request.encode();
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
@@ -153,7 +182,17 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
     wire::send(stream, &frame).map_err(|_| fail)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
-        Some(Reply::ProjectSnapshot(snapshot)) if !remote => Ok(snapshot.json()),
+        Some(Reply::ProjectSnapshot(snapshot)) if !remote => snapshot.json(route == Route::ServingBridge),
+        Some(Reply::Text { text }) if remote && text.contains(r#""workspaceCatalog":"#) => {
+            let value = crate::json::parse(&text).ok_or(fail)?;
+            match value.get("workspaceCatalog") {
+                Some(catalog) if catalog.get("workspaces").is_some()
+                    && catalog.get("workspaceCatalog").is_none() =>
+                    Ok(text[catalog.start..catalog.end].to_owned()),
+                Some(_) => Err(fail.into()),
+                None => Ok(text),
+            }
+        }
         Some(Reply::Text { text }) => Ok(text),
         Some(Reply::Failed { reason }) if reason == "malformed request" => Err(UPDATE.into()),
         Some(Reply::Failed { reason }) if reason.len() <= 512 && !reason.chars().any(char::is_control) => Err(reason),
@@ -164,7 +203,7 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new().name("projects".into()).spawn(move || {
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
-        let reply = match run(core, false, &args) {
+        let reply = match dispatch(core, Route::ServingBridge, &args) {
             Ok(text) => Reply::Text { text },
             Err(reason) => Reply::Failed { reason },
         };

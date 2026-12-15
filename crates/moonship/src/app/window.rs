@@ -1898,6 +1898,7 @@ impl Viewer {
                                 self.open_file(view, id, None);
                             }
                         }
+                        Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::Workspaces | Command::OpenFolder => {
                             let id = self.bar.as_ref().and_then(Bar::focus);
                             self.open_workspaces(view, id.unwrap_or(0), id.is_none() || command == Command::OpenFolder);

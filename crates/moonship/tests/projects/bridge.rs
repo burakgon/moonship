@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminals() {
+    let (there, here) = (Host::new(), Host::new());
+    let (main, _) = there.with_bot();
+    here.bridge_to(&there);
+    there.ok(&["projects", "open", &main]);
+    there.ok(&["projects", "share", &main, "Review"]);
+    let listing = there.ok(&["projects", "list"]);
+    let second = field(listing.split_once(main.as_str()).unwrap().1, "id");
+    let note = r#"Look at "workspace" and "shared":true."#;
+    let detailed = there.ok(&["projects", "bot-add", second, "Review bot", "local", note]);
+    // One ordinary list call. Legacy decoders reject a repeated folder,
+    // duplicate terminal ownership or an unknown workspace on any bot.
+    let mut call = vec![56];
+    call.extend(1u32.to_le_bytes());
+    call.extend(4u32.to_le_bytes());
+    call.extend(b"list");
+    let raw = here.frame(&call).read();
+    assert_eq!(raw[0], 18);
+    let json = std::str::from_utf8(&raw[5..]).unwrap();
+    let (legacy, nested) = json.split_once(r#","workspaceCatalog":"#).expect("missing separate catalog");
+    assert_eq!(nested.strip_suffix('}'), Some(detailed.as_str()));
+    assert_eq!(legacy.matches(r#""folder":"#).count(), 1);
+    assert!(legacy.contains(r#""terminals":[1,2]"#));
+    assert_eq!(legacy.matches(&format!(r#""workspace":"{main}""#)).count(), 2);
+    assert!(!legacy.contains(second));
+    assert!(legacy.contains(r#"Look at \"workspace\" and \"shared\":true."#));
+    assert_eq!(here.ok(&["--on", "studio", "projects", "list"]), detailed);
+    let updated = here.ok(&["--on", "studio", "projects", "move", second, "review"]);
+    assert_eq!(updated, there.ok(&["projects", "list"]));
+    assert_eq!(updated.matches(r#""stage":"review""#).count(), 1);
+}
+
+#[test]
+fn shared_folder_program_opens_in_the_chosen_workspace_or_nowhere() {
+    fn string(frame: &mut Vec<u8>, value: &str) {
+        frame.extend((value.len() as u32).to_le_bytes());
+        frame.extend(value.as_bytes());
+    }
+    let (there, here) = (Host::new(), Host::new());
+    let folder = there.0.join("Design notes");
+    std::fs::create_dir(&folder).unwrap();
+    here.bridge_to(&there);
+    let first = there.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&first, "id");
+    there.ok(&["projects", "share", id, "Review"]);
+    let saved = there.ok(&["projects", "list"]);
+    let review = field(saved.split_once(id).unwrap().1, "id");
+    let launch = |workspace: &str, cwd: &str| {
+        let mut frame = vec![58];
+        string(&mut frame, workspace);
+        frame.extend(3u32.to_le_bytes());
+        for arg in ["/bin/sh", "-c", r#"test "$PWD" = "$HOME/Design notes" && echo chosen-folder; exec cat"#] {
+            string(&mut frame, arg);
+        }
+        string(&mut frame, cwd);
+        frame.extend(1u32.to_le_bytes());
+        string(&mut frame, "HOME=/not-the-host");
+        here.frame(&frame).read()
+    };
+    let cwd = folder.to_str().unwrap();
+    for (workspace, path) in [(review, there.0.to_str().unwrap()), (review, ""), ("stale", cwd)] {
+        assert_eq!(launch(workspace, path)[0], 4);
+    }
+    assert_eq!(there.ok(&["projects", "list"]), saved);
+    assert_eq!(launch(review, cwd), [1, 2, 0, 0, 0]);
+    until(|| there.ok(&["read", "2"]).contains("chosen-folder"));
+    let now = there.ok(&["projects", "list"]);
+    assert!(now.split_once(review).unwrap().1.contains(r#""terminals":[1,2]"#), "{now}");
+    assert!(!there.ok(&["layout"]).contains("helper"));
+    std::fs::rename(&folder, there.0.join("Moved")).unwrap();
+    assert_eq!(launch(review, cwd)[0], 4);
+}
+
+#[test]
 fn bridge_projects_are_scoped_to_the_selected_computer_even_when_numbers_and_names_match() {
     let (there, here) = (Host::new(), Host::new());
     let local = here.0.join("Orbit");

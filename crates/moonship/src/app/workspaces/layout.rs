@@ -299,6 +299,8 @@ impl Workspaces {
         let gap = px(if compact || narrow { 10. } else { 20. });
         let browsing = self.page == Page::Browse;
         let creating = self.page == Page::Create;
+        let sharing = creating && self.sharing() && self.pending.is_none();
+        let unborn = sharing && self.source.as_ref().is_some_and(|s| s.git);
         let search = matches!(self.page, Page::List | Page::Bases);
         let head = px(if compact { 54. } else { 74. });
         let input = if browsing {
@@ -319,6 +321,8 @@ impl Workspaces {
         .clamp(2, 6) as i32;
         let desired = if browsing && !self.starting() {
             head + input + foot + 5 * height + px(8.)
+        } else if sharing {
+            head + foot + px(if unborn { 186. } else { 144. })
         } else if self.pending.is_some() || self.project.is_none() {
             px(240.)
         } else if creating {
@@ -408,7 +412,7 @@ impl Workspaces {
         t.p.fill(icon, 11., tint(c.status[1], 32));
         t.p.icon(
             icon,
-            if browsing { Icon::Folder } else { Icon::Branch },
+            if browsing { Icon::Folder } else if sharing { Icon::Workspace } else { Icon::Branch },
             c.status[1],
         );
         let label = rect(x + px(46.), y + head / 2 - px(21.), full - px(82.), px(23.));
@@ -568,6 +572,44 @@ impl Workspaces {
                     c.status[4],
                 );
             }
+        } else if sharing {
+            let start = y + head;
+            let room = bottom - start;
+            let label = if room >= px(126.) { px(23.) } else { 0 };
+            if label > 0 {
+                t.p.text(row(start, label), "Workspace name", Style::Heading, Align::Start, c.label);
+            }
+            let title = row(start + label, (room / 3).clamp(px(24.), px(39.)));
+            let (caret, r) = t.entry(title, Title, &self.title, "Workspace name");
+            cursor = caret;
+            field = Some(r);
+            let first = title.y + title.height + px(5.);
+            let issue = self.problem.or_else(|| self.shared_title().err());
+            let hint = match issue {
+                Some(Issue::Conflict) => "This workspace name is already in use.",
+                Some(Issue::Invalid) => "Enter a short workspace name.",
+                Some(Issue::Check) => "Check Projects before trying again.",
+                Some(e) => e.message(),
+                None => "Separate terminals, shared files.",
+            };
+            let line = ((bottom - first) / if unborn { 3 } else { 2 }).clamp(px(16.), px(30.));
+            let ink = if issue.is_some() { c.status[4] } else { c.label };
+            t.p.text(row(first, line), hint, Style::Entry, Align::Start, ink);
+            let after = if unborn && room >= px(84.) {
+                let refresh = rect(end - px(34.), first + line, px(34.), line);
+                let tip = if narrow { "Commit first for a separate branch." } else { "Make the first commit to start a separate branch." };
+                t.p.text(rect(x, first + line, full - px(38.), line), tip, Style::Message, Align::Start, c.secondary);
+                t.icon(Refresh, refresh, Icon::Refresh);
+                first + line * 2
+            } else {
+                first + line
+            };
+            if bottom - after >= px(17.) {
+                let path = compact_path(&visible(&self.folder), full, scale);
+                t.p.text(row(after, bottom - after), &path, Style::Code, Align::Start, c.secondary);
+            }
+            t.button(Back, left(84.), "Cancel", false, true);
+            t.button(Create, right(172.), if full < px(252.) { "Create" } else { "Create workspace" }, true, issue.is_none());
         } else if self.pending.is_some() || project.is_none() {
             let area = rect(x, y + head, full, bottom - y - head);
             let msg = if self.starting() {
@@ -710,14 +752,8 @@ impl Workspaces {
                 t.button(Back, left(84.), if self.source.is_some() { "Cancel" } else { "Back" }, false, true);
                 t.button(
                     Create,
-                    right(if narrow { 164. } else { 212. }),
-                    if narrow {
-                        "Create workspace"
-                    } else if cfg!(target_os = "macos") {
-                        "Create workspace    ⌘↵"
-                    } else {
-                        "Create workspace    Ctrl+Enter"
-                    },
+                    right(172.),
+                    if full < px(252.) { "Create" } else { "Create workspace" },
                     true,
                     self.valid_name().is_ok(),
                 );

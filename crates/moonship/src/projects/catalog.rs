@@ -11,7 +11,8 @@ use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const VERSION: u8 = 1;
+const ORIGINAL: u8 = 1;
+const TITLES: u8 = 2;
 const MAX_BYTES: usize = 1 << 20;
 const MAX_WORKSPACES: usize = 1024;
 pub(super) const FULL: &str = "Projects is full. Forget a closed workspace first.";
@@ -27,6 +28,9 @@ struct Workspace {
     folder: String,
     stage: String,
     issue: String,
+    title: String,
+    // Only the original card receives new, unparented shells from this path.
+    additional: bool,
 }
 
 impl Workspace {
@@ -45,22 +49,43 @@ impl Workspace {
         if !issue.is_empty() && super::github::issue(&issue).is_none() {
             return None;
         }
-        Some(Self { id, folder, stage, issue })
+        Some(Self { id, folder, stage, issue, title: String::new(), additional: false })
     }
 
-    fn json(&self, terminals: &[u32]) -> String {
+    fn write_title(&self, w: &mut Writer) {
+        w.u32(self.additional as u32).str(&self.title);
+    }
+
+    fn read_title(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        self.additional = match r.u32()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        self.title = r.str()?;
+        ((!self.additional && self.title.is_empty()) || super::valid_title(&self.title)).then_some(())
+    }
+
+    fn json(&self, terminals: &[u32], shared: bool, checkout: Option<&(String, String)>) -> String {
         let basename = |path: &str| Path::new(path).file_name().and_then(|p| p.to_str()).unwrap_or("/").to_owned();
-        let checkout = super::checkout::describe(&self.folder);
         let git = checkout.is_some();
-        let (root, branch) = checkout.unwrap_or_else(|| (self.folder.clone(), String::new()));
-        let project = quoted(&basename(&root));
-        let name = if branch.is_empty() { quoted(&basename(&self.folder)) } else { quoted(&branch) };
-        let (id, root, folder, branch) = (quoted(&self.id), quoted(&root), quoted(&self.folder), quoted(&branch));
+        let (root, branch) = checkout.map(|(path, name)| (path.as_str(), name.as_str()))
+            .unwrap_or((&self.folder, ""));
+        let project = quoted(&basename(root));
+        let name = if !self.title.is_empty() {
+            quoted(&self.title)
+        } else if branch.is_empty() {
+            quoted(&basename(&self.folder))
+        } else {
+            quoted(branch)
+        };
+        let (id, root, folder, branch) = (quoted(&self.id), quoted(root), quoted(&self.folder), quoted(branch));
         let stage = &self.stage;
         let issue = quoted(&self.issue);
         let terminals = terminals.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let sharing = if shared { r#","shared":true"# } else { "" };
         format!(
-            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{stage}","terminals":[{terminals}],"issue":{issue}}}"#
+            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{stage}","terminals":[{terminals}],"issue":{issue}{sharing}}}"#
         )
     }
 }
@@ -71,6 +96,7 @@ impl Workspace {
 pub(crate) struct Snapshot {
     rows: Vec<(Workspace, Vec<u32>)>,
     bots: String,
+    pub(crate) titles: bool,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -90,6 +116,13 @@ impl Snapshot {
             }
         }
         w.str(&self.bots);
+        // Keep the original private reply byte-for-byte for older windows.
+        if self.titles {
+            w.u32(TITLES.into());
+            for (workspace, _) in &self.rows {
+                workspace.write_title(w);
+            }
+        }
     }
 
     pub fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -107,18 +140,83 @@ impl Snapshot {
             let terminals = (0..count).map(|_| r.u32()).collect::<Option<_>>()?;
             rows.push((entry, terminals));
         }
-        Some(Self { rows, bots: r.str()? })
+        let bots = r.str()?;
+        let titles = !r.0.is_empty();
+        if titles {
+            if r.u32()? != u32::from(TITLES) {
+                return None;
+            }
+            for (workspace, _) in &mut rows {
+                workspace.read_title(r)?;
+            }
+        }
+        Some(Self { rows, bots, titles })
     }
 
-    pub(super) fn json(&self) -> String {
-        let rows = self.rows.iter().map(|(w, ids)| w.json(ids)).collect::<Vec<_>>();
-        let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>();
-        format!(
-            r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{}]}}"#,
-            rows.join(","),
-            self.bots,
-            agents.join(",")
-        )
+    pub(super) fn json(&self, bridge: bool) -> Result<String, String> {
+        // A folder can own several independent groups of tabs. Inspect it
+        // once, so changes to HEAD cannot give them inconsistent branches.
+        let mut folders = BTreeMap::new();
+        for (w, _) in &self.rows {
+            let entry = folders.entry(&w.folder).or_insert_with(|| (super::checkout::describe(&w.folder), w, 0));
+            if !w.additional {
+                entry.1 = w;
+            }
+            entry.2 += 1;
+        }
+        let rows = self.rows.iter().map(|(w, ids)| {
+            let (checkout, _, count) = &folders[&w.folder];
+            w.json(ids, *count > 1, checkout.as_ref())
+        }).collect::<Vec<_>>();
+        let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+        let support = if self.titles { r#","sharedWorkspaces":true"# } else { "" };
+        let catalog = format!(
+            r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{agents}]{support}}}"#,
+            rows.join(","), self.bots
+        );
+        if !bridge || folders.len() == self.rows.len() {
+            return Ok(catalog);
+        }
+
+        // Clients through 0.15.8 require unique folders, including in the
+        // reply to a mutation. Keep every terminal and use the same stable
+        // representative for bot references. New clients read the complete
+        // catalog from this same snapshot, without a second request.
+        let mut aliases = BTreeMap::new();
+        let mut terminals = BTreeMap::<_, Vec<u32>>::new();
+        for (w, ids) in &self.rows {
+            let primary = folders[&w.folder].1;
+            aliases.insert(w.id.as_str(), primary.id.as_str());
+            terminals.entry(&w.folder).or_default().extend(ids);
+        }
+        let mut unique = Vec::new();
+        for (w, _) in &self.rows {
+            let (checkout, primary, _) = &folders[&w.folder];
+            if w.id == primary.id {
+                let ids = terminals.get_mut(&w.folder).unwrap();
+                ids.sort_unstable();
+                unique.push(w.json(ids, false, checkout.as_ref()));
+            }
+        }
+        let bots = self.grouped_bots(&aliases).ok_or(super::CHECK)?;
+        Ok(format!(
+            r#"{{"version":1,"workspaces":[{}],"bots":{bots},"agents":[{agents}],"workspaceCatalog":{catalog}}}"#,
+            unique.join(",")
+        ))
+    }
+
+    fn grouped_bots(&self, aliases: &BTreeMap<&str, &str>) -> Option<String> {
+        let mut bots = format!("[{}]", self.bots);
+        let crate::json::Kind::Array(rows) = crate::json::parse(&bots)?.kind else { return None };
+        for bot in rows.iter().rev() {
+            let value = bot.get("workspace")?;
+            let id = value.as_str()?;
+            let primary = *aliases.get(id)?;
+            if primary != id {
+                bots.replace_range(value.start..value.end, &quoted(primary));
+            }
+        }
+        Some(bots)
     }
 }
 
@@ -140,14 +238,18 @@ impl Data {
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
         let bots = self.bots.iter().map(Bot::json).collect::<Vec<_>>().join(",");
-        Snapshot { rows, bots }
+        Snapshot { rows, bots, titles: false }
     }
 
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(VERSION).u32(self.workspaces.len() as u32);
+        let titles = self.workspaces.iter().any(|entry| !entry.title.is_empty());
+        w.tag(if titles { TITLES } else { ORIGINAL }).u32(self.workspaces.len() as u32);
         for entry in &self.workspaces {
             entry.write(&mut w);
+            if titles {
+                entry.write_title(&mut w);
+            }
         }
         w.u32(self.bots.len() as u32);
         for bot in &self.bots {
@@ -158,17 +260,30 @@ impl Data {
 
     fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
-        if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
+        if r.u32()? as usize != r.0.len() {
             return None;
         }
+        let titles = match r.u8()? {
+            ORIGINAL => false,
+            TITLES => true,
+            _ => return None,
+        };
         let n = r.u32()? as usize;
         if n > MAX_WORKSPACES {
             return None;
         }
-        let workspaces: Vec<_> = (0..n).map(|_| Workspace::read(&mut r)).collect::<Option<_>>()?;
+        let mut workspaces = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut workspace = Workspace::read(&mut r)?;
+            if titles {
+                workspace.read_title(&mut r)?;
+            }
+            workspaces.push(workspace);
+        }
         let (mut ids, mut folders) = (BTreeSet::new(), BTreeSet::new());
         for workspace in &workspaces {
-            if !ids.insert(&workspace.id) || !folders.insert(&workspace.folder) {
+            let group = workspace.additional.then(|| workspace.title.to_lowercase());
+            if !ids.insert(&workspace.id) || !folders.insert((&workspace.folder, group)) {
                 return None;
             }
         }
@@ -244,7 +359,8 @@ impl Catalog {
         let folders = self.data.workspaces.iter().rev();
         let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (w.folder.as_str(), true));
         let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (w.folder.as_str(), false));
-        self.heads.refresh(kq, following, priority.chain(saved));
+        let mut seen = BTreeSet::new();
+        self.heads.refresh(kq, following, priority.chain(saved).filter(|(path, _)| seen.insert(*path)));
     }
 
     pub fn revision(&self) -> u64 {
@@ -594,9 +710,11 @@ impl Catalog {
 
     /// A forgotten worktree and a missing folder are different. Block Git
     /// creation while another card still owns the chosen location.
-    pub fn creation_slot(&self, source: &str, folder: &str, issue: &str) -> Result<bool, String> {
+    pub fn creation_slot(&self, source: &str, folder: &str, issue: &str, title: &str) -> Result<bool, String> {
         self.folder(source)?;
-        if !path_ok(folder) || !issue.is_empty() && super::github::issue(issue).is_none() {
+        if !path_ok(folder) || !issue.is_empty() && super::github::issue(issue).is_none()
+            || !title.is_empty() && !super::valid_title(title)
+        {
             return Err(DIRECTORY.into());
         }
         if self.data.workspaces.iter().any(|w| w.folder == folder) {
@@ -604,7 +722,13 @@ impl Catalog {
         }
         // The encoded count has fixed width, as does a receipt. Include
         // the four length prefixes, stage and optional local link.
-        let extra = 4 * 4 + 32 + folder.len() + "doing".len() + issue.len();
+        let mut extra = 4 * 4 + 32 + folder.len() + "doing".len() + issue.len();
+        // The first saved title adds a flag and a length to every existing row.
+        if self.data.workspaces.iter().any(|w| !w.title.is_empty()) {
+            extra += 8 + title.len();
+        } else if !title.is_empty() {
+            extra += 8 * (self.data.workspaces.len() + 1) + title.len();
+        }
         if self.data.workspaces.len() >= MAX_WORKSPACES || self.data.encode().len() + extra > MAX_BYTES {
             return Err(FULL.into());
         }
@@ -613,7 +737,7 @@ impl Catalog {
 
     /// A new checkout and its optional local task reference become visible
     /// in the same catalog revision. Never replace a pre-existing card.
-    pub fn remember_created(&mut self, source: &str, folder: &str, issue: &str) -> Result<String, String> {
+    pub fn remember_created(&mut self, source: &str, folder: &str, issue: &str, title: &str) -> Result<String, String> {
         let origin = self.folder(source)?;
         let path = Path::new(folder);
         if !path_ok(folder) || path.canonicalize().as_deref().ok() != Some(path)
@@ -625,17 +749,41 @@ impl Catalog {
         let (parent, _) = super::checkout::describe(&origin).ok_or(STALE)?;
         if root != parent || origin == folder
             || branch.strip_prefix("ms/") != path.file_name().and_then(|s| s.to_str())
+            || !title.is_empty() && (!super::valid_title(title)
+                || branch.strip_prefix("ms/") != Some(crate::review::workspaces::slug(title).as_str()))
             || self.data.workspaces.iter().any(|w| w.folder == folder)
         {
             return Err(STALE.into());
         }
-        self.insert(folder, issue)
+        self.add(folder, issue, title, false)
     }
 
     fn insert(&mut self, folder: &str, issue: &str) -> Result<String, String> {
-        if let Some(workspace) = self.data.workspaces.iter().find(|w| w.folder == folder) {
+        if let Some(workspace) = self.data.workspaces.iter().find(|w| w.folder == folder && !w.additional) {
             return Ok(workspace.id.clone());
         }
+        self.add(folder, issue, "", false)
+    }
+
+    /// Sharing is always an explicit request. Ordinary shell opens and
+    /// unlinked splits must never steal another group's terminals.
+    pub fn share(&mut self, source: &str, title: &str) -> Result<String, String> {
+        let folder = self.folder(source)?;
+        if !super::valid_title(title) {
+            return Err("Enter a workspace name on one line, up to 512 bytes.".into());
+        }
+        let key = title.to_lowercase();
+        let base = Path::new(&folder).file_name().and_then(|s| s.to_str()).unwrap_or("/");
+        if base.to_lowercase() == key
+            || self.data.workspaces.iter().any(|w| w.folder == folder && w.title.to_lowercase() == key)
+            || super::checkout::describe(&folder).is_some_and(|(_, branch)| branch.to_lowercase() == key)
+        {
+            return Err(super::NAME_USED.into());
+        }
+        self.add(&folder, "", title, true)
+    }
+
+    fn add(&mut self, folder: &str, issue: &str, title: &str, additional: bool) -> Result<String, String> {
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
         let mut data = self.data.clone();
         data.workspaces.push(Workspace {
@@ -643,6 +791,8 @@ impl Catalog {
             folder: folder.into(),
             stage: "doing".into(),
             issue: issue.into(),
+            title: title.into(),
+            additional,
         });
         self.save(data)?;
         Ok(id)

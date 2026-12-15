@@ -23,7 +23,7 @@ pub struct Jump {
     status_label: &'static str,
     icon: Icon,
     unread: bool,
-    resume: Option<[String; 2]>,
+    resume: Option<[String; 3]>,
 }
 
 struct Index {
@@ -136,7 +136,7 @@ impl Jump {
             context += " pinned sabitlenmiş";
         }
         if let Some(ws) = bar.projects.workspace(id) {
-            for value in [&ws.project, &ws.branch, &ws.issue] {
+            for value in [&ws.project, &ws.name, &ws.branch, &ws.issue] {
                 context.push(' ');
                 context.push_str(value);
             }
@@ -151,8 +151,8 @@ impl Jump {
             });
             if generic {
                 let program = title;
-                title = ws.project.clone();
-                if folder == title {
+                title = if ws.name != ws.branch { ws.title() } else { ws.project.clone() };
+                if folder == title || folder == ws.project {
                     folder.clear()
                 }
                 if !program.is_empty() {
@@ -162,7 +162,10 @@ impl Jump {
                     folder.push_str(&program);
                 }
             } else if !ws.project.is_empty() && folder != ws.project && title != ws.project {
-                folder = format!("{}  ·  {folder}", ws.project);
+                let label = if ws.name != ws.branch { ws.title() } else { ws.project.clone() };
+                folder = format!("{label}  ·  {folder}");
+            } else if ws.name != ws.project && ws.name != ws.branch && ws.name != title {
+                folder = ws.title();
             }
             if !ws.branch.is_empty() && ws.branch != folder && ws.branch != title {
                 folder.push_str("  ·  ");
@@ -206,13 +209,13 @@ impl Jump {
     }
 
     pub fn last_used(mut self, ws: &Workspace) -> Self {
-        self.resume = Some([fold(&ws.project), fold(&ws.branch)]);
+        self.resume = Some([fold(&ws.project), fold(&ws.name), fold(&ws.branch)]);
         self
     }
 
     pub fn document(route: &Connection, terminal: u32, ws: &Workspace, doc: Document) -> Self {
         let name = doc.path.rsplit('/').next().unwrap_or(&doc.path);
-        let mut folder = ws.project.clone();
+        let mut folder = if ws.name != ws.branch { ws.title() } else { ws.project.clone() };
         if !ws.branch.is_empty() {
             folder.push_str("  ·  ");
             folder.push_str(&ws.branch);
@@ -221,7 +224,7 @@ impl Jump {
             folder.push_str("  ·  ");
             folder.push_str(parent);
         }
-        let context = format!("{} {} {} {}", route.name(), computer(route), ws.project, ws.branch);
+        let context = format!("{} {} {} {} {}", route.name(), computer(route), ws.project, ws.name, ws.branch);
         Self {
             route: route.clone(),
             destination: Destination::Document { terminal, key: doc.key },
@@ -239,15 +242,12 @@ impl Jump {
     }
 
     pub fn saved(route: &Connection, bar: &Bar, ws: &Workspace) -> Self {
-        let title = if ws.branch.is_empty() {
-            ws.project.clone()
-        } else {
-            format!("{} · {}", ws.project, ws.name)
-        };
+        let title = ws.title();
         let context = format!(
-            "{} {} {} saved project workspace proje",
+            "{} {} {} {} saved project workspace proje",
             route.name(),
             computer(route),
+            ws.branch,
             ws.issue
         );
         let folder = bar.abbreviate(&ws.folder);

@@ -118,10 +118,11 @@ pub enum Command {
     Bots,
     ToggleInspector,
     WhatsNew,
+    NewWorkspace,
 }
 
 impl Command {
-    const ALL: [Command; 80] = [
+    const ALL: [Command; 81] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -202,6 +203,7 @@ impl Command {
         Command::Bots,
         Command::ToggleInspector,
         Command::WhatsNew,
+        Command::NewWorkspace,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {

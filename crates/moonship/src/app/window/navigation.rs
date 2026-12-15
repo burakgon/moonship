@@ -143,6 +143,7 @@ impl Viewer {
                         | Command::Settings
                         | Command::Review
                         | Command::Workspaces
+                        | Command::NewWorkspace
                         | Command::DevelopmentServers
                         | Command::ForwardedPorts
                         | Command::Computers

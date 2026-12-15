@@ -98,6 +98,14 @@ exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' M
     }
 
     fn client(&self, tag: u8, fields: &[u32]) -> Client {
+        let mut data = vec![tag];
+        for n in fields {
+            data.extend(n.to_le_bytes());
+        }
+        self.frame(&data)
+    }
+
+    fn frame(&self, data: &[u8]) -> Client {
         use std::io::Write;
         use std::os::unix::fs::FileTypeExt;
         let entry = std::fs::read_dir(self.0.join("r"))
@@ -107,12 +115,8 @@ exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' M
             .unwrap();
         let mut stream = std::os::unix::net::UnixStream::connect(entry.path()).unwrap();
         stream.set_read_timeout(Some(std::time::Duration::from_secs(4))).unwrap();
-        let mut data = vec![tag];
-        for n in fields {
-            data.extend(n.to_le_bytes());
-        }
         stream.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
-        stream.write_all(&data).unwrap();
+        stream.write_all(data).unwrap();
         Client(stream)
     }
 }

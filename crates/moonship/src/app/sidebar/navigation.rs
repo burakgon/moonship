@@ -12,6 +12,7 @@ pub enum Tool {
     Agents,
     NewAgent,
     Workspaces,
+    NewWorkspace,
     Files,
     Changes,
     Servers,
@@ -36,6 +37,7 @@ impl Tool {
             Self::Agents => Command::AgentInbox,
             Self::NewAgent => Command::NewTask,
             Self::Workspaces => Command::Workspaces,
+            Self::NewWorkspace => Command::NewWorkspace,
             Self::Files => Command::OpenFile,
             Self::Changes => Command::Review,
             Self::Servers => Command::DevelopmentServers,
@@ -60,6 +62,7 @@ impl Tool {
             Self::Agents => "Agents",
             Self::NewAgent => "New task",
             Self::Workspaces => "Workspaces",
+            Self::NewWorkspace => "New workspace",
             Self::Files => "Files",
             Self::Changes => "Changes",
             Self::Servers => "Servers",
@@ -83,7 +86,8 @@ impl Tool {
         match self {
             Self::Agents => "View agents, reply to questions and review results",
             Self::NewAgent => "Ask a question or start a new task in this project",
-            Self::Workspaces => "Switch folders, branches and worktrees",
+            Self::Workspaces => "Switch worktrees or open a folder",
+            Self::NewWorkspace => "Create a workspace in the current project",
             Self::Files => "Find or edit a project file",
             Self::Changes => "Review changes and give feedback to an agent",
             Self::Servers => "Preview a running development server",
@@ -108,6 +112,7 @@ impl Tool {
             Self::Agents => Icon::Agent,
             Self::NewAgent => Icon::Compose,
             Self::Workspaces => Icon::Workspace,
+            Self::NewWorkspace => Icon::Plus,
             Self::Files => Icon::Folder,
             Self::Changes => Icon::Branch,
             Self::Servers => Icon::Browser,
@@ -116,12 +121,12 @@ impl Tool {
             Self::Phone => Icon::Phone,
             Self::Panel => Icon::Inspector,
             Self::Search => Icon::Search,
-            Self::Projects => Icon::Projects,
+            Self::Projects => Icon::Workspace,
             Self::TerminalList => Icon::Prompt,
             Self::Board => Icon::Board,
             Self::Tasks => Icon::Tasks,
             Self::Bots => Icon::Bot,
-            Self::AddFolder => Icon::Plus,
+            Self::AddFolder => Icon::Folder,
             Self::Back => Icon::Left,
             Self::Forward => Icon::Right,
         }
@@ -137,8 +142,10 @@ pub(super) fn list_top(height: i32, scale: f64) -> i32 {
         size::HEAD
     } else if height < (330. * scale).round() as i32 {
         72.
-    } else {
+    } else if height < (370. * scale).round() as i32 {
         102.
+    } else {
+        138.
     };
     (points * scale).round() as i32
 }
@@ -237,9 +244,18 @@ impl Bar {
             let head = self.list_top() - px(30.);
             let to = side - px(size::PAD);
             let button = |i| Rect { x: to - i * px(26.), y: head, width: px(26.), height: px(26.) };
-            push(AddFolder, button(1));
-            push(Workspaces, button(2));
-            push(TerminalList, button(3));
+            if head >= px(100.) {
+                let start = rail.width + px(8.);
+                let dropdown = Rect { x: to - px(29.), y: px(72.), width: px(29.), height: px(30.) };
+                push(NewWorkspace, Rect { x: start, width: dropdown.x - start, ..dropdown });
+                push(Workspaces, dropdown);
+                push(AddFolder, Rect { x: to - px(65.), width: px(65.), ..button(1) });
+                push(TerminalList, Rect { x: to - px(93.), ..button(1) });
+            } else {
+                push(AddFolder, button(1));
+                push(Workspaces, button(2));
+                push(TerminalList, button(3));
+            }
             if head >= px(70.) {
                 push(
                     Search,
@@ -295,7 +311,7 @@ impl Bar {
             p.fill(Rect { x: rail.width - line, width: line, ..rail }, 0., c.rule);
             let start = rail.width + px(12.);
             p.text(
-                Rect { x: start, y: self.list_top() - px(30.), width: self.side() - px(94.) - start, height: px(26.) },
+                Rect { x: start, y: self.list_top() - px(30.), width: self.side() - px(105.) - start, height: px(26.) },
                 if self.project_mode() { "Projects" } else { "Terminals" },
                 Style::Caption,
                 Align::Start,
@@ -317,6 +333,22 @@ impl Bar {
                 _ => true,
             };
             let hover = enabled && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            let actions = self.list_top() >= px(130.);
+            if actions && tool == Tool::NewWorkspace {
+                let group = Rect { width: r.width + px(29.), ..r };
+                p.fill(group, 6., if hover { c.tile } else { c.group });
+                p.fill(Rect { x: r.x + r.width, y: r.y + px(6.), width: line, height: r.height - px(12.) }, 0., c.rule);
+                let (icon, label) = if self.creation_source().is_some() {
+                    (Icon::Plus, "New workspace")
+                } else if self.projects.workspaces.is_empty() {
+                    (Icon::Folder, "Open folder")
+                } else {
+                    (Icon::Board, "Choose project")
+                };
+                p.icon(Rect { x: r.x + px(4.), width: px(24.), ..r }, icon, accent);
+                p.text(Rect { x: r.x + px(31.), width: r.width - px(33.), ..r }, label, Style::Title, Align::Start, c.label);
+                continue;
+            }
             let active = if matches!(tool,Tool::Files|Tool::Servers|Tool::Ports|Tool::Changes) && self.inspector().is_some()
                 && !matches!(self.section,Some(Tool::Changes|Tool::Servers|Tool::Ports)) {
                 self.inspector_section.unwrap_or(Tool::Files)==tool
@@ -346,7 +378,13 @@ impl Bar {
                 p.find(r, "Quick open", key, ink);
                 continue;
             }
-            p.icon(r, tool.icon(), ink);
+            if actions && tool == Tool::AddFolder {
+                p.icon(Rect { width: px(24.), ..r }, tool.icon(), ink);
+                p.text(Rect { x: r.x + px(25.), width: r.width - px(25.), ..r }, "Open", Style::Caption, Align::Start, ink);
+                continue;
+            }
+            let icon = if actions && tool == Tool::Workspaces { Icon::Down } else { tool.icon() };
+            p.icon(r, icon, ink);
             if tool == Tool::Agents {
                 let (waiting, _) = self.navigation_counts();
                 if waiting > 0 {

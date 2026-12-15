@@ -14,9 +14,13 @@ impl Core {
             return Reply::Failed { reason: "Open Projects in the App or a shell.".into() };
         }
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
+        let (titles, args) = match args.as_slice() {
+            ["with-titles", rest @ ..] => (true, rest),
+            args => (false, args),
+        };
         // Check the user's snapshot and dispatch in the same Core turn.
         // A second client may already have answered a pending question.
-        let args = match args.as_slice() {
+        let args = match args {
             ["bot-run" | "bot-schedule", id, _, revision]
             | ["bot-edit", id, _, _, _, revision]
             | ["bot-remove", id, revision] => {
@@ -35,14 +39,21 @@ impl Core {
             ["bot-edit", id, ..] => self.edit_bot(id, args).map(Reply::ProjectSnapshot),
             ["bot-history", id] => self.projects.history(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
-            ["creation-slot", source, folder, link] => self.projects.creation_slot(source, folder, link)
+            ["creation-slot", source, folder, link, title @ ..] if title.len() <= 1 => self.projects
+                .creation_slot(source, folder, link, title.first().copied().unwrap_or(""))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["open", id] => self.open_workspace(id, "", "").map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
-            ["open-created", source, folder, link, agent, executable] => self
+            ["share", source, title] => self.projects.share(source, title.trim()).and_then(|id| {
+                let terminal = self.open_workspace(&id, "", "").map_err(|_| {
+                    "Workspace saved. Open it from Projects to retry the terminal.".to_owned()
+                })?;
+                Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
+            }),
+            ["open-created", source, folder, link, agent, executable, title @ ..] if title.len() <= 1 => self
                 .projects
-                .remember_created(source, folder, link)
+                .remember_created(source, folder, link, title.first().copied().unwrap_or(""))
                 .map(|id| {
                     // The card survives a missing or changed startup program.
                     let terminal = self.open_workspace(&id, agent, executable).unwrap_or(0);
@@ -51,6 +62,10 @@ impl Core {
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
         };
         match result {
+            Ok(Reply::ProjectSnapshot(mut snapshot)) => {
+                snapshot.titles = titles;
+                Reply::ProjectSnapshot(snapshot)
+            }
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
         }

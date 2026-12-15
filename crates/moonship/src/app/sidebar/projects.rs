@@ -23,6 +23,19 @@ enum Kind {
 }
 
 impl Bar {
+    pub fn creation_source(&self) -> Option<&Workspace> {
+        if !self.projects.ready {
+            return None;
+        }
+        if let Some(id) = self.focus() {
+            return self.projects.workspace(self.sidebar.helpers.root(id));
+        }
+        match &self.projects.workspaces[..] {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+
     /// Layout notifications can precede the workspace listing. Use the
     /// same live tab for the project tree, remote preview and board.
     pub fn workspace_terminal(&self, ws: &Workspace) -> Option<u32> {
@@ -301,15 +314,13 @@ impl Bar {
         if !self.projects.ready
             || self.drag.is_some()
             || matches!(row.kind, Kind::Terminal(_))
-            || row.kind == Kind::Single && !ws.git
+            || !self.projects.named_workspaces && !ws.git
         {
             return None;
         }
         let side = (24. * self.scale).round() as i32;
         let pad = (row.rect.height - side) / 2;
-        let end = self
-            .add_tab_slot(row)
-            .map_or(row.rect.x + row.rect.width - pad, |r| r.x);
+        let end = row.rect.x + row.rect.width - pad;
         Some(Rect {
             x: end - side,
             y: row.rect.y + pad,
@@ -319,8 +330,10 @@ impl Bar {
     }
 
     fn create_button(&self, row: &Place) -> Option<Rect> {
-        let (x, y) = self.pointer?;
-        row.rect.contains(x, y).then(|| self.create_slot(row))?
+        let active = row.selected.is_some() && row.selected == self.focus();
+        let hovered = self.pointer.is_some_and(|(x, y)| row.rect.contains(x, y));
+        (row.kind == Kind::Project || active && row.kind == Kind::Single || hovered)
+            .then(|| self.create_slot(row))?
     }
 
     fn add_tab_button(&self, row: &Place) -> Option<Rect> {
@@ -342,7 +355,7 @@ impl Bar {
         let size = (24. * self.scale).round() as i32;
         let pad = (row.rect.height - size) / 2;
         Some(Rect {
-            x: row.rect.x + row.rect.width - size - pad,
+            x: self.create_slot(row).map_or(row.rect.x + row.rect.width - pad, |r| r.x) - size,
             y: row.rect.y + pad,
             width: size,
             height: size,
@@ -405,7 +418,7 @@ impl Bar {
             let icon = if row.pinned.is_some() {
                 Icon::Pin
             } else if row.kind == Kind::Workspace {
-                Icon::Branch
+                if ws.git && ws.branch == ws.name { Icon::Branch } else { Icon::Workspace }
             } else {
                 Icon::Folder
             };
@@ -428,7 +441,7 @@ impl Bar {
                 }
                 p.icon(
                     button,
-                    if group { Icon::Plus } else { Icon::NewHelper },
+                    Icon::Plus,
                     if lit { c.label } else { c.secondary },
                 );
                 end = button.x - px(3.);
@@ -440,7 +453,7 @@ impl Bar {
                     if lit {
                         p.fill(button, 4., c.tile);
                     }
-                    p.icon(button, Icon::Plus, if lit { c.label } else { c.secondary });
+                    p.icon(button, Icon::Prompt, if lit { c.label } else { c.secondary });
                     end = end.min(button.x - px(3.));
                 }
                 let attention = ws
@@ -622,7 +635,7 @@ impl Bar {
         } else if row.kind == Kind::Project {
             Cow::Borrowed(&ws.root)
         } else if self.add_tab_button(row).is_some_and(|r| r.contains(x, y)) {
-            Cow::Owned(format!("New tab in {}", ws.folder))
+            Cow::Owned(format!("New terminal in {} · {}", ws.name, ws.folder))
         } else if row.selected.is_none() {
             Cow::Owned(format!("Open a terminal in {}", ws.folder))
         } else if ws.branch.is_empty() {

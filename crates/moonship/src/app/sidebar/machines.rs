@@ -284,7 +284,7 @@ impl Bar {
                 .zip(tabs)
                 .map(|(ws,members)| {
                     let title = if counts[&ws.root] > 1 {
-                        format!("{} · {}", ws.project, ws.name)
+                        ws.title()
                     } else {
                         ws.project.clone()
                     };
@@ -594,7 +594,7 @@ impl Bar {
                     let color = if &self.machines.active == n { accent } else { fg };
                     marks.push(icon(glyph, cx + px(2.), cy, color));
                 }
-                Action::New(n) if on_header || n == "local" => marks.push(icon(Icon::Plus, cx, cy, fg)),
+                Action::New(n) if on_header || n == "local" => marks.push(icon(Icon::Prompt, cx, cy, fg)),
                 Action::Manage(_) if on_header => marks.push(icon(Icon::More, cx, cy, fg)),
                 Action::Toggle(_, connect) if on_header => {
                     marks.push(icon(

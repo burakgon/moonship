@@ -137,6 +137,10 @@ fn empty() -> TextField {
 struct Source {
     id: String,
     label: String,
+    named: bool,
+    git: bool,
+    names: std::collections::BTreeSet<String>,
+    same_folder: bool,
     task: Option<LinkedTask>,
     initialized: bool,
 }
@@ -244,16 +248,87 @@ impl Workspaces {
         }
         ui
     }
-    pub fn create(view: View, ws: &Workspace, connection: Connection, task: Option<LinkedTask>) -> Self {
+    pub fn create(
+        view: View, ws: &Workspace, connection: Connection, task: Option<LinkedTask>, projects: &super::projects::Projects,
+    ) -> Self {
         let mut ui = Self::picker(0, ws.folder.clone(), connection);
+        let names = projects.workspaces.iter().filter(|row| row.root == ws.root)
+            .flat_map(|w| [&w.name, &w.branch, &w.project]).map(|s| s.to_lowercase()).collect();
         ui.source = Some(Source {
             id: ws.id.clone(),
             label: ws.project.clone(),
+            named: projects.named_workspaces,
+            git: ws.git,
+            names,
+            same_folder: false,
             task,
             initialized: false,
         });
-        ui.refresh(view);
+        if ws.git || !ui.offer_shared_folder() {
+            ui.refresh(view);
+        }
         ui
+    }
+
+    fn sharing(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.same_folder)
+    }
+
+    // Never substitute shared files after a failed worktree request.
+    // Only folder projects and repositories without a commit offer this
+    // form, before the user decides to start anything.
+    fn offer_shared_folder(&mut self) -> bool {
+        let Some(source) = &mut self.source else { return false };
+        if !source.named || source.task.is_some() {
+            return false;
+        }
+        source.same_folder = true;
+        if !source.initialized {
+            let mut number = 1;
+            while source.names.contains(&format!("workspace {number}")) {
+                number += 1;
+            }
+            self.title = TextField::new(format!("Workspace {number}"), true);
+            source.initialized = true;
+        }
+        self.project = None;
+        self.page(Page::Create);
+        true
+    }
+
+    fn shared_title(&self) -> Result<&str, Issue> {
+        let name = self.title.value.trim();
+        if !crate::projects::valid_title(name) {
+            return Err(Issue::Invalid);
+        }
+        let key = name.to_lowercase();
+        if self.source.as_ref().is_some_and(|s| s.names.contains(&key)) || self.rejected_name.as_ref() == Some(&key) {
+            return Err(Issue::Conflict);
+        }
+        Ok(name)
+    }
+
+    fn start_shared(&mut self, view: View) {
+        let Some(source) = &self.source else { return };
+        let title = match self.shared_title() {
+            Ok(title) => title.to_owned(),
+            Err(issue) => {
+                self.problem = Some(issue);
+                return;
+            }
+        };
+        let id = source.id.clone();
+        self.submit(view, true, move |connection| {
+            use super::projects;
+            let body = projects::request(connection, &["share", &id, &title]).map_err(|reason| {
+                if reason == crate::projects::NAME_USED { Issue::Conflict } else { Issue::Check }
+            })?;
+            projects::read(&body)
+                .and_then(|v| projects::number(&body, v.get("terminal")?))
+                .filter(|n| *n != 0)
+                .map(Answer::Opened)
+                .ok_or(Issue::Check)
+        });
     }
     pub fn current(&self, bar: &Bar) -> bool {
         if let Some(source) = &self.source {
@@ -277,6 +352,13 @@ impl Workspaces {
         self.pending.as_ref().is_some_and(|w| w.started)
     }
     fn request(&mut self, view: View, call: Call, started: bool) {
+        self.submit(view, started, move |conn| {
+            let stream = conn.stream(false).map_err(|_| Issue::Offline)?;
+            workspaces::run(stream, conn.remote(), call)
+        });
+    }
+
+    fn submit(&mut self, view: View, started: bool, job: impl FnOnce(&Connection) -> Result<Answer, Issue> + Send + 'static) {
         if self.pending.is_some() {
             return;
         }
@@ -293,8 +375,7 @@ impl Workspaces {
                     if conn.retired() || conn.stale() {
                         return Err(Issue::Offline);
                     }
-                    let stream = conn.stream(false).map_err(|_| Issue::Offline)?;
-                    workspaces::run(stream, conn.remote(), call)
+                    job(&conn)
                 };
                 if tx.send(work()).is_ok() {
                     waker.wake()
@@ -322,6 +403,9 @@ impl Workspaces {
         if self.pending.is_some() {
             return;
         }
+        if let Some(source) = &mut self.source {
+            source.same_folder = false;
+        }
         self.page(self.initial_page());
         self.rejected_name = None;
         if self.source.is_none() {
@@ -339,6 +423,7 @@ impl Workspaces {
         let Some(w) = &self.pending else {
             return Outcome::Stay;
         };
+        let started = w.started;
         let response = match w.receiver.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return Outcome::Stay,
             Err(_) => Err(if w.started {
@@ -359,7 +444,9 @@ impl Workspaces {
             }
             Ok(Answer::Project(p)) => {
                 if self.source.is_some() && p.bases.is_empty() {
-                    self.problem = Some(Issue::NoHistory);
+                    if !self.offer_shared_folder() {
+                        self.problem = Some(Issue::NoHistory);
+                    }
                     return Outcome::Stay;
                 }
                 if let Some(source) = self.source.as_mut().filter(|s| !s.initialized) {
@@ -388,6 +475,16 @@ impl Workspaces {
             }
             Err(issue) => {
                 self.loading = None;
+                if self.sharing() {
+                    if issue == Issue::Conflict {
+                        self.rejected_name = Some(self.title.value.trim().to_lowercase());
+                    }
+                    self.problem = Some(issue);
+                    return Outcome::Stay;
+                }
+                if !started && issue == Issue::NoHistory && self.offer_shared_folder() {
+                    return Outcome::Stay;
+                }
                 if issue == Issue::Conflict && self.page == Page::Create {
                     self.rejected_name = Some(slug(&self.title.value));
                 }
@@ -432,7 +529,7 @@ impl Workspaces {
         }
     }
     fn field(&mut self) -> Option<&mut TextField> {
-        if self.source.is_some() && self.project.is_none() {
+        if self.source.is_some() && self.project.is_none() && !self.sharing() {
             return None;
         }
         match self.page {
@@ -484,7 +581,11 @@ impl Workspaces {
             };
             a.clone()
         };
-        let call = self.call(matches!(target, Target::New { .. })).launch(Launch { target, agent });
+        let creating = matches!(target, Target::New { .. });
+        let mut call = self.call(creating).launch(Launch { target, agent });
+        if creating && self.source.as_ref().is_some_and(|s| s.named) {
+            call = call.named(&self.title.value);
+        }
         self.request(view, call, true)
     }
     fn actions(&self, live: &Running) -> Vec<Action> {
@@ -604,6 +705,14 @@ impl Workspaces {
         }
         if action == Refresh {
             self.refresh(view);
+            return Outcome::Stay;
+        }
+        if self.sharing() {
+            match action {
+                Title => self.focus = Title,
+                Create if !matches!(self.problem, Some(Issue::Check | Issue::Offline)) => self.start_shared(view),
+                _ => {}
+            }
             return Outcome::Stay;
         }
         let Some(p) = &self.project else {

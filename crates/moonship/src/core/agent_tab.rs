@@ -38,8 +38,11 @@ impl Core {
                 !name.starts_with("SSH_") && !name.starts_with("MOONSHIP_") && !foreign(name)
             })
         });
+        // A sibling tab has no layout parent. Keep the validated opener's
+        // workspace even when another card uses the same working directory.
+        let workspace = self.layout.workspaces.get(&tab.parent).cloned();
         let id = self
-            .open(&args, &tab.folder, &env, None)
+            .open_in(&args, &tab.folder, &env, None, workspace.as_deref())
             .map_err(|e| e.to_string())?;
         self.layout.set_program(id, agent.name().into());
         self.layout.launches.record(&tab, id);

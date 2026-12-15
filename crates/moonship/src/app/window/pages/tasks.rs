@@ -241,7 +241,7 @@ impl Tasks {
                     || it.author.to_lowercase().contains(q.trim_start_matches('@'))
                     || format!("#{}", it.number).contains(&q)
                     || it.state.contains(&q)
-                    || links.get(&it.number).is_some_and(|ws| ws.name.to_lowercase().contains(&q))
+                    || links.get(&it.number).is_some_and(|ws| ws.matches(&q))
                     || if it.pr {
                         "pull request".contains(&q) || q == "pr"
                     } else {

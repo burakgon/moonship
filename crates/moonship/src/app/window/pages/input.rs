@@ -23,7 +23,7 @@ impl Pages {
                 &catalog.workspaces.iter().find(|ws| ws.id == bot.workspace)?.folder
             }
             Action::Task(n, intent) => return self.tasks.tip(*n, *intent),
-            Action::NewWorkspace(_) => "Create a new branch and workspace from this checkout",
+            Action::NewWorkspace(_) => "Create a workspace in the selected project",
             Action::BoardTask(..) => "Show the linked issue or pull request in GitHub tasks",
             Action::BackToBoard => "Return to the Workspace board",
             Action::Unlink(..) => "Remove the workspace link. GitHub stays unchanged.",
@@ -33,13 +33,9 @@ impl Pages {
             Action::Scope => "Show only the current project",
             Action::ResetFilters => "Clear search and show all results",
             Action::Close => "Close",
-            Action::Add => {
-                if self.active == Some(Tool::Bots) {
-                    "New bot"
-                } else {
-                    "Open folder"
-                }
-            }
+            Action::Add if self.active == Some(Tool::Bots) => "New bot",
+            Action::Add => "New workspace",
+            Action::OpenFolder => "Open folder",
             _ => return None,
         })
     }
@@ -171,10 +167,8 @@ impl Viewer {
                 p.send(view, &self.connection, Job::Update, &["move", &id, STAGES[i].0]);
             }
             Action::Add if p.active == Some(Tool::Bots) => self.bot_action(view, bots::Intent::New),
-            Action::Add | Action::OpenFolder => {
-                p.close();
-                self.handle(view, Event::Command(Command::OpenFolder as isize));
-            }
+            Action::Add => self.new_selected_workspace(view),
+            Action::OpenFolder => self.open_workspaces(view, 0, true),
         }
     }
 

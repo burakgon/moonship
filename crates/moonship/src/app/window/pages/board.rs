@@ -13,10 +13,7 @@ impl Pages {
             .iter()
             .filter(|w| {
                 (self.active != Some(Tool::Board) || !self.scoped || current.is_none_or(|here| here.root == w.root))
-                    && (query.is_empty()
-                        || [&w.project, &w.name, &w.issue, &w.folder]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&query)))
+                    && (query.is_empty() || w.matches(&query))
             })
             .collect()
     }
@@ -33,8 +30,7 @@ impl Scene {
         if let Some(ws) = selected {
             let closed = ws.terminals.is_empty();
             let linked = !ws.issue.is_empty();
-            let width = 515. + if closed { 110. } else { 0. } + if linked { 104. } else { 0. }
-                + if ws.git { 150. } else { 0. };
+            let width = 515. + if closed { 110. } else { 0. } + if linked { 104. } else { 0. };
             let wide = area.width >= px(width);
             let short = area.height < px(110.);
             let height = if short { px(25.) } else { px(30.) };
@@ -44,7 +40,7 @@ impl Scene {
             self.paint()
                 .fill(rect(detail.x, bottom, detail.width, px(0.5).max(1)), 0., c.rule);
             let confirm = closed && pages.forgetting.as_ref() == Some(&ws.id);
-            let slots = if confirm { 2 } else { 1 + closed as i32 + 2 * linked as i32 + ws.git as i32 };
+            let slots = if confirm { 2 } else { 1 + closed as i32 + 2 * linked as i32 };
             let limit = (detail.width + px(7.)) / slots - px(7.);
             let slot = |right, width| {
                 let w = px(width).min(limit).max(0);
@@ -111,27 +107,6 @@ impl Scene {
                     c.label,
                 );
             } else {
-                let controls = if ws.git {
-                    let action = Action::NewWorkspace(ws.id.clone());
-                    let r = slot(controls - px(7.), 122.);
-                    let enabled = pages.pending.is_none();
-                    let over = enabled && pages.hover.as_ref() == Some(&action);
-                    if enabled {
-                        self.control("board new", r, action);
-                    }
-                    let mut p = self.paint();
-                    p.fill(r, 6., if over { c.focus } else { c.group });
-                    p.text(
-                        r,
-                        if r.width < px(110.) { "+ New" } else { "New workspace" },
-                        Style::Message,
-                        Align::Center,
-                        if enabled { c.label } else { c.secondary },
-                    );
-                    r.x
-                } else {
-                    controls
-                };
                 // A local link can outlive GitHub access or fall outside the
                 // latest result set. Detaching only needs the workspace.
                 let controls = if linked {
@@ -267,7 +242,7 @@ impl Scene {
                 )
             };
 
-            let captions = if ws.branch.is_empty() && ws.issue.is_empty() && ws.shared_prefix == 0 {
+            let captions = if ws.branch.is_empty() && ws.issue.is_empty() && ws.shared_prefix == 0 && !ws.shared {
                 layout::Captions::Plain(&ws.name, bar.abbreviate(&ws.folder))
             } else {
                 layout::Captions::Workspace(ws)

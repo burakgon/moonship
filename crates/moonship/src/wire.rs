@@ -82,6 +82,9 @@ pub enum Request {
     /// Open a Terminal running `argv` in `cwd`.
     /// `env` is the opening command's environment, as `KEY=value`.
     Open { argv: Vec<String>, cwd: String, env: Vec<String> },
+    /// Independent tab at a selected workspace. The folder is a guard
+    /// against a stale selection, never a fallback launch location.
+    WorkspaceProgram { workspace: String, argv: Vec<String>, cwd: String, env: Vec<String> },
     /// Open under a specific Terminal. The App asks to see it at once,
     /// in its opener's folder. A command keeps its folder and the focus.
     Helper { parent: u32, argv: Vec<String>, cwd: String, env: Vec<String>, focus: bool },
@@ -408,6 +411,7 @@ impl Request {
         match self {
             Request::Helper { parent, argv, cwd, env, focus } => w.tag(34).u32(*parent).strs(argv).str(cwd).strs(env).u32(u32::from(*focus)),
             Request::Open { argv, cwd, env } => w.tag(1).strs(argv).str(cwd).strs(env),
+            Request::WorkspaceProgram { workspace, argv, cwd, env } => w.tag(58).str(workspace).strs(argv).str(cwd).strs(env),
             Request::Read { id, history } => w.tag(2).u32(*id).u32(u32::from(*history)),
             Request::Shutdown => w.tag(3),
             Request::Write { id, bytes } => w.tag(Self::WRITE_TAG).u32(*id).bytes(bytes),
@@ -513,6 +517,7 @@ impl Request {
         let request = match r.u8()? {
             // A command from before the environment was sent sends none.
             1 => Request::Open { argv: r.strs()?, cwd: r.str()?, env: r.strs().unwrap_or_default() },
+            58 => Request::WorkspaceProgram { workspace: r.str()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
             2 => Request::Read { id: r.u32()?, history: r.u32()? != 0 },
             3 => Request::Shutdown,
             Self::WRITE_TAG => Request::Write {

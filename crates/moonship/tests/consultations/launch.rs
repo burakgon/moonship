@@ -115,6 +115,15 @@ fn invalid_launch_and_a_spoofed_terminal_fail_before_running_any_provider() {
 
 #[test]
 fn new_tab_retries_after_handoff_keep_the_original_project_and_authority() {
+    retry_tab(false)
+}
+
+#[test]
+fn shared_folder_agent_tab_keeps_its_workspace_and_authority() {
+    retry_tab(true)
+}
+
+fn retry_tab(shared: bool) {
     use std::{io::Write, os::unix::net::UnixStream};
     let ms = Moonship::with_agents();
     let work = ms.dir.join("work");
@@ -132,6 +141,15 @@ fn new_tab_retries_after_handoff_keep_the_original_project_and_authority() {
         .trim()
         .parse::<u32>()
         .unwrap();
+    let id = if shared {
+        let list = ms.ok(&["projects", "list"]);
+        let main = list.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
+        let created = ms.ok(&["projects", "share", main, "Review"]);
+        assert!(created.contains(r#""terminal":2"#));
+        2
+    } else {
+        id
+    };
     let call = |folder: &str, agent: &str, opts: u32, key: &str| {
         let mut body = vec![54u8];
         let text = |v: &mut Vec<u8>, s: &str| {
@@ -179,6 +197,11 @@ read -r _
     assert_eq!(opened.0, 1, "{}", String::from_utf8_lossy(&opened.1));
     let tab = u32::from_le_bytes(opened.1.as_slice().try_into().unwrap()).to_string();
     ms.wait_for_screen(&tab, |s| s.contains(&"OPENED"));
+    if shared {
+        let list = ms.ok(&["projects", "list"]);
+        let review = list.split_once(r#""name":"Review""#).unwrap().1;
+        assert!(review.contains(r#""terminals":[2,3]"#), "{list}");
+    }
     assert_eq!(
         std::fs::read_to_string(ms.dir.join("home/started-here"))
             .unwrap()

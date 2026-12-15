@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn shared_folder_keeps_titles_and_terminal_owners_through_close_and_handoff() {
+    let host = Host::new();
+    let folder = host.0.join("Studio");
+    std::fs::create_dir(&folder).unwrap();
+    let before = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let main = field(&before, "id");
+    host.ok(&["projects", "open", main]);
+    let second = host.ok(&["projects", "share", main, "Notları gözden geçir"]);
+    assert_eq!(integer(&second, "terminal"), 2);
+    let listing = host.ok(&["projects", "list"]);
+    let saved = listing.split_once(main).unwrap().1;
+    let id = field(saved, "id");
+    assert_ne!(id, main);
+    assert!(listing.contains(r#""sharedWorkspaces":true"#), "{listing}");
+    assert_eq!(listing.matches(r#""shared":true"#).count(), 2, "{listing}");
+    assert!(saved.contains(r#""name":"Notları gözden geçir""#), "{listing}");
+    assert!(saved.contains(r#""terminals":[1]"#) && saved.contains(r#""terminals":[2]"#), "{listing}");
+    assert_eq!(listing.matches(r#""project":"Studio""#).count(), 2);
+    host.ok(&["handoff"]);
+    assert_eq!(host.ok(&["projects", "list"]), listing);
+    host.ok(&["close", "2"]);
+    host.ok(&["projects", "move", id, "review"]);
+    host.ok(&["projects", "open", id]);
+    let reopened = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    assert_eq!(reopened.matches(r#""project":"Studio""#).count(), 2);
+    let work = reopened.split_once(id).unwrap().1;
+    assert!(work.contains(r#""stage":"review""#) && work.contains(r#""terminals":[3]"#), "{work}");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+    host.ok(&["close", "3"]);
+    host.ok(&["projects", "forget", id]);
+    let remaining = host.ok(&["projects", "list"]);
+    assert!(remaining.contains(main) && !remaining.contains(id) && !remaining.contains(r#""shared":true"#));
+}
+
+#[test]
 fn a_detached_checkout_can_start_a_workspace_but_a_plain_folder_cannot() {
     let host = Host::new();
     let repo = host.repo();
@@ -116,6 +151,7 @@ fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_keeps_th
     assert!(!created.join("draft").exists());
     assert_eq!(std::fs::read_to_string(source.join("draft")).unwrap(), "private");
     let projects = there.ok(&["projects", "list"]);
+    assert!(projects.contains(r#""name":"Release notes""#), "{projects}");
     assert!(projects.contains(r#""branch":"main","stage":"doing","terminals":[],"issue":"team/Orbit#5""#), "{projects}");
     assert!(projects.contains(r#""branch":"ms/release-notes","stage":"doing","terminals":[1],"issue":"team/Orbit#8""#));
     assert!(!there.0.join("network").exists());
@@ -124,9 +160,35 @@ fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_keeps_th
 }
 
 #[test]
+fn shared_folder_rejects_ambiguous_titles_and_resolves_ids_on_the_right_computer() {
+    let (here, there) = (Host::new(), Host::new());
+    let folder = there.0.join("Notes");
+    std::fs::create_dir(&folder).unwrap();
+    git(&folder, &["init", "--quiet", "-b", "main"]);
+    let main = there.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&main, "id");
+    here.bridge_to(&there);
+    assert_eq!(
+        here.ok(&["--on", "studio", "projects", "share", id, "First draft"]),
+        r#"{"version":1,"terminal":1}"#
+    );
+    let listing = there.ok(&["projects", "list"]);
+    assert_eq!(listing, here.ok(&["--on", "studio", "projects", "list"]));
+    assert!(listing.contains(r#""name":"First draft""#));
+    for title in ["", " \t ", "  First Draft ", "notes", "main", "a\nb", "a\u{202e}b", &"z".repeat(513)] {
+        there.fails(&["projects", "share", id, title]);
+        assert_eq!(there.ok(&["projects", "list"]), listing);
+    }
+    assert!(!here.ok(&["projects", "list"]).contains(id));
+    assert_eq!(here.ok(&["layout"]), "");
+    assert!(!folder.join(".git/refs/heads/main").exists());
+    assert!(!there.0.join("Moonship Workspaces").exists());
+}
+
+#[test]
 fn a_new_computer_starts_with_no_projects_or_bots() {
     let host = Host::new();
-    assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#);
+    assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true}"#);
     assert!(!host.ok(&["layout"]).contains("tab "));
 }
 
@@ -143,7 +205,7 @@ fn adding_a_plain_folder_remembers_one_workspace_across_restarts_without_launchi
     assert_eq!(
         added,
         format!(
-            r#"{{"version":1,"workspaces":[{{"id":"{id}","project":"İş planı","root":"{0}","name":"İş planı","folder":"{0}","git":false,"branch":"","stage":"doing","terminals":[],"issue":""}}],"bots":[],"agents":[]}}"#,
+            r#"{{"version":1,"workspaces":[{{"id":"{id}","project":"İş planı","root":"{0}","name":"İş planı","folder":"{0}","git":false,"branch":"","stage":"doing","terminals":[],"issue":""}}],"bots":[],"agents":[],"sharedWorkspaces":true}}"#,
             folder.display()
         )
     );
@@ -239,7 +301,7 @@ fn forgetting_a_closed_card_retires_its_id_and_keeps_every_file() {
     host.ok(&["projects", "open", id]);
     assert!(!host.run(&["projects", "forget", id]).status.success());
     host.ok(&["close", "1"]);
-    assert_eq!(host.ok(&["projects", "forget", id]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#);
+    assert_eq!(host.ok(&["projects", "forget", id]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true}"#);
     host.ok(&["shutdown"]);
     let next = host.ok(&["projects", "add", folder.to_str().unwrap()]);
     assert_ne!(field(&next, "id"), id);

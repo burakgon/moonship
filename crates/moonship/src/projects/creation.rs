@@ -65,7 +65,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
         project.bases.first().ok_or(Issue::NoHistory.message())?.key
     };
     let launch = Launch { target: Target::New { base, name }, agent: agent.unwrap_or("").into() };
-    match workspaces::run(core, false, call.launch(launch)).map_err(|e| e.message())? {
+    match workspaces::run(core, false, call.named(title).launch(launch)).map_err(|e| e.message())? {
         Answer::Opened(terminal) => Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#)),
         Answer::Created(_) => Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
         _ => Err(super::CHECK.into()),
@@ -73,9 +73,9 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
 }
 
 pub(crate) fn creation_slot(
-    core: &mut UnixStream, source: &str, folder: &str, link: &str,
+    core: &mut UnixStream, source: &str, folder: &str, link: &str, title: &str,
 ) -> Result<(), Issue> {
-    match super::exchange(core, false, &["creation-slot", source, folder, link]).as_deref() {
+    match super::exchange(core, false, &["creation-slot", source, folder, link, title]).as_deref() {
         Ok("ready") => Ok(()),
         Ok("used") => Err(Issue::Conflict),
         Err(reason) if reason == super::catalog::FULL => Err(Issue::Capacity),
@@ -92,11 +92,12 @@ pub(crate) fn open_created(
     link: &str,
     agent: &str,
     executable: &str,
+    title: &str,
 ) -> Result<Answer, Issue> {
     if !link.is_empty() {
         super::check_link(&created.path, link).map_err(|_| Issue::Save)?;
     }
-    let args = ["open-created", source, &created.path, link, agent, executable];
+    let args = ["open-created", source, &created.path, link, agent, executable, title];
     let result = super::exchange(core, false, &args)
         .map_err(|e| if e == super::CHECK { Issue::Check } else { Issue::Save })?;
     match result.parse().map_err(|_| Issue::Check)? {

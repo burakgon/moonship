@@ -903,6 +903,15 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         *name = path.to_owned();
     }
     match &mut request {
+        Request::WorkspaceProgram { argv, env, .. } => {
+            // Never substitute HOME for a stale workspace path. The Core
+            // checks both fields together against its own saved catalog.
+            let (shell, _, vars) = host_shell();
+            if argv.is_empty() {
+                *argv = shell;
+            }
+            *env = vars;
+        }
         Request::Open { argv, cwd, env }
         | Request::Helper { argv, cwd, env, .. }
         | Request::Beside { argv, cwd, env, .. }

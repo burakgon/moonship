@@ -730,6 +730,18 @@ impl Core {
                     .and_then(|id| id.parse().ok()).filter(|id| self.terminals.contains_key(id));
                 self.open_at(&argv, &cwd, &env, parent, false)
             }
+            Request::WorkspaceProgram { workspace, argv, cwd, env } => {
+                if self.projects.folder(&workspace).as_deref() != Ok(cwd.as_str()) {
+                    return Reply::Failed { reason: "This workspace changed. Select its folder again.".into() };
+                }
+                match self.open_in(&argv, &cwd, &env, None, Some(&workspace)) {
+                    Ok(id) => {
+                        self.keep_layout_now();
+                        Reply::Opened { id }
+                    }
+                    Err(e) => Reply::Failed { reason: e.to_string() },
+                }
+            }
             Request::Helper { parent, argv, cwd, env, focus } => {
                 let Some(t) = self.terminals.get(&parent) else {
                     return Reply::Failed { reason: format!("no terminal {parent}") };

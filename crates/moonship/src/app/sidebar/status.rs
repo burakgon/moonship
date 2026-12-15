@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 pub(super) struct Context<'a> {
     area: Rect,
     host: Option<(&'a str, Rect)>,
+    workspace: Option<(&'a str, Rect)>,
     branch: Option<(&'a str, Rect)>,
     path: Option<(&'a str, Rect)>,
     activity: Option<(usize, usize, Rect)>,
@@ -49,6 +50,14 @@ impl Bar {
             None
         };
         let folder = id.and_then(|t| self.works_in(t));
+        let workspace = id.and_then(|id| self.projects.workspace(id))
+            .filter(|ws| ws.shared && right - left >= px(82.))
+            .map(|ws| {
+                let width = px((ws.name.chars().count() as f64 * 7. + 40.).clamp(84., 208.)).min(right - left);
+                let r = Rect { x: left, width, ..area };
+                left += width + px(5.);
+                (ws.name.as_str(), r)
+            });
         let branch = id
             .and_then(|id| self.projects.workspace(id))
             .filter(|ws| !ws.branch.is_empty() && right - left >= px(82.))
@@ -70,6 +79,7 @@ impl Bar {
         });
         Some(Context {
             area,
+            workspace,
             host,
             branch,
             path,
@@ -96,6 +106,9 @@ impl Bar {
 
 impl Context<'_> {
     pub(super) fn describe(&self, text: &mut String) {
+        if let Some((workspace, r)) = self.workspace {
+            let _ = writeln!(text, "bar-info workspace {r} {workspace}");
+        }
         if let Some((host, r)) = self.host {
             let _ = writeln!(text, "bar-info host {r} {host}");
         }
@@ -137,6 +150,9 @@ impl Context<'_> {
         };
         if let Some((host, r)) = self.host {
             item(r, Icon::Server, host, c.status[1], true);
+        }
+        if let Some((name, r)) = self.workspace {
+            item(r, Icon::Workspace, name, c.secondary, false);
         }
         if let Some((branch, r)) = self.branch {
             item(r, Icon::Branch, branch, c.secondary, true);

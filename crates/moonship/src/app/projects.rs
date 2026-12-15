@@ -17,9 +17,25 @@ pub struct Workspace {
     pub name: String,
     pub branch: String,
     pub git: bool,
+    pub shared: bool,
     pub stage: String,
     pub issue: String,
     pub terminals: Vec<u32>,
+}
+
+impl Workspace {
+    pub fn title(&self) -> String {
+        if self.name == self.project {
+            self.project.clone()
+        } else {
+            format!("{} · {}", self.project, self.name)
+        }
+    }
+
+    pub fn matches(&self, lower: &str) -> bool {
+        [&self.project, &self.name, &self.branch, &self.issue, &self.folder].iter()
+            .any(|s| s.to_lowercase().contains(lower))
+    }
 }
 
 pub fn text(value: &Value, key: &str) -> Option<String> {
@@ -63,6 +79,7 @@ pub struct Bot {
 
 struct Directory {
     workspaces: Vec<Workspace>,
+    named_workspaces: bool,
     bots: Vec<Bot>,
     agents: Vec<String>,
 }
@@ -189,6 +206,8 @@ fn decode(body: &str) -> Option<Directory> {
                 name: text(v, "name")?,
                 branch,
                 git,
+                shared: v.get("shared")
+                    .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 stage: text(v, "stage")?,
                 issue: text(v, "issue")?,
             })
@@ -244,6 +263,8 @@ fn decode(body: &str) -> Option<Directory> {
         .collect::<Option<Vec<_>>>()?;
     Some(Directory {
         workspaces,
+        named_workspaces: root.get("sharedWorkspaces")
+            .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
         bots,
         agents,
     })
@@ -260,6 +281,7 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
 #[derive(Default)]
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
+    pub named_workspaces: bool,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -317,6 +339,7 @@ impl Projects {
                     folder,
                     branch: String::new(),
                     git: false,
+                    shared: false,
                     stage: String::new(),
                     issue: String::new(),
                     terminals: vec![],
@@ -406,6 +429,7 @@ impl Projects {
                         self.generation = self.generation.wrapping_add(1);
                         self.bots = rows.bots;
                         self.agents = rows.agents;
+                        self.named_workspaces = rows.named_workspaces;
                         self.ready = true;
                         self.error = None;
                         self.workspaces = rows.workspaces;

@@ -18,6 +18,7 @@ pub struct Call {
 struct Saved {
     id: String,
     link: String,
+    title: String,
 }
 
 impl Call {
@@ -32,13 +33,19 @@ impl Call {
     }
     pub fn saved(id: &str, folder: &str, link: &str) -> Self {
         Self {
-            saved: Some(Saved { id: id.into(), link: link.into() }),
+            saved: Some(Saved { id: id.into(), link: link.into(), title: String::new() }),
             ..Self::list(0, folder)
         }
     }
     pub fn browse(mut self, browse: Browse) -> Self {
         self.browse = Some(browse);
         self.launch = None;
+        self
+    }
+    pub fn named(mut self, title: &str) -> Self {
+        if let Some(source) = &mut self.saved {
+            source.title = title.trim().to_owned();
+        }
         self
     }
     fn mutating(&self) -> bool {
@@ -52,7 +59,11 @@ impl Call {
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.terminal).bytes(&self.folder);
         if let Some(source) = &self.saved {
-            w.u32(4).str(&source.id).str(&source.link);
+            let named = !source.title.is_empty();
+            w.u32(if named { 5 } else { 4 }).str(&source.id).str(&source.link);
+            if named {
+                w.str(&source.title);
+            }
         }
         if let Some(browse) = &self.browse {
             w.u32(3);
@@ -75,16 +86,17 @@ impl Call {
         let terminal = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
         let mut number = r.u32()?;
-        let saved = if number == 4 {
+        let saved = if number == 4 || number == 5 {
             let id = r.str()?;
             let link = r.str()?;
+            let title = if number == 5 { r.str()? } else { String::new() };
             number = r.u32()?;
             if terminal != 0 || !crate::projects::valid_source(&id, &link)
                 || number > 2 || number == 1 && !link.is_empty()
             {
                 return None;
             }
-            Some(Saved { id, link })
+            Some(Saved { id, link, title })
         } else {
             None
         };
@@ -118,13 +130,16 @@ impl Call {
             }
             Some(Launch { target, agent })
         };
-        Some(Self {
-            terminal,
-            folder,
-            saved,
-            launch,
-            browse: None,
-        })
+        let call = Self { terminal, folder, saved, launch, browse: None };
+        call.valid_name().then_some(call)
+    }
+
+    fn valid_name(&self) -> bool {
+        let Some(source) = &self.saved else { return true };
+        source.title.is_empty()
+            || crate::projects::valid_title(&source.title)
+                && matches!(self.launch.as_ref().map(|plan| &plan.target),
+                    Some(Target::New { name, .. }) if slug(&source.title) == *name)
     }
 }
 
@@ -342,6 +357,9 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
 }
 
 fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
+    if !call.valid_name() {
+        return Err(Issue::Invalid);
+    }
     static ACTIVE: AtomicUsize = AtomicUsize::new(0);
     struct Permit;
     impl Drop for Permit {
@@ -407,13 +425,13 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         Target::New { base, name } => {
             if let Some(saved) = &call.saved {
                 let destination = format!("{}/{}", project.destination, name);
-                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.link)?;
+                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.link, &saved.title)?;
             }
             let created = create(&root, &project, &home, base, &name)?;
             if let Some(saved) = call.saved {
                 let executable = if plan.agent.is_empty() { "" } else { &argv[0] };
                 return crate::projects::open_created(
-                    &mut core, &saved.id, created, &saved.link, &plan.agent, executable,
+                    &mut core, &saved.id, created, &saved.link, &plan.agent, executable, &saved.title,
                 );
             }
             match launch(&mut core, &created.path, argv, env) {

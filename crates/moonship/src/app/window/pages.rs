@@ -230,6 +230,17 @@ impl Pages {
 }
 
 impl Viewer {
+    pub(super) fn new_selected_workspace(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        if let Some(ws) = bar.creation_source() {
+            self.new_workspace(view, ws.id.clone());
+        } else if bar.projects.workspaces.is_empty() {
+            self.open_workspaces(view, bar.focus().unwrap_or(0), true);
+        } else {
+            self.show_page(view, Tool::Board);
+        }
+    }
+
     pub(super) fn new_project_workspace(&mut self, view: View, root: String) {
         let Some(bar) = &self.bar else { return };
         if let Some(ws) = bar.projects.workspaces.iter()
@@ -255,7 +266,7 @@ impl Viewer {
         {
             w.visible = true;
         } else {
-            self.workspaces = Some(Workspaces::create(view, ws, self.connection.clone(), task));
+            self.workspaces = Some(Workspaces::create(view, ws, self.connection.clone(), task, &bar.projects));
         }
         self.pressed = None;
         self.pages.pressed = None;
