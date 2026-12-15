@@ -378,7 +378,10 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
                 }
                 _ => drop(app.ask(tool)),
             }
-            assert!(!app.scene().contains("files-lines "), "{tool} did not open at {width}");
+            let scene = app.scene();
+            assert!(!scene.contains("files-lines "), "{tool} did not open at {width}");
+            // A review is a place of its own, with a tab beside the file's.
+            assert!(scene.contains("behind notes.txt ") || tool == "review-changes", "{tool} at {width} hid the file: {scene}");
             escape_to_the_file(&mut app, tool);
             app.ask("commit .");
             typed += 1;
@@ -487,7 +490,17 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
     app.ask("command 43"); // Use Selection for Find
     send_key(&mut app, 0x35, 0);
     assert!(app.scene().contains("files-lines 1 1 1 true"));
+    for tool in ["workspace-board", "bots", "agent-inbox", "settings", "computers"] {
+        app.ask(tool);
+        app.ask("command 14");
+        escape_to_the_file(&mut app, tool);
+    }
     app.ask("command 27");
+    for tool in ["workspace-board", "bots", "agent-inbox", "settings", "computers"] {
+        app.ask(tool);
+        app.ask("command 14");
+        send_key(&mut app, 0x35, 0);
+    }
     app.ask("commit after");
     until(|| host.ok(&["read", "1"]).contains("after"));
     assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2);
@@ -501,18 +514,30 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     for width in [1280, 820] {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
-        until(|| app.scene().contains("change refresh "));
+        until(|| app.scene().contains("change-file "));
         for tool in ["settings", "workspace-board", "agent-inbox", "command 26", "command 26"] {
             app.ask(tool);
             if !tool.starts_with("command") {
-                assert!(!app.scene().contains("change refresh "), "{tool} did not open");
+                let scene = app.scene();
+                assert!(!scene.contains("change refresh ") && scene.contains("behind Changes "), "{tool}: {scene}");
                 send_key(&mut app, 0x35, 0);
             }
-            assert!(app.scene().contains("change refresh "), "{tool}: {}", app.scene());
+            // It has nothing to read again.
+            let scene = app.scene();
+            assert!(scene.contains("change refresh ") && scene.contains("change-file "), "{tool}: {scene}");
         }
         app.ask("command 7"); // Close
         assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
     }
+    // Left for another tab, it reads its files again when it is back.
+    app.ask("review-changes");
+    until(|| app.scene().contains("change-file "));
+    let before = app.scene().matches("change-file ").count();
+    app.click("file-tab notes.txt");
+    std::fs::write(host.0.join("Orbit/third.txt"), "New\n").unwrap();
+    app.click("review-tab changes");
+    until(|| app.scene().matches("change-file ").count() == before + 1);
+    app.ask("command 7");
     continue_editing(&host, &mut app);
 }
 
@@ -524,6 +549,7 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
     app.click("file-split right");
     until(|| app.scene().contains("file-divider right "));
     let beside = rect_of(&app.scene(), "pane 1 ");
+    // Each size a Terminal is given makes its agent draw itself again.
     app.click("pane 1");
     for tool in ["settings", "workspace-board", "computers", "button new-terminal", "command 26", "command 26"] {
         if tool.starts_with("button") {
@@ -532,7 +558,9 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
             app.ask(tool);
         }
         if !tool.starts_with("command") {
-            assert!(!app.scene().contains("file-divider right "), "{tool} did not open");
+            let scene = app.scene();
+            assert!(!scene.contains("files-lines ") && scene.contains("behind notes.txt "), "{tool}: {scene}");
+            assert_eq!(rect_of(&scene, "pane 1 "), beside, "{tool} resized the Terminal");
             send_key(&mut app, 0x35, 0);
         }
         assert!(app.scene().contains("file-divider right "), "{tool}: {}", app.scene());

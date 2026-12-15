@@ -252,6 +252,11 @@ impl Changes {
         self.tab_close = None;
     }
 
+    /// Whether it has to read its files again before it shows them.
+    pub fn shelved(&self) -> bool {
+        self.list.is_none()
+    }
+
     pub fn revisit(&mut self,view: View,branch:Option<&str>) {
         self.observed_branch = branch.map(str::to_owned);
         self.refresh(view);

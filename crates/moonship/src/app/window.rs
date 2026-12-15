@@ -3785,7 +3785,11 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
         }
-        if self.changes.is_none()
+        if let Some(key) = self.behind() {
+            let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
+            rows.push_str(&format!("behind {name} {}\n", self.review_surface().main));
+        }
+        if !self.reviewing()
             && !self.pages.visible()
             && let Some(panel) = self.bar.as_ref().and_then(Bar::inspector)
         {
@@ -4480,12 +4484,16 @@ impl Viewer {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
         }
+        let surface = self.review_surface();
+        let behind = self.behind();
+        let reviewing = self.reviewing();
         let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        if self.changes.is_none()
+        if !reviewing
             && !self.pages.visible()
             && let Some(panel) = self.bar.as_ref().and_then(Bar::inspector)
         {
-            let selected = self.files.as_ref().filter(|f| f.attached).and_then(|f| f.path());
+            let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
+            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
             if self.services.tool().is_some(){
                 self.services.draw(view,panel,self.glyphs.scale,&self.theme,&mut marks);
             }else{
@@ -4561,6 +4569,12 @@ impl Viewer {
                 view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
             }
             bar.marks(&self.theme, labels, status_width, width, &mut over);
+        }
+        // What a tool or a message to an agent covers stays in view behind.
+        if let Some(file) = self.files.as_mut().filter(|_| self.renaming.is_some()) {
+            file.draw_behind(view, surface.main, self.glyphs.scale, &self.theme, &mut over);
+        } else if let Some(key) = behind {
+            self.editors.draw(key, view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
         if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
             let query = switcher.text.clone() + &self.marked.0;
@@ -4644,9 +4658,8 @@ impl Viewer {
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
             w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
-        let review_area = self.review_surface();
         if let Some(changes) = &mut self.changes {
-            changes.draw(view, review_area, self.glyphs.scale, &self.theme, &mut over);
+            changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
         let file_area = self.file_area();
         if let Some(f) = &mut self.files && self.renaming.is_none() {

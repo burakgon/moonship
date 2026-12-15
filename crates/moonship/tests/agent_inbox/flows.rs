@@ -734,7 +734,9 @@ fn delegated_work_has_two_way_links_and_reading_history_never_claims_a_result() 
             .contains("Tablet layout passed")
     });
     // A received reply follows the exact new receipt, even if sorting moves
-    // this conversation below another terminal's questions.
+    // this conversation below another terminal's questions. The window
+    // hears of it after the command line may.
+    see(&mut app, "inbox status local 2 Ready");
     see(&mut app, "inbox history ");
     app.click("inbox history");
     see(&mut app, "inbox earlier 1");

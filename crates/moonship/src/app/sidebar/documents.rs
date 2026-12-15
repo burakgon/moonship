@@ -101,7 +101,7 @@ impl Bar {
         self.place_documents(tab);
     }
 
-    pub(super) fn file_replaces_terminal(&self) -> bool {
+    pub fn file_replaces_terminal(&self) -> bool {
         self.documents.iter().any(|d| d.active) && self.file_dock().is_none()
     }
     pub fn open_documents(&self) -> &[Document] {

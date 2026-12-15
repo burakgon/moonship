@@ -2,6 +2,7 @@
 //! terminal, revision and computer. A matching path on a different route
 //! must never revive that draft or accept its Save.
 use super::*;
+use crate::app::changes::Surface;
 use crate::app::files::{Files, Outcome};
 use crate::app::menus::Reach;
 use crate::app::sidebar::documents::{Action, Document};
@@ -18,20 +19,42 @@ pub(super) struct Editors {
     behind: Option<Behind>,
 }
 
-/// The document a tool or a command took from the front.
+/// The document a tool or a command took the keyboard from.
 #[derive(Clone, Copy, Default)]
 struct Behind {
     key: u64,
-    /// It was beside the Terminal, and whether keys went to that one.
+    /// It is beside the Terminal, and whether keys go to that one.
     beside: bool,
     terminal_focus: bool,
-    /// Another place was chosen since.
-    left: bool,
 }
 
 impl Editors {
     pub fn unsaved(&self) -> bool {
         self.parked.iter().any(|f| f.unsaved())
+    }
+
+    /// Puts another document, or none, behind what is in front. A review
+    /// keeps what it has read only while it is in view.
+    fn set_behind(&mut self, next: Option<Behind>) {
+        if let Some(old) = std::mem::replace(&mut self.behind, next)
+            && self.behind.is_none_or(|b| b.key != old.key)
+            && let Some(review) = self.reviews.iter_mut().find(|c| c.tab == old.key)
+        {
+            review.shelve();
+        }
+    }
+
+    pub fn file(&self, key: u64) -> Option<&Files> {
+        self.parked.iter().find(|f| f.tab == key).map(|f| &**f)
+    }
+
+    /// Draws the document that waits behind a tool, without the keyboard.
+    pub fn draw(&mut self, key: u64, view: View, at: Surface, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        if let Some(file) = self.parked.iter_mut().find(|f| f.tab == key) {
+            file.draw_behind(view, at.main, scale, theme, marks);
+        } else if let Some(review) = self.reviews.iter_mut().find(|c| c.tab == key) {
+            review.draw(view, at, scale, theme, marks);
+        }
     }
 }
 
@@ -76,7 +99,9 @@ impl Viewer {
             return false;
         };
         let mut review = self.editors.reviews.remove(i).unwrap();
-        review.revisit(view, bar.projects.branch(review.id));
+        if review.shelved() {
+            review.revisit(view, bar.projects.branch(review.id));
+        }
         self.park_editor();
         self.changes = Some(review);
         view.request_frame();
@@ -118,12 +143,14 @@ impl Viewer {
             Vec::new()
         } else {
             let folder = bar.focus().and_then(|id| bar.works_in(id));
+            let in_front = self.changes.is_some() || self.files.as_ref().is_some_and(|f| f.path().is_some());
+            let behind = self.editors.behind.filter(|_| !in_front).map(|b| b.key);
             let mut entries = self
                 .editors
                 .parked
                 .iter()
                 .filter(|f| f.connection.same(&self.connection) && Some(f.folder.as_str()) == folder)
-                .filter_map(|f| entry(f, false))
+                .filter_map(|f| entry(f, Some(f.tab) == behind))
                 .collect::<Vec<_>>();
             entries.extend(self.files.as_ref().and_then(|f| entry(f, true)));
             entries.extend(
@@ -135,7 +162,7 @@ impl Viewer {
                             && Some(c.folder.as_str()) == folder
                             && bar.works_in(c.id) == folder
                     })
-                    .map(|c| review_tab(c, false)),
+                    .map(|c| review_tab(c, Some(c.tab) == behind)),
             );
             entries.extend(self.changes.as_ref().map(|c| review_tab(c, true)));
             entries.sort_by_key(|d| d.key);
@@ -169,7 +196,9 @@ impl Viewer {
         if self.changes.as_ref().is_some_and(Changes::can_switch)
             && let Some(mut review) = self.changes.take()
         {
-            review.shelve();
+            if self.editors.behind.is_none_or(|b| b.key != review.tab) {
+                review.shelve();
+            }
             self.editors.reviews.push_back(review);
         }
     }
@@ -185,27 +214,44 @@ impl Viewer {
         self.pressed = None;
     }
 
-    /// Makes room for a tool or a command. The document comes back once
-    /// that has ended without going anywhere.
+    /// Makes room for a tool or a command. The document stays in view
+    /// behind it, and comes back once that has ended without going
+    /// anywhere.
     pub(super) fn set_aside(&mut self) {
         let beside = self.bar.as_ref().and_then(Bar::file_dock).is_some();
         let behind = match (&self.changes, &self.files) {
             (Some(review), _) => Some(Behind { key: review.tab, ..Behind::default() }),
             (_, Some(file)) if file.path().is_some() => {
-                Some(Behind { key: file.tab, beside, terminal_focus: file.terminal_focus, left: false })
+                Some(Behind { key: file.tab, beside, terminal_focus: file.terminal_focus })
             }
             _ => None,
         };
         if behind.is_some() {
-            self.editors.behind = behind;
+            self.editors.set_behind(behind);
         }
         self.park_editor();
     }
 
+    /// The document in view behind a tool. The tabs tell which, as they
+    /// know what belongs to this Terminal.
+    pub(super) fn behind(&self) -> Option<u64> {
+        let shown = self.bar.as_ref()?.open_documents().iter().find(|d| d.active)?.key;
+        let in_front = self.changes.as_ref().map(|c| c.tab).or(self.files.as_ref().map(|f| f.tab));
+        (in_front != Some(shown)).then_some(shown)
+    }
+
+    /// Whether a review is in view, in front or behind a tool. It has the
+    /// Inspector as well.
+    pub(super) fn reviewing(&self) -> bool {
+        self.changes.is_some() || self.behind().is_some_and(|key| self.editors.reviews.iter().any(|c| c.tab == key))
+    }
+
     /// Another place was chosen: a document set aside waits in its tab.
+    /// One beside the Terminals stays beside the next in its folder.
     pub(super) fn leave_document(&mut self) {
-        if let Some(behind) = &mut self.editors.behind {
-            behind.left = true;
+        match &mut self.editors.behind {
+            Some(behind) if behind.beside => behind.terminal_focus = true,
+            _ => self.editors.set_behind(None),
         }
     }
 
@@ -213,11 +259,12 @@ impl Viewer {
     /// Terminal comes back, if it was not the Terminal itself.
     pub(super) fn document_closed(&mut self, closed: u64) {
         let here = self.bar.as_ref().and_then(Bar::selection);
-        self.editors.behind = self
+        let before = self
             .trail
             .recent(|s| Some(s.terminal) == here && s.document != Some(closed))
             .and_then(|s| s.document)
             .map(|key| Behind { key, ..Behind::default() });
+        self.editors.set_behind(before);
     }
 
     /// Brings back the document set aside, once nothing is in front and no
@@ -231,17 +278,18 @@ impl Viewer {
         {
             return;
         }
-        let Some(behind) = self.editors.behind.take() else { return };
-        // A document opened since has taken its place. Beside a Terminal
-        // it stays beside the next one in its folder, not over it.
-        if self.files.is_some() || self.changes.is_some() || behind.left && !behind.beside {
+        // A document opened since has taken its place.
+        if self.files.is_some() || self.changes.is_some() {
+            self.editors.set_behind(None);
             return;
         }
+        let Some(behind) = self.editors.behind else { return };
         self.show_document(view, behind.key);
+        self.editors.set_behind(None);
         if behind.beside
             && let Some(file) = self.files.as_mut().filter(|f| f.tab == behind.key)
         {
-            file.terminal_focus = behind.terminal_focus || behind.left;
+            file.terminal_focus = behind.terminal_focus;
         }
     }
 
@@ -467,8 +515,9 @@ impl Viewer {
             _ => None,
         };
         let in_front = self.files.is_some() || self.changes.is_some();
-        let covered = in_front && bar.file_dock().is_none();
-        if covered && command.is_some_and(|c| c.reach() == Reach::Behind) {
+        if command.is_some_and(|c| c.reach() == Reach::Behind)
+            && (bar.file_replaces_terminal() || self.tool_in_front())
+        {
             return true;
         }
         if self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) || self.blocking_dialog() {

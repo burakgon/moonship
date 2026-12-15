@@ -623,6 +623,7 @@ impl Explorer {
 
 impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
+        let (behind, reviewing) = (self.behind(), self.reviewing());
         if let Some(bar) = &self.bar {
             if let Some(picker) = &mut self.switching
                 && let Some(launch) = &picker.launcher
@@ -640,9 +641,9 @@ impl Viewer {
                     self.switch_to(view, Some(0));
                 }
             } else if let Some(panel) = bar.inspector() {
-                if !self.pages.visible() && self.changes.is_none() {
+                if !self.pages.visible() && !reviewing {
                     self.explorer.sync(bar, &self.connection, view);
-                    if let Some(file) = &self.files {
+                    if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
                         if self.explorer.follow_document(file, panel, self.glyphs.scale) {
                             view.request_frame();
                         }

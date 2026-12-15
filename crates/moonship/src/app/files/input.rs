@@ -24,6 +24,12 @@ impl Files {
         }
         over.extend(scene.marks)
     }
+    /// Draws it as it stays in view behind what has the keyboard.
+    pub fn draw_behind(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, over: &mut Vec<Mark<'_>>) {
+        let elsewhere = std::mem::replace(&mut self.terminal_focus, true);
+        self.draw(view, area, scale, theme, over);
+        self.terminal_focus = elsewhere;
+    }
     fn field(&mut self) -> Option<&mut TextField> {
         if self.picking {
             Some(&mut self.query)
