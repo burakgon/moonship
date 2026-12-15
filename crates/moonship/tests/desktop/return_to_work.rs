@@ -328,3 +328,267 @@ fn github_navigation_follows_columns_and_uses_actual_list_order_at_narrow_width(
     }
     assert!(!host.0.join("5.closed").exists() && !host.0.join("2.open").exists());
 }
+
+/// Puts away what is in front, a level at a time as a person would.
+#[track_caller]
+fn escape_to_the_file(app: &mut App, tool: &str) {
+    for _ in 0..3 {
+        send_key(app, 0x35, 0);
+        if app.scene().contains("files-lines ") {
+            return;
+        }
+    }
+    panic!("{tool} did not give the file back\n{}", app.scene());
+}
+
+#[test]
+fn leaving_any_tool_returns_to_the_unsaved_file() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let mut typed = 0;
+    for width in [1280, 820, 389] {
+        app.ask(&format!("resize {width} 700"));
+        for tool in [
+            "settings",
+            "computers",
+            "button commands",
+            "go-to-terminal",
+            "workspace-board",
+            "github-tasks",
+            "bots",
+            "agent-inbox",
+            "agent-tab",
+            "command 73", // New Task
+            "workspaces",
+            "browse-folders",
+            "review-changes",
+            "command 44", // Rename Terminal
+            "command 52", // Set Up Agents
+            "command 66", // Connect Phone
+            "button nav-files",
+            "button new-terminal",
+            "add-computer sidebar",
+        ] {
+            match tool.split_once(' ') {
+                Some((kind, _)) if kind != "command" => {
+                    if !app.scene().contains(&format!("\n{tool} ")) {
+                        continue; // Not shown at this width.
+                    }
+                    app.click(tool);
+                }
+                _ => drop(app.ask(tool)),
+            }
+            assert!(!app.scene().contains("files-lines "), "{tool} did not open at {width}");
+            escape_to_the_file(&mut app, tool);
+            app.ask("commit .");
+            typed += 1;
+            assert!(app.scene().contains("files-lines 1 1 1 true"), "{tool} at {width}: {}", app.scene());
+            assert!(!app.scene().contains("file discard "), "{tool} at {width}");
+        }
+    }
+    assert!(typed > 40, "only {typed} tools were reached");
+    app.click("file save");
+    let path = host.0.join("Orbit/notes.txt");
+    until(|| std::fs::read_to_string(&path).unwrap() == format!("Ready{}", ".".repeat(typed)));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "shell-draft");
+}
+
+#[test]
+fn a_tool_opened_over_a_file_is_not_a_stop_for_back_and_forward() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.click("project-row Atlas");
+    until(|| app.scene().contains("pane 2 "));
+    app.click("project-row Orbit");
+    until(|| app.scene().contains("files-lines "));
+    for tool in ["agent-inbox", "settings", "computers", "workspaces", "workspace-board"] {
+        app.ask(tool);
+        assert!(!app.scene().contains("files-lines "), "{tool} did not open");
+        escape_to_the_file(&mut app, tool);
+    }
+    app.click("button nav-back");
+    until(|| app.scene().contains("pane 2 "));
+    app.click("button nav-forward");
+    continue_editing(&host, &mut app);
+}
+
+#[test]
+fn only_close_puts_an_open_file_away() {
+    let host = Client::new();
+    let mut app = start(&host);
+    // What the window does, and what a Terminal behind the file would.
+    for (command, name) in [
+        (11, "Bigger"),
+        (12, "Smaller"),
+        (13, "Actual Size"),
+        (14, "Clear Scrollback"),
+        (24, "Show Waiting Agent, with none"),
+        (26, "Hide Sidebar"),
+        (26, "Show Sidebar"),
+        (33, "a seventh terminal there is not"),
+        (36, "Focus Pane Left, with one pane"),
+        (39, "Focus Pane Down, with one pane"),
+        (5, "Next Pane, with one pane"),
+        (40, "Zoom Pane"),
+        (47, "Move Divider Left"),
+        (51, "Balance Split"),
+        (74, "Show Projects"),
+        (75, "Show Terminal List"),
+        (74, "Show Projects"),
+        (79, "Hide the right panel"),
+        (79, "Show the right panel"),
+    ] {
+        app.ask(&format!("command {command}"));
+        let scene = app.scene();
+        assert!(scene.contains("files-lines 1 1 1 true"), "{name}: {scene}");
+        assert!(!scene.contains("file discard "), "{name} asked to save");
+    }
+    continue_editing(&host, &mut app);
+    app.ask("command 7"); // Close
+    assert!(!app.scene().contains("file-tab notes.txt "), "{}", app.scene());
+    assert!(app.scene().contains("pane 1 "));
+}
+
+#[test]
+fn going_to_a_terminal_by_shortcut_keeps_the_draft_in_its_tab() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let second = host
+        .command(&["open", "--tab", "--", "cat"])
+        .current_dir(host.0.join("Orbit"))
+        .output()
+        .unwrap();
+    let second = String::from_utf8(second.stdout).unwrap().trim().to_owned();
+    until(|| app.scene().contains(&format!("tab {second} ")));
+    // ⌘1, ⌘2 and ⌘9 choose among the project's tabs.
+    for (command, pane) in [(27, "1"), (28, &*second), (27, "1"), (35, &*second)] {
+        app.click("file-tab notes.txt");
+        until(|| app.scene().contains("files-lines 1 1 1 true"));
+        app.ask(&format!("command {command}"));
+        until(|| app.scene().contains(&format!("pane {pane} ")));
+        let scene = app.scene();
+        assert!(!scene.contains("files-lines ") && !scene.contains("file discard "), "{scene}");
+    }
+    app.ask("commit second");
+    until(|| host.ok(&["read", &second]).contains("second"));
+    host.ok(&["close", &second]);
+    until(|| !app.scene().contains(&format!("tab {second} ")));
+    app.click("file-tab notes.txt");
+    continue_editing(&host, &mut app);
+}
+
+#[test]
+fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
+    let host = Client::new();
+    let mut app = start(&host);
+    host.ok(&["write", "1", "\r"]);
+    until(|| host.ok(&["read", "1", "--all"]).matches("shell-draft").count() == 2);
+    app.ask("command 14"); // Clear Scrollback
+    app.ask("command 43"); // Use Selection for Find
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("files-lines 1 1 1 true"));
+    app.ask("command 27");
+    app.ask("commit after");
+    until(|| host.ok(&["read", "1"]).contains("after"));
+    assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2);
+}
+
+#[test]
+fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
+    let host = Client::new();
+    let mut app = start(&host);
+    std::fs::write(host.0.join("Orbit/other.txt"), "New\n").unwrap();
+    for width in [1280, 820] {
+        app.ask(&format!("resize {width} 700"));
+        app.ask("review-changes");
+        until(|| app.scene().contains("change refresh "));
+        for tool in ["settings", "workspace-board", "agent-inbox", "command 26", "command 26"] {
+            app.ask(tool);
+            if !tool.starts_with("command") {
+                assert!(!app.scene().contains("change refresh "), "{tool} did not open");
+                send_key(&mut app, 0x35, 0);
+            }
+            assert!(app.scene().contains("change refresh "), "{tool}: {}", app.scene());
+        }
+        app.ask("command 7"); // Close
+        assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
+    }
+    continue_editing(&host, &mut app);
+}
+
+#[test]
+fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("resize 1460 840");
+    app.click("file-split right");
+    until(|| app.scene().contains("file-divider right "));
+    let beside = rect_of(&app.scene(), "pane 1 ");
+    app.click("pane 1");
+    for tool in ["settings", "workspace-board", "computers", "button new-terminal", "command 26", "command 26"] {
+        if tool.starts_with("button") {
+            app.click(tool);
+        } else {
+            app.ask(tool);
+        }
+        if !tool.starts_with("command") {
+            assert!(!app.scene().contains("file-divider right "), "{tool} did not open");
+            send_key(&mut app, 0x35, 0);
+        }
+        assert!(app.scene().contains("file-divider right "), "{tool}: {}", app.scene());
+        app.ask("commit .");
+    }
+    assert_eq!(rect_of(&app.scene(), "pane 1 "), beside);
+    until(|| host.ok(&["read", "1"]).trim() == "shell-draft......");
+    app.click("file-tab notes.txt");
+    app.click("file save");
+    until(|| std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap() == "Ready");
+}
+
+#[test]
+fn holding_escape_closes_the_tool_and_never_the_file_behind_it() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.click("file save");
+    until(|| app.scene().contains("files-lines 1 1 1 false"));
+    app.ask("settings");
+    send_key(&mut app, 0x35, 0);
+    for _ in 0..5 {
+        app.ask("key repeat 35 0 - - -");
+    }
+    app.ask("key up 35 0 - - -");
+    assert!(app.scene().contains("files-lines 1 1 1 false"), "{}", app.scene());
+}
+
+#[test]
+fn a_command_from_the_palette_does_what_its_shortcut_does_in_the_file() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("command 57"); // Command Palette
+    app.ask("commit Find…");
+    assert!(app.scene().lines().any(|l| l.starts_with("choice 8 ") && l.ends_with("chosen")), "{}", app.scene());
+    send_key(&mut app, 0x24, 0);
+    let scene = app.scene();
+    assert!(scene.contains("files-lines ") && scene.contains("file done "), "{scene}");
+    send_key(&mut app, 0x35, 0);
+    app.ask("command 57");
+    app.ask("commit Toggle Sidebar");
+    send_key(&mut app, 0x24, 0);
+    continue_editing(&host, &mut app);
+}
+
+#[test]
+fn choosing_the_covered_terminal_itself_shows_it() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.click("tab 1");
+    assert!(!app.scene().contains("files-lines "), "{}", app.scene());
+    app.ask("commit -again");
+    until(|| host.ok(&["read", "1"]).trim() == "shell-draft-again");
+    // A press that is taken back leads nowhere.
+    app.click("file-tab notes.txt");
+    let (x, y) = app.center_of("button nav-board");
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse up 0 {} {}", x + 400, y + 300));
+    assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
+}

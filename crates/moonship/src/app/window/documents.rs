@@ -3,6 +3,7 @@
 //! must never revive that draft or accept its Save.
 use super::*;
 use crate::app::files::{Files, Outcome};
+use crate::app::menus::Reach;
 use crate::app::sidebar::documents::{Action, Document};
 
 const MENU: isize = 1 << 20;
@@ -14,7 +15,20 @@ pub(super) struct Editors {
     pressed: Option<Action>,
     menu: Vec<u64>,
     resize: Option<(f64, i32)>,
+    behind: Option<Behind>,
 }
+
+/// The document a tool or a command took from the front.
+#[derive(Clone, Copy, Default)]
+struct Behind {
+    key: u64,
+    /// It was beside the Terminal, and whether keys went to that one.
+    beside: bool,
+    terminal_focus: bool,
+    /// Another place was chosen since.
+    left: bool,
+}
+
 impl Editors {
     pub fn unsaved(&self) -> bool {
         self.parked.iter().any(|f| f.unsaved())
@@ -162,11 +176,73 @@ impl Viewer {
 
     pub(super) fn park_editor(&mut self) {
         self.park_review();
-        if let Some(mut file) = self.files.take() {
+        // A picker opened from a shell has no document to keep.
+        if let Some(mut file) = self.files.take_if(|f| f.path().is_some() || f.unsaved()) {
             file.shelve();
             self.editors.parked.push_back(file);
         }
+        self.files = None;
         self.pressed = None;
+    }
+
+    /// Makes room for a tool or a command. The document comes back once
+    /// that has ended without going anywhere.
+    pub(super) fn set_aside(&mut self) {
+        let beside = self.bar.as_ref().and_then(Bar::file_dock).is_some();
+        let behind = match (&self.changes, &self.files) {
+            (Some(review), _) => Some(Behind { key: review.tab, ..Behind::default() }),
+            (_, Some(file)) if file.path().is_some() => {
+                Some(Behind { key: file.tab, beside, terminal_focus: file.terminal_focus, left: false })
+            }
+            _ => None,
+        };
+        if behind.is_some() {
+            self.editors.behind = behind;
+        }
+        self.park_editor();
+    }
+
+    /// Another place was chosen: a document set aside waits in its tab.
+    pub(super) fn leave_document(&mut self) {
+        if let Some(behind) = &mut self.editors.behind {
+            behind.left = true;
+        }
+    }
+
+    /// The document in front has closed. The one before it at this
+    /// Terminal comes back, if it was not the Terminal itself.
+    pub(super) fn document_closed(&mut self, closed: u64) {
+        let here = self.bar.as_ref().and_then(Bar::selection);
+        self.editors.behind = self
+            .trail
+            .recent(|s| Some(s.terminal) == here && s.document != Some(closed))
+            .and_then(|s| s.document)
+            .map(|key| Behind { key, ..Behind::default() });
+    }
+
+    /// Brings back the document set aside, once nothing is in front and no
+    /// press or new terminal is still to be settled.
+    pub(super) fn return_to_document(&mut self, view: View) {
+        if self.editors.behind.is_none()
+            || self.tool_in_front()
+            || self.pressing()
+            || self.opening()
+            || self.files.as_ref().is_some_and(|f| f.path().is_none())
+        {
+            return;
+        }
+        let Some(behind) = self.editors.behind.take() else { return };
+        // A document opened since has taken its place. Beside a Terminal
+        // it stays beside the next one in its folder, not over it.
+        if self.files.is_some() || self.changes.is_some() || behind.left && !behind.beside {
+            return;
+        }
+        self.show_document(view, behind.key);
+        if behind.beside
+            && let Some(file) = self.files.as_mut().filter(|f| f.tab == behind.key)
+        {
+            file.terminal_focus = behind.terminal_focus || behind.left;
+        }
     }
 
     pub(super) fn document_opened(&mut self, view: View, previous: Option<Box<Files>>, line: usize) {
@@ -206,7 +282,7 @@ impl Viewer {
             return false;
         };
         // A picker opened from a shell has no document of its own. Never
-        // park it as a tab or let it block switching to a real buffer.
+        // let it block switching to a real buffer.
         if self.files.as_ref().is_some_and(|f| f.path().is_none() && !f.unsaved()) {
             self.files = None;
         }
@@ -293,12 +369,14 @@ impl Viewer {
             Action::Close(key) => {
                 if self.changes.as_ref().is_some_and(|c| c.tab == key && c.can_switch()) {
                     self.put_away_changes();
+                    self.document_closed(key);
                 }
                 if let Some(f) = &mut self.files
                     && f.tab == key
                     && matches!(f.close_tab(view), Outcome::Close)
                 {
                     self.files = None;
+                    self.document_closed(key);
                 }
             }
             Action::More => {
@@ -382,73 +460,47 @@ impl Viewer {
             self.editors.pressed = None;
             self.editors.resize = None;
         }
+        // The keys a Terminal would take as shortcuts are the same here.
+        let command = match event {
+            Event::Command(n) => Command::numbered(*n),
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => shortcut_of(k),
+            _ => None,
+        };
+        let in_front = self.files.is_some() || self.changes.is_some();
+        let covered = in_front && bar.file_dock().is_none();
+        if covered && command.is_some_and(|c| c.reach() == Reach::Behind) {
+            return true;
+        }
         if self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) || self.blocking_dialog() {
             self.editors.pressed = None;
             return false;
         }
-        let command = match event {
-            Event::Command(n) => Command::numbered(*n),
-            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
-                use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-                match (k.code, k.modifiers & (COMMAND | CONTROL | SHIFT | OPTION)) {
-                    (TAB, CONTROL) => Some(Command::NextTerminal),
-                    (TAB, m) if m == CONTROL | SHIFT => Some(Command::PreviousTerminal),
-                    (RIGHT_BRACKET, m) if m == COMMAND | SHIFT => Some(Command::NextTerminal),
-                    (LEFT_BRACKET, m) if m == COMMAND | SHIFT => Some(Command::PreviousTerminal),
-                    (RIGHT_BRACKET, m) if m == COMMAND | OPTION => Some(Command::NavigateForward),
-                    (LEFT_BRACKET, m) if m == COMMAND | OPTION => Some(Command::NavigateBack),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
         if matches!(command, Some(Command::NextTerminal | Command::PreviousTerminal)) {
             return self.step_document(view, if command == Some(Command::NextTerminal) { 1 } else { -1 });
         }
-        if (self.files.is_some() || self.changes.is_some())
-            && matches!(command, Some(Command::NavigateBack | Command::NavigateForward))
-        {
-            self.navigate(view, if command == Some(Command::NavigateBack) { -1 } else { 1 });
-            return true;
-        }
-        if let Some(tab) = self.active_document()
-            && matches!(command, Some(Command::GoToTerminal | Command::Commands))
-        {
-            let Some(mut picker) = (if command==Some(Command::Commands) {
-                Some(Switcher::commands())
-            } else {self.terminal_switcher()}) else {return true};
-            picker.return_to = Some(tab);
-            self.park_editor();
-            self.switching = Some(picker);
-            view.request_frame();
-            return true;
-        }
-        if (self.files.is_some() || self.changes.is_some() && command != Some(Command::Review))
-            && matches!(
-                command,
-                Some(
-                    Command::Board
-                        | Command::Tasks
-                        | Command::Bots
-                        | Command::Projects
-                        | Command::NewTask
-                        | Command::NewTerminal
-                        | Command::TerminalList
-                        | Command::NewPaneRight
-                        | Command::NewPaneBelow
-                        | Command::GoToTerminal
-                        | Command::Workspaces
-                        | Command::AgentInbox
-                        | Command::OpenFolder
-                        | Command::Review
-                        | Command::Settings
-                        | Command::Computers
-                        | Command::Commands
-                        | Command::AgentTab
-                )
-            )
-        {
-            self.park_editor();
+        if in_front && let Some(command) = command {
+            let reach = match command {
+                Command::NavigateBack | Command::NavigateForward => {
+                    self.navigate(view, if command == Command::NavigateBack { -1 } else { 1 });
+                    return true;
+                }
+                // Each puts away again what it opened.
+                Command::OpenFile if self.changes.is_none() => Reach::Document,
+                Command::Review if self.changes.is_some() => Reach::Document,
+                _ => command.reach(),
+            };
+            if reach == Reach::Document {
+                return false;
+            }
+            if matches!(event, Event::Key(_)) {
+                self.handle(view, Event::Command(command as isize));
+                return true;
+            }
+            match reach {
+                Reach::Terminal => self.park_editor(),
+                Reach::Front => self.set_aside(),
+                Reach::Document | Reach::Window | Reach::Behind => {}
+            }
             view.request_frame();
             return false;
         }
@@ -541,13 +593,14 @@ impl Viewer {
             && m.button == 0
             && bar.main_area().contains(m.x, m.y)
         {
-            if m.x < f64::from(dock.x) && bar.button_at(m.x, m.y).is_none() {
+            if m.x >= f64::from(dock.x) {
+                f.terminal_focus = false;
+                view.request_frame();
+            } else if bar.button_at(m.x, m.y).is_none() {
                 f.terminal_focus = true;
                 view.request_frame();
                 return false;
             }
-            f.terminal_focus = false;
-            view.request_frame();
         }
         if hit.is_some() {
             match m.kind {
@@ -577,10 +630,18 @@ impl Viewer {
             && m.button == 0
             && (bar.tab_at(m.x, m.y).is_some() || bar.owns(m.x) || bar.button_at(m.x, m.y).is_some())
         {
-            self.park_editor();
+            self.set_aside();
             view.request_frame();
         }
         false
+    }
+
+    /// Whether a command passes the file or the review in front, for the
+    /// window to answer. A message being written to an agent keeps it.
+    pub(super) fn for_window(&self, event: &Event) -> bool {
+        matches!(event, Event::Command(n) if Command::numbered(*n)
+            .is_some_and(|c| matches!(c.reach(), Reach::Window | Reach::Behind)))
+            && self.files.as_ref().is_none_or(|f| !f.suspended)
     }
 
     pub(super) fn for_terminal(&self, event: &Event) -> bool {

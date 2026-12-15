@@ -512,8 +512,23 @@ impl Changes {
                 Some(Command::SelectAll | Command::Find) if self.modal == Modal::History => {
                     self.history.query.select_all()
                 }
-                Some(Command::Find) if self.modal == Modal::None => {
+                Some(Command::Find | Command::UseSelectionForFind) if self.modal == Modal::None => {
                     action = Some(self.focus_search(g))
+                }
+                Some(
+                    command @ (Command::ScrollToTop
+                    | Command::PageUp
+                    | Command::PageDown
+                    | Command::ScrollToBottom),
+                ) if self.modal == Modal::None => {
+                    let code = match command {
+                        Command::ScrollToTop => 0x73,
+                        Command::PageUp => 0x74,
+                        Command::PageDown => 0x79,
+                        _ => 0x77,
+                    };
+                    let key = Key { kind: Some(KeyKind::Down), code, ..Key::default() };
+                    action = self.key(view, &key, g)
                 }
                 Some(Command::FindNext) if self.modal == Modal::None && self.find.open => {
                     action = Some(NextMatch)

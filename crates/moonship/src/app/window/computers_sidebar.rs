@@ -103,6 +103,10 @@ impl Fleet {
         self.others.values().any(|other| other.pages.has_bot_drafts())
     }
 
+    pub(super) fn pressing(&self) -> bool {
+        self.pressed.is_some()
+    }
+
     pub(super) fn connecting_to(&self) -> Option<&str> {
         self.after.as_ref().map(|(name, ..)| name.as_str())
     }

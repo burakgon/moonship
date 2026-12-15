@@ -14,10 +14,9 @@ impl Viewer {
     /// insert a visit to the covered terminal behind it.
     pub(super) fn remember_location(&mut self, view: View) {
         let document = self.active_document();
+        let (pressing, tool) = (self.pressing(), self.tool_in_front());
         let Some(bar) = &mut self.bar else { return };
-        if self.pressed.is_none() && self.pressed_tool.is_none()
-            && self.project_actions.pressed.is_none() && !self.pages.visible()
-            && self.switching.is_none()
+        if !pressing && !tool
             && self.files.as_ref().is_none_or(|f| f.path().is_some())
             && let Some(terminal) = bar.selection()
         {
@@ -58,6 +57,31 @@ impl Viewer {
             width: self.size.0 as i32,
             height: self.size.1 as i32,
         })
+    }
+
+    /// Whether a button, a row or an edge is held down.
+    pub(super) fn pressing(&self) -> bool {
+        self.pressed.is_some()
+            || self.pressed_tool.is_some()
+            || self.project_actions.pressed.is_some()
+            || self.fleet.pressing()
+            || self.bar.as_ref().is_some_and(Bar::dragging)
+    }
+
+    /// Whether something is in front that goes away again: a page, a card,
+    /// a question. A file or a review is a place of its own.
+    pub(super) fn tool_in_front(&self) -> bool {
+        self.pages.visible()
+            || self.workspaces.as_ref().is_some_and(|w| w.visible)
+            || self.inbox.as_ref().is_some_and(|i| i.visible)
+            || self.computers.is_some()
+            || self.screen.is_some()
+            || self.switching.is_some()
+            || self.renaming.is_some()
+            || self.hooking.is_some()
+            || self.closing.is_some()
+            || self.notes.is_some()
+            || self.confirmation.is_some()
     }
 
     pub(super) fn has_dialog(&self) -> bool {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::files::{Files, Outcome};
+use crate::app::menus::Reach;
 
 impl Viewer {
     pub(super) fn file_area(&self) -> Rect {
@@ -58,7 +59,7 @@ impl Viewer {
     // A project card owns all text and composition until dismissed. Losing
     // the terminal disables operations but leaves unsaved text selectable.
     pub(super) fn file_input(&mut self, view: View, event: &Event) -> bool {
-        if self.for_terminal(event) {
+        if self.for_terminal(event) || self.for_window(event) {
             return false;
         }
         let area = self.file_area();
@@ -99,19 +100,8 @@ impl Viewer {
             Event::Wake => (f.wake(view, &mut self.recent_files), false),
             Event::Close => (f.command(Command::Quit as isize), true),
             Event::Command(n)
-                if !matches!(
-                    Command::numbered(*n),
-                    Some(
-                        Command::OpenFile
-                            | Command::CloseTerminal
-                            | Command::Find
-                            | Command::FindNext
-                            | Command::FindPrevious
-                            | Command::SelectAll
-                            | Command::PageUp
-                            | Command::PageDown
-                    )
-                ) =>
+                if Command::numbered(*n)
+                    .is_none_or(|c| c == Command::Quit || c != Command::OpenFile && c.reach() != Reach::Document) =>
             {
                 (f.command(*n), true)
             }
@@ -140,7 +130,11 @@ impl Viewer {
                 }
                 return handled;
             }
-            Outcome::Close => self.files = None,
+            Outcome::Close => {
+                let closed = f.tab;
+                self.files = None;
+                self.document_closed(closed);
+            }
             Outcome::Selected(path, line) => {
                 let id = f.id;
                 if !self.return_to_file(view, id, &path, line) && let Some(f) = &mut self.files {
@@ -149,7 +143,13 @@ impl Viewer {
             }
             Outcome::Opened(previous, line) => self.document_opened(view, previous, line),
             Outcome::Command(n) => {
-                self.files = None;
+                // Quit has asked about this draft. Anything else leaves the
+                // file in its tab.
+                if Command::numbered(n) == Some(Command::Quit) {
+                    self.files = None;
+                } else {
+                    self.set_aside();
+                }
                 self.handle(view, Event::Command(n));
             }
             Outcome::Draft(provider, text) => {

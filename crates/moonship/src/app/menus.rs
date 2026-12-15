@@ -220,6 +220,49 @@ impl Command {
     pub fn numbered(number: isize) -> Option<Command> {
         Command::ALL.into_iter().find(|&command| command as isize == number)
     }
+
+    /// What it does while a file or a review is in front. Each command is
+    /// named here, with no arm for the rest: one forgotten would close the
+    /// file, or work unseen on the Terminal behind it.
+    pub fn reach(self) -> Reach {
+        use Command::*;
+        match self {
+            CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
+            | PageDown | ScrollToBottom | Quit => Reach::Document,
+            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Projects | TerminalList
+            | SecureKeyboardEntry | Help | CheckForUpdates | WhatsNew => Reach::Window,
+            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
+                Reach::Behind
+            }
+            CopyMode | Browser | FocusBrowser | BrowserTab | RestoreBrowser | ReopenBrowser | MarkupBrowser => {
+                Reach::Terminal
+            }
+            Settings | NewTerminal | NewHelper | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal
+            | NextPane | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3
+            | Terminal4 | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent
+            | NavigateBack | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers
+            | DevelopmentServers | ForwardedPorts | Direct | PairPhone | Review | Workspaces | OpenFolder | AgentInbox
+            | AgentTab | OpenFile | NewTask | Board | Tasks | Bots => Reach::Front,
+        }
+    }
+}
+
+/// Where a command goes while a file or a review is in front of the
+/// Terminals. Only Close puts the document away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// To the file or the review.
+    Document,
+    /// To the window around it, which leaves it in front.
+    Window,
+    /// To the Terminal or Split behind it: nowhere while that is covered.
+    Behind,
+    /// To the Terminal or its browser, which then show. The document waits
+    /// in its tab.
+    Terminal,
+    /// To something in front of it, or to another place. The document
+    /// comes back unless that led somewhere.
+    Front,
 }
 
 const MOONSHIP: Menu = Menu {

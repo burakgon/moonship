@@ -1215,6 +1215,9 @@ impl Handler for Viewer {
             self.check_paste_target(view);
         }
         if !passive {
+            if !press {
+                self.return_to_document(view);
+            }
             self.sync_document_tabs(view);
             if !press {
                 self.remember_location(view);
@@ -1227,20 +1230,8 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
+        let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
-            let covered = self.pages.visible()
-                || self.files.is_some()
-                || self.changes.is_some()
-                || self.workspaces.as_ref().is_some_and(|w| w.visible)
-                || self.inbox.as_ref().is_some_and(|i| i.visible)
-                || self.computers.is_some()
-                || self.screen.is_some()
-                || self.switching.is_some()
-                || self.renaming.is_some()
-                || self.hooking.is_some()
-                || self.closing.is_some()
-                || self.notes.is_some()
-                || self.confirmation.is_some();
             bar.browsers.sync(view, covered, self.glyphs.scale, bar.dragging());
         }
         if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
@@ -1392,6 +1383,8 @@ impl Viewer {
             WorkspaceOutcome::Opened(id) => {
                 self.workspaces = None;
                 self.pages.close();
+                self.park_editor();
+                self.leave_document();
                 if let Some(bar)=&mut self.bar {bar.projects.refresh();}
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
@@ -1427,6 +1420,7 @@ impl Viewer {
     }
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
+        if self.for_window(event) { return false; }
         let area = self.review_surface();
         let Some(changes) = &mut self.changes else { return false };
         let current = self.connection.same(&changes.connection) && !self.connection.retired()
@@ -1459,7 +1453,11 @@ impl Viewer {
             Outcome::Stay => {
                 changes.follow_branch(view, self.bar.as_ref().and_then(|bar| bar.projects.branch(changes.id)))
             }
-            Outcome::Close => self.put_away_changes(),
+            Outcome::Close => {
+                let closed = changes.tab;
+                self.put_away_changes();
+                self.document_closed(closed);
+            }
             Outcome::File(path, line) => {
                 let id = changes.id;
                 // Keep the source review until the file has actually opened.
@@ -1903,17 +1901,14 @@ impl Viewer {
                             if palette {
                                 self.switch_to(view,None);
                             } else if self.bar.is_some() {
-                                let mut next=Switcher::commands();
-                                next.return_to=self.switching.as_ref().and_then(|s|s.return_to);
-                                self.switching=Some(next);
+                                self.switching=Some(Switcher::commands());
                             }
                             view.request_frame();
                         }
                         Command::GoToTerminal => {
                             if switching && !palette {
                                 self.switch_to(view,None);
-                            } else if let Some(mut next)=self.terminal_switcher() {
-                                next.return_to=self.switching.as_ref().and_then(|s|s.return_to);
+                            } else if let Some(next)=self.terminal_switcher() {
                                 self.switching=Some(next);
                             }
                             view.request_frame();
@@ -3427,42 +3422,8 @@ impl Viewer {
     /// its last; and the keys of the menus' commands, for a layout whose
     /// characters the menus do not know them by. Whether it was such a key.
     fn shortcut(&mut self, view: View, key: &native::Key) -> bool {
-        use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-        const TERMINALS: [Command; 9] = [
-            Command::Terminal1, Command::Terminal2, Command::Terminal3,
-            Command::Terminal4, Command::Terminal5, Command::Terminal6,
-            Command::Terminal7, Command::Terminal8, Command::LastTerminal,
-        ];
-        if self.bar.is_none() {
+        let Some(command) = self.bar.as_ref().and_then(|_| shortcut_of(key)) else {
             return false;
-        }
-        let command = match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
-            (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-            (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
-            (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
-            (held, 0x22) if held == COMMAND | OPTION => Command::AgentInbox,
-            (COMMAND, 0x1f) => Command::OpenFile,
-            (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
-            (held, 0x05) if held == COMMAND | OPTION => Command::Review,
-            (CONTROL, TAB) => Command::NextTerminal,
-            (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
-            (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
-            (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
-            (COMMAND, RIGHT_BRACKET) => Command::NextPane,
-            (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
-            (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
-            (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
-            (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
-            (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
-            (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
-            (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
-            (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
-            (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
-            (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
-            (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
-            (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
-            (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
-            _ => return false,
         };
         self.handle(view, Event::Command(command as isize));
         true
@@ -3680,6 +3641,7 @@ impl Viewer {
     }
 
     fn select(&mut self, view: View, key: u32, focus_browser: bool) {
+        self.leave_document();
         let Some(bar) = &mut self.bar else { return };
         let leaving_browser = bar.browsers.active.is_some();
         bar.look_at(key);
@@ -4297,12 +4259,11 @@ impl Viewer {
             return;
         }
         let commands = switcher.commands;
-        if id.is_none() && let Some(key) = switcher.return_to {
-            self.show_document(view, key);
-        }
         match id {
             Some(id) if commands => {
                 view.request_frame();
+                // It does what its shortcut does from the same place.
+                self.return_to_document(view);
                 self.handle(view, Event::Command(id as isize));
             }
             Some(id) => self.look_at(view, id),
@@ -5315,6 +5276,45 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &
         _ => return Err(format!("not a mouse event: {kind}")),
     };
     view.mouse(kind, number(button)?, number(x)?, number(y)?, held, number(clicks)?)
+}
+
+/// The command a key is the shortcut of, by its place on the keyboard: the
+/// menu misses some where a layout types another character there.
+fn shortcut_of(key: &native::Key) -> Option<Command> {
+    use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+    const TERMINALS: [Command; 9] = [
+        Command::Terminal1, Command::Terminal2, Command::Terminal3,
+        Command::Terminal4, Command::Terminal5, Command::Terminal6,
+        Command::Terminal7, Command::Terminal8, Command::LastTerminal,
+    ];
+    Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
+        (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
+        (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
+        (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
+        (held, 0x22) if held == COMMAND | OPTION => Command::AgentInbox,
+        (COMMAND, 0x1f) => Command::OpenFile,
+        (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
+        (held, 0x05) if held == COMMAND | OPTION => Command::Review,
+        (CONTROL, TAB) => Command::NextTerminal,
+        (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
+        (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
+        (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
+        (COMMAND, RIGHT_BRACKET) => Command::NextPane,
+        (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
+        (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
+        (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
+        (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
+        (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
+        (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
+        (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
+        (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
+        (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
+        (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
+        (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
+        (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
+        (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
+        _ => return None,
+    })
 }
 
 /// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or

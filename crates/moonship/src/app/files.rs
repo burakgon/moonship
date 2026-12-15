@@ -8,7 +8,7 @@ mod opening;
 mod preview;
 mod search;
 pub(super) mod syntax;
-use super::{connection::Connection, text_field::TextField};
+use super::{connection::Connection, menus::Command, text_field::TextField};
 use crate::{
     directory::Provider,
     review::files::{self, Answer, Call, Catalog, Document, Issue},
@@ -207,7 +207,18 @@ impl Files {
         !self.picking && self.opening.is_none() && self.dialog == Dialog::None && !self.suspended && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
-        self.alongside_tree() && !self.busy() && self.editor.is_some()
+        self.alongside_tree() && (!self.busy() || self.checking()) && self.editor.is_some()
+    }
+    /// A look for changes on disk, which nobody waits for.
+    fn checking(&self) -> bool {
+        matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Check))
+    }
+    /// Another action comes before that look. The next time the file is
+    /// shown or saved looks again.
+    fn stop_checking(&mut self) {
+        if self.checking() {
+            self.pending = None;
+        }
     }
     pub fn goto(&mut self, line:usize) {
         self.preview=None;
@@ -224,6 +235,7 @@ impl Files {
         // Keep the editor and its undo history. Rebuild the picker index
         // only when needed. Hidden files own no search threads.
         self.search = None;
+        self.stop_checking();
         self.terminal_focus=false;
         self.results = Vec::new();
         self.hover = None;
@@ -245,6 +257,7 @@ impl Files {
     /// Open File. A refreshed directory can introduce new paths, but never
     /// rebind the active editor to a different project.
     pub fn select(&mut self, view: View, tree: Arc<Catalog>, recent: &Recent, initial: Option<(&str,usize)>) {
+        self.stop_checking();
         if !self.alongside_tree() || self.busy() || !self.attached {
             return;
         }
@@ -353,6 +366,8 @@ impl Files {
         self.dirty() || self.opening.as_ref().is_some_and(|o| o.edited())
             || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
     }
+    /// A command that needs the file out of the way. Only Quit closes it,
+    /// and asks about a draft first.
     pub fn command(&mut self, n: isize) -> Outcome {
         if let Some(o) = &mut self.opening && o.edited() {
             o.confirming = true;
@@ -366,7 +381,11 @@ impl Files {
             return Outcome::Stay;
         }
         self.pending = None;
-        self.leave(Goal::Command(n))
+        if Command::numbered(n) == Some(Command::Quit) {
+            self.leave(Goal::Command(n))
+        } else {
+            Outcome::Command(n)
+        }
     }
     fn dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::dirty)
@@ -634,6 +653,9 @@ impl Files {
         use Action::*;
         self.hover = None;
         self.pressed = None;
+        if a != Check {
+            self.stop_checking();
+        }
         if self.busy() {
             if matches!(self.pending.as_ref().map(|j| j.job), Some(Job::Save(_))) {
                 return Outcome::Stay;
@@ -661,6 +683,8 @@ impl Files {
             Cancel if self.current().is_some_and(|e| e.find.is_some()) => {
                 self.current_mut().unwrap().find = None;
             }
+            // Escape puts away what is only being read, never a draft.
+            Cancel if self.unsaved() => {}
             Close | Cancel => return self.leave(Goal::Close),
             Back => self.show_picker(view),
             Clear => {

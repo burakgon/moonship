@@ -116,7 +116,6 @@ impl Choice {
 pub(crate) struct Launcher {
     pub route: Connection,
     pub terminal: u32,
-    pub return_to: Option<u64>,
     pub stale: bool,
     pub enter: bool,
     /// A deliberate arrow or hover selection is stable while other
@@ -147,7 +146,7 @@ fn address(query: &str) -> Option<&str> {
     .then_some(query)
 }
 impl Launcher {
-    pub fn new(view: View, route: &Connection, bar: &Bar, return_to: Option<u64>) -> Option<Self> {
+    pub fn new(view: View, route: &Connection, bar: &Bar) -> Option<Self> {
         let terminal = bar.focus()?;
         let folder = bar.works_in(terminal)?.to_owned();
         let tabs = bar
@@ -170,7 +169,6 @@ impl Launcher {
         let mut launch = Self {
             route: route.clone(),
             terminal,
-            return_to,
             stale: false,
             enter: false,
             picked: None,

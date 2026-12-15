@@ -767,12 +767,11 @@ impl Viewer {
         let Some(bar) = self.bar.as_ref() else {
             return;
         };
-        let current = self.active_document();
-        let Some(launcher) = super::super::switcher::Launcher::new(view, &self.connection, bar, current) else {
+        let Some(launcher) = super::super::switcher::Launcher::new(view, &self.connection, bar) else {
             self.new_tab(view);
             return;
         };
-        self.park_editor();
+        self.set_aside();
         self.switching = Some(Switcher::launch(launcher));
         self.pressed = None;
         self.sync_explorer(view);
@@ -789,14 +788,11 @@ impl Viewer {
         let current = self.bar.as_ref().is_some_and(|b| launcher.current(&self.connection, b));
         let source = launcher.terminal;
         let op = index.and_then(|i| launcher.take(i));
-        if !current || op.is_none() {
-            if let Some(key) = launcher.return_to {
-                self.show_document(view, key);
-            }
+        let Some(op) = op.filter(|_| current) else {
             view.request_frame();
             return;
-        }
-        match op.unwrap() {
+        };
+        match op {
             Open::Run(cmd) => self.handle(view, Event::Command(cmd as isize)),
             Open::Tab(id) => {
                 if self.bar.as_ref().is_some_and(|b| b.has_terminal(id)) {
@@ -811,6 +807,7 @@ impl Viewer {
             }
             Open::File(path, line) => self.open_file(view, source, Some((path, line))),
             Open::Url(url) => {
+                self.leave_document();
                 if !self.connection.remote()
                     && desktop::browser::available()
                     && let Err(e) = view.browser(&format!("open {source} {url}"))

@@ -189,10 +189,15 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         ready(&mut app, "files-lines 1 1 1 false");
         assert!(app.ask("copy").contains("README.md:1"));
         app.ask("commit x");
+        // Escape puts away what is only being read. Close asks about a draft.
         send_key(&mut app, 0x35, 0);
+        assert!(app.scene().contains("files-lines ") && !app.scene().contains("file discard "));
+        app.ask("command 7");
         save(&mut app, "tiny-confirm");
         app.click("file discard");
-        assert!(!app.scene().contains("files-lines "));
+        // What was read before it is back, not the Terminal behind both.
+        assert!(!app.ask("copy").contains("README.md:"));
+        assert!(app.scene().contains("files-lines "), "{}", app.scene());
         assert_eq!(
             fs::read_to_string(doc.parent().unwrap().parent().unwrap().join("README.md")).unwrap(),
             "# Orbit"

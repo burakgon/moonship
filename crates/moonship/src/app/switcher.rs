@@ -53,7 +53,6 @@ const NONE: &str = "No matching terminal or project";
 #[derive(Default)]
 pub struct Switcher {
     pub(super) launcher:Option<Box<Launcher>>,
-    pub(super) return_to: Option<u64>,
     terminals: Vec<Jump>,
     servers: Option<servers::Servers>,
     ports: Option<Vec<Port>>,

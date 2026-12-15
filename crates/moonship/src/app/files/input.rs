@@ -144,7 +144,8 @@ impl Files {
         let primary = cmd || ctrl && cfg!(target_os = "linux");
         let word = k.modifiers & OPTION != 0 || ctrl && cfg!(target_os = "linux");
         if k.code == 0x35 {
-            return Some(if self.previewing(){Source}else{Cancel});
+            // Held, it has already closed what was in front of the file.
+            return (!k.repeat).then_some(if self.previewing(){Source}else{Cancel});
         }
         if primary {
             let base = k.base.to_ascii_lowercase();
@@ -418,7 +419,9 @@ impl Files {
                             a = Some(if self.picking { Filter } else { Back })
                         }
                         Some(Command::CloseTerminal) => a = Some(Close),
-                        Some(Command::Find) => a = Some(if self.picking { Filter } else { Find }),
+                        Some(Command::Find | Command::UseSelectionForFind) => {
+                            a = Some(if self.picking { Filter } else { Find })
+                        }
                         Some(Command::FindPrevious) => a = Some(Prev),
                         Some(Command::FindNext) => a = Some(Next),
                         Some(Command::SelectAll) => self.select_all(),
@@ -426,16 +429,20 @@ impl Files {
                             let d=match cmd{Command::PageUp=>-b.body.height as f64,Command::PageDown=>b.body.height as f64,Command::ScrollToTop=>f64::NEG_INFINITY,_=>f64::INFINITY};
                             if let Some(p)=&mut self.preview{p.scroll(d,b);}
                         }
-                        Some(Command::PageUp | Command::PageDown) if !self.picking => {
+                        Some(
+                            command @ (Command::ScrollToTop
+                            | Command::PageUp
+                            | Command::PageDown
+                            | Command::ScrollToBottom),
+                        ) if !self.picking => {
                             if let Some(e) = self.current_mut() {
-                                e.scroll(
-                                    if Command::numbered(*n) == Some(Command::PageUp) {
-                                        -b.page()
-                                    } else {
-                                        b.page()
-                                    },
-                                    b.page(),
-                                )
+                                let rows = match command {
+                                    Command::ScrollToTop => f64::NEG_INFINITY,
+                                    Command::PageUp => -b.page(),
+                                    Command::PageDown => b.page(),
+                                    _ => f64::INFINITY,
+                                };
+                                e.scroll(rows, b.page())
                             }
                         }
                         _ => {}
