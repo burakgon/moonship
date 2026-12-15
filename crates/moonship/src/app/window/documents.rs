@@ -2,7 +2,7 @@
 //! terminal, revision and computer. A matching path on a different route
 //! must never revive that draft or accept its Save.
 use super::*;
-use crate::app::changes::Surface;
+use crate::app::changes::{Origin, Surface};
 use crate::app::files::{Files, Outcome};
 use crate::app::menus::Reach;
 use crate::app::sidebar::documents::{Action, Document};
@@ -42,6 +42,11 @@ impl Editors {
         {
             review.shelve();
         }
+    }
+
+    /// A review whose notes have gone to an agent is finished.
+    pub fn sent(&mut self, origin: &Origin) {
+        self.reviews.retain(|c| !origin.matches(&c.connection, c.id, &c.folder));
     }
 
     pub fn file(&self, key: u64) -> Option<&Files> {

@@ -1470,7 +1470,7 @@ impl Viewer {
                 prompt.type_in(&text);
                 let waker = view.waker();
                 prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
-                self.put_away_changes();
+                self.set_aside();
                 self.renaming = Some(prompt);
             }
         }
@@ -4133,10 +4133,11 @@ impl Viewer {
         match message.check_submission(&self.connection) {
             composer::Submission::Waiting => return,
             composer::Submission::Sent(id) => {
-                if let Some(origin) = self.renaming.as_ref().and_then(|p| p.review.as_ref()) {
-                    self.notebooks.sent(origin);
+                if let Some(origin) = self.renaming.take().and_then(|p| p.review) {
+                    self.notebooks.sent(&origin);
+                    self.editors.sent(&origin);
                 }
-                self.renaming = None;
+                self.leave_document();
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
             composer::Submission::Failed => {}

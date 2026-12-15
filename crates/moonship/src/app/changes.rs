@@ -678,6 +678,7 @@ impl Changes {
             }
             Agent(at) if self.modal == Modal::Agent => {
                 if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.draft()) {
+                    self.modal = Modal::None;
                     return Outcome::Draft(provider.clone(), format!("{quote}\n"));
                 }
             }

@@ -620,3 +620,44 @@ fn choosing_the_covered_terminal_itself_shows_it() {
     app.ask(&format!("mouse up 0 {} {}", x + 400, y + 300));
     assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
 }
+
+/// Notes a line of the changes and starts a message to the first agent.
+fn message_from_review(app: &mut App, note: &str) {
+    app.ask("review-changes");
+    until(|| app.scene().contains("change-line 0 "));
+    app.click("change-line 0");
+    app.click("change comment");
+    app.ask(&format!("commit {note}"));
+    app.click("change save");
+    app.click("change draft");
+    app.click("change-agent 0");
+    assert!(app.scene().contains("behind Changes "), "{}", app.scene());
+}
+
+#[test]
+fn a_message_taken_back_returns_to_its_review_and_one_sent_goes_to_the_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let bin = host.0.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("codex"), "#!/bin/sh\necho started \"$@\"\nexec cat\n").unwrap();
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = start(&host);
+    app.click("file save");
+    until(|| app.scene().contains("files-lines 1 1 1 false"));
+    message_from_review(&mut app, "Why this?");
+    send_key(&mut app, 0x35, 0);
+    let scene = app.scene();
+    assert!(scene.contains("change notes ") && scene.contains("change-line 0 "), "{scene}");
+    app.click("change draft");
+    app.click("change-agent 0");
+    app.click("composer send");
+    until(|| app.scene().contains("pane 3 "));
+    let scene = app.scene();
+    assert!(!scene.contains("behind ") && !scene.contains("review-tab "), "{scene}");
+    until(|| host.ok(&["read", "3"]).contains("Why this?"));
+    // Its notes are not sent a second time.
+    app.ask("review-changes");
+    until(|| app.scene().contains("change-line 0 "));
+    assert!(!app.scene().contains("change notes "), "{}", app.scene());
+}
