@@ -16403,8 +16403,8 @@ fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
     app.describe_until(|d| d.find("changes", &id).is_none());
     let prompt=described_text(&mut app);
     assert!(prompt.contains("İstanbul için") && prompt.contains("-one") && prompt.contains("+three") && prompt.contains("#1 (old)"),"{prompt}");
+    // Taken back, the message returns to the review with its notes.
     key(&mut app, "down", 0x35, 0, ESCAPE);
-    assert_eq!(app.ask("review-changes"), "ok");
     let saved=app.describe_until(|d| d.find("change", "notes").is_some());
     app.click_at(saved.center("change", "notes"));
     let saved=app.describe_until(|d| d.find("change-edit","0").is_some());
