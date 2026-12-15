@@ -501,6 +501,47 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
     assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2);
 }
 
+/// A Split changes in sight: a tool in front of it goes away first. A file
+/// in front stays, and so does a tool over that file.
+#[test]
+fn a_split_command_leaves_a_tool_but_never_a_file() {
+    let host = Client::new();
+    let mut app = start(&host);
+    terminal_in(&host, "Orbit", "Beside");
+    host.ok(&["join", "3", "1", "right"]);
+    let both = |app: &mut App| {
+        until(|| {
+            let scene = app.scene();
+            scene.contains("pane 1 ") && scene.contains("pane 3 ")
+        });
+    };
+    for tool in ["settings", "command 40", "workspace-board"] {
+        app.ask(tool);
+        app.ask("command 40"); // Zoom Pane
+        if tool == "command 40" {
+            assert!(app.scene().contains("files-lines "), "{}", app.scene());
+        } else {
+            escape_to_the_file(&mut app, tool);
+        }
+    }
+    host.ok(&["focus", "1"]);
+    app.ask("command 27"); // The first tab
+    both(&mut app);
+    for tool in ["settings", "computers", "workspace-board", "bots", "agent-inbox", "command 73", "workspaces", "command 57"] {
+        app.ask(tool);
+        app.ask("command 40");
+        until(|| {
+            let scene = app.scene();
+            scene.contains("pane 1 ") && !scene.contains("pane 3 ")
+        });
+        let typed = format!("[{tool}]");
+        app.ask(&format!("commit {typed}"));
+        until(|| host.ok(&["read", "1"]).replace('\n', "").contains(&typed));
+        app.ask("command 40");
+        both(&mut app);
+    }
+}
+
 #[test]
 fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     let host = Client::new();

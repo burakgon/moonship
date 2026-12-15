@@ -520,9 +520,11 @@ impl Viewer {
             _ => None,
         };
         let in_front = self.files.is_some() || self.changes.is_some();
-        if command.is_some_and(|c| c.reach() == Reach::Behind)
-            && (bar.file_replaces_terminal() || self.tool_in_front())
-        {
+        // A Split changes in sight, so a tool in front of it goes away. A
+        // history is never emptied out of sight.
+        let covered = bar.file_replaces_terminal()
+            || command == Some(Command::ClearScrollback) && self.tool_in_front();
+        if covered && command.is_some_and(|c| c.reach() == Reach::Behind) {
             return true;
         }
         if self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) || self.blocking_dialog() {
