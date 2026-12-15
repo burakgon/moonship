@@ -7,7 +7,7 @@ import java.io.IOException
 
 enum class ProjectIssue {
     NotRepo, NoAccess, Changed, Missing, NoHistory, Conflict, Invalid, Unavailable, Launch, Check, Busy, Old,
-    Offline, TooMany, InProject, Broken, Access,
+    Offline, TooMany, InProject, Broken, Access, RepositoryChanged, SaveFailed, Full,
     Moved, Unrelated, Stale, Large, Unsupported, MergeConflict, FolderChanged, UpdateFailed, Unconfirmed,
 }
 
@@ -21,24 +21,46 @@ internal fun String.hexId() = all { it in '0'..'9' || it in 'a'..'f' || it in 'A
 
 /** All project paths and revision identities are resolved on the host.
  * The caller captures a particular session and Keeper and rejects later links. */
-class Project(val terminal: Int, val folder: String, private val send: suspend (Request) -> Reply) {
+class Project private constructor(
+    val terminal: Int, val folder: String, internal val workspaceId: String?, internal val task: GitHubTask?,
+    private val send: suspend (Request) -> Reply,
+) {
+    constructor(terminal: Int, folder: String, send: suspend (Request) -> Reply) : this(terminal, folder, null, null, send)
+    constructor(workspace: WorkspaceInfo, task: GitHubTask? = null, send: suspend (Request) -> Reply) :
+        this(0, workspace.folder, workspace.id, task, send)
     private val folderKey: ByteArray
 
     init {
-        verify(terminal > 0 && folder.startsWith('/') && '\u0000' !in folder)
+        if (workspaceId == null) verify(terminal > 0) else verify(workspaceId.safeLabel() && folder.safeLabel(4096))
+        if (task != null) verify(task.reference.isGitHubReference())
+        verify(folder.startsWith('/') && '\u0000' !in folder)
         val bytes = validated { folder.encodeToByteArray(throwOnInvalidSequence = true) }
         verify(bytes.size <= 65_536)
         folderKey = bytes.sha256()
     }
 
     val review: GitReview = CoreReview(this)
-    fun documents(greeting: Greeting) = ProjectDocuments(greeting, terminal, folder, folderKey, send)
+    fun commits(greeting: Greeting): ProjectCommits {
+        verify(workspaceId == null)
+        return ProjectCommits(greeting, terminal, folderKey, send)
+    }
+
+    fun documents(greeting: Greeting): ProjectDocuments {
+        verify(workspaceId == null)
+        return ProjectDocuments(greeting, terminal, folder, folderKey, send)
+    }
 
     internal suspend fun <T> call(
         tag: Int, changing: Boolean = false, command: Writer.() -> Unit, decode: Reader.(Int) -> T,
     ): T {
         val request = Request.command(tag, terminal) {
             blob(folderKey)
+            if (workspaceId != null) {
+                verify(tag == 46)
+                int(4)
+                string(workspaceId)
+                string(task?.reference.orEmpty())
+            }
             command()
         }
         val result = try {
@@ -47,7 +69,9 @@ class Project(val terminal: Int, val folder: String, private val send: suspend (
             throw error
         } catch (error: Exception) {
             if (changing) throw ProjectException(if (tag == 45) ProjectIssue.Unconfirmed else ProjectIssue.Check)
-            if ((error as? LinkException)?.failure == Failure.Ended) throw ProjectException(ProjectIssue.Old)
+            if (error is LinkException && (error.failure == Failure.Ended ||
+                workspaceId != null && error.failure == Failure.Remote && error.detail == "malformed request")
+            ) throw ProjectException(ProjectIssue.Old)
             throw error
         }
         return withContext(Dispatchers.Default) {
@@ -85,7 +109,7 @@ class Project(val terminal: Int, val folder: String, private val send: suspend (
                 "Another review is loading. Try again in a moment." -> ProjectIssue.Busy
                 else -> ProjectIssue.Broken
             }
-            46 -> ProjectIssue.entries[int().also { verify(it in 0..16) }]
+            46 -> ProjectIssue.entries[int().also { verify(it in 0..ProjectIssue.Full.ordinal) }]
             else -> throw LinkException(Failure.Invalid)
         }
         finish()

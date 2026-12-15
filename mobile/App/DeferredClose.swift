@@ -40,6 +40,7 @@ final class DeferredClose: Identifiable {
 
     func pause() {
         for target in originals {
+            target.pendingOpen = nil
             target.isClosing = true
             target.keyboard = false
             target.drawing = false

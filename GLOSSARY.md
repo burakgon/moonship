@@ -1,13 +1,13 @@
 # Moonship
 
-A home for terminals and the coding agents that run in them. Every terminal has a place in the Sidebar and survives updates and crashes of the software around it.
+A home for terminals and the coding agents that run in them. Every terminal belongs to a computer and a workspace and survives updates and crashes of the software around it.
 
 ## Language
 
 ### What the user sees
 
 **Terminal**:
-A running program, a shell or an agent, together with its screen and scrollback. It is the only thing a user opens, moves and closes.
+A running program, such as a shell or an agent, together with its screen and scrollback.
 _Avoid_: session, block, space, workspace, process
 
 **Bridge**
@@ -16,16 +16,28 @@ A saved connection to Moonship on another computer. Each Bridge names a computer
 **Computers**
 The map of Bridges and incoming connections. Open it from the Sidebar or the View menu.
 
+**Project**
+A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
+
+**Workspace**
+The saved folder where a task starts, together with its Terminals, board position and optional GitHub link. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+
+**Workspace board**
+The workspace cards on one computer, arranged by progress. Moving a card changes the local stage for all viewers of that computer.
+
+**GitHub Tasks**
+Issues and pull requests read from the active workspace’s repository. A link associates one item with a workspace on the computer. Changing an issue on GitHub requires confirmation.
+
 **Sidebar**:
-The list on the left groups Terminals by computer. Each heading has a button to open a Terminal on that computer. Helpers form a branch below their Terminal. Users can fold each computer and each branch.
+The list on the left groups Projects by computer. A project with one workspace takes one row. Terminal List shows every Terminal on the computer with its Splits and Helpers. Users can fold each computer and each branch.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
-The part of the window beside the Sidebar. It shows one Tab or one Split at a time, with room for a Helper over it.
+The part of the window between the Sidebar and the optional right panel. It shows the active workspace’s tabs and panes, a file or a tool such as the Workspace board.
 _Avoid_: canvas, viewport, stage
 
 **Tab**:
-A Terminal that stands alone, outside any Split; selecting it shows it alone in the Main area. A Tab is a placement, not a separate thing: dragging it into a Split makes it a Pane.
+A way to select a Terminal or browser in the active workspace. A standalone Terminal fills the Main area. In a Split, each visible Pane’s header serves as its tab.
 _Avoid_: window, page
 
 **Pane**:
@@ -33,11 +45,11 @@ A Terminal that belongs to a Split. Dragging a Pane out to the Sidebar makes it 
 _Avoid_: block, split (for a single Terminal)
 
 **Split**:
-A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in the Sidebar as one joined group.
+A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in Terminal List as one joined group.
 _Avoid_: layout, window, workspace, folder
 
 **Pin**:
-A mark that keeps a Terminal and its group at the top of the Sidebar. Pinning a Helper keeps it with its opener.
+A mark that raises a Terminal’s project and workspace in the Sidebar. The pin opens that Terminal directly. Pinning a Helper keeps it with its opener.
 _Avoid_: favorite, star
 
 **Name**:
@@ -94,6 +106,9 @@ _Avoid_: child, subprocess, background job
 A conversation with an **Agent** in a **Helper**. Its opener and the user can take as many turns as they need. Each turn has a receipt for its answer. Ask requests advice. Task allows edits for that turn.
 _Avoid_: keystroke, broadcast, job
 
+**Bot**
+An Ask conversation with a saved name, instructions, agent and workspace on one computer. A bot starts manually or on a schedule the user enables on that computer. The Core keeps its conversation when the Terminal closes.
+
 **Alert**:
 A short sound the App plays when an Agent's Status changes in a way the user should hear. Alerts never speak.
 _Avoid_: notification, ping, beep
@@ -121,7 +136,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Restore**:
-Bringing back, after a reboot, every Terminal where it sat, each in its folder: once, when the App opens. An Agent that told how to Resume does; any other Terminal comes back as a shell.
+Bringing back the saved layout, workspace membership and directories once after a reboot. The App reopens shells and resumes supported Agents. Standalone Ask and bot runs remain closed. Saved bots keep their history.
 _Avoid_: session restore, reopen, recovery
 
 **Resume**:

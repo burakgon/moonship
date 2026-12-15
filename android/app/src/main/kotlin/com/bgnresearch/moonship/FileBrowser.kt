@@ -15,10 +15,14 @@ import kotlinx.coroutines.launch
 
 internal data class FileProgress(val name: String, val total: Long?, val completed: Long = 0)
 
-internal class FileBrowser(
-    val host: Computer, val terminal: Session? = host.selectedSession,
-    val initial: String = terminal?.facts?.folder?.takeIf { it.startsWith('/') } ?: ".",
+internal class FileBrowser private constructor(
+    val host: Computer, val terminal: Session?, val initial: String, shown: Directory?,
 ) : TaskPanel() {
+    constructor(
+        host: Computer, terminal: Session? = host.selectedSession,
+        initial: String = terminal?.facts?.folder?.takeIf { it.startsWith('/') } ?: ".",
+    ) : this(host, terminal, initial, null)
+
     private val account = host.accountKey
     private val target = terminal?.let(::Target)
     private val app = host.app
@@ -34,7 +38,7 @@ internal class FileBrowser(
     val canPaste get() = target?.selected == true && target.session.acceptsInput
     var editor by mutableStateOf<DocumentDraft?>(null)
         private set
-    var listing by mutableStateOf<Directory?>(null)
+    var listing by mutableStateOf(shown)
         private set
     var location by mutableStateOf(initial)
         private set
@@ -52,7 +56,14 @@ internal class FileBrowser(
         private set
     var launchExport by mutableStateOf(false)
 
-    init { visit(initial) }
+    init { if (shown == null) visit(initial) }
+
+    /** A workspace inspector can outlive a tab. Copy its visible directory
+     * into a fresh, terminal-bound page before offering any file actions. */
+    fun forTerminal(owner: Session): FileBrowser? {
+        if (terminal != null || !online || owner !== host.selectedSession || owner.closing) return null
+        return FileBrowser(host, owner, location, listing).also { it.history.addAll(history) }
+    }
 
     private fun files(): RemoteFiles {
         if (!online) throw LinkException(Failure.Offline)

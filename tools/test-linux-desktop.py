@@ -5,6 +5,7 @@ All windows, shortcuts, settings and sessions belong to the virtual display.
 """
 import os
 from pathlib import Path
+import select
 import shlex
 import subprocess as sp
 import sys
@@ -40,9 +41,15 @@ def exercise(cli, home, output):
     ssh.write_text("#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
     ssh.chmod(0o700)
     env["PATH"] = f"{home}:/usr/bin:/bin"
+    # A plain project with stable names across runs, independent of the
+    # temporary SSH, settings and runtime files in the fixture's home.
+    project = home / "Orbit"
+    project.mkdir()
+    (project / "Sources").mkdir()
+    (project / "README.md").write_text("# Orbit\n")
 
     def run(*args, data=None):
-        return sp.run(args, cwd=home, env=env, input=data, text=True, check=True,
+        return sp.run(args, cwd=project, env=env, input=data, text=True, check=True,
                       timeout=10, stdout=sp.PIPE).stdout.strip()
 
     def xdo(*args):
@@ -70,9 +77,11 @@ def exercise(cli, home, output):
         capture("desktop")
         # Check focus after using the native Sidebar toggle twice. The
         # editor click below must land on the original sticky footer.
-        for _ in range(2):
+        for state in ("hidden", "restored"):
             xdo("mousemove", "--window", win, 25, 21, "click", 1)
-            time.sleep(.25)
+            # Use two distinct presses outside GTK's double-click interval.
+            time.sleep(.4)
+            capture(f"sidebar-{state}")
         xdo("type", "--delay", 15, "After sidebar")
         xdo("key", "Return")
         wait_for(lambda: "After sidebar" in ms("read", ident))
@@ -104,7 +113,7 @@ def exercise(cli, home, output):
         xdo("key", "Escape")
         # Clicking the Sidebar footer opens the first field directly.
         geom = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
-        xdo("mousemove", "--window", win, 133, int(geom["HEIGHT"]) - 30, "click", 1)
+        xdo("mousemove", "--window", win, 133, int(geom["HEIGHT"]) - 12, "click", 1)
         capture("editor")
         xdo("type", "--delay", 15, "demo")
         xdo("key", "Tab")
@@ -144,7 +153,7 @@ def exercise(cli, home, output):
     # number. Only the SSH transport is stubbed, using a local child.
     env["MOONSHIP_RESTORE"] = str(home / "next-restore")
     env["MOONSHIP_RUNTIME_DIR"] = str(home / "next-run")
-    guest = home / "guest"
+    guest = home / "Atlas"
     guest.mkdir()
     peer = dict(HOME=str(guest), SHELL="/bin/sh", PATH="/usr/bin:/bin",
                 MOONSHIP_RUNTIME_DIR=str(guest / "run"),
@@ -161,7 +170,10 @@ def exercise(cli, home, output):
         term = ms("open", "--", "sh", "-c", shlex.quote(str(cli)) + " --version; exec cat")
         ms("rename", term, "Workspace")
         assert term == remote, (term, remote)
-        other = sp.Popen([cli, "app"], cwd=home, env=env)
+        # Ask this window for the current row geometry, but drive every
+        # pointer and key event through X11, including focus after a click.
+        other = sp.Popen([cli, "app", "--control", "--window-input"], cwd=home, env=env,
+                         stdin=sp.PIPE, stdout=sp.PIPE, text=True)
         win = wait_for(lambda: xdo("search", "--onlyvisible", "--pid", other.pid).splitlines()[0])
         xdo("windowfocus", "--sync", win)
         time.sleep(1.5)
@@ -170,20 +182,44 @@ def exercise(cli, home, output):
         capture("linux-menu")
         xdo("key", "Escape")
         time.sleep(.2)
-        xdo("mousemove", "--window", win, 90, 232, "click", 1)
-        time.sleep(.35)
+
+        def center(tag):
+            print("describe", file=other.stdin, flush=True)
+            assert select.select([other.stdout], [], [], 8)[0], "GTK window stopped responding"
+            scene = other.stdout.readline().replace("\\n", "\n").splitlines()
+
+            def rect(key):
+                line = next((s for s in scene if s.startswith(key + " ")), None)
+                return tuple(map(int, line.split()[2:6])) if line else None
+
+            row, bar = rect(tag), rect("status-bar window")
+            if not row or not bar:
+                return None
+            # The GTK title bar and frame are outside the content area.
+            dims = dict(s.split("=") for s in xdo("getwindowgeometry", "--shell", win).splitlines())
+            border = (int(dims["WIDTH"]) - bar[2]) // 2
+            top = int(dims["HEIGHT"]) - border - bar[1] - bar[3]
+            x, y, width, height = row
+            return x + border + width // 2, y + top + height // 2
+
+        def click(tag):
+            x, y = wait_for(lambda: center(tag))
+            xdo("mousemove", "--window", win, x, y, "click", 1)
+
+        click("machine-workspace Studio.Atlas")
+        wait_for(lambda: "Build logs" in xdo("getwindowname", win))
         xdo("type", "--delay", 22, "remote input")
         xdo("key", "Return")
         capture("remote")
         wait_for(lambda: "remote input" in ms("--on", "Studio", "read", remote))
         assert "remote input" not in ms("read", term)
-        xdo("mousemove", "--window", win, 90, 142, "click", 1)
-        time.sleep(.35)
+        click("machine-workspace local.Orbit")
+        wait_for(lambda: "Workspace" in xdo("getwindowname", win))
         xdo("type", "--delay", 22, "local input")
         xdo("key", "Return")
         wait_for(lambda: "local input" in ms("read", term))
         assert "local input" not in ms("--on", "Studio", "read", remote)
-        xdo("mousemove", "--window", win, 242, 193, "click", 1)
+        click("machine-new Studio")
         wait_for(lambda: ms("--on", "Studio", "layout").count("tab ") == 2)
         assert ms("layout").count("tab ") == 1
         (home / "settings").write_text("theme = light\nupdates = off\n")
@@ -191,13 +227,10 @@ def exercise(cli, home, output):
         capture("light")
         # Disconnect and reconnect from the power button while the
         # selected Terminal belongs to the remote computer.
-        def power():
-            xdo("mousemove", "--window", win, 186, 198, "click", 1)
-
-        power()
+        click("machine-toggle Studio")
         wait_for(lambda: "offline" in ms("bridge", "status", "Studio").lower())
         capture("offline")
-        power()
+        click("machine-toggle Studio")
         wait_for(lambda: "online" in ms("bridge", "status", "Studio").lower())
         wait_for(lambda: "remote input" in ms("--on", "Studio", "read", remote))
         print("GTK Sidebar routes input, + and power to the chosen computer.")

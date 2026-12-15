@@ -1,17 +1,17 @@
 use super::{Action, Dialog, Files, Job, Outcome, layout::Bounds};
-use crate::app::{menus::Command, renderer::Mark, text_field::TextField, theme::Theme};
+use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
 impl Files {
     pub fn draw(
         &mut self,
         view: View,
-        size: (usize, usize),
+        area: Rect,
         scale: f64,
         theme: &Theme,
         over: &mut Vec<Mark<'_>>,
     ) {
-        let b = Bounds::new(self, size, scale);
+        let b = Bounds::new(self, area, scale);
         self.fit(b);
         let scene = self.scene(b, theme, true);
         if let Some(r) = scene.cursor {
@@ -87,7 +87,7 @@ impl Files {
             }
         } else if let Some(e) = self.current() {
             if let Some(s) = e.field.selected_text() {
-                if view.set_pasteboard_text(s).is_ok() && cut {
+                if view.set_pasteboard_text(s).is_ok() && cut && !self.previewing() {
                     self.modify("")
                 }
             } else if !cut {
@@ -135,7 +135,7 @@ impl Files {
             return self.modal_key(k);
         }
         if k.composing {
-            self.text(&k.text, false);
+            if !self.previewing(){self.text(&k.text, false);}
             return None;
         }
         let shift = k.modifiers & SHIFT != 0;
@@ -144,7 +144,7 @@ impl Files {
         let primary = cmd || ctrl && cfg!(target_os = "linux");
         let word = k.modifiers & OPTION != 0 || ctrl && cfg!(target_os = "linux");
         if k.code == 0x35 {
-            return Some(Cancel);
+            return Some(if self.previewing(){Source}else{Cancel});
         }
         if primary {
             let base = k.base.to_ascii_lowercase();
@@ -153,6 +153,7 @@ impl Files {
                     self.select_all();
                     return None;
                 }
+                "v" if shift && self.markdown()=>return Some(self.preview_action()),
                 "v" => {
                     #[cfg(target_os = "linux")]
                     view.read_paste();
@@ -172,6 +173,16 @@ impl Files {
                 "g" if !self.picking => return Some(if shift { Prev } else { Next }),
                 _ => {}
             }
+        }
+        if self.previewing() && let Some(preview)=&mut self.preview{
+            let delta=match k.code{
+                0x7e if cmd=>f64::NEG_INFINITY,0x7d if cmd=>f64::INFINITY,
+                0x7e=>-22.*b.scale,0x7d=>22.*b.scale,
+                0x74=>-0.85*b.body.height as f64,0x79|0x31=>0.85*b.body.height as f64,
+                _=>0.,
+            };
+            preview.scroll(delta,b);
+            return None;
         }
         let page = b.page().floor() as isize;
         let enter = matches!(k.code, 0x24 | 0x4c);
@@ -278,7 +289,16 @@ impl Files {
                 if self.dialog != Dialog::None {
                     return None;
                 }
-                if at == Some(Code) {
+                if at == Some(Code) && let Some(preview) = &mut self.preview {
+                    let line=preview.at_y(m.y,b);
+                    if m.clicks>=2 {
+                        self.show_source(line);
+                    } else if let Some(line)=line && let Some(e)=&mut self.editor {
+                        let anchor=if shift{preview.selection_anchor.unwrap_or(line)}else{line};
+                        preview.selection_anchor=Some(anchor);
+                        e.select_lines(anchor-1,line-1);
+                    }
+                }else if at == Some(Code) {
                     if let Some(e) = self.current_mut() {
                         e.locate(b, m.x, m.y, false, shift, m.clicks)
                     }
@@ -298,7 +318,12 @@ impl Files {
                 }
             }
             MouseKind::Dragged if m.button == 0 && self.dialog == Dialog::None => {
-                if self.pressed == Some(Code)
+                if self.pressed==Some(Code) && let Some(p)=&mut self.preview
+                    && let Some(anchor)=p.selection_anchor && let Some(e)=&mut self.editor {
+                    if m.y < b.body.y as f64 {p.scroll(-22.*b.scale,b);}
+                    if m.y > (b.body.y+b.body.height) as f64 {p.scroll(22.*b.scale,b);}
+                    if let Some(line)=p.at_y(m.y,b){e.select_lines(anchor-1,line-1);}
+                } else if self.pressed == Some(Code)
                     && let Some(e) = self.current_mut()
                     && e.field.dragging
                 {
@@ -329,16 +354,20 @@ impl Files {
         &mut self,
         view: View,
         event: &Event,
-        size: (usize, usize),
+        area: Rect,
         scale: f64,
         theme: &Theme,
     ) -> Outcome {
         use Action::*;
-        let b = Bounds::new(self, size, scale);
+        let b = Bounds::new(self, area, scale);
+        if self.opening.is_some() {
+            return self.opening_input(view, event, b, theme);
+        }
         self.fit(b);
         let mut a = None;
         match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) => a = self.key(view, k, b),
+            Event::Text(_) | Event::Paste(_) | Event::Marked{..} if self.previewing()=>{}
             Event::Text(t) | Event::Paste(t) => self.text(t, matches!(event, Event::Paste(_))),
             Event::Marked { text, selected } if self.dialog == Dialog::None => {
                 if let Some(f) = self.field() {
@@ -371,6 +400,8 @@ impl Files {
                     if self.picking {
                         self.scroll = (self.scroll + d)
                             .clamp(0., (self.results.len() as f64 - b.page()).max(0.))
+                    } else if let Some(preview)=&mut self.preview{
+                        preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale},b);
                     } else if let Some(e) = self.current_mut() {
                         e.scroll(d, b.page())
                     }
@@ -391,6 +422,10 @@ impl Files {
                         Some(Command::FindPrevious) => a = Some(Prev),
                         Some(Command::FindNext) => a = Some(Next),
                         Some(Command::SelectAll) => self.select_all(),
+                        Some(cmd @ (Command::PageUp|Command::PageDown|Command::ScrollToTop|Command::ScrollToBottom)) if self.previewing()=>{
+                            let d=match cmd{Command::PageUp=>-b.body.height as f64,Command::PageDown=>b.body.height as f64,Command::ScrollToTop=>f64::NEG_INFINITY,_=>f64::INFINITY};
+                            if let Some(p)=&mut self.preview{p.scroll(d,b);}
+                        }
                         Some(Command::PageUp | Command::PageDown) if !self.picking => {
                             if let Some(e) = self.current_mut() {
                                 e.scroll(

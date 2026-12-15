@@ -176,6 +176,7 @@ framework! {
         fn CTFontManagerCopyAvailableFontFamilyNames() -> CFTypeRef;
         fn CTFontCopyPostScriptName(font: CFTypeRef) -> CFTypeRef;
         fn CTFontCopyFullName(font: CFTypeRef) -> CFTypeRef;
+        fn CTFontCreateCopyWithAttributes(font: CFTypeRef, size: f64, matrix: *const c_void, attributes: CFTypeRef) -> CFTypeRef;
         fn CTFontCreateCopyWithSymbolicTraits(font: CFTypeRef, size: f64, matrix: *const c_void, value: u32, mask: u32) -> CFTypeRef;
         fn CTFontGetAscent(font: CFTypeRef) -> f64;
         fn CTFontGetDescent(font: CFTypeRef) -> f64;
@@ -187,6 +188,8 @@ framework! {
         fn CTFontGetAdvancesForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, advances: *mut CGSize, count: CFIndex) -> f64;
         fn CTFontGetBoundingRectsForGlyphs(font: CFTypeRef, orientation: u32, glyphs: *const u16, rects: *mut CGRect, count: CFIndex) -> CGRect;
         fn CTFontDrawGlyphs(font: CFTypeRef, glyphs: *const u16, positions: *const CGPoint, count: usize, context: CFTypeRef);
+        fn CTTypesetterCreateWithAttributedString(string: CFTypeRef) -> CFTypeRef;
+        fn CTTypesetterSuggestLineBreak(typesetter: CFTypeRef, start: CFIndex, width: f64) -> CFIndex;
         fn CTLineCreateWithAttributedString(string: CFTypeRef) -> CFTypeRef;
         fn CTLineCreateTruncatedLine(line: CFTypeRef, width: f64, truncation: u32, token: CFTypeRef) -> CFTypeRef;
         fn CTLineGetTypographicBounds(line: CFTypeRef, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;

@@ -30,9 +30,12 @@ class ConsultationsTest {
         for (different in listOf(
             message.copy(parent = 2), message.copy(program = "codex"), message.copy(task = true),
             message.copy(tab = true), message.copy(model = "two"), message.copy(body = "Instead"),
-            message.copy(target = 5, model = ""), message.copy(target = 5, model = "", replyTo = "r"),
+            message.copy(target = 5, model = "", after = "r"), message.copy(target = 5, model = "", replyTo = "r"),
         )) assertNotEquals(prior.key, different.attempt(prior).key)
         assertFalse(message.copy(replyTo = "r").valid)
+        assertFalse(message.copy(after = "r").valid)
+        assertFalse(message.copy(target = 5, model = "").valid)
+        assertFalse(message.copy(target = 5, model = "", after = "r", replyTo = "r").valid)
         assertFalse(message.copy(target = 6, tab = true, model = "").valid)
         assertFalse(message.copy(model = "-options").valid)
         assertTrue(message.copy(body = "😀".repeat(4096)).valid)
@@ -53,7 +56,36 @@ class ConsultationsTest {
             val error = runCatching { peer.send(note, latest) }.exceptionOrNull() as LinkException
             assertEquals(Failure.Ended, error.failure)
         }
-        assertEquals(listOf(14, 18, 7), commands)
+        val next = AgentMessage(5, "pi", "more", target = 7, after = "r").attempt(null)
+        for (latest in listOf(true, false)) {
+            val error = runCatching { peer.send(next, latest) }.exceptionOrNull() as LinkException
+            assertEquals(if (latest) Failure.Ended else Failure.Unsupported, error.failure)
+        }
+        assertEquals(listOf(14, 18, 7, 20), commands)
+    }
+
+    @Test fun humanFollowUpCanChangeModeButKeepsTheOriginalConversation() = runBlocking {
+        val source = Turn("r", 3, 5, 2, false, true, true, true, 1, "pi", "model", false,
+            "hello", "", Turn.State.Answered, "done", "/home/é")
+        val next = AgentMessage(1, "pi", "é", task = true, target = 3, after = source.id).attempt(null)
+        val result = source.copy(id = "s", key = next.key, question = "é", task = true, number = 6, isUser = true,
+            state = Turn.State.Running)
+        val peer = Consultations { command ->
+            assertArrayEquals(Request.followUp(1, "r", true, "é", next.key).frame, command.frame)
+            Reply.Turns(listOf(result))
+        }
+        assertEquals(result, peer.send(next, true, source))
+        for (bad in listOf(result.copy(key = "other"), result.copy(parent = 2), result.copy(terminal = 4),
+            result.copy(number = 5), result.copy(isUser = false), result.copy(depth = 1), result.copy(model = ""),
+            result.copy(folder = "/home/e\u0301"), result.copy(task = false), result.copy(agent = "claude"),
+            result.copy(question = "e\u0301"), result.copy(id = "r"))) {
+            val wrong = Consultations { Reply.Turns(listOf(bad)) }
+            assertTrue(runCatching { wrong.send(next, true, source) }.exceptionOrNull() is LinkException)
+        }
+        val wrong = Consultations { fail("The source changed before delivery"); throw AssertionError() }
+        for (changed in listOf(source.copy(id = "earlier"), source.copy(state = Turn.State.NeedsInput))) {
+            assertTrue(runCatching { wrong.send(next, true, changed) }.exceptionOrNull() is LinkException)
+        }
     }
 
     @Test fun inboxDetailsAndHumanReceiptsAreBoundToTheirFullIdentity() = runBlocking {

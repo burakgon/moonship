@@ -6,18 +6,30 @@ use crate::app::{menus::Command, renderer::Mark, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 
 impl Changes {
-    fn geometry(&self, size: (usize, usize), scale: f64) -> Geometry {
-        Geometry::new(size, scale, self.detail)
+    fn geometry(&self, surface: super::Surface, scale: f64) -> Geometry {
+        let mut g = Geometry::new(surface, scale, self.detail);
+        if self.tab_close.is_some() {
+            let delta = g.header.height - (39.0 * scale).round() as i32;
+            g.header.height -= delta;
+            g.code.y -= delta;
+            g.code.height += delta;
+            if surface.inspector.is_none() {
+                g.list_top -= delta;
+                g.list.y -= delta;
+                g.list.height += delta;
+            }
+        }
+        g
     }
     pub fn draw(
         &mut self,
         view: View,
-        size: (usize, usize),
+        surface: super::Surface,
         scale: f64,
         theme: &Theme,
         over: &mut Vec<Mark<'_>>,
     ) {
-        let g = self.geometry(size, scale);
+        let g = self.geometry(surface, scale);
         self.fit(g);
         let scene = self.scene(g, theme);
         if let Some(r) = scene.cursor {
@@ -30,9 +42,12 @@ impl Changes {
         }
         over.extend(scene.marks);
     }
-    pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
-        let g = self.geometry(size, scale);
+    pub fn describe(&self, surface: super::Surface, scale: f64, theme: &Theme) -> String {
+        let g = self.geometry(surface, scale);
         let mut s = self.scene(g, theme).describe(self.id, g.panel);
+        if let Some((version, rect)) = self.patch_version(g) {
+            s += &format!("change-version {} {rect}\n", version.to_ascii_lowercase().replace(' ', "-"));
+        }
         if self.find.open {
             s += &format!(
                 "matches status {} {} {}\n",
@@ -62,18 +77,13 @@ impl Changes {
 
     fn move_line(&mut self, g: Geometry, direction: isize, extend: bool) {
         let Some(d) = &self.diff else { return };
-        let start = self
-            .rows
-            .get(self.scroll.floor() as usize)
-            .map_or(0, |r| r.line);
+        let start = self.top_line();
         let line = self
             .selected
             .map_or(start, |i| i.saturating_add_signed(direction))
             .min(d.lines.len() - 1);
         self.select(line, extend);
-        let row = self
-            .rows
-            .partition_point(|r| r.line < self.selected.unwrap_or(line));
+        let row = self.row_for_line(self.selected.unwrap_or(line));
         self.scroll = self.scroll.clamp(
             (row as f64 + 1. - g.page(false).max(1.)).max(0.),
             row as f64,
@@ -271,7 +281,7 @@ impl Changes {
                 self.scroll = if key.code == 0x73 {
                     0.
                 } else {
-                    self.rows.len() as f64
+                    self.display.bands.len() as f64
                 }
             }
             _ if !key.repeat => match base.as_str() {
@@ -305,14 +315,14 @@ impl Changes {
         scene.hit(x, y)
     }
 
-    fn pointer(&mut self, view: View, m: &window::Mouse, g: Geometry, theme: &Theme) -> Outcome {
+    pub(super) fn pointer(&mut self, view: View, m: &window::Mouse, g: Geometry, theme: &Theme) -> Outcome {
         use Action::*;
         let hit = self.hit(g, theme, m.x, m.y);
         let mut action = None;
         match m.kind {
             MouseKind::Moved => {
                 window::set_pointer(match hit {
-                    Some(Search | Find | HistoryFilter | Body) => Pointer::Text,
+                    Some(Search | Find | HistoryFilter | Body | Message) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
                 });
@@ -324,7 +334,8 @@ impl Changes {
             MouseKind::Down if m.button == 0 => {
                 self.dragging = false;
                 self.pressed = hit;
-                if hit.is_none() && !g.panel.contains(m.x, m.y) {
+                if hit.is_none() && (!g.panel.contains(m.x, m.y)
+                    || m.x >= (g.header.x+g.header.width) as f64 && m.y < g.list_top as f64) {
                     action = Some(if self.modal == Modal::None {
                         Close
                     } else {
@@ -368,14 +379,17 @@ impl Changes {
         &mut self,
         view: View,
         event: &Event,
-        size: (usize, usize),
+        surface: super::Surface,
         scale: f64,
         theme: &Theme,
     ) -> Outcome {
         use Action::*;
-        let g = self.geometry(size, scale);
+        let g = self.geometry(surface, scale);
         self.fit(g);
         let mut action = None;
+        if self.modal == Modal::Publish {
+            return self.publication_input(view, event, g, theme);
+        }
         if self.modal == Modal::Edit
             && let Some(e) = &mut self.review.editor
         {
@@ -527,7 +541,7 @@ impl Changes {
             _ => return Outcome::Stay,
         }
         let outcome = action.map_or(Outcome::Stay, |a| self.activate(view, a));
-        self.fit(self.geometry(size, scale));
+        self.fit(self.geometry(surface, scale));
         view.request_frame();
         outcome
     }

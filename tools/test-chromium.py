@@ -83,10 +83,11 @@ for (const type of ['mousedown','click'])
         self.reply(raw, "text/plain")
 
 
-def client(cli, path, url):
+def client(cli, path, url, mode="agent"):
     # Run the real CLI with the Terminal's identity and process ancestry.
-    app = "codex" if os.environ["MOONSHIP_TERMINAL"] == "1" else "claude"
-    print(f"\033]7501;state=working:app={app}\033\\", end="")
+    if mode == "agent":
+        app = "codex" if os.environ["MOONSHIP_TERMINAL"] == "1" else "claude"
+        print(f"\033]7501;state=working:app={app}\033\\", end="")
     print(url, flush=True)
     with socket.socket(socket.AF_UNIX) as link:
         link.connect(path)
@@ -376,7 +377,18 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 assert scene().count("port-action ") == 4
                 ask("frame " + str(Path(output).resolve() / "stop-210.png"))
             choose("port-action 3")
-            assert "forward " not in scene()
+            # The navigation button is named nav-forward. A port row
+            # starts with its own record type and the local port number.
+            assert not any(row.startswith("forward ") for row in scene().splitlines())
+
+            def stopped():
+                try:
+                    with socket.create_connection(("127.0.0.1", int(local)), timeout=1):
+                        return False
+                except ConnectionRefusedError:
+                    return True
+
+            retry(stopped)
             assert state()["pages"] == 1
             print("Remote development server preview passed", flush=True)
             return
@@ -433,6 +445,13 @@ def exercise(home, cli, httpd, listener, window_input=False):
             print("Development server preview passed", flush=True)
             return
 
+        # Leave enough room for a side-by-side browser with both sidebars open.
+        def wide():
+            ask("resize 1520 840")
+
+        wide()
+        m = retry(lambda: re.search(r"^pane " + tid + r" (\d+) (\d+)",
+                                    ask("describe").replace("\\n", "\n"), re.M))
         original = width()
         assert not state()["started"]
         assert ms("browser", "status") == "available"
@@ -448,6 +467,8 @@ def exercise(home, cli, httpd, listener, window_input=False):
         first = state()
         print("Command-click", first)
         assert first["attached"] and first["windowless" if LINUX else "chrome"] and first["toolbar"] and first["content"]
+        if not LINUX:
+            assert first["ignoresDesktopMouse"], "the offscreen test window accepts desktop clicks"
         retry(lambda: width() < original)
         retry(lambda: state()["loaded"] and state()["visible"])
         def rect(kind, name=tid):
@@ -569,6 +590,17 @@ def exercise(home, cli, httpd, listener, window_input=False):
             assert not state()["dragging"]
 
         retry(lambda: "Moonship Chromium Test" in ask("describe"))
+        # Projects shows both panes in the tab strip. Switch to the full
+        # Terminal List for the sidebar drag-and-drop checks below.
+        scene = ask("describe").replace("\\n", "\n")
+        assert re.search(r"^project-row ", scene, re.M)
+        assert re.search(r"^tab \d+ .*Moonship Chromium Test", scene, re.M)
+        def show_terminal_list():
+            x, y = center(rect("button", "nav-terminals"))
+            ask(f"click {x} {y} 0")
+            retry(lambda: "browser-row " in ask("describe"))
+
+        show_terminal_list()
         assert rect("browser-row")[1] > rect("row")[1]
         scale = rect("browser-header")[3] / first["barHeight"]
         assert scale in (1, 2)
@@ -605,6 +637,8 @@ def exercise(home, cli, httpd, listener, window_input=False):
         drag(rect("browser-header"), (x, y+220), cancel=True)
         assert width() < original and state()["attached"]
         print("Pane drag, sidebar, detach, rejoin, cancel passed", flush=True)
+        if not LINUX:
+            assert state()["ignoresDesktopMouse"], "test clicks must leave the offscreen window isolated"
 
         before = width()
         dx, dy, dw, dh = rect("browser-divider")
@@ -630,15 +664,46 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # The palette temporarily hides Chromium. Repeat the command
         # immediately after discarding each draft, without an agent call
         # or a delay that could change window focus or pump Chromium.
+        def cover_page():
+            ask("key down 23 120000 50 70 50")
+            retry(lambda: "switcher card" in ask("describe") and not state()["attached"])
+
+        def uncover_page():
+            ask("key down 35 0 1b 1b 1b")
+            retry(lambda: state()["attached"])
+
         for attempt in range(3):
             palette("annotate")
+            if attempt == 0:
+                # A screenshot can arrive while the user is searching.
+                # Its editor belongs to this page when the user returns.
+                retry(lambda: (s := state())["attached"] and (s["capturing"] or s["draft"]))
+                cover_page()
+                if LINUX:
+                    # Hidden offscreen Chromium doesn't paint on Linux.
+                    # Keep the palette up past the normal frame timeout.
+                    time.sleep(5.3)
+                    covered = state()
+                    assert not covered["failure"] and not covered["attached"], covered
+                    assert covered["capturing"] or covered["draft"], covered
+                else:
+                    wait_for_draft()
+                uncover_page()
             wait_for_draft()
+            retry(lambda: state()["reviewing"])
             if attempt < 2:
                 state("click-review-discard")
                 assert not state()["draft"]
-        print("Capture preview after palette reattachment passed", flush=True)
         state("click-review-box")
+        cover_page()
+        uncover_page()
+        retry(lambda: state()["reviewing"])
+        state("click-review-undo")
+        print("Capture preview after palette reattachment passed", flush=True)
         state("click-review-dismiss")
+        cover_page()
+        uncover_page()
+        assert state()["draft"] and not state()["reviewing"]
         assert state("click-review")["draft"] and not state()["feedback"]
         state("click-review-close")
         assert state("click-review")["draft"] and state()["pages"] == 1
@@ -681,6 +746,18 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # Cold start from the CLI as well, without a preceding user click.
         proc.stdin.close()
         assert proc.wait(timeout=12) == 0
+        if LINUX:
+            # Queue a quit with the first open, before GTK has gone idle.
+            # The App must finish that close even if Chromium's loop never ran.
+            proc = subprocess.Popen([cli, "app", "--control"], env=env, cwd=home,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            retry(lambda: "pane " + tid + " " in ask("describe"))
+            assert not state()["started"]
+            result, _ = proc.communicate(b"browser toggle\nquit\n", timeout=25)
+            assert proc.returncode == 0 and result.startswith(b"ok "), (proc.returncode, result)
+            opening = json.loads(result[3:])
+            assert opening["started"] and opening["pages"] == 1, opening
+            print("Quit during first browser open passed", flush=True)
         proc = subprocess.Popen([cli, "app", "--control"], env=env, cwd=home,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         ask("describe")
@@ -708,6 +785,15 @@ def exercise(home, cli, httpd, listener, window_input=False):
         print("Agent page", state())
         assert state()["anchor"] == int(tid)
         run("wait", tab, "#name", owner="unset")
+        # At laptop width the same page stacks under its host without
+        # displacing the project or file navigation.
+        ask("resize 1100 700")
+        retry(lambda: state()["side"] == 3)
+        tx, ty, tw, th = rect("pane")
+        assert ty + th <= rect("browser-pane")[1]
+        wide()
+        retry(lambda: state()["side"] == 1)
+        show_terminal_list()
         assert run("list")[0]["url"] == url
         denied = run("mcp-test", "list", {}, "no-browser")
         assert denied["error"] == -32602 and "moonship_browser_list" not in denied["tools"]

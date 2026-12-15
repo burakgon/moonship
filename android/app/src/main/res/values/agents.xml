@@ -50,7 +50,7 @@
     <string name="agent_draft">Draft</string>
     <string name="agent_search">Search messages</string>
     <string name="agent_history_index">Messages</string>
-    <string name="agent_reply_stale">A question changed while you were writing. Your draft is safe.</string>
+    <string name="agent_reply_stale">The conversation changed while you were writing. Your draft is safe.</string>
     <string name="agent_readdress">Review draft</string>
     <string name="agent_readdress_title">Use this draft here?</string>
     <string name="agent_readdress_text">Review the latest messages first. Your draft will stay unsent until you choose Send.</string>
@@ -82,6 +82,9 @@
     <string name="agent_attach_clip">Add clipboard text</string>
     <string name="agent_jump_recent">Jump to latest message</string>
     <string name="agent_thread">Conversation</string>
+    <string name="agent_open_chat">Open conversations in chat</string>
+    <string name="agent_open_chat_hint">Applies to Ask and Task on this device. Long-press a tab to change its view. Interactive programs always open in the terminal.</string>
+    <string name="agent_chat_reset">Use device default</string>
     <string name="agent_model_missing">Couldn’t read the models. You can use the default or try again.</string>
     <string name="agent_filter">Agent or message</string>
     <string name="agent_dismiss">Dismiss reminder</string>

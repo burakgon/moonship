@@ -478,9 +478,13 @@
                          : shared ? @"Keep the shared version and close the editor."
                                   : @"Delete this draft";
 }
+- (BOOL)visible {
+  return self.panel.isVisible;
+}
 - (void)show {
   NSWindow *owner = self.capture.page.nativeWindow;
-  if (!owner.parentWindow)
+  self.deferred = !owner.parentWindow;
+  if (self.deferred)
     return;
   [self update];
   if (!self.panel.parentWindow) {

@@ -86,7 +86,7 @@ struct CommandSearch {
 
     // Match only the sidebar metadata already on this device. No transcript,
     // input buffer or remote request is needed to find a waiting agent.
-    @MainActor func score(_ facts: Facts, on host: Computer) -> Int? {
+    @MainActor func score(_ facts: Facts, on host: Computer, title: String? = nil) -> Int? {
         guard !isEmpty else { return 0 }
         let number = String(facts.id)
         for term in terms where term.hasPrefix("#") && term.count > 1 && term.dropFirst().allSatisfy(\.isNumber) {
@@ -120,12 +120,13 @@ struct CommandSearch {
         // A shared parent like ~/Developer shouldn't match every terminal
         // when looking for "dev". A slash opts into matching the full path.
         let folder = query.contains("/") ? facts.folder : (facts.folder as NSString).lastPathComponent
+        let row = host.projects.row(for: facts.id)
         let details = [
             host.profile.name, "#" + number, folder, facts.app, facts.program, facts.message,
             status, host.online && facts.exitStatus == nil && facts.attentionStatus == "blocked" ? reason : "", unread,
-            pinned,
+            pinned, row?.project ?? "", row?.branch ?? "", title == nil ? "" : facts.displayName,
         ]
-        return score(facts.displayName, details.joined(separator: " "))
+        return score(title ?? facts.displayName, details.joined(separator: " "))
     }
 
     static func next(_ index: Int, by delta: Int, count: Int) -> Int {
@@ -255,6 +256,21 @@ extension Fleet {
                 self.panel = .savedChats(host.id)
             }
             if host.profile.mode == .moonship {
+                item(
+                    "board", String(localized: "Workspace board"), "rectangle.split.3x1",
+                    "kanban board projects workspaces projeler çalışma alanı pano"
+                ) { self.panel = .board(host.id) }
+                item(
+                    "github", String(localized: "GitHub tasks"), "checklist",
+                    "issues pull requests pr gh görevler"
+                ) { self.panel = .githubTasks(host.id) }
+                item(
+                    "bots", String(localized: "Bots"), "cpu",
+                    "bot agents ask tasks schedules automation ajanlar zamanlama"
+                ) { self.panel = .bots(host.id) }
+                item("project-add", String(localized: "Add project"), "folder.badge.plus", "folder klasör") {
+                    self.panel = .addProject(host.id)
+                }
                 if let terminal = host.selectedTerminal {
                     item(
                         "agent-tab", String(localized: "New agent tab"), "plus.bubble",
@@ -409,14 +425,15 @@ extension Fleet {
             for id in host.layout.ordered {
                 let facts = host.facts[id] ?? Facts(id: id)
                 let detail = host.profile.name + " · #" + String(id)
-                if let target = host.terminals[id], let score = query.score(facts, on: host) {
+                let title = mailbox.title(on: host, for: facts)
+                if let target = host.terminals[id], let score = query.score(facts, on: host, title: title) {
                     let connection = host.connectionID
                     let online = host.online
                     let context = [detail, host.online ? facts.subtitle : String(localized: "Offline")]
                         .joined(separator: " · ")
                     items.append(
                         .init(
-                            id: "terminal-\(host.id)-\(connection)-\(id)", title: facts.displayName,
+                            id: "terminal-\(host.id)-\(connection)-\(id)", title: title,
                             symbol: facts.glyph, detail: context, shortcut: "", score: score
                         ) {
                             guard self.started, !self.finished, !self.locked, !self.suspended,

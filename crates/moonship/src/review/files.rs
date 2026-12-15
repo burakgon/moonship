@@ -130,11 +130,7 @@ fn valid_text(s: &str) -> bool {
             .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
 }
 fn directory(path: &Path) -> Result<File> {
-    let mut dir = File::open("/")?;
-    for part in path.strip_prefix("/").map_err(|_| Issue::Access)?.iter() {
-        dir = document::directory(&dir, part.to_str().ok_or(Issue::Access)?)?;
-    }
-    Ok(dir)
+    document::folder(path).map_err(Into::into)
 }
 fn git_error(e: &'static str) -> Issue {
     match e {

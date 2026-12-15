@@ -203,18 +203,13 @@ impl Changes {
             };
             c.p.text(
                 left,
-                if g.narrow {
-                    self.notice.as_deref().unwrap_or(&hint)
-                } else {
-                    &hint
-                },
+                self.notice.as_deref().unwrap_or(&hint),
                 Style::Message,
                 Align::Start,
                 chrome.secondary,
             );
         }
-        if g.narrow
-            && let Some(notice) = &self.notice
+        if let Some(notice) = &self.notice
             && left.width <= px(105.)
         {
             let bg = box_at(

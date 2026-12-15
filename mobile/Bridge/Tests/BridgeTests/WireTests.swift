@@ -6,6 +6,92 @@ import Testing
 private let hello = Data("MOONBR01".utf8) + Data(0..<28)
 private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)) + payload }
 
+@Test func aSidebarCanSignalProjectChangesWithoutChangingInboxOrPanes() throws {
+    var wire = Writer()
+    wire.tag(13, 1, 0, 7, 0, 0, 0, 8)
+    wire.u64(17)
+    guard case .sidebar(let earlier) = try Reply.decode(wire.data) else {
+        Issue.record("Expected Sidebar")
+        return
+    }
+    #expect(earlier.projectsRevision == 0)
+    wire.u64(32)
+    guard case .sidebar(let updated) = try Reply.decode(wire.data) else {
+        Issue.record("Expected Sidebar")
+        return
+    }
+    #expect(earlier != updated && earlier.ordered == updated.ordered)
+    #expect(updated.projectsRevision == 32 && updated.inboxRevision == 17)
+    #expect(throws: BridgeFailure.self) { try Reply.decode(wire.data.dropLast()) }
+}
+
+@Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    let result = Task.immediate { try await bridge.projects() }
+    let list = Data([13, 0, 0, 0, 56, 1, 0, 0, 0, 4, 0, 0, 0]) + Data("list".utf8)
+    #expect(sent.last == Packet.make(1, 1) + Packet.make(2, 1, list))
+    let json = #"""
+        {"version":1,"workspaces":[{"id":"w.1","project":"Ay","root":"/tmp/Ay",
+         "folder":"/tmp/Ay","name":"Ay","branch":"","issue":"","stage":"doing","terminals":[]}],
+         "bots":[],"agents":[]}
+        """#
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(json.utf8)))))
+    let catalog = try await result.value
+    #expect(catalog.workspaces.map(\.folder) == ["/tmp/Ay"])
+    #expect(catalog.workspaces.first?.terminals == [])
+}
+
+@Test @MainActor func anAmbiguousWorkspaceCannotRouteATerminalOrInterruptTheSidebar() async throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    try bridge.receive(hello)
+    var sidebar = [Reply]()
+    let live = try bridge.subscribe(.sidebar) { if let item = try? $0.get() { sidebar.append(item) } }
+    let result = Task.immediate { try await bridge.projects() }
+    let json = #"""
+        {"version":1,"workspaces":[
+           {"id":"a","project":"Ay","root":"/a","name":"Ay","folder":"/a","branch":"","stage":"done","terminals":[7],"issue":""},
+           {"id":"b","project":"Ay","root":"/b","name":"Ay","folder":"/b","branch":"","stage":"todo","terminals":[7],"issue":""}
+        ],"bots":[],"agents":[]}
+        """#
+    try bridge.receive(Packet.make(2, 2, frame(Data([18]) + frame(Data(json.utf8)))))
+    await #expect(throws: BridgeFailure.malformed) { try await result.value }
+    try bridge.receive(Packet.make(2, live, frame(Data([3]))))
+    #expect(sidebar == [.done] && bridge.ready)
+}
+
+@Test @MainActor func githubNavigationMustMatchTheRepositoryKindAndNumberShown() async throws {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    try bridge.receive(hello)
+    let result = Task.immediate { try await bridge.projects() }
+    let json = #"""
+        {"version":1,"workspaces":[{"id":"w","project":"A","root":"/a","name":"A",
+         "folder":"/a","branch":"","issue":"","stage":"doing","terminals":[]}],"bots":[],"agents":[]}
+        """#
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(json.utf8)))))
+    let list = try await result.value
+    let item = try #require(list.workspaces.first)
+    let invalid = [
+        ("team/Orbit", "https://github.com.example.org/team/Orbit/issues/5"),
+        ("team/Orbit", "https://github.com/team/Other/issues/5"),
+        ("team/Orbit", "https://github.com/team/Orbit/pull/5"),
+        ("team/Orbit", "https://github.com/team/Orbit/issues/6"),
+        ("team/Orbit", "https://github.com/team/Orbit/issues/5?other"),
+        ("-team/Orbit", "https://github.com/-team/Orbit/issues/5"),
+    ]
+    for (index, pair) in invalid.enumerated() {
+        let query = Task.immediate { try await bridge.github(item.id) }
+        let reply = #"""
+            {"version":1,"repo":"\#(pair.0)","items":[{"number":5,"kind":"issue","state":"open",
+             "title":"Details","author":"dev","url":"\#(pair.1)"}]}
+            """#
+        try bridge.receive(Packet.make(2, UInt32(index + 2), frame(Data([18]) + frame(Data(reply.utf8)))))
+        await #expect(throws: BridgeFailure.malformed) { try await query.value }
+    }
+    #expect(bridge.ready)
+}
+
 @Test func aRetainedLoginNeedsBothTheSameUserAndAPinnedKey() {
     let account = SSHSession.Account(user: "dev", fingerprint: "verified")
     var route = Endpoint(host: "localhost", user: "dev")
@@ -443,15 +529,21 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         bridge.probe()
         return bridge
     }
-    let links = try (0..<6).map { try active($0) }
+    let links = try (0..<8).map { try active($0) }
     defer { for bridge in links { bridge.close() } }
     links[1].pauseHeartbeat()
     links[2].interactive = false
     try links[3].receive(Packet.make(6, 2))
     try links[4].write(to: 1, Data([0x61]))
     try links[5].subscribe(.open([], ""), single: true) { _ in }
-    for _ in 0..<100 where started.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(started == [0])
+    let loading = Task.immediate { try await links[6].projects() }
+    let saving = Task.immediate { try await links[7].addProject("/folder") }
+    defer {
+        loading.cancel()
+        saving.cancel()
+    }
+    for _ in 0..<100 where started.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(started == [0, 6])
     try links[0].receive(Packet.make(6, 2))
     for _ in 0..<20 where cancelled.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
     #expect(cancelled == [0])

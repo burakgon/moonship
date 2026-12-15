@@ -1,7 +1,9 @@
 use super::{Action, Changes, Kind, Modal, diff::visible};
 mod annotations;
+mod patch;
 mod find;
 mod history;
+mod publication;
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -14,7 +16,9 @@ use crate::app::{
 #[derive(Clone, Copy)]
 pub(super) struct Geometry {
     pub panel: Rect,
+    pub header: Rect,
     pub list: Rect,
+    pub list_top: i32,
     pub code: Rect,
     pub narrow: bool,
     pub columns: usize,
@@ -44,42 +48,29 @@ pub(super) const ITEM: f64 = 48.;
 pub(super) const LINE: f64 = 21.;
 
 impl Geometry {
-    pub fn new(size_px: (usize, usize), scale: f64, detail: bool) -> Self {
+    pub fn new(surface: super::Surface, scale: f64, detail: bool) -> Self {
         let px = |n| size(scale, n);
-        let (w, h) = (size_px.0 as i32, size_px.1 as i32);
-        let wide = w >= px(840.);
-        let margin = if w < px(580.) || h < px(382.) {
-            px(6.)
-        } else if wide {
-            px(25.)
-        } else {
-            px(14.)
-        };
-        let top = (px(33.)).min((h / 8).max(0));
-        let width = (w - 2 * margin).clamp(0, px(1250.));
-        let height = (h - margin - top).clamp(0, px(900.));
-        let panel = box_at(
-            (w - width) / 2,
-            top + (h - margin - top - height) / 2,
-            width,
-            height,
-        );
-        let narrow = width < px(708.);
-        let split = if narrow {
+        let mut panel = surface.main;
+        if let Some(dock) = surface.inspector {
+            panel.width = end(dock) - panel.x;
+        }
+        let width = panel.width;
+        let narrow = surface.inspector.is_none() && width < px(708.);
+        let split = if let Some(dock) = surface.inspector {
+            dock.width
+        } else if narrow {
             if detail { 0 } else { width }
         } else {
             (width * 28 / 100).clamp(px(222.), px(320.))
         };
-        let y = panel.y + px(62.);
+        let header =
+            Rect { width: if surface.inspector.is_some() { width - split } else { width }, height: px(62.), ..panel };
+        let y = bottom(header);
         let bot = bottom(panel) - px(52.);
         let tabs = if bot - y >= px(156.) { px(36.) } else { 0 };
-        let list = box_at(panel.x, y + px(51.) + tabs, split, bot - y - px(51.) - tabs);
-        let code = box_at(
-            panel.x + split,
-            y + px(51.),
-            width - split,
-            bot - y - px(51.),
-        );
+        let list_top = surface.inspector.map_or(y, |r| (r.y + px(44.)).max(panel.y));
+        let list = box_at(end(panel)-split, list_top + px(51.) + tabs, split, bot - list_top - px(51.) - tabs);
+        let code = box_at(panel.x,y+px(51.),width-split,bot-y-px(51.));
         let gutter = if code.width < px(480.) {
             px(87.)
         } else {
@@ -91,7 +82,9 @@ impl Geometry {
         .max(4.) as usize;
         Self {
             panel,
+            header,
             list,
+            list_top,
             code,
             narrow,
             columns,
@@ -132,6 +125,7 @@ impl Scene {
                 Action::Revision(i) => ("change-revision", i.to_string()),
                 Action::Line(i) => ("change-line", i.to_string()),
                 Action::Agent(i) => ("change-agent", i.to_string()),
+                Action::InlineNote(i) => ("change-note", i.to_string()),
                 Action::Edit(i) => ("change-edit", i.to_string()),
                 Action::Remove(i) => ("change-remove", i.to_string()),
                 Action::CommentAt(i) => ("change-comment", i.to_string()),
@@ -255,7 +249,9 @@ impl Changes {
             );
         }
         if g.code.width > 0 {
-            self.prepare(g.columns);
+            let paired = self.side_by_side && g.can_split();
+            let columns = if paired { g.side_columns() } else {g.columns};
+            self.prepare(columns,paired);
             self.reveal_match(g)
         }
         self.files_scroll = self
@@ -263,7 +259,7 @@ impl Changes {
             .clamp(0., (self.filtered.len() as f64 - g.page(true)).max(0.));
         self.scroll = self
             .scroll
-            .clamp(0., (self.rows.len() as f64 - g.page(false)).max(0.));
+            .clamp(0., (self.display.bands.len() as f64 - g.page(false)).max(0.));
     }
 
     pub(super) fn scene(&self, g: Geometry, theme: &Theme) -> Scene {
@@ -284,20 +280,24 @@ impl Changes {
             plus: if dark { [115, 220, 171] } else { [14, 112, 67] },
             minus: if dark { [255, 145, 145] } else { [174, 47, 57] },
         };
-        c.p.fill(
-            box_at(0, 0, end(panel) + panel.x, bottom(panel) + panel.y),
-            0.,
-            [0, 0, 0, 90],
-        );
-        card::frame(panel, g.scale, theme, c.p.marks);
+        let head = g.header;
+        c.p.fill(head, 0., tint(chrome.card, 255));
+        c.p.fill(box_at(panel.x, bottom(head), panel.width, panel.height - head.height), 0., tint(chrome.card, 255));
         let x = panel.x + px(16.);
-        let right = end(panel) - px(14.);
-        let control_y = panel.y + px(15.);
+        let right = end(head) - px(14.);
+        let tabbed = self.tab_close.is_some();
+        let control_y = panel.y + (head.height - px(29.)) / 2;
         let close = box_at(right - px(29.), control_y, px(29.), px(29.));
-        c.icon(Action::Close, close, Icon::Close);
+        let close = if let Some(r) = self.tab_close {
+            c.hit(Action::Close,r);
+            Rect{x:right,..close}
+        }else {
+            c.icon(Action::Close, close, Icon::Close);
+            close
+        };
         let mut refresh = box_at(close.x - px(82.), control_y, px(76.), px(29.));
         let small =
-            panel.width < px(462.) || panel.width < px(550.) && !self.review.notes.is_empty();
+            head.width < px(462.) || head.width < px(550.) && !self.review.notes.is_empty();
         if small {
             refresh.width = px(30.);
             refresh.x = close.x - px(35.);
@@ -322,15 +322,22 @@ impl Changes {
                 false,
             );
         }
+        if g.can_split() && self.diff.is_some() {
+            let w = px(83.);
+            let r = box_at(title_end - px(6.) - w, control_y, w, refresh.height);
+            title_end = r.x;
+            let (action,label) = if self.display.side_by_side {(Action::Unified,"Unified")} else {(Action::Split,"Split")};
+            c.button(action,r,label,false);
+        }
         let back = g.narrow && self.detail;
-        if !self.busy() && (!back || panel.width >= px(522.)) {
-            let w = px(if panel.width < px(406.) { 65. } else { 87. });
+        if !self.busy() && (!back || head.width >= px(522.)) {
+            let w = px(if head.width < px(406.) { 65. } else { 87. });
             let b = box_at(title_end - px(6.) - w, control_y, w, refresh.height);
             title_end = b.x;
             c.button(
                 Action::History,
                 b,
-                if panel.width < px(406.) {
+                if head.width < px(406.) {
                     "History"
                 } else {
                     "History  ▾"
@@ -346,7 +353,7 @@ impl Changes {
                 false,
             );
             x + px(68.)
-        } else if small {
+        } else if small || tabbed {
             x
         } else {
             let icon = box_at(x, control_y, px(31.), px(31.));
@@ -375,6 +382,7 @@ impl Changes {
         let label = searching_file.map_or(default.to_string(), |f| {
             visible(f.path.rsplit('/').next().unwrap_or(""))
         });
+        if !tabbed {
         c.p.text(
             name,
             &label,
@@ -386,6 +394,7 @@ impl Changes {
             Align::Start,
             chrome.label,
         );
+        }
         let host = if self.connection.remote() {
             self.connection.name()
         } else {
@@ -416,38 +425,46 @@ impl Changes {
         {
             location.push_str(&format!("  ·  {}", visible(&list.branch)))
         }
+        if tabbed && (self.call.historical() || searching_file.is_some()) {
+            location = format!("{label}   ·   {location}");
+        }
         c.p.text(
-            Rect {
+            if tabbed {Rect{y:panel.y,height:head.height,..name}} else {Rect {
                 y: panel.y + px(30.),
                 ..name
-            },
+            }},
             &location,
             Style::Message,
             Align::Start,
             chrome.secondary,
         );
-        let top = panel.y + px(62.);
-        c.rule(box_at(panel.x, top, panel.width, 1));
+        let top = bottom(head);
+        c.rule(box_at(panel.x, top, head.width, 1));
+        if g.list_top < top {
+            c.p.fill(box_at(g.list.x,g.list_top,g.list.width,top-g.list_top+1),0.,tint(chrome.card,255));
+        }
         let footer = box_at(panel.x, bottom(panel) - px(52.), panel.width, px(52.));
         c.rule(box_at(panel.x, footer.y, panel.width, 1));
         let area = box_at(panel.x, top, panel.width, footer.y - top);
         if let Some(list) = &self.list {
             if g.list.width > 0 {
+                let top = g.list_top;
+                let area = box_at(g.list.x,top,g.list.width,footer.y-top);
                 c.p.fill(
                     Rect {
+                        x: g.list.x,
                         width: g.list.width,
                         y: top + 1,
                         height: area.height - 1,
-                        ..area
                     },
                     0.,
                     tint(chrome.label, 6),
                 );
                 if !g.narrow {
-                    c.rule(box_at(end(g.list) - 1, top, 1, area.height))
+                    c.rule(box_at(g.list.x, top, 1, area.height))
                 }
                 let filter = box_at(
-                    panel.x + px(12.),
+                    g.list.x + px(12.),
                     top + px(10.),
                     g.list.width - px(24.),
                     px(32.),
@@ -541,13 +558,7 @@ impl Changes {
                             .count()
                     )
                 });
-                c.p.text(
-                    box_at(x, footer.y, g.list.width - px(28.), footer.height),
-                    self.notice.as_deref().unwrap_or(&summary),
-                    Style::Message,
-                    Align::Start,
-                    chrome.secondary,
-                )
+                self.publication_bar(&mut c, g, footer, &summary, list)
             }
             if g.code.width > 0 {
                 self.content(&mut c, g, footer);
@@ -566,6 +577,7 @@ impl Changes {
             c.p.fill(g.panel, card::RADIUS, [0, 0, 0, 98]);
             match self.modal {
                 Modal::History => scene.cursor = self.history_panel(&mut c, g),
+                Modal::Publish => scene.cursor = self.publication_dialog(&mut c, g),
                 Modal::Notes => self.notes_dialog(&mut c, g),
                 Modal::Edit => scene.cursor = self.edit_dialog(&mut c, g),
                 _ => self.dialog(&mut c, g),
@@ -574,6 +586,23 @@ impl Changes {
             c.hits.retain(|(a, _)| *a == Action::Close)
         }
         scene
+    }
+
+    fn version_name(&self, file: &crate::review::File) -> &'static str {
+        if self.call.historical() {
+            match file.status {
+                'R' => "Renamed",
+                'A' => "Added",
+                'D' => "Deleted",
+                _ => "Modified",
+            }
+        } else if file.staged {
+            "Staged"
+        } else if file.status == '?' {
+            "New file"
+        } else {
+            "Unstaged"
+        }
     }
 
     fn file_rows(&self, c: &mut Canvas, g: Geometry, list: &crate::review::List) {
@@ -638,20 +667,7 @@ impl Changes {
                 px(20.),
             );
             let (folder, name) = path.path.rsplit_once('/').unwrap_or(("", &path.path));
-            let stage = if self.call.historical() {
-                match path.status {
-                    'R' => "Renamed",
-                    'A' => "Added",
-                    'D' => "Deleted",
-                    _ => "Modified",
-                }
-            } else if path.staged {
-                "Staged"
-            } else if path.status == '?' {
-                "New file"
-            } else {
-                "Unstaged"
-            };
+            let stage = self.version_name(path);
             let desc = if let Some(from) = &path.from {
                 format!("{stage}  ·  from {}", visible(from))
             } else if folder.is_empty() {
@@ -681,6 +697,21 @@ impl Changes {
         }
         c.p.marks.push(Mark::Clip(None));
         c.scroll_bar(g.list, self.files_scroll, self.filtered.len(), g.page(true))
+    }
+
+    // The list can disappear when narrowing the window. Keep the version
+    // next to the path so two patches of the same file stay distinct.
+    pub(super) fn patch_version(&self, g: Geometry) -> Option<(&'static str, Rect)> {
+        let px = |n| size(g.scale, n);
+        if self.find.open || self.call.historical() || g.code.width < px(295.) {
+            return None;
+        }
+        let file = &self.diff.as_ref()?.patch.file;
+        let width = px(if file.staged { 53. } else { 68. });
+        Some((
+            self.version_name(file),
+            box_at(g.code.x + px(14.), g.code.y - px(45.), width, px(38.)),
+        ))
     }
 
     fn content(&self, c: &mut Canvas, g: Geometry, footer: Rect) {
@@ -772,6 +803,12 @@ impl Changes {
                     c.icon(OpenFile, r(right, px(29.)), Icon::Pencil);
                 }
             }
+            let mut title = title;
+            if let Some((version, label)) = self.patch_version(g) {
+                let color = if file.staged { c.plus } else { chrome.secondary };
+                c.p.text(label, version, Style::Note, Align::Start, color);
+                title.x = end(label);
+            }
             let counts = box_at(right - px(112.), title.y, px(112.), title.height);
             if compact {
                 c.p.text(
@@ -818,141 +855,7 @@ impl Changes {
                 );
             }
         }
-        let file_index = self.find.open.then(|| self.current()).flatten();
-        let first = self.scroll.floor() as usize;
-        let row = px(LINE);
-        let mut y = code.y - (self.scroll.fract() * row as f64).round() as i32;
-        c.p.marks.push(Mark::Clip(Some(code)));
-        c.p.fill(code, 0., tint(c.theme.background, 146));
-        let numbers = g.gutter - px(49.);
-        for r in self.rows.iter().skip(first) {
-            if y >= bottom(code) {
-                break;
-            }
-            let line = &d.lines[r.line];
-            let action = Line(r.line);
-            let left = box_at(code.x + px(30.), y, numbers, row);
-            let body = box_at(code.x + g.gutter, y, code.width - g.gutter - px(9.), row);
-            let band = box_at(code.x, y, code.width, row);
-            let (label, color, intensity) = match line.kind {
-                Kind::Add => ("+", c.plus, 31),
-                Kind::Remove => ("−", c.minus, 31),
-                Kind::Hunk => ("", chrome.status[1], 21),
-                Kind::Info => ("", chrome.secondary, 14),
-                Kind::Context => ("", chrome.secondary, 0),
-            };
-            if intensity > 0 {
-                c.p.fill(band, 0., tint(color, intensity));
-            }
-            let active = self.span().is_some_and(|(a, b)| a <= r.line && r.line <= b);
-            let over = matches!(c.hover,Some(Line(i)|CommentAt(i)) if i==r.line);
-            if active || over {
-                c.p.fill(band, 0., tint(c.accent, if active { 48 } else { 20 }));
-                c.p.fill(
-                    Rect {
-                        width: px(3.),
-                        ..band
-                    },
-                    0.,
-                    tint(c.accent, if active { 255 } else { 88 }),
-                );
-            }
-            if r.from == 0 {
-                let num = |n: Option<u32>| n.map(|i| i.to_string()).unwrap_or_default();
-                if g.gutter > px(90.) {
-                    c.p.text(
-                        Rect {
-                            width: numbers / 2,
-                            ..left
-                        },
-                        &num(line.old),
-                        Style::Code,
-                        Align::End,
-                        chrome.secondary,
-                    );
-                    c.p.text(
-                        Rect {
-                            x: left.x + numbers / 2,
-                            width: numbers / 2,
-                            ..left
-                        },
-                        &num(line.new),
-                        Style::Code,
-                        Align::End,
-                        chrome.secondary,
-                    );
-                } else {
-                    c.p.text(
-                        left,
-                        &num(line.new.or(line.old)),
-                        Style::Code,
-                        Align::End,
-                        chrome.secondary,
-                    );
-                }
-                c.p.text(
-                    box_at(end(left), y, px(19.), row),
-                    label,
-                    Style::Heading,
-                    Align::Center,
-                    color,
-                );
-            }
-            if let Some(index) = file_index {
-                self.highlights(c, r, body, &line.text, index);
-            }
-            let ink = if matches!(line.kind, Kind::Info | Kind::Hunk) {
-                chrome.secondary
-            } else {
-                chrome.label
-            };
-            c.p.text(
-                body,
-                &line.text[r.from..r.to],
-                Style::Diff,
-                Align::Start,
-                ink,
-            );
-            c.row(code, band, action);
-            let saved = self.note_at(r.line);
-            if let Some(i) = saved
-                && self.review.notes[i].start < r.line
-            {
-                c.p.fill(
-                    box_at(code.x + px(15.), y, px(2.), row),
-                    0.,
-                    tint(chrome.status[1], 140),
-                );
-            } else if r.from == 0 && (over || saved.is_some()) && !self.dragging {
-                let chip = box_at(code.x + px(4.), y + px(1.), px(24.), row - px(2.));
-                let text = saved.map_or("+".into(), |i| (i + 1).to_string());
-                c.p.fill(chip, 5., tint(c.accent, 255));
-                c.p.text(
-                    chip,
-                    &text,
-                    if saved.is_some() {
-                        Style::Caption
-                    } else {
-                        Style::Heading
-                    },
-                    Align::Center,
-                    [255; 3],
-                );
-                let a = saved.map_or(CommentAt(r.line), Edit);
-                c.row(
-                    code,
-                    Rect {
-                        y,
-                        height: row,
-                        ..chip
-                    },
-                    a,
-                )
-            }
-            y += row;
-        }
-        c.p.marks.push(Mark::Clip(None));
-        c.scroll_bar(code, self.scroll, self.rows.len(), g.page(false));
+        self.patch(c, g, d);
         self.review_footer(c, g, footer, file);
     }
 

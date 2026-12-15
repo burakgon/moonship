@@ -25,15 +25,22 @@ enum Panel: Identifiable {
     case overview
     case files(UUID, TerminalID)
     case project(UUID, TerminalID)
+    case patch(UUID, TerminalID, InspectorPatch)
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)
     case workspaces(UUID, TerminalID)
+    case newWorkspace(UUID, ProjectWorkspace)
+    case addProject(UUID)
+    case board(UUID)
+    case githubTasks(UUID)
+    case bots(UUID)
     case browser(UUID)
     case simulators(UUID)
     case live(UUID, SharedSurface.Kind?)
     case agentSetup(UUID)
     case desktopTabs(UUID, TerminalID)
     case agents(UUID, TerminalID)
+    case newConversation(UUID, TerminalID)
     case agentTab(UUID, TerminalID)
     case compose(UUID, TerminalID)
     case rename(UUID, TerminalID)
@@ -53,7 +60,7 @@ enum Panel: Identifiable {
 
     var presentation: Presentation {
         switch self {
-        case .browser, .simulators, .desktopTabs, .live: .fullScreen
+        case .browser, .simulators, .desktopTabs, .live, .board, .githubTasks: .fullScreen
         default: .sheet
         }
     }
@@ -77,6 +84,17 @@ final class Fleet {
     var focused: UUID?
     var current: Computer? { computers.first { $0.id == focused } }
     var currentTerminal: Terminal? { current?.selectedTerminal }
+
+    func needsAccount(_ host: Computer) -> Bool {
+        computers.contains {
+            $0 !== host && $0.profile.name.localizedCaseInsensitiveCompare(host.profile.name) == .orderedSame
+        }
+    }
+
+    func computerName(_ host: Computer) -> String {
+        needsAccount(host) ? host.profile.name + " · " + host.profile.accountLabel : host.profile.name
+    }
+
     var pendingClose: DeferredClose?
     @ObservationIgnored private var returnFromClose: Panel?
     var panel: Panel? {

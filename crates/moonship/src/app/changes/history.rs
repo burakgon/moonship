@@ -32,6 +32,12 @@ impl Default for History {
     }
 }
 impl History {
+    pub fn shelve(&mut self) {
+        self.menu = Catalog::default();
+        self.filtered = Vec::new();
+        self.pending = None;
+    }
+
     pub fn rows(&self) -> usize {
         self.menu.commits.len().max(self.menu.branches.len())
     }

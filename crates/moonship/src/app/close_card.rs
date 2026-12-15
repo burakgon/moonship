@@ -52,6 +52,7 @@ pub struct CloseCard {
     pub with_helpers: bool,
     browser: bool,
     helper_browser: bool,
+    pub unsent: Option<&'static str>,
     scale: f64,
     card: Rect,
     controls: Vec<(CloseControl, Rect)>,
@@ -61,7 +62,7 @@ impl CloseCard {
     /// Asks about Terminal `id`, called `title`. As decided, its Helpers
     /// close with it unless the user says otherwise.
     pub fn new(id: u32, title: String, running: Option<String>, helpers: Vec<u32>, browser: bool, helper_browser: bool) -> CloseCard {
-        CloseCard { id, title, running, browser, helper_browser, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
+        CloseCard { id, title, running, browser, helper_browser, unsent: None, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
     }
 
     /// Lays the card out in the middle of a window `size` pixels, `scale`
@@ -71,7 +72,7 @@ impl CloseCard {
         self.scale = scale;
         let (width, height) = (size.0 as i32, size.1 as i32);
         let card_width = px(size::WIDTH).min(width - 2 * px(size::PAD)).max(0);
-        let messages = i32::from(self.running.is_some()) + i32::from(self.browser || self.helper_browser);
+        let messages = i32::from(self.running.is_some()) + i32::from(self.browser || self.helper_browser) + i32::from(self.unsent.is_some());
         let lines = messages + i32::from(!self.helpers.is_empty());
         let card_height = px(size::TITLE) + px(size::LINE) * lines + px(size::BUTTONS_GAP) + px(size::BUTTON.1) + px(size::PAD);
         self.card = Rect { x: (width - card_width) / 2, y: ((height - card_height) / 2).max(0), width: card_width, height: card_height };
@@ -83,7 +84,8 @@ impl CloseCard {
             y += px(size::LINE);
         }
         y += px(size::BUTTONS_GAP);
-        let (button, gap) = (px(size::BUTTON.0), px(size::BUTTON_GAP));
+        let gap = px(size::BUTTON_GAP);
+        let button = px(size::BUTTON.0).min(((card_width - 2 * px(size::PAD) - gap) / 2).max(0));
         let right = self.card.x + card_width - px(size::PAD);
         self.controls.push((CloseControl::Close, Rect { x: right - button, y, width: button, height: px(size::BUTTON.1) }));
         self.controls.push((CloseControl::Cancel, Rect { x: right - 2 * button - gap, y, width: button, height: px(size::BUTTON.1) }));
@@ -103,6 +105,9 @@ impl CloseCard {
     /// Helpers' box saying whether they close too.
     pub fn describe(&self) -> String {
         let mut text = format!("close card {}\n", self.card);
+        if self.unsent.is_some() {
+            text += &format!("close unsent {}\n", self.card);
+        }
         for (control, place) in &self.controls {
             let name = match control {
                 CloseControl::Cancel => "cancel",
@@ -138,6 +143,12 @@ impl CloseCard {
             };
             let y = self.card.y + px(size::TITLE) + px(size::LINE) * i32::from(self.running.is_some()) + px(size::LINE_BASE);
             marks.push(label(Cow::Borrowed(message), Style::Entry, left, y, width, Align::Start, chrome.secondary));
+        }
+        if let Some(message) = self.unsent {
+            let prior = i32::from(self.running.is_some()) + i32::from(self.browser || self.helper_browser);
+            let y = self.card.y + px(size::TITLE) + prior * px(size::LINE) + px(size::LINE_BASE);
+            let message = if width < px(240.) { "Unsent reply at risk" } else { message };
+            marks.push(label(Cow::Borrowed(message), Style::Entry, left, y, width, Align::Start, theme.status_label("error")));
         }
         for &(control, place) in &self.controls {
             match control {

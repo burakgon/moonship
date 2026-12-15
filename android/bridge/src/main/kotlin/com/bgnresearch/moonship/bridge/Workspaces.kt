@@ -130,6 +130,7 @@ private fun Writer.browse(location: WorkspaceLocation, key: String? = null) {
 }
 
 suspend fun Project.folders(at: WorkspaceLocation = WorkspaceLocation()): WorkspaceFolders {
+    verify(workspaceId == null)
     val source = this
     val location = at.copy(steps = at.steps.toList())
     return call(46, command = { browse(location) }) { type ->
@@ -169,6 +170,7 @@ suspend fun Project.open(folders: WorkspaceFolders): WorkspaceResult {
 suspend fun Project.open(
     project: WorkspaceProject, workspace: WorkspaceTree, agent: AgentProgram? = null,
 ): WorkspaceResult {
+    verify(task == null)
     verify(project.source === this && workspace in project.workspaces && !workspace.missing, Failure.Conflict)
     verify(agent == null || agent in project.agents)
     return launchWorkspace {

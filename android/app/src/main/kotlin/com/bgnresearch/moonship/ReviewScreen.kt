@@ -104,7 +104,7 @@ private fun ChangeList(fleet: Fleet, page: ReviewPage) {
                 Detail(visibleText(repo.branch), subtitle = visibleText(repo.root), icon = G.GitBranch)
                 if (!page.terminal.raw) {
                     Rule()
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = page::showHistory, enabled = page.ready, modifier = Modifier.testTag("review-history")) {
                             Glyph(G.ClockArrowDown, size = 18.dp)
                             Spacer(Modifier.width(7.dp))
@@ -113,6 +113,12 @@ private fun ChangeList(fleet: Fleet, page: ReviewPage) {
                         if (repo.readOnly) TextButton(onClick = { page.refresh(null) }, enabled = page.ready,
                             modifier = Modifier.testTag("review-working")) {
                             Text(t(R.string.review_working))
+                        }
+                        if (page.canCommit) TextButton(onClick = { page.openCommit(fleet) },
+                            enabled = page.ready && page.anchor.selected, modifier = Modifier.testTag("review-commit")) {
+                            Glyph(G.GitCommitHorizontal, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text(t(R.string.commit_staged))
                         }
                     }
                 }

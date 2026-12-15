@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
-pub(super) fn parse(input: &str) -> (&str, Option<usize>) {
+pub(crate) fn parse(input: &str) -> (&str, Option<usize>) {
     let input = input.trim();
     if let Some((path, n)) = input.rsplit_once(':')
         && !n.is_empty()
@@ -124,7 +124,7 @@ fn find(index: &[Name], q: &Query, latest: &AtomicU64) -> Option<Hits> {
     };
     Some(Hits { key: q.key, paths })
 }
-pub(super) struct Search {
+pub(crate) struct Search {
     latest: Arc<AtomicU64>,
     query: mpsc::Sender<Query>,
     reply: mpsc::Receiver<Hits>,

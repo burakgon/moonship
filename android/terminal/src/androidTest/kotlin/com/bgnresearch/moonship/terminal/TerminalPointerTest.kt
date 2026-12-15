@@ -202,7 +202,8 @@ class TerminalPointerTest {
     }
 
     @Test fun oneDeliberateNudgeInALiveQuestionProducesOneWheelAndNeverActivatesThePane() {
-        launch().use { scenario ->
+        // An ordinary inline program and a full-screen agent both own their wheels.
+        for (alternateAgent in listOf(false, true)) launch().use { scenario ->
             val touches = Touches(scenario)
             var start = 0f to 0f
             var slop = 0f
@@ -213,9 +214,11 @@ class TerminalPointerTest {
                 val pane = activity.top
                 val screen = checkNotNull(pane.screen)
                 screen.resize(132, 60)
-                screen.feed(("\u001b[?1049h\u001b[?1002h\u001b[?1006h\u001b[21;60HContinue?" +
+                if (alternateAgent) screen.feed("\u001b[?1049h".encodeToByteArray())
+                screen.feed(("\u001b[?1002h\u001b[?1006h\u001b[21;60HContinue?" +
                     "\u001b[23;60H  Yes\u001b[24;60H> No\u001b[26;60HEnter to accept").encodeToByteArray())
                 events = object : Events() {
+                    override fun preferHistoryForFingerPan() = alternateAgent
                     override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
                         super.onWrite(bytes, wheel)
                         // The remote app repaints its menu while the finger is still down.

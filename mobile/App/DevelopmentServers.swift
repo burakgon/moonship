@@ -64,6 +64,7 @@ enum AppInventory {
 
 struct DevelopmentServers: View {
     let hosts: [Computer]
+    var inInspector = false
     let select: (Computer, String) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var revision = UUID()
@@ -106,10 +107,22 @@ struct DevelopmentServers: View {
         let groups = matches(search)
         let loading = groups.contains { $0.isLoading && !failures.contains($0.id) }
         return List {
+            if inInspector {
+                HStack(spacing: 0) {
+                    Text("Servers").font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    DeskButton(title: "Refresh", symbol: "arrow.clockwise", id: "inspector-refresh") {
+                        revision = UUID()
+                    }
+                }
+                .listRowInsets(.init(top: 0, leading: 12, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            }
             Section {
                 Toggle("Use HTTPS", isOn: $secure)
+                    .listRowBackground(inInspector ? Color.clear : nil)
             } footer: {
-                if search.isEmpty {
+                if !inInspector && search.isEmpty {
                     Text(
                         "Only development tools listening under your account are listed. Choose a port to open a private preview."
                     )
@@ -147,7 +160,10 @@ struct DevelopmentServers: View {
                                 }
                             } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: "globe").font(.title2).foregroundStyle(StatusInk.working.color)
+                                    if !inInspector {
+                                        Image(systemName: "globe").font(.title2).foregroundStyle(
+                                            StatusInk.working.color)
+                                    }
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(verbatim: app.runtime).font(.headline)
                                         Text(verbatim: app.endpoint).font(
@@ -159,6 +175,7 @@ struct DevelopmentServers: View {
                                     Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
                                 }.frame(minHeight: 52).contentShape(.rect)
                             }.buttonStyle(.plain).accessibilityIdentifier("running-server")
+                                .listRowBackground(inInspector ? Color.clear : nil)
                         }
                     } else {
                         ProgressView()
@@ -174,7 +191,7 @@ struct DevelopmentServers: View {
                 }
             }
         }
-        .listFilter("Computer, app or port", text: $query, id: "servers", enabled: !hosts.isEmpty)
+        .listFilter("Computer, app or port", text: $query, id: "servers", enabled: !inInspector && !hosts.isEmpty)
         .scrollDismissesKeyboard(.immediately)
         .sheetTitle("Development servers")
         .toolbar {

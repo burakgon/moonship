@@ -7,6 +7,8 @@
 # socket. The test host never connects to a system ADB server.
 # MOONSHIP_TEST_VIDEO accepts the output directory from video-fixture.sh.
 # Only the four generated test files are mounted and no screen is captured.
+# MOONSHIP_TEST_PROJECTS=1 seeds the first invitation with an offline GitHub
+# repository and a local Ask responder for ProjectNavigationTest.
 # The control directory contains a short-lived credential. Never print it.
 set -euo pipefail
 umask 077
@@ -31,6 +33,12 @@ for tool in codex claude opencode agy pi; do
     install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/bin/$tool"
 done
 install -m 700 -- "$(dirname "$0")/agent-fixture.sh" "$root/home/config/moonship/agents/orbit"
+# The Tasks tests exercise a disposable repository and a private, offline gh.
+if [[ "${MOONSHIP_TEST_PROJECTS:-}" == 1 ]]; then
+    install -m 700 -- "$(dirname "$0")/../../crates/moonship/tests/projects/gh" "$root/home/bin/gh"
+    install -m 700 -- "$(dirname "$0")/../../crates/moonship/tests/projects/local" "$root/home/config/moonship/agents/local"
+    touch "$root/control/test-projects" "$root/control/new-project"
+fi
 for tool in xcrun devicehubctl adb; do
     install -m 700 -- "$(dirname "$0")/simulator-fixture.py" "$root/home/bin/$tool"
 done

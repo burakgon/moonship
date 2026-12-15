@@ -55,12 +55,39 @@ MS
       *) exit 77 ;;
     esac
     ;;
+  -p)
+    # A second local provider exercises structured output and independent
+    # conversations. Accept only the synthetic print-mode invocation.
+    test "${0##*/}" = claude && test "${2:-}" = --output-format && test "${3:-}" = json || exit 76
+    exec python3 -I -c '
+import json, re, sys
+text = sys.stdin.read()
+question = text.strip().splitlines()[-1]
+if question == "Bildirim akışı":
+    token = re.search(r"\"moonship\":\"([0-9a-f]+)\"", text).group(1)
+    result = json.dumps({"moonship":token, "clarify":"Önce Android bildirimlerini mi, iOS bildirimlerini mi kontrol edeyim?"})
+elif question == "Önce Android":
+    result = "Android bildirimleri için izin, sessiz mod ve arka planda teslim senaryolarını kontrol ettim."
+else:
+    sys.exit(74)
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":result}))
+'
+    ;;
   "") mode="${MOONSHIP_MODE:-ask}" ;;
   *) exit 76 ;;
 esac
 input=$(cat)
 current=$(printf '%s\n' "$input" | tail -1)
 case "$current" in
+  "Sürüm özeti")
+    printf '## Sürüm adayı hazır\n\n**Profil** ve **bildirim** değişikliklerini inceledim. Giriş ekranında önceki oturumun korunmasını da kontrol ettim.\n'
+    ;;
+  "Android testlerini özetle")
+    printf '## Android sonuçları\n\n**34 test geçti.** Telefon ve tablet aynı sonuçları verdi.\n\n'
+    printf '%s\n' '- Oturum açma ve profil güncelleme' '- Çevrimdışı bildirim kuyruğu' '- Ekran döndüğünde taslağın korunması'
+    printf '\nSon kontrol için \140Tests/Orbit.swift\140 dosyasındaki bekleme süresini inceleyebiliriz.\n'
+    ;;
+  "Profil ekranı") while :; do sleep 1; done ;;
   "Review the layout"|"Hold to review"|"Hold to review "*)
     case "$current" in
       "Hold to review") while [ ! -f "$HOME/release" ]; do sleep 0.05; done ;;

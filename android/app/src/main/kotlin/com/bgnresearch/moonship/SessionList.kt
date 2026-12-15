@@ -201,7 +201,13 @@ private fun SessionRow(
 internal class CloseIntent(val target: Target) {
     val helpers = target.host.sidebar.helpers(target.id)
     val originals = helpers.map { target.host.sessions[it] }
-    val name = target.session.facts.label
+    val name = visibleText(target.session.tabTitle)
+}
+
+private fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
+    for (tab in documents) if (tab.dirty || tab.saving) add(tab.path)
+    for (editor in projectDrafts) if (editor.dirty || editor.requiresCheck) add(editor.path)
+    fileDraft?.let { if (it.changed || it.uncertain) add(it.name.ifBlank { untitled }) }
 }
 
 @Composable
@@ -225,6 +231,11 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
         }
     }
     val label = t(R.string.list_label, "#${target.id} " + intent.name, host.profile.name)
+    val untitled = t(R.string.file_new)
+    val sessions = if (include) listOf(target.session) + originals.filterNotNull() else listOf(target.session)
+    val drafts = sessions.flatMap { session ->
+        session.unwrittenFiles(untitled).map { name -> "#${session.id} · " + visibleText(name) }
+    }
     fun confirm() {
         val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
         cancel()
@@ -254,6 +265,10 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
                 }
                 if (foreground?.running != false && !target.session.ended) {
                     CopyText(t(R.string.close_busy), color = ink.warning)
+                }
+                if (drafts.isNotEmpty()) {
+                    CopyText(t(R.string.close_unsaved_files, drafts.joinToString("\n")),
+                        Modifier.testTag("close-unsaved-files"), color = ink.warning)
                 }
                 Text(if (include) pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
                     else t(R.string.terminal_close_warn))

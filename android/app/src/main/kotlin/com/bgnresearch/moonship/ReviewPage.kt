@@ -48,6 +48,16 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     var choosingFolder by mutableStateOf(false)
     var query by mutableStateOf("")
     var confirming by mutableStateOf(false)
+    var commitMessage by mutableStateOf("")
+    val canCommit get() = !terminal.raw && host.profile.greeting != null && source == null &&
+        repo?.let { !it.readOnly && it.changes.any(Change::staged) } == true
+
+    fun openCommit(fleet: Fleet) {
+        if (!ready || !canCommit || !anchor.selected || fleet.panel !== this ||
+            fleet.selected !== host || fleet.locked || terminal.ended) return
+        fleet.open(CommitPage(this))
+    }
+
     var uncertain by mutableStateOf(false)
         private set
     val status get() = when {
@@ -120,6 +130,13 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         }
     }
 
+    fun checkCommit() {
+        if (!ready) return
+        repo = null
+        detail = null
+        showHistory()
+    }
+
     fun preview(file: Change) {
         if (!ready) return
         val value = repo ?: return
@@ -153,7 +170,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     fun back(fleet: Fleet) {
         when {
             notesVisible -> { notesVisible = false; problem = null }
-            history != null -> history = null
+            history != null -> if (repo == null) refresh() else history = null
             detail != null -> if (!busy) {
                 detail = null
                 problem = null

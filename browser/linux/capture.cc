@@ -425,7 +425,8 @@ struct Review;
 struct Capture {
   Page *page = nullptr;
   bool recording = false, busy = false, byAgent = false, stopping = false;
-  int ticket = 0;
+  bool waitingForFrame = false;
+  unsigned frameTimeout = 0;
   unsigned long generation = 0;
   long seconds = 0;
   double start = 0, end = 0;
@@ -483,7 +484,7 @@ struct Review {
   size_t applied = 0, published = 0;
   std::vector<std::vector<Point>> strokes;
   std::vector<int> tools;
-  bool drawing = false, visible = false;
+  bool drawing = false, visible = false, deferred = false;
   std::string note;
   cairo_surface_t *image = nullptr;
   GtkWidget *window = nullptr, *canvas = nullptr, *status = nullptr, *text = nullptr,
@@ -835,7 +836,8 @@ struct Review {
   void save();
   void build();
   void show() {
-    if (!capture->page->attached)
+    deferred = !capture->page->attached;
+    if (deferred)
       return;
     visible = true;
     update();
@@ -856,7 +858,7 @@ struct Review {
         g_signal_handlers_disconnect_by_data(stream, this);
     window = canvas = status = text = share = prompt = unshare = discard = nullptr;
     undo = redo = hint = preview = nullptr;
-    visible = false;
+    visible = deferred = false;
     drawing = false;
     g_clear_pointer(&image, cairo_surface_destroy);
   }
@@ -1268,14 +1270,15 @@ Capture *forPage(const P &page) {
 } // namespace
 
 Capture::Capture() {}
-Capture::~Capture() {}
+Capture::~Capture() { g_clear_handle_id(&frameTimeout, g_source_remove); }
 
 void Capture::reset(const std::string &error) {
   generation++;
   bool reported = recorder != 0;
   recorder = 0;
   busy = recording = stopping = byAgent = false;
-  ticket = 0;
+  waitingForFrame = false;
+  g_clear_handle_id(&frameTimeout, g_source_remove);
   encoder = nullptr;
   failure = error;
   Response reply = std::move(waiting);
@@ -1295,8 +1298,14 @@ void Capture::revoke() {
   reset("");
 }
 void Capture::hide() {
-  if (review)
+  // A covered pane sleeps and no longer receives paint callbacks. Only
+  // count time spent waiting while the page can actually produce a frame.
+  g_clear_handle_id(&frameTimeout, g_source_remove);
+  // Keep a covered review on its page. A user-dismissed draft stays hidden.
+  if (review && review->visible) {
     review->hide();
+    review->deferred = true;
+  }
   if (recording)
     stop();
 }
@@ -1311,8 +1320,7 @@ void Capture::present(const std::string &data, int width, int height) {
   attachment.clear();
   review.reset(new Review(this, data, encoder, width, height));
   reset("");
-  if (page->attached)
-    review->show();
+  review->show();
 }
 void Capture::finish() {
   if (stopping)
@@ -1354,7 +1362,8 @@ void Capture::stop() {
 }
 // The frame on screen is the screenshot. Nothing is rendered again.
 void Capture::takeStill() {
-  ticket = 0;
+  waitingForFrame = false;
+  g_clear_handle_id(&frameTimeout, g_source_remove);
   GBytes *pixels = g_bytes_ref(page->pixels);
   int width = page->pixelWidth, height = page->pixelHeight;
   std::weak_ptr<Page> weak = owner();
@@ -1382,19 +1391,16 @@ void Capture::requestStill() {
     takeStill();
     return;
   }
-  static int next;
-  if (++next <= 0)
-    next = 1;
-  int mine = ticket = next;
-  page->host->invalidate(page->host, PET_VIEW);
-  assistCapture();
+  waitingForFrame = true;
   std::weak_ptr<Page> weak = owner();
   unsigned long current = generation;
-  after(5000, [weak, current, mine] {
-    Capture *c = captureOf(weak, current);
-    if (c && c->ticket == mine)
+  frameTimeout = after(5000, [weak, current] {
+    if (Capture *c = captureOf(weak, current)) {
+      c->frameTimeout = 0;
       c->fail("Chromium did not return a frame");
+    }
   });
+  page->host->invalidate(page->host, PET_VIEW);
 }
 std::string Capture::begin(bool video, bool agent) {
   if (busy)
@@ -1428,7 +1434,6 @@ std::string Capture::begin(bool video, bool agent) {
   if (video) {
     encoder->frame(page->pixels, page->pixelWidth, page->pixelHeight);
     page->host->invalidate(page->host, PET_VIEW);
-    assistCapture();
     std::weak_ptr<Page> weak = owner();
     unsigned long mine = generation;
     after(250, [weak, mine] { tick(weak, mine); });
@@ -1530,6 +1535,7 @@ Page::~Page() {
 bool captureBusy(const P &page) { return page->capture && page->capture->busy; }
 bool captureRecording(const P &page) { return page->capture && page->capture->recording; }
 bool captureDraft(const P &page) { return page->capture && page->capture->review; }
+bool captureReviewing(const P &page) { return captureDraft(page) && page->capture->review->visible; }
 bool captureShared(const P &page) { return page->capture && !page->capture->feedback.isNull(); }
 long captureSeconds(const P &page) { return page->capture ? page->capture->seconds : 0; }
 unsigned captureRecorder(const P &page) { return page->capture ? page->capture->recorder : 0; }
@@ -1543,6 +1549,26 @@ void captureHide(const P &page) {
   if (page->capture)
     page->capture->hide();
 }
+// An explicit dismissal, navigation or tab change supersedes the request.
+// Preserve existing drafts and recordings, but never photograph a new page.
+void captureDismiss(const P &page) {
+  page->markWhenShown = false;
+  if (Capture *c = page->capture.get()) {
+    if (c->busy && !c->encoder)
+      c->reset("");
+    if (c->review)
+      c->review->deferred = false;
+  }
+}
+void captureReattach(const P &page) {
+  Capture *c = page->capture.get();
+  if (!c || !page->attached || !page->awake)
+    return;
+  if (c->waitingForFrame && !c->frameTimeout)
+    c->requestStill();
+  if (c->review && c->review->deferred)
+    c->review->show();
+}
 void captureRevoke(const P &page) {
   if (page->capture)
     page->capture->revoke();
@@ -1552,7 +1578,7 @@ void capturePainted(const P &page) {
   Capture *c = page->capture.get();
   if (!c || !c->busy)
     return;
-  if (c->ticket)
+  if (c->frameTimeout)
     c->takeStill();
   if (c->recording && c->encoder)
     c->encoder->frame(page->pixels, page->pixelWidth, page->pixelHeight);

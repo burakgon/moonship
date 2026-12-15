@@ -3,6 +3,8 @@
     <string name="prompt_task">Görev ver</string>
     <string name="prompt_ask_hint">Sorunuzu yazın</string>
     <string name="prompt_task_hint">Görevi yazın</string>
+    <string name="prompt_ask_files">Soru sorun veya @dosya yazın</string>
+    <string name="prompt_task_files">Görevi yazın veya @dosya ekleyin</string>
     <string name="prompt_ask_guide">Ajan dosyalarınızı okuyabilir. Düzenlemesi için görev verin.</string>
     <string name="prompt_task_guide">Ajan bu klasördeki dosyaları düzenleyebilir. Göndermeden önce görevi onaylayın.</string>
     <string name="prompt_read_note">Soru sorun. Ajan proje dosyalarını okuyabilir.</string>

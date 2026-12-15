@@ -83,8 +83,7 @@ internal abstract class EmulatorClient {
         image.recycle()
     }
 
-    protected fun loginSSH() {
-        val auth = fixture()
+    protected fun loginSSH(auth: JSONObject = fixture()) {
         click("sign-in-ssh")
         ui.onNodeWithTag("ssh-host").performTextInput("10.0.2.2")
         ui.onNodeWithTag("ssh-user").performTextInput("guest")
@@ -132,4 +131,9 @@ internal abstract class EmulatorClient {
 
     protected fun <T> remoteFiles(block: suspend (RemoteFiles) -> T): T =
         runBlocking(Dispatchers.Main) { block(host.files()) }
+
+    protected fun recorded(owner: Session) = remoteFiles { files ->
+        val path = files.list().path
+        files.revision("$path/prompt-events-${owner.id}").bytes().decodeToString().lines().filter(String::isNotBlank)
+    }
 }

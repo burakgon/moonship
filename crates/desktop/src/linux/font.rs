@@ -26,6 +26,12 @@ library!(c"libpangocairo-1.0.so.0",
     pango_layout_get_size(layout: Ptr, width: *mut i32, height: *mut i32);
     pango_layout_get_baseline(layout: Ptr) -> i32;
     pango_layout_set_width(layout: Ptr, width: i32);
+    pango_layout_set_wrap(layout: Ptr, mode: i32);
+    pango_layout_get_iter(layout: Ptr) -> Ptr;
+    pango_layout_iter_get_line_readonly(iter: Ptr) -> Ptr;
+    pango_layout_line_get_start_index(line: Ptr) -> i32;
+    pango_layout_iter_next_line(iter: Ptr) -> i32;
+    pango_layout_iter_free(iter: Ptr);
     pango_layout_set_ellipsize(layout: Ptr, mode: i32);
     pango_cairo_show_layout(cr: Ptr, layout: Ptr);
     cairo_image_surface_create_for_data(bytes: *mut u8, format: i32, w: i32, h: i32, stride: i32) -> Ptr;
@@ -212,6 +218,32 @@ impl Font {
             color,
         )
     }
+    /// Byte offsets immediately after each wrapped line of a paragraph.
+    pub fn line_ends(&self, text: &str, width: f64) -> Option<Vec<usize>> {
+        let line = self.line(text)?;
+        let mut ends = Vec::new();
+        // SAFETY: this layout owns a copy of the text. Its iterator is freed
+        // before dropping the layout, and none of the borrowed lines escape.
+        unsafe {
+            pango_layout_set_width(line.layout, (width * UNIT) as i32);
+            pango_layout_set_wrap(line.layout, 2); // PANGO_WRAP_WORD_CHAR
+            let iter = pango_layout_get_iter(line.layout);
+            if iter.is_null() {
+                return None;
+            }
+            while pango_layout_iter_next_line(iter) != 0 {
+                let next = pango_layout_iter_get_line_readonly(iter);
+                let start = pango_layout_line_get_start_index(next) as usize;
+                ends.push(start);
+            }
+            pango_layout_iter_free(iter);
+        }
+        if !text.is_empty() {
+            ends.push(text.len());
+        }
+        Some(ends)
+    }
+
     pub fn line(&self, s: &str) -> Option<Line> {
         let bytes = s.len().try_into().ok()?;
         // SAFETY: layout takes a copy of the text and the font description.

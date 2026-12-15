@@ -14,6 +14,7 @@ import com.bgnresearch.moonship.bridge.GridSize
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.terminal.TerminalHistory
 import com.bgnresearch.moonship.terminal.TerminalHistoryPosition
 import com.bgnresearch.moonship.terminal.TerminalKey
@@ -99,6 +100,15 @@ internal enum class InputIssue { Missed, Uncertain }
 
 internal class Session(val host: Computer, val id: Int) : Closeable {
     val raw = !host.profile.isBridge
+    var lastUsed = 0L
+    var firstFolder by mutableStateOf("")
+        private set
+    val workspaceFolder get() = host.projects.listing.workspace(id)?.folder ?: firstFolder
+
+    fun rememberFolder(folder: String) {
+        if (firstFolder.isEmpty() && folder.startsWith('/')) firstFolder = folder
+    }
+
     var screen by mutableStateOf<TerminalScreen?>(null)
         private set
     var ready by mutableStateOf(false)
@@ -119,6 +129,17 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var clipboard by mutableStateOf<String?>(null)
     var history by mutableStateOf<TerminalHistoryPosition?>(null)
         private set
+    // Both reading positions belong to the exact live Session. Terminal
+    // numbers repeat across computers and after a Keeper restarts.
+    private val keeper = host.profile.greeting
+    private val ownsHistory get() = host.sessions[id] === this && !closing && !ended &&
+        (raw || keeper != null && host.profile.greeting == keeper)
+    private data class ReadingRow(val columns: Int, val top: Long)
+    private var readingRow: ReadingRow? = null
+    data class ReadingTurn(val receipt: String, val offset: Int)
+    var readingTurn: ReadingTurn? = null
+        get() = field.takeIf { ownsHistory }
+        set(value) { field = value.takeIf { ownsHistory } }
     var selection by mutableStateOf<TerminalSelection?>(null)
     var modifiers by mutableIntStateOf(0)
     var locked by mutableIntStateOf(0)
@@ -138,6 +159,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             recovery.schedule(DraftBody(value))
         }
     var fileDraft by mutableStateOf<DocumentDraft?>(null)
+    val documents = mutableStateListOf<WorkspaceFile>()
+    var document by mutableStateOf<WorkspaceFile?>(null)
     val projectDrafts = mutableStateListOf<ProjectEditor>()
     val documentRecents = DocumentRecents()
     val review = ReviewBook()
@@ -168,10 +191,32 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     val view get() = currentView?.get()
     val facts get() = host.facts[id] ?: Facts(id)
     val active get() = host.selected == id
+    var conversationTitle by mutableStateOf("")
+        private set
+
+    fun rememberTitle(turn: Turn) {
+        if (turn.terminal == id && turn.number == 1 && conversationTitle.isEmpty())
+            conversationTitle = turn.question.summaryLine()
+    }
+
+    var chatOverride by mutableStateOf<Boolean?>(null)
+        private set
+    val showChat get() = facts.conversation && (chatOverride ?: host.app.settings.openChat) && !host.fullScreen
+
+    fun presentChat(chat: Boolean?) {
+        if (host.sessions[id] !== this || !facts.conversation || closing) return
+        if (active) host.leaveOpening()
+        if (chat ?: host.app.settings.openChat) {
+            view?.hideKeyboard()
+            keyboard = false
+            cancelInput()
+        }
+        chatOverride = chat
+    }
     val attached get() = stream != null || shell != null
     val retainsView get() = attached || recovering || error != null
-    val eligible get() = !recovering && host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
-        issue == null && facts.exitStatus == null && error == null
+    val eligible get() = document == null && !showChat && !recovering && host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
+        !host.openingTerminal && issue == null && facts.exitStatus == null && error == null
     val acceptsInput get() = eligible && ready
     val canSwitch get() = ready && attached && !recovering && !closing && !ended && issue == null &&
         !snapshot.assembling && selection == null && history == null && view?.readingHistory != true &&
@@ -184,10 +229,29 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     fun unbind(value: TerminalView) {
         if (view !== value) return
+        rememberRow()
         currentView = null
         history = null
         selection = null
         releaseSize()
+    }
+
+    // A detached view and its grid may both be evicted. Keep just one host
+    // row on the exact Session, never a page, a subscription or a View.
+    private fun rememberRow() {
+        val row = history ?: return
+        val grid = screen ?: return
+        if (ownsHistory) readingRow = ReadingRow(grid.columns, row.top)
+    }
+
+    fun restoreRow(value: TerminalView) {
+        val row = readingRow ?: return
+        val grid = screen ?: return
+        if (!ready || isPreview || view !== value || value.screen !== grid) return
+        readingRow = null
+        if (!ownsHistory || value.readingHistory || grid.columns != row.columns) return
+        if (!raw && host.bridge?.greeting != keeper) return
+        value.scrollToRow(row.top)
     }
 
     fun refreshInput() {
@@ -250,7 +314,10 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     fun historyChanged(value: TerminalHistoryPosition?) {
         history = value
-        if (value == null) fit() else arrows = false
+        if (value != null) arrows = false
+        // Incoming lines advance the history end. Restarting the delay
+        // on every line can postpone a keyboard resize indefinitely.
+        if (value == null || desired != offered && resize?.isActive != true) fit()
     }
 
     fun historyPage(top: Long, complete: (TerminalPage?) -> Unit) {
@@ -269,10 +336,12 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         }
     }
 
+    private fun canFit(size: GridSize) = !isPreview && !host.overview && host.interactive && attached &&
+        (view?.canResize(size.columns, size.rows) ?: (history == null))
+
     fun fit() {
         val value = desired ?: return
-        if (isPreview || host.overview || !host.interactive || !attached || history != null ||
-            view?.readingHistory == true) return
+        if (!canFit(value)) return
         if (claim || offered == null) {
             resize?.cancel()
             sendSize(value)
@@ -285,9 +354,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         resize?.cancel()
         resize = host.scope.launch {
             delay(65)
-            if (attached && desired == value && !isPreview && !host.overview && host.interactive && history == null &&
-                view?.readingHistory != true
-            ) sendSize(value)
+            if (desired == value && canFit(value)) sendSize(value)
         }
     }
 
@@ -461,6 +528,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (!acceptsInput) return false
         if (data.isEmpty()) return true
         if (!wheel) {
+            readingRow = null
             lastTyped = SystemClock.elapsedRealtime()
             val grid = offered
             if (grid != null && !raw &&
@@ -499,6 +567,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     fun discardGrid() {
         if (retainsView || raw || active) return
+        rememberRow()
         screen?.close()
         screen = null
         selection = null
@@ -507,6 +576,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     override fun close() {
         detach()
+        readingRow = null
+        readingTurn = null
         screen?.close()
         screen = null
         currentView = null
@@ -514,6 +585,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         agent.recovery?.flush()
         textDraft = ""
         fileDraft = null
+        document = null
+        documents.clear()
+        conversationTitle = ""
         projectDrafts.clear()
         documentRecents.clear()
     }

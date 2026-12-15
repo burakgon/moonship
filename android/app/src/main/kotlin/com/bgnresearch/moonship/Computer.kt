@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Capability
@@ -32,10 +33,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class Phase { Idle, Connecting, Verifying, Online, Recovering, Waiting, Stopped }
 
@@ -89,6 +92,7 @@ internal class Computer(
     var wantsConnection by mutableStateOf(false)
         private set
     val sessions = mutableStateMapOf<Int, Session>()
+    val projects = WorkspaceLibrary(this)
     val agents = AgentBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
@@ -143,7 +147,8 @@ internal class Computer(
     private var lastRawId = 0
     private val recent = ArrayDeque<Int>()
     private var shouldFit = false
-    private var requestedSelection: Int? = null
+    private var opening by mutableStateOf<Opening?>(null)
+    val openingTerminal get() = opening != null
     private var previews = emptySet<Int>()
     private var sliding: PaneSlide? = null
     private var visibleViews = emptySet<Int>()
@@ -547,12 +552,13 @@ internal class Computer(
      * account retains independent file and preview channels. Full reconnects
      * still invalidate those channels and all outstanding action targets. */
     private fun adoptRoute(source: Connected, next: Connected, started: Long) {
+        projects.reset()
         standby.reset()
         probe?.cancel()
         verificationAt = null
         focused = null
         liveSince = null
-        requestedSelection = null
+        opening = null
         cancelClose()
         link = null
         sessions.values.toList().forEach(Session::detach)
@@ -623,16 +629,10 @@ internal class Computer(
             facts.remove(id)
         }
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
-        val wanted = requestedSelection
-        when {
-            wanted != null && wanted in ids -> {
-                requestedSelection = null
-                select(wanted)
-            }
-            selected !in ids -> {
-                selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
-                if (online) saveSelection()
-            }
+        if (selected !in ids) {
+            if (selected != null) opening = null
+            selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
+            if (online) saveSelection()
         }
         if (pendingClose?.valid == false) cancelClose()
         if (ids.isEmpty()) lostAt = null
@@ -642,6 +642,7 @@ internal class Computer(
 
     private fun update(value: Facts) {
         if (value.id !in sessions) return
+        sessions[value.id]?.rememberFolder(value.folder)
         val old = facts.put(value.id, value)
         if (old != null && value.needsAttention && (old.marks < value.marks ||
                 old.status != value.status || old.openAsyncQuestions < value.openAsyncQuestions)
@@ -653,10 +654,36 @@ internal class Computer(
         if (profile.isBridge && selected != profile.selected && online) persist(profile.copy(selected = selected))
     }
 
+    /** The old terminal is still on screen until both the receipt and the
+     * sidebar identify the new one. Retire its IME synchronously. Never
+     * forward a pending key or composition to an unverified destination. */
+    inner class Opening {
+        val current get() = opening === this
+        fun finish() { if (current) opening = null }
+    }
+
+    fun leaveOpening() { opening = null }
+
+    fun beginOpening(): Opening? {
+        if (!interactive) return null
+        if (opening != null) {
+            notice = R.string.project_busy
+            return null
+        }
+        val attempt = Opening()
+        opening = attempt
+        selectedSession?.cancelInput()
+        return attempt
+    }
+
     fun select(id: Int) {
         val next = sessions[id] ?: return
+        opening = null
+        selectedSession?.document = null
+        next.document = null
         if (selected != id) {
             selectedSession?.let { old ->
+                old.lastUsed = SystemClock.elapsedRealtimeNanos()
                 next.keyboard = old.keyboard && app.settings.keepKeyboard
                 if (old.keyboard && !next.keyboard) old.view?.hideKeyboard()
                 old.keyboard = false
@@ -676,6 +703,7 @@ internal class Computer(
 
     fun showWorkspace(value: Boolean) {
         if (visible == value) return
+        opening = null
         visible = value
         shouldFit = value
         bridge?.interactive = value
@@ -755,6 +783,7 @@ internal class Computer(
     }
 
     fun overview(value: Boolean) {
+        if (value) opening = null
         if (overview == value) return
         overview = value
         if (value) {
@@ -824,6 +853,7 @@ internal class Computer(
 
     fun foreground(value: Boolean) {
         if (background == !value || retired) return
+        opening = null
         background = !value
         probe?.cancel()
         verificationAt = null
@@ -895,20 +925,38 @@ internal class Computer(
             notice = R.string.failure_offline
             return
         }
+        val attempt = if (command.opensTerminal) beginOpening() ?: return else null
         value.submit(command) { result ->
             if (value !== bridge) return@submit
             result.fold(
                 onSuccess = { reply ->
-                    if (reply is Reply.Opened) selectOpened(reply.id)
+                    if (reply is Reply.Opened) selectOpened(reply.id, attempt) else attempt?.finish()
                     success(reply)
                 },
-                onFailure = { notice = it.failure().message() },
+                onFailure = { attempt?.finish(); notice = it.failure().message() },
             )
         }
     }
 
-    fun selectOpened(id: Int) {
-        if (id in sessions) select(id) else requestedSelection = id
+    fun selectOpened(id: Int, attempt: Opening? = null) {
+        if (attempt?.current == false) return
+        if (id in sessions) {
+            select(id)
+            return
+        }
+        val pending = attempt ?: beginOpening() ?: return
+        scope.launch {
+            try {
+                withTimeoutOrNull(5_000) {
+                    snapshotFlow { !pending.current || id in sessions }.first { it }
+                }
+                if (pending.current) {
+                    if (id in sessions) select(id) else notice = R.string.projects_check
+                }
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     fun newTerminal(folder: String = "") {
@@ -921,6 +969,7 @@ internal class Computer(
         if (!interactive || profile.isBridge) return
         val size = selectedSession?.view?.terminalSize?.grid() ?: GridSize(80, 24, 8, 16, 0xe5e5e5, 0x111111, 0xbababa)
         val command = if (mode.multiplexer) mode.attach(name, create) else ""
+        val attempt = beginOpening() ?: return
         val id = ++lastRawId
         scope.launch {
             try {
@@ -932,13 +981,15 @@ internal class Computer(
                 session.shellMode = mode
                 facts[id] = Facts(id, title = if (name.isEmpty()) "SSH $id" else name, app = mode.label)
                 sidebar = sidebar.copy(rows = sidebar.rows + Pane.Terminal(id))
-                select(id)
+                if (attempt.current) select(id)
                 session.openRaw(RawShell(pipe), size)
                 firstScreen(id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (link === connection) notice = failure.failure().message()
+            } finally {
+                attempt.finish()
             }
         }
     }
@@ -1161,6 +1212,8 @@ internal class Computer(
     }
 
     private fun teardown() {
+        opening = null
+        projects.reset()
         sliding = null
         connectionId++
         standby.reset()
@@ -1177,7 +1230,6 @@ internal class Computer(
         verificationAt = null
         focused = null
         liveSince = null
-        requestedSelection = null
         cancelClose()
         sessions.values.toList().forEach(Session::detach)
         val current = link
@@ -1195,6 +1247,7 @@ internal class Computer(
         sidebar = Sidebar()
         programs = emptyList()
         agents.clear()
+        projects.clearDrafts()
         recent.clear()
         connectedBefore = false
         automaticAttempt = false

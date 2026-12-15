@@ -62,20 +62,23 @@ internal data class Ink(
 )
 
 private val night = Ink(
-    true, Color(0xFF0C101A), Color(0xFF151B29), Color(0xFF20283B), Color(0xFF30394E),
-    Color(0xFFF3F5FF), Color(0xFFB6BED2), Color(0xFF929EB5),
-    Color(0xFFB5BFFF), Color(0xFF18204D), Color(0xFF92C6FF),
-    Color(0xFF78DEBA), Color(0xFFFFD187), Color(0xFFFF9F9B), TerminalTheme.Dark,
+    true, Color(0xFF232429), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
+    Color(0xFFF5F5F7), Color(0xFFABAEBA), Color(0xFF999DA9),
+    Color(0xFF91B8FF), Color(0xFF122853), Color(0xFFACC9FF),
+    Color(0xFF78DEBA), Color(0xFFFFD187), Color(0xFFFF9F9B),
+    TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff),
 )
 private val black = night.copy(
-    base = Color.Black, layer = Color(0xFF0D0E12), raised = Color(0xFF17181D),
+    base = Color.Black, layer = Color(0xFF161617), raised = Color(0xFF3A3A3C),
+    text = Color(0xFFE5E5EA), muted = Color(0xFFAAAAAF), quiet = Color(0xFF9C9CA3),
     hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled,
 )
 private val day = Ink(
-    false, Color(0xFFF5F6FC), Color.White, Color(0xFFECEFF9), Color(0xFFD9DDED),
-    Color(0xFF191E32), Color(0xFF515C76), Color(0xFF616D87),
-    Color(0xFF4956C6), Color.White, Color(0xFF3D63CD),
-    Color(0xFF117252), Color(0xFF8A560C), Color(0xFFBB332D), TerminalTheme.Light,
+    false, Color(0xFFF4F5F8), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
+    Color(0xFF1D1D1F), Color(0xFF636776), Color(0xFF666A77),
+    Color(0xFF2556AE), Color.White, Color(0xFF345FB6),
+    Color(0xFF117252), Color(0xFF8A560C), Color(0xFFBB332D),
+    TerminalTheme.Light.copy(foreground = 0x1d1d1f, cursor = 0x007aff),
 )
 
 internal val LocalInk = staticCompositionLocalOf { night }
@@ -374,6 +377,7 @@ internal fun Confirm(
             }
         },
         dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
-        title = { Text(title) }, text = { Text(body) }, containerColor = ink.layer,
+        title = { Text(title) }, text = { Text(body, Modifier.verticalScroll(rememberScrollState())) },
+        containerColor = ink.layer,
     )
 }

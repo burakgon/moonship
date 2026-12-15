@@ -137,8 +137,12 @@ pub enum Request {
     Review(crate::review::Call),
     /// A worktree listing or a launch, scoped to the selected terminal.
     Workspace(crate::review::workspaces::Call),
+    /// Projects on the host, one operation per connection.
+    Projects(crate::projects::Call),
     /// Project-relative files for a Terminal. Served only on a fresh stream.
     Document(Box<crate::review::files::Call>),
+    /// Two-phase commit of the staged Git index, handled only by the host.
+    Record(Box<crate::review::record::Call>),
     /// Bridge-only. The viewer can select a previously listed service, never an address.
     DevelopmentServers,
     Preview { service: [u8; 16] },
@@ -245,6 +249,8 @@ pub enum Reply {
     Activity(Vec<crate::directory::Live>),
     Capabilities(crate::capabilities::Context),
     Turns(Vec<crate::consult::Turn>),
+    /// Private Core to host. A Bridge receives only the completed JSON.
+    ProjectSnapshot(crate::projects::Snapshot),
     /// Every Agent, by Terminal id.
     Agents { agents: Vec<Agent> },
     /// Rows from `top` on (`top` kept between the oldest row the history
@@ -394,6 +400,8 @@ impl Request {
     pub const REVIEW_TAG: u8 = 45;
     pub const WORKSPACE_TAG: u8 = 46;
     pub const DOCUMENT_TAG: u8 = 47;
+    pub const PROJECTS_TAG: u8 = 56;
+    pub const RECORD_TAG: u8 = 57;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -436,7 +444,9 @@ impl Request {
             Request::Programs => w.tag(39),
             Request::Models { agent } => w.tag(41).str(agent),
             Request::Review(call) => { call.write(w.tag(Self::REVIEW_TAG)); &mut w }
+            Request::Projects(call) => w.tag(Self::PROJECTS_TAG).strs(&call.0),
             Request::Workspace(call) => { call.write(w.tag(Self::WORKSPACE_TAG)); &mut w }
+            Request::Record(call) => { call.write(w.tag(Self::RECORD_TAG)); &mut w }
             Request::Document(call) => { call.write(w.tag(Self::DOCUMENT_TAG)); &mut w }
             Request::DevelopmentServers => w.tag(43),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
@@ -576,7 +586,9 @@ impl Request {
             41 => Request::Models { agent: r.str()? },
             43 => Request::DevelopmentServers,
             Self::REVIEW_TAG => Request::Review(crate::review::Call::read(&mut r)?),
+            Self::PROJECTS_TAG if r.0.len() < crate::projects::REQUEST_LIMIT => Request::Projects(crate::projects::Call(r.strs()?)),
             Self::WORKSPACE_TAG => Request::Workspace(crate::review::workspaces::Call::read(&mut r)?),
+            Self::RECORD_TAG if r.0.len() < crate::review::record::REQUEST_LIMIT => Request::Record(Box::new(crate::review::record::Call::read(&mut r)?)),
             Self::DOCUMENT_TAG => Request::Document(Box::new(crate::review::files::Call::read(&mut r)?)),
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             42 => {
@@ -679,6 +691,7 @@ impl Reply {
                 &mut w
             }
             Reply::Text { text } => w.tag(18).str(text),
+            Reply::ProjectSnapshot(snapshot) => { snapshot.write(w.tag(25)); &mut w }
             Reply::Moved { at, start } => w.tag(19).u64(at.0).u32(at.1).u64(*start),
         };
         w.finish()
@@ -689,6 +702,7 @@ impl Reply {
         let reply = match r.u8()? {
             1 => Reply::Opened { id: r.u32()? },
             20 => Reply::Owner { id: r.u32()? },
+            25 => Reply::ProjectSnapshot(crate::projects::Snapshot::read(&mut r)?),
             24 => Reply::Capabilities(crate::capabilities::Context::read(&mut r)?),
             22 => Reply::Turns(crate::consult::Turn::read_all(&mut r)?),
             tag @ (21 | 23) => {

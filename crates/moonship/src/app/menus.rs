@@ -111,10 +111,17 @@ pub enum Command {
     AgentTab,
     OpenFile,
     NewTask,
+    Projects,
+    TerminalList,
+    Board,
+    Tasks,
+    Bots,
+    ToggleInspector,
+    WhatsNew,
 }
 
 impl Command {
-    const ALL: [Command; 73] = [
+    const ALL: [Command; 80] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -188,6 +195,13 @@ impl Command {
         Command::AgentTab,
         Command::OpenFile,
         Command::NewTask,
+        Command::Projects,
+        Command::TerminalList,
+        Command::Board,
+        Command::Tasks,
+        Command::Bots,
+        Command::ToggleInspector,
+        Command::WhatsNew,
     ];
 
     pub fn browser_action(self) -> Option<&'static str> {
@@ -212,6 +226,7 @@ const MOONSHIP: Menu = Menu {
     title: "Moonship",
     items: &[
         Action("About Moonship", c"orderFrontStandardAboutPanel:", "", 0),
+        Do("What’s New…", Command::WhatsNew as isize, "", 0),
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
@@ -290,6 +305,12 @@ const APP_VIEW: Menu = view!(
     Do("Computers…", Command::Computers as isize, "", 0),
     Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
     Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
+    Do("Show Projects", Command::Projects as isize, "", 0),
+    Do("Show Terminal List", Command::TerminalList as isize, "", 0),
+    Do("Workspace Board", Command::Board as isize, "", 0),
+    Do("GitHub Tasks", Command::Tasks as isize, "", 0),
+    Do("Bots", Command::Bots as isize, "", 0),
+    Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Toggle Browser Pane", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("Switch Between Browser and Terminal", Command::FocusBrowser as isize, "b", COMMAND | OPTION),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),

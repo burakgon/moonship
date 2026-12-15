@@ -6,6 +6,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
@@ -751,11 +753,17 @@ internal class EmulatorHostTest : EmulatorClient() {
         ui.onNodeWithTag("agent-quote-2").performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitFor("opened quote editor") { page.quote != null }
         ui.onNodeWithTag("quote-comment").performTextInput("Focus on portrait")
+        ui.onNodeWithTag("quote-comment").assertTextContains("Focus on portrait")
         click("insert-quote")
-        assertTrue(ui.runOnUiThread {
-            page.draft.text.contains("> ## Review complete") && page.draft.text.endsWith("Focus on portrait") &&
-                !page.draft.task && session === first && page.history.size == 2
-        })
+        waitFor("quote editor acknowledged the tap") { page.quote == null }
+        ui.runOnUiThread {
+            assertTrue("missing quoted answer", page.draft.text.contains("> ## Review complete"))
+            assertTrue("missing comment", page.draft.text.endsWith("Focus on portrait"))
+            assertFalse("quoting must not grant edits", page.draft.task)
+            assertSame(first, session)
+            assertEquals(2, page.history.size)
+        }
+        capture("$route-quote")
         ui.onNodeWithTag("agent-search").performClick()
         ui.onNodeWithTag("agent-search-text").performTextInput("Which platform")
         val key = waiting.id
@@ -763,6 +771,11 @@ internal class EmulatorHostTest : EmulatorClient() {
         ui.onNodeWithTag("agent-result-$key").performClick()
         waitFor("jump to clarification") { page.dialog == null && page.jumping == null }
         ui.onNodeWithTag("agent-text").performTextReplacement("Confirm the model")
+        if (!modern) {
+            ui.onNodeWithTag("agent-send").assertIsNotEnabled()
+            assertEquals(2, ui.runOnUiThread { page.history.size })
+            return
+        }
         waitFor("model follow-up") { page.canSend }
         ui.onNodeWithTag("agent-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitFor("choice retained") {
@@ -770,7 +783,8 @@ internal class EmulatorHostTest : EmulatorClient() {
         }
         val last = ui.runOnUiThread { page.history.last() }
         assertTrue(ui.runOnUiThread {
-            !last.task && last.terminal == helper && host.profile.receipts[helper] == last.id && first.draft.isEmpty()
+            last.isUser && !last.task && !last.unread && last.terminal == helper &&
+                host.profile.receipts[helper] == last.id && first.draft.isEmpty()
         })
         if (!ui.runOnUiThread { page.wide }) ui.onNodeWithTag("agent-inbox").performClick()
         waitFor("inbox") { page.rows.any { it.id == last.id } }
@@ -779,13 +793,14 @@ internal class EmulatorHostTest : EmulatorClient() {
         ui.onNodeWithTag("inbox-$helper-3").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("view selected") {
             !page.inbox && page.jumping == null && page.destination == helper && page.ready &&
-                page.history.lastOrNull()?.let { it.id == last.id && it.unread } == true
+                page.history.lastOrNull()?.let { it.id == last.id && it.isUser } == true
         }
         capture("$route-follow")
-        ui.onNodeWithTag("agent-messages").performScrollToNode(hasTestTag("agent-collect-3"))
-        ui.onNodeWithTag("agent-collect-3").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("agent-collect-3").assertDoesNotExist()
+        ui.onNodeWithTag("agent-messages").performScrollToNode(hasTestTag("agent-collect-2"))
+        ui.onNodeWithTag("agent-collect-2").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         ui.onNodeWithTag("confirm-action").performClick()
-        waitFor("receipt collected by explicit action") { page.history.lastOrNull()?.unread == false && page.ready }
+        waitFor("receipt collected by explicit action") { !page.history[1].unread && page.ready }
         ui.runOnUiThread {
             fleet.back()
             host.disconnect()
@@ -936,7 +951,7 @@ internal class EmulatorHostTest : EmulatorClient() {
             val api = host.agents.api
             val hold = AgentMessage(creator.id, "orbit", "Hold to review ${creator.id}", tab = true)
             val sent = api.send(hold.attempt(null), modern = true)
-            val later = AgentMessage(creator.id, "orbit", "Deferred question", target = sent.terminal)
+            val later = AgentMessage(creator.id, "orbit", "Deferred question", target = sent.terminal, after = sent.id)
             sent to api.send(later.attempt(null), modern = true)
         }
         assertEquals(Turn.State.Queued, queued.state)

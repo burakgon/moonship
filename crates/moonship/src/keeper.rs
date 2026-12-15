@@ -576,6 +576,16 @@ impl Keeper {
                     self.flush_input(id);
                 }
             }
+            ToKeeper::Redraw { id } => {
+                if let Some(t) = self.terminals.get_mut(&id)
+                    && !t.ended && t.exit_status.is_none() && t.input.is_empty()
+                    && sys::editing_line(t.master.as_raw_fd(), t.pid)
+                {
+                    // A redraw is optional. Never queue Ctrl-L for a later
+                    // reader if the nonblocking PTY cannot take it now.
+                    let _ = t.master.write(&[0x0c]);
+                }
+            }
             ToKeeper::Piece { id, bytes } => {
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.pending.extend_from_slice(&bytes);

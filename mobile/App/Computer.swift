@@ -37,6 +37,35 @@ struct ConnectionRetry {
     }
 }
 
+/// The server can finish opening a terminal after the user selects another
+/// tab. Keep that request separate from permission to focus its result.
+@MainActor
+struct TerminalOpening {
+    private let id = UUID()
+    private let host: Computer
+    private let source: Terminal?
+    let bridge: Bridge
+
+    init?(on host: Computer, from source: Terminal?) {
+        guard host.workspaceOpening == nil, host.canInteract, let bridge = host.bridge else { return nil }
+        self.host = host
+        self.source = source
+        self.bridge = bridge
+        host.workspaceOpening = id
+        source?.pendingOpen = id
+    }
+
+    var current: Bool { host.bridge === bridge && host.workspaceOpening == id }
+    var shouldSelect: Bool {
+        current && host.canInteract && (source == nil || source?.pendingOpen == id)
+    }
+
+    func finish() {
+        if source?.pendingOpen == id { source?.pendingOpen = nil }
+        if host.workspaceOpening == id { host.workspaceOpening = nil }
+    }
+}
+
 @Observable @MainActor
 final class Computer: Identifiable {
     let id: UUID
@@ -56,9 +85,16 @@ final class Computer: Identifiable {
     var connectedAt: Date?
     var address = ""
     var layout = Sidebar()
+    let projects = Projects()
+    var inspectorTool: InspectorTool = .files
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
     var selected: TerminalID?
+    private var documentID: UUID?
+    var activeDocument: ProjectDraft? {
+        guard let documentID else { return nil }
+        return selectedTerminal?.projectDrafts.first { $0.id == documentID && $0.inTab }
+    }
     // The compact stack and the split view do not share SwiftUI state.
     // Keep the user's overview alive when the display switches between them.
     let overview = TerminalZoom()
@@ -592,7 +628,10 @@ final class Computer: Identifiable {
                             healthCheck?.cancel()
                             healthCheck = nil
                             focusChanged()
-                            if !background { reconcile() }
+                            if !background {
+                                reconcile()
+                                projects.refresh(on: self)
+                            }
                         }
                         if directDestination != nil, let credential, showing, !background, online {
                             if ssh == nil, toolsRetry.due() {
@@ -695,6 +734,7 @@ final class Computer: Identifiable {
                     earlyScreen = nil
                     focusedTerminal = nil
                     for id in visible { terminals[id]?.switchStream() }
+                    projects.disconnect()
                     bridge = nil
                     continue
                 }
@@ -704,8 +744,9 @@ final class Computer: Identifiable {
                 let liveFor = liveSince?.duration(to: .now)
                 if wasLive {
                     health.lostLink(error, silenceMs: bridge?.lastResponseGapMs)
-                    record(error as? BridgeFailure == .timeout ? .linkTimeout : .linkClosed,
-                           duration: bridge?.lastResponseGapMs)
+                    record(
+                        error as? BridgeFailure == .timeout ? .linkTimeout : .linkClosed,
+                        duration: bridge?.lastResponseGapMs)
                     // Bridge.close invalidates the stream before run returns.
                     // Measure only a previously visible, completed screen.
                     if showing && !background, let terminal = selectedTerminal, terminal.live != nil,
@@ -1100,6 +1141,10 @@ final class Computer: Identifiable {
             established()
             seenSidebar = true
         }
+        let changedRows = layout.rows != update.rows || layout.parents != update.parents
+        let refreshProjects =
+            newLink || layout.projectsRevision != update.projectsRevision
+            || (changedRows && update.projectsRevision == 0)
         if layout != update { layout = update }
         let order = update.ordered
         let ids = Set(order)
@@ -1124,12 +1169,26 @@ final class Computer: Identifiable {
         }
         if newLink && showing && !background { waitingForGrid = selected }
         reconcile()
+        if refreshProjects {
+            projects.refresh(on: self)
+        } else if changedRows {
+            projects.arrange(on: self)
+        }
         if newLink, let terminal = selectedTerminal, terminal.ready { receivedGrid(terminal.id) }
     }
 
     private func updateFacts(_ update: Facts) {
         guard terminals[update.id] != nil, facts[update.id] != update else { return }
         let old = facts.updateValue(update, forKey: update.id)
+        if old?.conversation != update.conversation, selected == update.id,
+            update.conversation || old?.conversation == true
+        {
+            reconcile()
+        }
+        if let item = terminals[update.id], item.firstFolder.isEmpty, update.folder.hasPrefix("/") {
+            item.firstFolder = update.folder
+            projects.receivedFolder(on: self)
+        }
         if old?.name != update.name || old?.program != update.program {
             let caption = update.name.isEmpty ? (update.program as NSString).lastPathComponent : update.name
             if terminals[update.id]?.menuName != caption { terminals[update.id]?.menuName = caption }
@@ -1150,7 +1209,38 @@ final class Computer: Identifiable {
     }
 
     func select(_ id: TerminalID) {
+        select(id, document: nil)
+    }
+
+    func showDocument(_ draft: ProjectDraft, in terminal: Terminal) {
+        guard terminals[terminal.id] === terminal, terminal.projectDrafts.contains(where: { $0 === draft }) else {
+            return
+        }
+        draft.inTab = true
+        terminal.endKeyPresses()
+        terminal.keyboard = false
+        terminal.drawing = false
+        if terminal.isFinding { terminal.endFind() }
+        fullScreen = false
+        select(terminal.id, document: draft.id)
+    }
+
+    func closeDocument(_ draft: ProjectDraft, in terminal: Terminal, discard: Bool = false) {
+        guard terminals[terminal.id] === terminal, !draft.busy else { return }
+        draft.inTab = false
+        // A tab can be closed without deleting unsaved work. Reopening
+        // the file or choosing it in Drafts restores the same selection.
+        if discard || !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+        if documentID == draft.id { select(terminal.id) }
+    }
+
+    private func select(_ id: TerminalID, document: UUID?) {
         guard let terminal = terminals[id] else { return }
+        // Tapping the active tab is also an explicit choice. The pending
+        // terminal can finish opening in the background.
+        selectedTerminal?.pendingOpen = nil
+        documentID = document
+        projects.remember(id)
         let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
         if selected != id {
             waitingForGrid = nil
@@ -1220,9 +1310,12 @@ final class Computer: Identifiable {
             if profile.mode == .moonship { terminals[id]?.detach() } else { terminals[id]?.setPreviewOnly(false) }
         }
         visible = next
+        let editing = activeDocument != nil
         for id in next {
             guard let terminal = terminals[id] else { continue }
-            terminal.setPreviewOnly(terminal === preview)
+            // An editor or transcript can keep the current snapshot, but
+            // has no input responder or cell grid to claim the desktop size.
+            terminal.setPreviewOnly(editing || terminal === preview || terminal.showingChat)
             if profile.mode == .moonship { terminal.attach() } else { terminal.restoreSize() }
         }
         guard profile.mode == .moonship else { return }
@@ -1252,7 +1345,7 @@ final class Computer: Identifiable {
             focusedTerminal = nil
             return
         }
-        let now = showing && canInteract ? selected : nil
+        let now = showing && canInteract && activeDocument == nil ? selected : nil
         guard now != focusedTerminal else { return }
         if let old = focusedTerminal, terminals[old] != nil {
             _ = try? bridge.subscribe(.focused(old, false), single: true) { _ in }
@@ -1270,26 +1363,28 @@ final class Computer: Identifiable {
         return result
     }
 
-    func perform(_ command: Request, result: ((Reply) -> Void)? = nil) {
+    func perform(_ command: Request, opening: TerminalOpening? = nil) {
         if profile.mode != .moonship {
             changeShell(command)
             return
         }
         let token = generation
         Task {
+            defer { opening?.finish() }
             do {
-                guard token == generation else { return }
+                guard token == generation, opening?.current != false else { return }
                 let reply = try await request(command)
-                if token == generation { result?(reply) }
+                if token == generation, opening?.shouldSelect == true, case .opened(let id) = reply {
+                    selectOpened(id)
+                }
             } catch { if token == generation && online { notice = error.localizedDescription } }
         }
     }
 
     func open(_ command: Request) {
-        perform(command) { [weak self] reply in
-            guard let self, case .opened(let id) = reply else { return }
-            selectOpened(id)
-        }
+        guard profile.mode == .moonship else { return changeShell(command) }
+        guard let opening = TerminalOpening(on: self, from: selectedTerminal) else { return }
+        perform(command, opening: opening)
     }
 
     // The reply and the Sidebar are different streams. Either can win.
@@ -1343,6 +1438,8 @@ final class Computer: Identifiable {
         enrollment = nil
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
+        projects.disconnect()
+        inspectorTool = .files
         connectionID = UUID()
         earlyScreen?.detach()
         earlyScreen = nil

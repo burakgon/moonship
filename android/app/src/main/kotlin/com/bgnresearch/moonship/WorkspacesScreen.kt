@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -29,7 +30,7 @@ internal fun WorkspacesScreen(fleet: Fleet, page: WorkspacePage) {
     BackHandler(onBack = back)
     val project = page.project
     val loading = host.workspaceOpening
-    val initial = page.terminal.facts.folder
+    val initial = page.terminal?.facts?.folder.orEmpty()
     LaunchedEffect(host.interactive, initial.isEmpty(), loading) {
         if (host.interactive && initial.isNotEmpty() && !loading && !page.busy && project == null &&
             page.step == WorkspaceStep.List && (page.problem == null || page.problem == R.string.project_folder_changed)
@@ -46,6 +47,15 @@ internal fun WorkspacesScreen(fleet: Fleet, page: WorkspacePage) {
                 Text(t(R.string.project_opening))
                 Spacer(Modifier.height(10.dp))
                 TextButton(onClick = back) { Text(t(R.string.project_background)) }
+            }
+        } else if (page.saved != null) {
+            when {
+                project == null || page.base == null -> Page(t(R.string.project_new), back, host.profile.name) {
+                    if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else ErrorNote(t(page.status ?: R.string.project_no_history), page::refresh)
+                }
+                page.step == WorkspaceStep.Bases -> BaseList(page, project, back)
+                else -> WorkspaceForm(fleet, page, project)
             }
         } else {
             TwoPanes(
@@ -84,7 +94,7 @@ private fun WorkspaceList(fleet: Fleet, page: WorkspacePage, expanded: Boolean) 
             Tool(G.RefreshCw, t(R.string.refresh), enabled = !page.busy && host.interactive, onClick = page::refresh)
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        OpenProjectFile(fleet, page.terminal, compact = true, available = !page.busy)
+        page.terminal?.let { OpenProjectFile(fleet, it, compact = true, available = !page.busy) }
         if (page.status == R.string.project_no_repo) {
             if (!expanded) ProjectStart(page)
             return
@@ -227,10 +237,20 @@ private fun WorkspaceForm(fleet: Fleet, page: WorkspacePage, project: WorkspaceP
     val valid = slug.isNotEmpty() && !conflict
     val path = project.shortPath(project.destination + "/" + slug)
     val agent = page.agent
-    Page(t(R.string.project_new), { page.previous(fleet) }, project.name) {
+    val focus = LocalFocusManager.current
+    fun review() {
+        if (!valid || base == null || !page.available) return
+        focus.clearFocus()
+        confirm = true
+    }
+    Page(t(R.string.project_new), { page.previous(fleet) }, "${page.host.profile.name} · ${project.name}") {
+        page.task?.let { Detail(it.reference, subtitle = visibleText(it.title), icon = G.Link) }
+        page.saved?.let { CopyText(visibleText(it.folder)) }
         ErrorNote(page.status?.let { t(it) }, page::refresh)
         Field(page.name, t(R.string.project_label), Modifier.testTag("workspace-title"), icon = G.GitBranch,
-            invalid = page.name.isNotBlank() && !valid, focus = true) { page.name = it.take(256) }
+            invalid = page.name.isNotBlank() && !valid, focus = page.task == null, submit = ::review) {
+            page.name = it.take(256)
+        }
         when {
             conflict -> ErrorNote(t(R.string.project_conflict))
             page.name.isNotBlank() && !valid -> ErrorNote(t(R.string.project_invalid))
@@ -247,7 +267,7 @@ private fun WorkspaceForm(fleet: Fleet, page: WorkspacePage, project: WorkspaceP
         }
         CopyText(t(R.string.project_new_hint))
         Action(t(R.string.project_create), Modifier.testTag("workspace-create"), G.Plus,
-            enabled = valid && base != null && page.available) { confirm = true }
+            enabled = valid && base != null && page.available, onClick = ::review)
     }
     if (agents) Sheet(t(R.string.project_choose_agent), { agents = false }) {
         Group {
@@ -261,7 +281,10 @@ private fun WorkspaceForm(fleet: Fleet, page: WorkspacePage, project: WorkspaceP
     }
     if (confirm && base != null && valid && page.available) Confirm(
         t(R.string.project_confirm_title, "ms/$slug"),
-        t(R.string.project_confirm, base.short, visibleText(path), page.host.profile.name), t(R.string.project_create),
+        listOfNotNull(
+            t(R.string.project_confirm, base.short, visibleText(path), page.host.profile.name),
+            page.task?.let { t(R.string.task_new_link, it.reference) },
+        ).joinToString("\n\n"), t(R.string.project_create),
         { confirm = false },
     ) { confirm = false; page.create(fleet) }
 }

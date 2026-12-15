@@ -128,6 +128,14 @@ impl FirstMessage {
             format!("Run agy login on {host}, then retry")
         });
         self.models = catalog.models;
+        // Codex can list a cloud catalog even when it is configured for a
+        // different provider. This local choice omits both CLI overrides.
+        // Never read the host's config or add this row to the wire catalog.
+        if self.provider.agent == "codex" && !self.models.is_empty() {
+            self.models.insert(0, Model {
+                id: String::new(), label: "CLI default".into(), efforts: vec![], default: String::new(),
+            });
+        }
         self.select_model(0);
         // A remembered choice is only valid if this host still offers it.
         if let Some(previous) = connection.last_model(&self.provider.agent) {
@@ -565,6 +573,32 @@ mod tests {
             })
             .collect();
         m
+    }
+
+    #[test]
+    fn choosing_the_codex_default_clears_a_previous_override_on_this_connection_only() {
+        let local = Connection::default();
+        let other = Connection::default();
+        let open = |route: &Connection| {
+            let mut m = draft();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Catalog { models: std::mem::take(&mut m.models), sign_in: false }).unwrap();
+            m.loading = Some(rx);
+            assert!(m.refresh(route));
+            m
+        };
+        local.remember_model("codex", "model-5@high".into());
+        other.remember_model("codex", "model-2@low".into());
+        let mut m = open(&local);
+        assert_eq!(m.selection(), "model-5@high");
+        m.act(Action::Model);
+        m.filter("default");
+        m.key(0x24, "");
+        assert!(m.selection().is_empty() && m.level_label().is_none());
+        assert_eq!(open(&local).selection(), "model-5@high");
+        local.remember_model("codex", m.selection());
+        assert!(open(&local).selection().is_empty());
+        assert_eq!(open(&other).selection(), "model-2@low");
     }
 
     #[test]

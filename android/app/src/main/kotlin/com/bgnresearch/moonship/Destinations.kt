@@ -52,7 +52,7 @@ internal fun Destinations(fleet: Fleet, host: Computer, point: LaunchPoint) {
                 Destination(t(R.string.new_terminal), prefix + "new", if (symbols) G.Plus else null,
                     enabled = host.interactive) {
                     fleet.show(host)
-                    host.newTerminal()
+                    host.projects.newTerminal(fleet)
                 }
             }
             if (bridge) {

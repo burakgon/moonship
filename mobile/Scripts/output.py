@@ -46,6 +46,24 @@ def produce(directory, seconds):
     time.sleep(60)
 
 
+def feedback():
+    """Inline rating prompt. Count every byte, even unexpected wheel events."""
+    import os
+    import tty
+
+    tty.setraw(0)
+    os.write(1, b"\033]7501;state=idle:app=antigravity\007\033[?2004h")
+    os.write(1, b"".join(f"History {i:04d}\r\n".encode() for i in range(400)))
+    os.write(1, b"\033[?1002h\033[?1006h")
+    count = 0
+    while True:
+        os.write(1, f"\r\033[KRate 1 2 3  Input {count}".encode())
+        data = os.read(0, 16384)
+        if not data:
+            return
+        count += len(data)
+
+
 def question():
     """An alternate-screen prompt with a wheel region and a pinned footer."""
     import os
@@ -103,6 +121,9 @@ if __name__ == "__main__":
         raise SystemExit("Use the temporary host from integration.sh")
     if sys.argv[2] == "question":
         question()
+        raise SystemExit
+    if sys.argv[2] == "feedback":
+        feedback()
         raise SystemExit
     duration = int(sys.argv[2])
     if not 30 <= duration <= 3600:

@@ -209,7 +209,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             if (hypot(dx, dy) <= config.scaledTouchSlop) return
             view.removeCallbacks(longPress)
             if (view.previewOnly) { mode = Mode.IGNORE; return }
-            lockAxis(dx, dy)
+            val finger = e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+            lockAxis(dx, dy, finger)
             if (mode == Mode.PROGRAM || mode == Mode.ALT || mode == Mode.PAN || mode == Mode.ROWS) {
                 // Recognition slop belongs to the gesture, not the program.
                 lastY = startY + dy.coerceIn(-config.scaledTouchSlop.toFloat(), config.scaledTouchSlop.toFloat())
@@ -242,10 +243,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (mode != Mode.TAP) lastY = y
     }
 
-    private fun lockAxis(dx: Float, dy: Float) {
+    private fun lockAxis(dx: Float, dy: Float, finger: Boolean) {
         val screen = view.screen
-        val ownsWheel = screen != null && view.programScrollEnabled && !view.readingHistory &&
-            view.acceptsPointer && (screen.tracksMouse || screen.alternate)
+        val ownsWheel = screen != null && view.programScrollEnabled && !view.readingHistory && view.acceptsPointer &&
+            (screen.alternate || screen.tracksMouse && !(finger && view.callbacks.preferHistoryForFingerPan()))
         val side = PaneSwipe.direction(dx, dy, startX, initialWidth, view.density,
             ownsWheel || pages.canScroll, !ownsWheel && !view.readingHistory)
         val canSwipe = side != null && view.callbacks.canSwipe(side)

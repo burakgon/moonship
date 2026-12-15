@@ -85,7 +85,10 @@ impl FirstMessage {
         self.waiting = None;
         match result {
             Ok((_, Reply::Opened { id })) => {
-                connection.remember_model(&self.provider.agent, self.selection());
+                // A failed discovery must not forget a previous selection.
+                if self.model().is_some() {
+                    connection.remember_model(&self.provider.agent, self.selection());
+                }
                 return Submission::Sent(id);
             }
             Ok((_, Reply::Failed { reason })) if reason == "malformed request" => {

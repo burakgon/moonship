@@ -19,23 +19,59 @@
   &nbsp;·&nbsp;
   <a href="mobile/README.md">Build for iPhone and iPad</a>
   &nbsp;·&nbsp;
+  <a href="android/README.md">Build for Android</a>
+  &nbsp;·&nbsp;
   <a href="#connect-computers">Connect computers</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
+  &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">What’s new</a>
   &nbsp;·&nbsp;
   macOS 26+ on Apple Silicon · Linux x86-64
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Moonship: Agents in the Sidebar, and an Agent at work beside a dev server and an Agent asking to run a command">
+  <img src="docs/images/hero-light.png" alt="Moonship shows three projects on the left, a Split with two agents and a dev server in the middle, and project files on the right">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
 
+## Pick up a project
+
+Open a folder with **+** beside **Projects**. A folder works with or without
+Git. Pick its row to return to your last tab and split. Git worktrees share
+one project heading. The computer’s name stays with the project.
+
+- **Start another tab.** Hover over an open workspace and click **+**.
+  New tabs start in the saved workspace even after a shell changes folders.
+  Close the last Terminal and the row stays. Select it to reopen a shell.
+- **Find your way back.** Search **Quick open** with ⌘P on Mac or
+  Ctrl+Shift+O on Linux. Type a computer and folder, branch or terminal name.
+  If an agent is waiting, you can also search for words in its question.
+  Press Escape to return to the file you were editing.
+  **View → Show Terminal List** shows individual Terminals and Helpers.
+- **Keep files nearby.** Expand a folder in the right panel and select a
+  file to edit. Drag the panel edge to resize it. Double-click the edge
+  to reset its width. **View → Toggle Right Panel** shows or hides it.
+  A narrow window gives the terminal priority.
+- **Track work.** Open **Workspace Board** to move a workspace from
+  *In progress* to *In review*. Open **GitHub Tasks** to link an issue or
+  pull request. The two boards stay independent. Closing or reopening
+  an issue asks for confirmation.
+- **Return to a conversation.** In **Bots**, choose **+**, save instructions
+  and choose an Ask agent on this computer. Run it once or choose a local
+  schedule in **Manage**. Scheduled runs need the computer awake and
+  Moonship’s Core running. After sleep or a restart, at most one missed
+  run per bot can start. The agent can use its provider account.
+
+The same projects are available on phones and tablets connected to that
+computer. The [Projects guide](docs/projects.md) covers GitHub CLI setup,
+bot permissions, storage, limits and remote commands.
+
 ## Connect computers
 
-In a narrow window, use **Terminals** at the top to jump between sessions, including those on other connected computers. The **+** button opens a tab, the two screens open **Computers** and the magnifying glass searches commands. Widen the window to restore the Sidebar.
+In a narrow window, use **Terminals** at the top to jump between sessions, including those on other connected computers. Use **+** to open a tab, the two screens for **Computers** and the command icon to search actions. Widen the window to restore the Sidebar.
 
 Click **Add computer** at the bottom of the Sidebar. Hover over a computer to open a Terminal with **+**, connect or disconnect with the power button, or edit its address with **•••**. **Computers** lists the saved addresses, connection state and incoming sessions. Use the magnifier, ⌘F on Mac or Ctrl+F on Linux to [find a computer](docs/bridges.md) by name, address, account, port or status. If a link breaks, the programs keep running there. Moonship keeps the last screen visible until it can accept input again.
 
@@ -94,7 +130,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 **Connect an MCP client.** Start `moonship mcp` in a Terminal to discover available tools, delegate work in visible tabs and collect replies. Add `--review` for Git changes or `--browser` for tab pages with the user's consent. See [the agent guide](docs/agent-tools.md#connect-an-mcp-client) for configuration and examples.
 
-**Every agent at a glance.** Working, waiting for you, done or failed, on every row. An agent that needs you gathers at the top, with a soft tone and a badge on the Dock; Moonship stays quiet when you are already looking at it.
+**Every agent at a glance.** The Sidebar marks workspaces with agents working, waiting, done or failed. The status bar opens **Agents** for the details. A request can play a soft tone and add a badge to the Dock. Moonship stays quiet when you are already looking at it.
 
 **Told by the agent, never guessed.** Claude Code reports its own status over the OSC 7501 protocol. An agent that only rings or notifies is understood too, and shown as a guess. Moonship never reads an agent's screen to decide what it is doing: a wrong status is worse than none.
 
@@ -107,7 +143,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
   <img src="docs/images/agent-conversation-light.png" alt="Claude Code asks Codex about duplicate orders and assigns a test. The user follows up in the same Helper.">
 </picture>
 
-**Start a conversation.** Click **New task** in the terminal header or **+** next to **Agents** in the sidebar (⇧⌘N on Mac, Ctrl+Shift+N on Linux). Check the project and computer. Choose an installed agent and write a request. The suggested questions fill in a draft for you to edit. Choose a model and, where supported, an effort level. The list comes from the computer running the Terminal. Type to filter it. The last selection is remembered for that provider while connected to that computer. If the list is unavailable, the provider uses its default. A sign-in prompt tells you where to sign in.
+**Start a conversation.** Choose **New task** on the left (⇧⌘N on Mac, Ctrl+Shift+N on Linux). Check the project and computer. Choose an installed agent and write a request. The suggested questions fill in a draft for you to edit. Choose a model and, where supported, an effort level. The list comes from the computer running the Terminal. Type to filter it. The last selection is remembered for that provider while connected to that computer. If the list is unavailable, the provider uses its default. A sign-in prompt tells you where to sign in.
 
 **Ask or Task.** Ask lets a built-in agent read project files and answer a question. Task allows edits for that turn. Moonship sends the message and recent conversation. Paste any terminal output you want the agent to see. Select **Ask** or **Task** before sending. Shift+Return inserts a line and Return sends. Custom agents use your account's permissions.
 
@@ -127,7 +163,7 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 
 ### Work on two tasks at once
 
-Click **Workspaces** in the sidebar or choose **Project → Workspaces**
+Click the stacked layers beside **Projects** or choose **Project → Workspaces**
 (⌥⌘J on Mac, Ctrl+Alt+Shift+J on Linux). Find a branch, folder or
 terminal on the active computer. Choose **Switch** for a running
 terminal or **Open** for a folder. The **…** menu lists all sessions
@@ -148,11 +184,18 @@ Update Moonship on the host computer to use this over a remote connection.
 
 ### Open a project file
 
-Choose **Files** in the sidebar or press **⌘O** on Mac or **Ctrl+Shift+L** on Linux. Type part of a path,
+Choose **Find file** in the right panel or press **⌘O** on Mac or **Ctrl+Shift+L** on Linux. Type part of a path,
 or add a line number like `Navigation.swift:42`. Recent files from the
 same checkout appear first. **Open file** in Changes takes you to the
 working copy, even when you are reviewing a staged change.
 
+- Edit a file, switch to the Terminal and return to the file's tab.
+  The window keeps the unsaved text, selection and undo history. Tabs
+  with matching names include enough of their parent paths to tell them
+  apart. Opening a file reveals its folder in the right panel. You can
+  collapse it again while editing.
+- Choose the split button on the file tab to keep the Terminal alongside
+  the editor. When the window narrows, switch between them with the tabs.
 - Select a passage or click a line number. Shift-click a second line
   number to include the lines in between. **Copy path** includes the
   line range. **Ask agent** prepares a draft you can review before sending.
@@ -168,7 +211,7 @@ working copy, even when you are reviewing a staged change.
 
 ### Review an agent’s changes
 
-Open **Changes** in the sidebar or choose **Project → Review Changes…**
+Open **Changes** in the right panel or choose **Project → Review Changes…**
 (⌥⌘G on Mac, Ctrl+Alt+Shift+G on Linux). Choose **Staged** to see what
 would go into a commit. Choose **Unstaged** for the remaining edits.
 
@@ -192,6 +235,12 @@ would go into a commit. Choose **Unstaged** for the remaining edits.
 changing the Git index on the selected computer. If the patch changed
 while you were reading it, refresh and review it again.
 
+**Commit…** reviews everything staged in this checkout, including files
+hidden by the current filter. Check the branch and paths, enter a
+message and confirm. **Push…** is a separate action on the local desktop.
+See [Review and commit](docs/projects.md#review-and-commit) for connected
+computers, hooks and recovering after a lost connection.
+
 ![Changes in a connected workspace with a file list and a line-by-line Git diff](docs/images/changes.png)
 
 On iPhone or iPad, open **Changes**, tap a line and choose **Add note**.
@@ -207,7 +256,7 @@ On Linux, **F10** opens the GTK menu. The button on the left toggles the Sidebar
   <img src="docs/images/linux-sidebar.png" width="850" alt="Moonship on Linux with the GTK menu open, a local Terminal, Studio connected and Workshop offline. The test uses isolated local profiles.">
 </p>
 
-**Tabs and panes are the same thing.** Drag a row beside another to make a split. Drag it out to make it a tab again. Its Helpers follow it. Pin the ones you keep at the top.
+**Arrange tabs and panes.** Drag a tab to a pane edge to make a split. Use **Terminal List** to drag a pane out of a split. Its Helpers follow it. A pin raises the project and gives you a shortcut to the pinned terminal.
 
 **Find that counts.** ⌘F on macOS or Ctrl+Shift+F on Linux shows "3 of 14" as you type, matching case only when you type a capital.
 
@@ -231,7 +280,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 | You quit the app, or it crashes | Every program keeps running, its screen and history intact |
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
-| The computer restarts | The layout and folders return, and agents resume their conversations |
+| The computer restarts | The layout and folders return. Supported agents resume. Bot history stays available and standalone Ask and bot runs stay closed. |
 
 ## Its own terminal engine
 
@@ -253,6 +302,18 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 - **Quiet at rest.** The terminal draws frames only when something changes. Chromium starts when you first use the browser.
 
 ## What ships in Moonship
+
+**Release notes.** Choose **What’s New** or click the version beside **Add computer** to read recent [changes](CHANGELOG.md) offline. The first launch marks new notes there and leaves your keyboard in the workspace. You can also search for “changelog” in the command palette. On iPhone, iPad and Android, open **Settings → About → What’s New**.
+
+**Before an update.** On Mac or Linux choose **Check for Updates** or click **Update** in the sidebar to review the next version. Close returns to your work. With automatic updates, a downloaded release still installs on quit. Choose **Ask** in Settings before a download if you prefer to approve it first. Save open edits, browser work and unsent replies before restarting. The first in-app preview is available from 0.15.5 onward. Earlier versions can read the [GitHub release](https://github.com/burakgon/moonship/releases/latest) before upgrading.
+
+<details>
+<summary>See the installed release notes</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
+  <img src="docs/images/update-light.png" width="790" alt="What’s New with the installed version, release date, changes and a button to check for updates.">
+</picture>
+</details>
 
 **One app.** The terminal uses Rust without third-party crates. Metal draws the Mac window. GTK and OpenGL draw the Linux window. The distribution also contains the Chromium Embedded Framework, a native browser adapter and sandboxed browser helpers. The Apple Silicon bundle contains about 334 MiB of files. After copying the app from the disk image, we measured about 300 MiB on APFS with file compression. All bundled Chromium languages are included.
 
@@ -306,15 +367,15 @@ own account and may incur charges. Send only the context it needs.
 
 ## Find a terminal or a command
 
-Press **⇧⌘P** or click the magnifying glass above the Sidebar. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette.
+Press **⇧⌘P** on Mac or **Ctrl+Shift+P** on Linux to open the command palette. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette.
 
-**⌘P** on macOS or **Ctrl+Shift+O** on Linux searches terminals on every connected computer in the window, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Search for `browser` to find open browser panes.
+**⌘P** on macOS or **Ctrl+Shift+O** on Linux searches terminals and saved workspaces across connected computers, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Search for `browser` to find open browser panes.
 
-**⌘J** on macOS or **Ctrl+Shift+J** on Linux goes to the next unread request. Questions, approval requests and errors take priority over completed work. **View all** in the Sidebar lists the active computer’s unread terminals. [More ways to find a terminal](docs/bridges.md#find-a-terminal).
+**⌘J** on macOS or **Ctrl+Shift+J** on Linux goes to the next unread request. Questions, approval requests and errors take priority over completed work. Choose **View → Show Terminal List**, then **View all** under **Attention** for unread terminals on the active computer. [More ways to find a terminal](docs/bridges.md#find-a-terminal).
 
 ## Chromium in Moonship
 
-Chromium comes with both desktop packages and updates with them. The shortcuts here are for macOS. See [Linux keyboard controls](docs/linux.md) for GTK. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. The browser appears in the Sidebar with a globe and the selected tab’s title. Click the row to focus the page.
+Chromium comes with both desktop packages and updates with them. The shortcuts here are for macOS. See [Linux keyboard controls](docs/linux.md) for GTK. Click the globe in a terminal header or ⌘-click an HTTP or HTTPS link. A globe marks the browser tab. Select its title to focus the page. Use **View → Show Terminal List** to see browser rows in the Sidebar.
 
 Drag the six dots, a tab title or the Sidebar row to an edge of a pane. The highlight shows where the browser will land. Drop it between groups in the Sidebar for a tab of its own. To put it back, select the terminal and drag the browser row onto the terminal. Esc cancels a drag. Right-click a browser row to move or close the pane.
 

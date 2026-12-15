@@ -130,6 +130,9 @@ final class Terminal: Identifiable {
     // OSC titles may change on every progress update. Menu destinations
     // use the assigned name or program and a stable terminal number.
     var menuName = ""
+    // Older computers don't report the launch workspace. Remember the
+    // first folder for the lifetime of this terminal, including reconnects.
+    var firstFolder = ""
     private(set) var historyPosition: ScrollbackPosition?
     var historyTop: UInt64? { historyPosition?.top }
     @ObservationIgnored private(set) var scrollGeneration: UInt64 = 0
@@ -146,9 +149,41 @@ final class Terminal: Identifiable {
     var shellIssue: String?
     @ObservationIgnored var shellReader: Task<Void, Never>?
     let agent = AgentDraft()
+    // A new tab must never inherit the reply being written to this one.
+    @ObservationIgnored lazy var newConversation = AgentDraft()
+    // Interactive programs always keep their real terminal. Chat is an
+    // alternate view of a consultation owned by this terminal's Keeper.
+    private var prefersTerminal = false
+    var supportsChat: Bool {
+        guard !raw, let host, facts.conversation else { return false }
+        return host.layout.inboxRevision != 0 || host.profile.receipts[id] != nil
+    }
+    var showingChat: Bool {
+        supportsChat && !prefersTerminal && !isFinding && !isClosing && host?.selected == id
+            && host?.fullScreen == false && host?.activeDocument == nil && host?.group?.ids.count == 1
+    }
+
+    func showChat(_ chat: Bool) {
+        guard let host, host.terminals[id] === self, supportsChat else { return }
+        endKeyPresses()
+        keyboard = false
+        if chat && isFinding { endFind() }
+        prefersTerminal = !chat
+        if chat {
+            host.fullScreen = false
+            host.presentPane(id, split: false)
+        } else {
+            host.select(id)
+        }
+    }
     let review = ReviewBook()
     let browser = Browser()
     var keyboard = false
+    // The old viewer stays mounted while the new terminal is opening.
+    // Cancel held keys synchronously, before UIKit updates the responder.
+    var pendingOpen: UUID? {
+        didSet { if pendingOpen != nil { endKeyPresses() } }
+    }
     // A posture or keyboard change may replace the toolbar view.
     var showsArrowKeys = false
     /// SwiftUI repeats can outlive a viewer, even when its replacement
@@ -243,6 +278,7 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var next: Screen?
     private var resizingLiveStream = false
     @ObservationIgnored private var history: Screen?
+    @ObservationIgnored private var evictedTop: UInt64?
     @ObservationIgnored let pages = HistoryPages()
     @ObservationIgnored private var remaining: UInt64 = 0
     @ObservationIgnored private var stream: UInt32?
@@ -276,7 +312,9 @@ final class Terminal: Identifiable {
     var interactive: Bool {
         !isClosing && (ready || resizingLiveStream) && (host?.online == true || roamingReady) && facts.exitStatus == nil
     }
-    var inputReady: Bool { !previewOnly && interactive && (roaming == nil ? host?.canInteract == true : roamingReady) }
+    var inputReady: Bool {
+        pendingOpen == nil && !previewOnly && interactive && (roaming == nil ? host?.canInteract == true : roamingReady)
+    }
     var canType: Bool { inputReady && !inputRejected }
     var showingHistory: Bool { historyTop != nil }
     var raw: Bool { host?.profile.mode != .moonship }
@@ -292,7 +330,7 @@ final class Terminal: Identifiable {
             keyboard = false
             modifiers = 0
             locked = 0
-        } else if !raw, stream != nil, let top = historyTop {
+        } else if !raw, ready, stream != nil, let top = historyTop ?? evictedTop {
             scroll(to: top)
         }
     }
@@ -406,6 +444,9 @@ final class Terminal: Identifiable {
         guard let bridge = host?.bridge, bridge.ready else { return }
         if stream != nil {
             if viewer === bridge {
+                // A reconnect can publish its grid before the sidebar
+                // confirms this terminal and allows a history request.
+                if ready, !previewOnly, scrolling == nil, let top = wantedTop { scroll(to: top) }
                 restoreSize()
                 return
             }
@@ -438,6 +479,7 @@ final class Terminal: Identifiable {
     }
 
     func detach() {
+        pendingOpen = nil
         endKeyPresses()
         stopRetry()
         finishedScreen = false
@@ -479,8 +521,12 @@ final class Terminal: Identifiable {
 
     func purgeScreen() {
         guard stream == nil && !raw else { return }
+        // Keep a row number on this terminal only. The next attachment
+        // asks the same Keeper for a page within its current history.
+        let top = live?.alternate == true ? nil : historyTop ?? evictedTop
         pages.reset()
         bottom()
+        evictedTop = top
         firstKnown = 0
         live = nil
         landing = nil
@@ -524,6 +570,7 @@ final class Terminal: Identifiable {
                 if remaining == 0 { publish() }
             } else if let live {
                 live.feed(bytes)
+                if evictedTop != nil, live.alternate { bottom() }
                 let copied = live.clipboard
                 if !previewOnly && !copied.isEmpty { clipboard = copied }
                 if raw {
@@ -569,14 +616,17 @@ final class Terminal: Identifiable {
             repairingView = false
             host?.health.repairedViews += 1
             let elapsed = repairStart.map { ($0.duration(to: .now)).components }
-            host?.record(.viewerRepaired, duration: elapsed.map {
-                Int($0.seconds * 1000 + $0.attoseconds / 1_000_000_000_000_000)
-            })
+            host?.record(
+                .viewerRepaired,
+                duration: elapsed.map {
+                    Int($0.seconds * 1000 + $0.attoseconds / 1_000_000_000_000_000)
+                })
             repairStart = nil
         }
         host?.receivedGrid(id)
         selection = nil
-        if !previewOnly, let top = historyTop { scroll(to: top) } else { pages.warm(self) }
+        if evictedTop != nil, live?.alternate == true { bottom() }
+        if !previewOnly, let top = historyTop ?? evictedTop { scroll(to: top) } else { pages.warm(self) }
         redraw()
     }
 
@@ -599,13 +649,22 @@ final class Terminal: Identifiable {
         }
     }
 
-    // Scrollback and OSC 133 marks use the host's row numbers. A width
-    // change can reflow every line, including rows not kept locally. Scale
-    // the current grid while reading and present the latest size on return.
-    private var readingHistory: Bool { pages.active || showingHistory || wantedTop != nil || inFlightTop != nil }
+    private var readingHistory: Bool {
+        pages.active || showingHistory || evictedTop != nil || wantedTop != nil || inFlightTop != nil
+    }
+
+    // Reflow at a new width would invalidate absolute history and prompt
+    // rows. After the keyboard closes, a taller grid at the same width
+    // can keep the first visible row and fill the newly available space.
+    private func deferResize(_ size: GridSize) -> Bool {
+        guard readingHistory else { return false }
+        guard let live, !live.alternate, !pages.active, showingHistory, wantedTop == nil, inFlightTop == nil
+        else { return true }
+        return size.columns != live.columns || size.rows <= live.rows
+    }
 
     private func applyDeferredFit() {
-        guard deferredFit, !readingHistory, let grid else { return }
+        guard deferredFit, let grid, !deferResize(grid) else { return }
         deferredFit = false
         fit(grid)
     }
@@ -614,7 +673,7 @@ final class Terminal: Identifiable {
         guard !previewOnly else { return }
         if grid != value { grid = value }
         guard selectionPending || force || value != requested else { return }
-        if readingHistory {
+        if deferResize(value) {
             deferredFit = true
             return
         }
@@ -627,11 +686,12 @@ final class Terminal: Identifiable {
         resizing?.cancel()
         resizing = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(force ? 0 : 65))
-            guard let self, !Task.isCancelled, let host, host.canInteract else {
+            // A deferred fold or reopened keyboard changes the grid without starting a new timer.
+            guard let self, !Task.isCancelled, grid == value, let host, host.canInteract else {
                 if !Task.isCancelled { self?.requested = nil }
                 return
             }
-            if readingHistory {
+            if deferResize(value) {
                 requested = nil
                 deferredFit = true
                 return
@@ -802,6 +862,7 @@ final class Terminal: Identifiable {
         scrollGeneration &+= 1
         scrolling?.cancel()
         scrolling = nil
+        evictedTop = nil
         wantedTop = nil
         inFlightTop = nil
         if selection != nil { selection = nil }
@@ -810,6 +871,7 @@ final class Terminal: Identifiable {
 
     func finishPan() {
         guard pages.active, let live else { return }
+        defer { applyDeferredFit() }
         let top = pages.top
         firstKnown = max(firstKnown, pages.start)
         if top >= pages.end || top >= live.first {
@@ -916,6 +978,7 @@ final class Terminal: Identifiable {
         scrolling = nil
         history = nil
         historyPosition = nil
+        evictedTop = nil
         wantedTop = nil
         inFlightTop = nil
         selection = nil
@@ -949,6 +1012,7 @@ final class Terminal: Identifiable {
                 if !Task.isCancelled {
                     scrolling = nil
                     inFlightTop = nil
+                    evictedTop = nil
                     if pages.active {
                         pages.finish()
                         redraw()

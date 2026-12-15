@@ -252,6 +252,8 @@ pub struct Layout {
     /// The folder each Terminal's program was last seen working in, which
     /// it comes back in after a reboot.
     folders: BTreeMap<u32, String>,
+    /// Unlike folders, membership is fixed at launch and shared by Helpers.
+    pub workspaces: BTreeMap<u32, String>,
     /// Each Terminal's secret, which the programs in it sign their reports
     /// of how to resume them with: kept for every Core that comes after,
     /// and never on disk.
@@ -278,6 +280,8 @@ impl Layout {
     pub fn add(&mut self, id: u32) {
         self.rows.push(Node::Terminal(id));
     }
+
+    pub fn opener(&self, id: u32) -> Option<u32> { self.helpers.parent(id) }
 
     /// Opening a Helper changes neither the focus nor any Pane's size.
     pub fn add_helper(&mut self, id: u32, parent: u32) {
@@ -477,6 +481,7 @@ impl Layout {
         self.fronts.remove(&id);
         self.gone.remove(&id);
         self.folders.remove(&id);
+        self.workspaces.remove(&id);
         self.tokens.remove(&id);
         self.resumes.remove(&id);
         self.names.remove(&id);
@@ -530,7 +535,7 @@ impl Layout {
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
         named.extend(self.tokens.keys().chain(self.resumes.keys()));
-        named.extend(self.names.keys());
+        named.extend(self.names.keys().chain(self.workspaces.keys()));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
         }
@@ -639,6 +644,7 @@ impl Layout {
             helpers: self.helpers.clone(),
             focus: self.focus,
             inbox_revision: self.consultations.revision(),
+            projects_revision: 0,
         }
     }
 
@@ -671,21 +677,28 @@ impl Layout {
         }
     }
 
-    /// The Terminal nearest `id` in its Split, or else in the Sidebar.
+    /// Stay in the Split or a surviving Helper branch first. For a lone
+    /// Tab, prefer a nearby Tab in the same Workspace. Ties go forward.
     fn neighbor(&self, id: u32) -> Option<u32> {
-        let near = |list: Vec<u32>| {
+        let near = |list: Vec<u32>, workspace: Option<&String>| {
             let at = list.iter().position(|&t| t == id)?;
-            list.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| list.get(before))).copied()
+            list.into_iter().enumerate()
+                .filter(|(_, t)| *t != id)
+                .min_by_key(|(i, t)| {
+                    let elsewhere = workspace.is_some() && self.workspaces.get(t) != workspace;
+                    (elsewhere, i.abs_diff(at), *i < at)
+                })
+                .map(|(_, t)| t)
         };
         let split = self.rows.iter().find(|row| row.contains(id) && !matches!(row, Node::Terminal(_)));
         split
             .and_then(|split| {
                 let mut panes = Vec::new();
                 split.terminals(&mut panes);
-                near(panes)
+                near(panes, None)
             })
             .or_else(|| self.helpers.children(id).first().copied())
-            .or_else(|| near(self.roots()))
+            .or_else(|| near(self.roots(), self.workspaces.get(&id)))
     }
 
     /// Remembers what runs in front of a Terminal's shell, `None` for the
@@ -733,7 +746,18 @@ impl Layout {
             .map(|(&id, by)| (id, by.iter().filter(|(_, r)| !r.argv.is_empty()).map(|(&pid, r)| (pid, r.clone())).collect::<BTreeMap<_, _>>()))
             .filter(|(_, by)| !by.is_empty())
             .collect();
-        Layout { rows, pinned, focus, folders, resumes, names, helpers: self.helpers.clone(), ..Layout::default() }
+        let mut saved = Layout {
+            rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names,
+            helpers: self.helpers.clone(), ..Layout::default()
+        };
+        // A standalone Ask has its own saved conversation. Reopening its
+        // named Tab as a shell would interpret a reply as a command.
+        for turn in self.consultations.all() {
+            if turn.question.parent == 0 && saved.contains(turn.terminal) {
+                saved.remove(turn.terminal);
+            }
+        }
+        saved
     }
 
     pub fn set_token(&mut self, id: u32, token: String) {
@@ -816,7 +840,9 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(if !self.launches.is_empty() { VERSION } else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 });
+        let version = if !self.workspaces.is_empty() { VERSION } else if !self.launches.is_empty() { 12 }
+            else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 };
+        w.tag(version);
         self.helpers.write_rows(&self.rows, &mut w);
         let ids = |w: &mut Writer, ids: &BTreeSet<u32>| {
             w.u32(ids.len() as u32);
@@ -868,14 +894,20 @@ impl Layout {
         for (&id, name) in &self.names {
             w.u32(id).str(name);
         }
-        if !self.consultations.all().is_empty() || !self.questions.is_empty() || !self.launches.is_empty() {
+        if version >= 9 {
             self.consultations.write(&mut w);
         }
-        if !self.questions.is_empty() || !self.launches.is_empty() {
+        if version >= 10 {
             self.questions.write(&mut w);
         }
-        if !self.launches.is_empty() {
+        if version >= 12 {
             self.launches.write(&mut w);
+        }
+        if version >= 13 {
+            w.u32(self.workspaces.len() as u32);
+            for (&id, workspace) in &self.workspaces {
+                w.u32(id).str(workspace);
+            }
         }
         w.finish()
     }
@@ -978,6 +1010,15 @@ impl Layout {
         if version >= 12 {
             layout.launches = crate::launch::Recent::read(&mut r)?;
         }
+        if version >= 13 {
+            for _ in 0..r.u32()? {
+                let (id, workspace) = (r.u32()?, r.str()?);
+                if workspace.len() != 32 || !workspace.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return None;
+                }
+                layout.workspaces.insert(id, workspace);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -994,9 +1035,9 @@ impl Layout {
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
 /// 9 live consultations, 10 active questions and 11 recently closed item
 /// digests to ignore replayed hook messages. Version 12 remembers recent
-/// agent tab launches across a live upgrade. Write older encodings
-/// when no new data is present, in particular for the reboot file.
-const VERSION: u8 = 12;
+/// agent tab launches across a live upgrade. Version 13 remembers the
+/// launch workspace. Write older encodings when no new data is present.
+const VERSION: u8 = 13;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -1204,9 +1245,16 @@ pub struct Sidebar {
     pub helpers: Helpers,
     pub focus: Option<u32>,
     pub inbox_revision: u64,
+    /// Opaque, scoped to a connection. Zero for older hosts.
+    pub projects_revision: u64,
 }
 
 impl Sidebar {
+    pub fn with_projects(mut self, revision: u64) -> Self {
+        self.projects_revision = revision;
+        self
+    }
+
     pub fn contains(&self, id: u32) -> bool {
         self.helpers.parent(id).is_some() || self.rows.iter().any(|row| row.contains(id))
     }
@@ -1221,7 +1269,8 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
-        if self.inbox_revision != 0 { w.u64(self.inbox_revision); }
+        if self.inbox_revision != 0 || self.projects_revision != 0 { w.u64(self.inbox_revision); }
+        if self.projects_revision != 0 { w.u64(self.projects_revision); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1240,7 +1289,8 @@ impl Sidebar {
         let helpers = Helpers::read(r, &mut rows)?;
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision })
+        let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision })
     }
 }
 

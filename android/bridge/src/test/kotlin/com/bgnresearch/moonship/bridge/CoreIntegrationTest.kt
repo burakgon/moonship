@@ -17,7 +17,9 @@ import org.junit.rules.TemporaryFolder
 /** Exercise the real Rust Keeper, Core and bridge serve under an empty HOME.
  * Set MOONSHIP_TEST_BIN to the absolute path of a local build to opt in. */
 class CoreIntegrationTest {
-    @get:Rule val root = TemporaryFolder()
+    // macOS's per-user temp directory can exceed sockaddr_un's 104-byte limit
+    // once the Core appends its socket name. Keep each test's own private HOME.
+    @get:Rule val root = TemporaryFolder(File("/tmp").takeIf { System.getProperty("os.name") == "Mac OS X" })
 
     private class ProcessPipe(val process: Process) : BytePipe {
         override fun read(target: ByteArray, offset: Int, count: Int) =
@@ -67,6 +69,38 @@ class CoreIntegrationTest {
             if (!shutdown.waitFor(5, TimeUnit.SECONDS)) shutdown.destroy()
         }
         Unit
+    }
+
+    @Test fun checkingForProjectsOnAnOlderComputerLeavesItsTerminalUsable() = isolated {
+        connect().use { bridge ->
+            bridge.start()
+            val id = (bridge.request(Request.open(listOf("cat"), home.path)) as Reply.Opened).id
+            val listing = ProjectDirectory(bridge::request).list()
+            if (listing != null) assertEquals(home.path, listing.workspace(id)?.folder)
+            assertTrue(bridge.write(id, "same-terminal\n".encodeToByteArray()))
+            while ("same-terminal" !in (bridge.request(Request.text(id)) as Reply.Text).text) delay(10)
+            bridge.request(Request.close(id, emptyList()))
+        }
+    }
+
+    @Test fun reopenAPlainProjectAfterItsLastTerminalCloses() = isolated {
+        val folder = File(home, "Işık notes")
+        assertTrue(folder.mkdir())
+        connect().use { bridge ->
+            bridge.start()
+            val projects = ProjectDirectory(bridge::request)
+            assumeTrue("The companion host predates Projects", projects.list() != null)
+            val note = projects.add(folder.path).workspaces.single()
+            assertEquals(folder.path, note.folder)
+            assertTrue(note.terminals.isEmpty())
+            val first = projects.open(note.id)
+            bridge.request(Request.close(first, emptyList()))
+            while (projects.list()!!.workspaces.single().terminals.isNotEmpty()) delay(10)
+            val next = projects.open(note.id)
+            assertNotEquals(first, next)
+            assertEquals(note.id, projects.list()!!.workspace(next)?.id)
+            bridge.request(Request.close(next, emptyList()))
+        }
     }
 
     @Test fun attachWriteResizeSplitAndReconnect() = isolated {
@@ -147,22 +181,7 @@ class CoreIntegrationTest {
             val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
             bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
             bridge.start()
-            val parent = (bridge.request(Request.open(listOf("cat"), project.path)) as Reply.Opened).id
-            while (true) {
-                val info = (sidebar.receive() as? Reply.Info)?.facts ?: continue
-                if (info.id == parent && info.folder == project.path) break
-            }
-            val first = AgentTab(parent, project.path, AgentProgram.Codex, browser = true, questions = true)
-            val expected = System.getenv("MOONSHIP_TEST_TABS")?.toBooleanStrictOrNull()
-            val supported = runCatching { first.attempt().open(bridge::request) }
-            if (expected != null) assertEquals(expected, supported.isSuccess)
-            if (supported.isFailure) {
-                val failure = (supported.exceptionOrNull() as LinkException).failure
-                assertTrue(failure in setOf(Failure.Unsupported, Failure.Ended))
-                assertTrue(bridge.ping() >= 0)
-                return@use
-            }
-            suspend fun verifyGrants(id: Int, wanted: String) {
+            suspend fun waitForText(id: Int, wanted: String) {
                 withTimeout(4000) {
                     while (true) {
                         val text = (bridge.request(Request.text(id)) as Reply.Text).text
@@ -171,14 +190,37 @@ class CoreIntegrationTest {
                     }
                 }
             }
-            verifyGrants(supported.getOrThrow(), "Interactive codex B1 Q1 R0")
+            val source = listOf("sh", "-c", "echo READY; exec cat")
+            val parent = (bridge.request(Request.open(source, project.path)) as Reply.Opened).id
+            while (true) {
+                val info = (sidebar.receive() as? Reply.Info)?.facts ?: continue
+                if (info.id == parent && info.folder == project.path) break
+            }
+            // The Sidebar can publish the requested folder before the child
+            // enters it. Agent tabs also check the live process's directory.
+            waitForText(parent, "READY")
+            val first = AgentTab(parent, project.path, AgentProgram.Codex, browser = true, questions = true)
+            val expected = System.getenv("MOONSHIP_TEST_TABS")?.toBooleanStrictOrNull()
+            val supported = runCatching { first.attempt().open(bridge::request) }
+            if (expected != null) {
+                val error = supported.exceptionOrNull() as? LinkException
+                assertEquals("Interactive tab (${error?.failure}, ${error?.detail})", expected, supported.isSuccess)
+            }
+            if (supported.isFailure) {
+                val error = supported.exceptionOrNull() as LinkException
+                assertTrue("Agent tab failed (${error.failure}, ${error.detail})",
+                    error.failure in setOf(Failure.Unsupported, Failure.Ended))
+                assertTrue(bridge.ping() >= 0)
+                return@use
+            }
+            waitForText(supported.getOrThrow(), "Interactive codex B1 Q1 R0")
             val gitExpected = System.getenv("MOONSHIP_TEST_REVIEW")?.toBooleanStrictOrNull()
             val review = first.copy(gitReview = true).attempt()
             val granted = runCatching { review.open(bridge::request) }
             if (gitExpected != null) assertEquals(gitExpected, granted.isSuccess)
             if (granted.isSuccess) {
                 val id = granted.getOrThrow()
-                verifyGrants(id, "Interactive codex B1 Q1 R1")
+                waitForText(id, "Interactive codex B1 Q1 R1")
                 val changed = TabAttempt(first, review.key)
                 val reused = runCatching { changed.open(bridge::request) }.exceptionOrNull() as LinkException
                 assertEquals(Failure.Remote, reused.failure)
@@ -193,7 +235,7 @@ class CoreIntegrationTest {
                 val tab = first.copy(program = program, browser = false, questions = questions, gitReview = granted.isSuccess)
                 val attempt = tab.attempt()
                 val id = attempt.open(bridge::request)
-                verifyGrants(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0} R${if (tab.gitReview) 1 else 0}")
+                waitForText(id, "Interactive ${program.command} B0 Q${if (questions) 1 else 0} R${if (tab.gitReview) 1 else 0}")
                 assertEquals(id, attempt.open(bridge::request))
                 val changedGrants = TabAttempt(tab.copy(browser = true), attempt.key)
                 val failure = runCatching { changedGrants.open(bridge::request) }.exceptionOrNull() as LinkException
@@ -240,9 +282,11 @@ class CoreIntegrationTest {
                 assertEquals(home.canonicalPath, preview.folder)
                 assertEquals(first.id, service.detail(preview).id)
             }
-            suspend fun follow(text: String) = service.send(
-                AgentMessage(parent, "orbit", text, target = helper).attempt(null), modern,
-            )
+            suspend fun follow(text: String): Turn {
+                val latest = service.history(first.id, helper).last()
+                val note = AgentMessage(parent, "orbit", text, target = helper, after = latest.id)
+                return service.send(note.attempt(null), modern).also { assertTrue(it.isUser) }
+            }
             suspend fun waitFor(id: String, state: Turn.State): Turn {
                 while (true) {
                     val turn = service.history(id, helper).first { it.id == id }
@@ -251,16 +295,24 @@ class CoreIntegrationTest {
                     delay(20)
                 }
             }
-            val second = follow("Deferred question")
-            assertTrue(second.queued)
-            val recalled = service.cancel(follow("Recall me"))
-            assertFalse(recalled.ran)
-            assertEquals("Recall me", recalled.question)
+            val supportsFollowUp = modern && System.getenv("MOONSHIP_TEST_FOLLOW_UP") != "false"
+            val second = if (supportsFollowUp) {
+                val queued = follow("Deferred question")
+                assertTrue(queued.queued)
+                val recalled = service.cancel(follow("Recall me"))
+                assertFalse(recalled.ran)
+                assertEquals("Recall me", recalled.question)
+                queued
+            } else {
+                assertTrue(runCatching { follow("Unsupported") }.exceptionOrNull() is LinkException)
+                assertEquals(listOf(first.id), service.history(first.id, helper).map { it.id })
+                null
+            }
             File(home, "release").createNewFile()
             val waiting = waitFor(first.id, Turn.State.NeedsInput)
             assertTrue("Which platform" in waiting.answer)
             assertTrue(service.inbox(parent).any { it.id == first.id })
-            val paused = waitFor(second.id, Turn.State.Paused)
+            val paused = second?.let { waitFor(it.id, Turn.State.Paused) }
             val response = AgentMessage(parent, "orbit", "Tablet", task = true, target = helper, replyTo = waiting.id)
             val sent = service.send(response.attempt(null), modern, waiting)
             assertEquals(modern, sent.isUser)
@@ -274,11 +326,13 @@ class CoreIntegrationTest {
             assertEquals(Failure.Remote, (late.exceptionOrNull() as LinkException).failure)
             service.collect(result)
             assertFalse(service.inbox(parent).any { it.id == result.id })
-            service.resume(paused)
-            assertTrue("28 parsing" in waitFor(second.id, Turn.State.Answered).answer)
-            val running = follow("Wait to stop")
-            service.cancel(running)
-            waitFor(running.id, Turn.State.Cancelled)
+            if (paused != null) {
+                service.resume(paused)
+                assertTrue("28 parsing" in waitFor(paused.id, Turn.State.Answered).answer)
+                val running = follow("Wait to stop")
+                service.cancel(running)
+                waitFor(running.id, Turn.State.Cancelled)
+            }
             val direct = service.start(
                 AgentMessage(parent, "orbit", "Open a conversation", tab = modern).attempt(null), modern,
             )

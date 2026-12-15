@@ -25,14 +25,14 @@ impl Tone {
     }
 }
 #[derive(Clone, Copy)]
-pub(super) enum Language {
+pub(in crate::app) enum Language {
     Plain,
     Hash,
     Slash,
     Data,
     Markdown,
 }
-pub(super) fn language(path: &str) -> Language {
+pub(in crate::app) fn language(path: &str) -> Language {
     use Language::*;
     match path
         .rsplit('.')
@@ -119,6 +119,30 @@ pub(super) fn lex(lang: Language, s: &str) -> Vec<(Range<usize>, Tone)> {
         }
     }
     chunks
+}
+
+/// The editor and the review use the same monospaced runs. Only
+/// visible source rows are lexed, including escaped control characters.
+pub(in crate::app) fn draw(
+    p:&mut crate::app::card::Paint<'_, '_>,
+    theme:&Theme,
+    room:crate::app::sidebar::Rect,
+    text:&str,
+    lang:Language,
+) {
+    use crate::app::{glyphs::Style,renderer::Align,sidebar::Rect,text_field::{visible,measure}};
+    let end = room.x+room.width;
+    let mut x = room.x;
+    let line=visible(text);
+    let cell = if line.is_ascii() {measure("0000000000000000",p.scale) as f64 / 16.}else{0.};
+    for (span,tone) in lex(lang,&line) {
+        if x>=end {break;}
+        let token=&line[span.clone()];
+        if !token.trim().is_empty() {
+            p.text(Rect { x, width: end - x + p.px(48.), ..room },token,Style::Diff, Align::Start, tone.ink(theme));
+        }
+        x=room.x+if cell>0. { (span.end as f64*cell).round() as i32 } else {measure(&line[..span.end],p.scale)};
+    }
 }
 
 #[cfg(test)]

@@ -101,7 +101,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
 /// What a GNOME primary menu ends with.
 const FOOT: &[&[&str]] = &[
     &["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
-    &["Moonship Help", "About Moonship"],
+    &["Moonship Help", "What’s New…", "About Moonship"],
     &["Quit Moonship"],
 ];
 
@@ -968,6 +968,7 @@ pub(super) mod sample {
             "Moonship",
             &[
                 Action("About Moonship", c"orderFrontStandardAboutPanel:", "", 0),
+                Do("What’s New…", 80, "", 0),
                 Do("Check for Updates…", 22, "", 0),
                 Separator,
                 Do("Settings…", 1, ",", COMMAND),
@@ -1154,7 +1155,7 @@ mod tests {
                 vec!["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"],
                 vec!["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
-                vec!["Help", "About Moonship"],
+                vec!["Help", "What’s New…", "About Moonship"],
                 vec!["Quit"],
             ]
         );

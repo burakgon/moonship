@@ -61,6 +61,11 @@ internal class TestRepository(val folder: File) {
 class ProjectTest {
     @get:Rule val root = TemporaryFolder()
 
+    @Test fun fullProjectDirectoryIsARecoverableWorkspaceFailure() = runBlocking {
+        val client = Project(12, "/repo") { Reply.Project(Writer().apply { tag(0); int(19) }.data()) }
+        expectIssue(ProjectIssue.Full) { client.workspaces() }
+    }
+
     @Test fun slugKeepsUnicodeAndAsciiCaseIndependentOfLocale() {
         assertEquals("i-İstanbul-güzel-Ⅵ-三", WorkspaceProject.slug(" I / İstanbul! güzel Ⅵ..三 !"))
         assertEquals("", WorkspaceProject.slug(" ..._~ 🌙 "))

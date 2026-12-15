@@ -45,6 +45,9 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
 - (BOOL)draft {
   return self.review != nil;
 }
+- (BOOL)reviewing {
+  return self.review.visible;
+}
 
 - (void)reset:(NSString *)error {
   self.generation++;
@@ -71,9 +74,17 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   [self reset:nil];
 }
 - (void)hide {
+  // A covering palette can outlive the screenshot request. Keep the intent
+  // on this draft, separate from a review the user closed deliberately.
+  if (self.review.visible)
+    self.review.deferred = YES;
   [self.review hide];
   if (self.recording)
     [self stop];
+}
+- (void)reattach {
+  if (self.review.deferred)
+    [self.review show];
 }
 - (void)fail:(NSString *)reason {
   BOOL alert = !self.byAgent && !browserTesting() && self.page.nativeWindow.parentWindow;
@@ -94,8 +105,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   self.attachment = nil;
   self.review = review;
   [self reset:nil];
-  if (self.page.nativeWindow.parentWindow)
-    [self.review show];
+  [self.review show];
 }
 - (void)finish {
   if (self.stopping)

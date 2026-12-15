@@ -5,6 +5,108 @@ import Testing
 @testable import Moonship
 
 struct ProjectTests {
+    @Test @MainActor func projectMentionsRequireAnExplicitTokenAndKeepTheConfirmedComputerAndFileBytes() throws {
+        let draft = AgentDraft()
+        for text in ["mail@example.com", "check @me now", "use @@word", "normal text"] {
+            draft.text = text
+            #expect(draft.fileQuery == nil)
+        }
+        let fleet = Fleet(windows: ProfileWindows())
+        func reference(_ name: String, _ path: String) throws -> AttachmentReference {
+            let host = fleet.add(Profile(name: name, endpoint: .init(host: "private.invalid", user: name)))
+            let terminal = Terminal(id: 1, host: host)
+            return try AttachmentReference(name: path, path: "/project/" + path, source: ProjectSource(host, terminal))
+        }
+        let first = try reference("first", "Café.swift")
+        let current = try reference("current", "Café.swift")
+        let other = try reference("other", "Cafe\u{301}.swift")
+        #expect(first.id != other.id && first.source != current.source)
+        draft.text = "Review @caf"
+        #expect(draft.fileQuery == "caf")
+        draft.mention(first, replacing: "c")
+        #expect(draft.files.isEmpty && draft.text == "Review @caf")
+        draft.mention(first, replacing: "caf")
+        #expect(draft.files == [first] && draft.body == "Review \n" + first.quoted)
+        draft.text += "@caf"
+        draft.mention(current, replacing: "caf")
+        #expect(draft.files == [current])
+    }
+
+    @Test func taskBoardAndStatusFilterShareTheSameSearchResults() throws {
+        func task(_ number: Int, _ kind: String, _ state: String, _ title: String, author: String = "Ada") throws
+            -> GitHubTask
+        {
+            let segment = kind == "pr" ? "pull" : "issues"
+            let json = """
+                {"number":\(number),"kind":"\(kind)","state":"\(state)","title":"\(title)",
+                 "author":"\(author)","url":"https://github.com/a/b/\(segment)/\(number)"}
+                """
+            return try JSONDecoder().decode(GitHubTask.self, from: Data(json.utf8))
+        }
+
+        let tasks = try [
+            task(1, "issue", "open", "Fix orbit"), task(2, "pr", "open", "Fix title"),
+            task(3, "pr", "draft", "Draft orbit", author: "Ben"), task(4, "issue", "closed", "Close orbit"),
+            task(5, "pr", "closed", "Old fix"), task(6, "pr", "merged", "Merge orbit"),
+        ]
+        let groups = GitHubTask.State.columns
+        let all = GitHubResults(tasks, query: "")
+        #expect(groups == [.open, .draft, .closed, .merged])
+        #expect(groups.map { all.items(in: $0).map(\.number) } == [[1, 2], [3], [4, 5], [6]])
+        #expect(all.items(in: nil) == tasks)
+        let filtered = GitHubResults(tasks, query: "orbit ada")
+        #expect(filtered.items(in: nil).map(\.number) == [1, 4, 6])
+        #expect(groups.map { filtered.items(in: $0).map(\.number) } == [[1], [], [4], [6]])
+    }
+
+    @Test func draftReviewRequiresTheLatestSuccessfulHistoryEvenBetweenTwoAnswers() throws {
+        let decoder = JSONDecoder()
+        let connection = try #require(CodingUserInfoKey(rawValue: "projectConnection"))
+        decoder.userInfo[connection] = UUID()
+        func bot(_ revision: String) throws -> ProjectBot {
+            try decoder.decode(
+                ProjectBot.self,
+                from: Data(
+                    """
+                    {"id":"observer","workspace":"app","name":"Observer","agent":"local","minutes":0,
+                     "instructions":"Describe the folder.","terminal":4,"next":0,"status":"answered","revision":"\(revision)"}
+                    """.utf8))
+        }
+
+        let retry = UUID()
+        let original = BotHistoryRead(bot: try bot("first"), retry: retry, changes: 1)
+        let updated = BotHistoryRead(bot: try bot("second"), retry: retry, changes: 2)
+        let retrying = BotHistoryRead(bot: updated.bot, retry: UUID(), changes: 2)
+        let message = try decoder.decode(
+            BotMessage.self, from: Data(#"{"role":"assistant","text":"Newest answer."}"#.utf8))
+        var history = BotTranscript()
+        #expect(!history.canReview(original))
+        history.begin(original)
+        history.received(.success([]), for: original)
+        #expect(history.canReview(original))
+        #expect(history.canSchedule(.daily, for: original))
+        #expect(!history.canReview(updated))
+        #expect(!history.canSchedule(.daily, for: updated))
+        history.begin(updated)
+        #expect(!history.canSchedule(.hourly, for: updated))
+        #expect(history.canSchedule(.manual, for: updated))
+        history.received(.success([message]), for: original)
+        #expect(!history.canReview(updated))
+        history.received(.failure(BridgeFailure.disconnected), for: updated)
+        #expect(!history.canSchedule(.weekly, for: updated))
+        #expect(history.canSchedule(.manual, for: updated))
+        #expect(!history.canReview(updated))
+        #expect(!history.canReview(original))
+        history.begin(retrying)
+        history.received(.success([message]), for: retrying)
+        #expect(history.canReview(retrying))
+        #expect(history.canSchedule(.weekly, for: retrying))
+        #expect(!history.canSchedule(.hourly, for: updated))
+        #expect(history.messages.last?.text == "Newest answer.")
+        #expect(!history.canReview(updated))
+        #expect(history.canReview(BotHistoryRead(bot: updated.bot, retry: retrying.retry, changes: 3)))
+    }
+
     @Test func matchesDesktopRankingAndScopesRecentFilesToTheCheckout() async throws {
         let names = [
             "README", "a/test.rs", "b/test.rs", "src/test.rs/demo", "src/tést/ok", "src/İçerik.swift", "test.rs",

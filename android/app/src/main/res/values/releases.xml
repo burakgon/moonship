@@ -1,0 +1,19 @@
+<resources>
+    <string name="release_title">What’s New</string>
+    <string name="release_installed">Installed</string>
+    <string name="release_previous">Earlier test build · %1$s</string>
+    <string name="release_offline_hint">Version history is available offline in Settings → About.</string>
+    <string name="release_since">Since %1$s</string>
+    <string name="release_projects_hint">Add a folder with or without Git. Switch between its terminals and agent conversations.</string>
+    <string name="release_tasks_hint">Start a workspace from a GitHub issue or pull request. Move its card on the Board without changing GitHub.</string>
+    <string name="release_bots_hint">Give a bot standing instructions for a workspace. Run it manually or set a schedule on the computer.</string>
+    <string name="release_computer">If these tools are missing, update Moonship on the computer. For Tasks, sign in with GitHub CLI there.</string>
+    <string name="release_github">GitHub release notes</string>
+    <string name="release_github_hint">Before updating, check the latest desktop release and changes to the mobile source code.</string>
+    <string name="release_input">Safer tabs and splits</string>
+    <string name="release_input_hint">Input pauses while a terminal opens. Pressing Enter early leaves your previous command or agent reply unsent.</string>
+    <string name="release_focus">Keep the tab you chose</string>
+    <string name="release_focus_hint">Switch to a file or conversation while you wait. The new terminal opens in the background.</string>
+    <string name="release_close">Reopen a workspace</string>
+    <string name="release_close_hint">Closing the last terminal in All terminals no longer crashes the app. Choose the workspace in Projects to return to its folder.</string>
+</resources>

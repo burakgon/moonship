@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 umask 077
 dir=$(mktemp -d "$HOME/.moonship-check.XXXXXXXX")
-bin="$PWD/target/release/moonship"
+# Compatibility tests can use a saved release without replacing the current build.
+bin="${MS_TEST_BIN:-$PWD/target/release/moonship}"
 export MOONSHIP_RUNTIME_DIR="$dir/run" MOONSHIP_SETTINGS="$dir/config/settings" MOONSHIP_RESTORE="$dir/state/restore"
 unset MOONSHIP_TERMINAL
 cleanup() {
@@ -18,7 +19,11 @@ cleanup() {
 }
 listener=
 trap cleanup EXIT
-cargo +1.100.1 build --release -p moonship
+if [[ -z "${MS_TEST_BIN:-}" ]]; then
+    cargo +1.100.1 build --release -p moonship
+else
+    [[ "$bin" == /* && -x "$bin" ]] || { echo "Pass an absolute path to a test build." >&2; exit 2; }
+fi
 for key in host viewer; do
     ssh-keygen -q -N '' -t ed25519 -f "$dir/$key"
 done
@@ -30,6 +35,10 @@ prompt = sys.stdin.read()
 if prompt.rstrip().endswith("Ask for a color"):
     token = re.search(r'"moonship":"([^"]+)"',prompt)[1]
     print(json.dumps(dict(moonship=token,clarify="Which color?")))
+elif prompt.rstrip().endswith("Wait for cancellation"):
+    import time
+    time.sleep(15)
+    print("No cancellation received")
 elif prompt.rstrip().endswith("Compare displays"):
     print("## Display checks\n\n| Surface | State | Latency |\n| :-- | :--: | --: |\n| Cover | Ready | 24 ms |\n| Inner | Ready | 31 ms |\n\nBoth panels kept the original selection.")
 elif prompt.rstrip().endswith("Show example"):
@@ -38,6 +47,17 @@ else:
     print("Moonship • " + os.environ["MOONSHIP_MODE"] + " • " + prompt.strip().splitlines()[-1])
 AGENT
 chmod 700 "$dir/.config/moonship/agents/orbit-check"
+fixture_path=
+if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
+    # Use the same local gh and Ask programs as the host Bridge tests.
+    mkdir -p "$dir/.local/bin"
+    install -m 700 crates/moonship/tests/projects/gh "$dir/.local/bin/gh"
+    install -m 700 crates/moonship/tests/projects/local "$dir/.config/moonship/agents/local"
+    fixture_path="$dir/.local/bin:"
+    export PATH="$fixture_path$PATH" XDG_CONFIG_HOME="$dir/.config"
+    [[ "$(command -v gh)" == "$dir/.local/bin/gh" ]] || exit 2
+    unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+fi
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 cat >"$dir/configuration" <<EOF
 ListenAddress 127.0.0.1
@@ -68,7 +88,9 @@ if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
     mkdir -p "$dir/.config/tmux"
     printf '%s\n' 'set -g default-shell /bin/sh' 'set -g default-command "exec /bin/sh -i"' >"$dir/.config/tmux/tmux.conf"
     printf ' "PATH=%s:/usr/bin:/bin:/usr/sbin:/sbin" TMUX_TMPDIR=%s ZELLIJ_SOCKET_DIR=%s XDG_CACHE_HOME=%s XDG_DATA_HOME=%s\n' \
-        "$MS_TEST_MUX_BIN" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+        "$fixture_path$MS_TEST_MUX_BIN" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+elif [[ -n "$fixture_path" ]]; then
+    printf ' "PATH=%s/usr/bin:/bin:/usr/sbin:/sbin"' "$fixture_path" >>"$dir/configuration"
 fi
 printf '\n' >>"$dir/configuration"
 /usr/sbin/sshd -D -e -f "$dir/configuration" >"$dir/log" 2>&1 &

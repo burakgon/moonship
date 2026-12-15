@@ -1,25 +1,23 @@
-//! The Terminals keys went to, in turn, for Navigate Back and Forward:
+//! The places keys went to, in turn, for Navigate Back and Forward:
 //! Rex's ⌥⌘[ and ⌥⌘], which go back to the Pane looked at before, in any
 //! Tab or Split, as a browser goes back a page.
-
-use std::collections::HashSet;
 
 /// How many steps the trail keeps: the oldest go first.
 const KEPT: usize = 1000;
 
 #[derive(Debug, Default)]
-pub struct Trail {
-    /// The Terminals keys went to, oldest first; never one twice running.
-    visited: Vec<u32>,
+pub struct Trail<T = u32> {
+    /// The places keys went to, oldest first; never one twice running.
+    visited: Vec<T>,
     /// Where Navigate Back and Forward stand in it.
     at: usize,
 }
 
-impl Trail {
+impl<T: Eq + Copy> Trail<T> {
     /// Keys went to `id`. Unless the trail stands there already, that is a
     /// step of its own: what Navigate Back left ahead goes, as the pages
     /// ahead do once a browser opens another.
-    pub fn visit(&mut self, id: u32) {
+    pub fn visit(&mut self, id: T) {
         if self.visited.get(self.at) == Some(&id) {
             return;
         }
@@ -31,31 +29,37 @@ impl Trail {
         self.at = self.visited.len() - 1;
     }
 
-    /// Only the Terminals `open` holds are still there: the others leave
-    /// the trail, and a Terminal it then holds twice running, once. The
-    /// trail stands where it stood, or else on the step before.
-    pub fn keep(&mut self, open: &[u32]) {
-        let open: HashSet<u32> = open.iter().copied().collect();
-        if self.visited.iter().all(|id| open.contains(id)) {
-            return;
-        }
-        let mut kept: Vec<u32> = Vec::with_capacity(self.visited.len());
-        let mut at = 0;
-        for (i, &id) in self.visited.iter().enumerate() {
-            if open.contains(&id) && kept.last() != Some(&id) {
-                kept.push(id);
+    /// Drop closed tabs and coalesce adjacent visits. If the current
+    /// one disappeared, prefer the previous visit.
+    pub fn retain(&mut self, mut open: impl FnMut(T) -> bool) {
+        let mut n = 0;
+        let mut cursor = 0;
+        for i in 0..self.visited.len() {
+            let item = self.visited[i];
+            if open(item) && (n == 0 || self.visited[n - 1] != item) {
+                self.visited[n] = item;
+                n += 1;
             }
-            if i <= self.at && !kept.is_empty() {
-                at = kept.len() - 1;
+            if i <= self.at {
+                cursor = n.saturating_sub(1);
             }
         }
-        self.visited = kept;
-        self.at = at;
+        self.visited.truncate(n);
+        self.at = cursor;
     }
 
-    /// The Terminal a step back (`by` -1) or forward (1), where the trail
+    pub fn directions(&self) -> [bool; 2] {
+        [self.at > 0, self.at + 1 < self.visited.len()]
+    }
+
+    pub fn recent(&self, mut matches: impl FnMut(T) -> bool) -> Option<T> {
+        let seen = self.visited.get(..=self.at)?;
+        seen.iter().rev().copied().find(|&t| matches(t))
+    }
+
+    /// The place a step back (`by` -1) or forward (1), where the trail
     /// then stands; none at either end.
-    pub fn step(&mut self, by: isize) -> Option<u32> {
+    pub fn step(&mut self, by: isize) -> Option<T> {
         let at = self.at.checked_add_signed(by)?;
         let &id = self.visited.get(at)?;
         self.at = at;
@@ -107,25 +111,25 @@ mod tests {
         let mut trail = walked(&[1, 2, 1, 3, 4]);
         assert_eq!(trail.step(-1), Some(3));
         // 2 closes: 1 and 1 meet, and are one step.
-        trail.keep(&[1, 3, 4]);
+        trail.retain(|id| [1, 3, 4].contains(&id));
         assert_eq!(trail.step(-1), Some(1));
         assert_eq!(trail.step(-1), None);
         assert_eq!(trail.step(1), Some(3));
         // 3 closes where the trail stands: it stands on the step before.
-        trail.keep(&[1, 4]);
+        trail.retain(|id| [1, 4].contains(&id));
         assert_eq!(trail.step(1), Some(4));
         assert_eq!(trail.step(-1), Some(1));
         assert_eq!(trail.step(-1), None);
         // Everything before it closed: it stands on what is left.
         let mut trail = walked(&[1, 2]);
         assert_eq!(trail.step(-1), Some(1));
-        trail.keep(&[2]);
+        trail.retain(|id| [2].contains(&id));
         assert_eq!(trail.step(-1), None);
         assert_eq!(trail.step(1), None);
         trail.visit(2);
         assert_eq!(trail.step(-1), None);
         // Everything closed.
-        trail.keep(&[]);
+        trail.retain(|id| [].contains(&id));
         assert_eq!(trail.step(-1), None);
         assert_eq!(trail.step(1), None);
         trail.visit(5);

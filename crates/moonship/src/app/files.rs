@@ -4,8 +4,10 @@ mod code;
 mod editor;
 mod input;
 mod layout;
+mod opening;
+mod preview;
 mod search;
-mod syntax;
+pub(super) mod syntax;
 use super::{connection::Connection, text_field::TextField};
 use crate::{
     directory::Provider,
@@ -13,9 +15,16 @@ use crate::{
 };
 use desktop::window::View;
 use editor::Editor;
+use opening::Opening;
 pub use search::Recent;
-use search::Search;
+pub(super) use search::{Search,parse};
 use std::sync::{Arc, mpsc};
+
+/// Files and reviews share a window's tab order, independently of Core IDs.
+pub(super) fn next_tab() -> u64 {
+    static NEXT_TAB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT_TAB.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -26,6 +35,8 @@ enum Action {
     Refresh,
     Pick(usize),
     Code,
+    Preview,
+    Source,
     Find,
     Done,
     Prev,
@@ -48,7 +59,6 @@ enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
     Close,
-    Open(usize, usize),
     Command(isize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,24 +80,31 @@ struct Pending {
 }
 pub enum Outcome {
     Stay,
+    Selected(String, usize),
+    Opened(Option<Box<Files>>,usize),
     Close,
     Command(isize),
     Draft(Provider, String),
 }
 
 pub struct Files {
+    pub tab: u64,
+    pub split: Option<u16>,
+    pub tab_close:Option<super::sidebar::Rect>,
+    pub terminal_focus:bool,
     pub connection: Connection,
     pub folder: String,
     pub id: u32,
     pub suspended: bool,
     pub attached: bool,
+    pub saved: bool,
     call: Call,
     catalog: Option<Arc<Catalog>>,
     pending: Option<Pending>,
     issue: Option<Issue>,
     check_before_save: bool,
     notice: Option<&'static str>,
-    initial: Option<(String, usize)>,
+    opening: Option<Box<Opening>>,
     search: Option<Search>,
     recents: Vec<usize>,
     query: TextField,
@@ -97,6 +114,7 @@ pub struct Files {
     queued: bool,
     picking: bool,
     editor: Option<Editor>,
+    preview: Option<preview::Preview>,
     outside: Option<Editor>,
     on_disk: bool,
     dialog: Dialog,
@@ -113,21 +131,38 @@ impl Files {
         folder: String,
         connection: Connection,
         initial: Option<(String, usize)>,
+        tree: Option<(Arc<Catalog>, &Recent)>,
     ) -> Self {
+        let mut this=Self::empty(id,folder,connection);
+        this.opening = initial.map(|(path, line)| Opening::new(view, path, line));
+        if let Some((catalog,recent))=tree {
+            this.catalog_ready(view,catalog,recent);
+        }else{
+            this.request(view,Job::Catalog);
+        }
+        this
+    }
+
+    fn empty(id:u32,folder:String,connection:Connection)->Self {
         let call = Call::list(id, &folder);
-        let mut this = Self {
+        Self {
+            tab: 0,
+            split: None,
+            tab_close:None,
+            terminal_focus:false,
             connection,
             folder,
             id,
             suspended: false,
             attached: true,
+            saved: false,
             call,
             catalog: None,
             pending: None,
             issue: None,
             check_before_save: false,
             notice: None,
-            initial,
+            opening: None,
             search: None,
             recents: vec![],
             query: TextField::default(),
@@ -137,6 +172,7 @@ impl Files {
             queued: false,
             picking: true,
             editor: None,
+            preview: None,
             outside: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -144,9 +180,103 @@ impl Files {
             provider: 0,
             hover: None,
             pressed: None,
-        };
-        this.request(view, Job::Catalog);
-        this
+        }
+    }
+
+    fn take_buffer(&mut self)->Option<Box<Files>> {
+        let editor=self.editor.take()?;
+        let mut previous=Box::new(Self::empty(self.id,self.folder.clone(),self.connection.clone()));
+        previous.tab=self.tab;
+        previous.split=self.split;
+        previous.attached=self.attached;
+        previous.catalog=self.catalog.clone();
+        previous.recents.clone_from(&self.recents);
+        previous.editor=Some(editor);
+        previous.preview=self.preview.take();
+        previous.outside=self.outside.take();
+        previous.on_disk=self.on_disk;
+        previous.picking=false;
+        previous.check_before_save=self.check_before_save;
+        previous.shelve();
+        Some(previous)
+    }
+    pub fn picking(&self) -> bool {
+        self.picking || self.visible_opening().is_some()
+    }
+    pub fn alongside_tree(&self) -> bool {
+        !self.picking && self.opening.is_none() && self.dialog == Dialog::None && !self.suspended && self.pressed.is_none()
+    }
+    pub fn can_switch(&self) -> bool {
+        self.alongside_tree() && !self.busy() && self.editor.is_some()
+    }
+    pub fn goto(&mut self, line:usize) {
+        self.preview=None;
+        if let Some(editor)=self.current_mut() {editor.goto(line);}
+    }
+
+    pub fn recheck(&mut self,view:View) {
+        if self.outside.is_none() && self.can_switch() && !self.dirty() {
+            self.request(view,Job::Check);
+        }
+    }
+
+    pub fn shelve(&mut self) {
+        // Keep the editor and its undo history. Rebuild the picker index
+        // only when needed. Hidden files own no search threads.
+        self.search = None;
+        self.terminal_focus=false;
+        self.results = Vec::new();
+        self.hover = None;
+        self.pressed = None;
+        if let Some(e) = self.current_mut() {
+            e.field.composing.clear();
+            e.field.dragging=false;
+            e.gutter_drag=None;
+        }
+    }
+
+    pub fn close_tab(&mut self,view:View) -> Outcome {
+        self.activate(view,Action::Close)
+    }
+    pub fn path(&self) -> Option<&str> {
+        self.current().map(|editor| editor.doc.path.as_str())
+    }
+    /// A second selection uses the exact same draft and save guard as
+    /// Open File. A refreshed directory can introduce new paths, but never
+    /// rebind the active editor to a different project.
+    pub fn select(&mut self, view: View, tree: Arc<Catalog>, recent: &Recent, initial: Option<(&str,usize)>) {
+        if !self.alongside_tree() || self.busy() || !self.attached {
+            return;
+        }
+        if self.catalog.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &tree)) {
+            self.catalog_ready(view, tree, recent);
+            if self.issue.is_some() {
+                return;
+            }
+        }
+        if let Some((path,line)) = initial {
+            if self.path() == Some(path) {
+                if line>1 {self.goto(line);}
+                return;
+            }
+            self.open_path(view, path.to_owned(), line);
+        } else {
+            self.show_picker(view);
+        }
+    }
+    pub fn open_path(&mut self, view: View, path: String, line: usize) {
+        self.opening = Some(Opening::new(view, path, line));
+        self.terminal_focus = false;
+        self.read_path(view);
+    }
+    fn read_path(&mut self, view: View) {
+        let Some(o) = &self.opening else { return };
+        self.search = None;
+        if let Some(i) = self.catalog.as_ref().and_then(|c| c.paths.binary_search(&o.path).ok()) {
+            self.request(view, Job::Read(i, o.line));
+        } else {
+            self.notice = Some("This file is no longer in the project.")
+        }
     }
     fn request(&mut self, view: View, job: Job) {
         if self.pending.is_some() {
@@ -220,9 +350,15 @@ impl Files {
         self.search.as_ref().is_some_and(|s| s.waiting)
     }
     pub fn unsaved(&self) -> bool {
-        self.dirty() || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
+        self.dirty() || self.opening.as_ref().is_some_and(|o| o.edited())
+            || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
     }
-    pub fn command(&mut self, view: View, n: isize) -> Outcome {
+    pub fn command(&mut self, n: isize) -> Outcome {
+        if let Some(o) = &mut self.opening && o.edited() {
+            o.confirming = true;
+            return Outcome::Stay;
+        }
+        self.opening = None;
         if matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_))) {
             return Outcome::Stay;
         }
@@ -230,7 +366,7 @@ impl Files {
             return Outcome::Stay;
         }
         self.pending = None;
-        self.leave(view, Goal::Command(n))
+        self.leave(Goal::Command(n))
     }
     fn dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::dirty)
@@ -249,17 +385,20 @@ impl Files {
             self.editor.as_mut()
         }
     }
-    fn show_picker(&mut self) {
+    fn show_picker(&mut self, view:View) {
         self.picking = true;
         self.query.select_all();
         self.notice = None;
         self.issue = None;
         self.pressed = None;
-        self.hover = None
+        self.hover = None;
+        if self.search.is_none() && let Some(catalog) = self.catalog.clone() {
+            self.search=Search::new(view,catalog);
+            if self.search.is_some() {self.filter()} else {self.issue=Some(Issue::Busy);}
+        }
     }
     fn filter(&mut self) {
         self.queued = false;
-        self.initial = None;
         self.notice = None;
         self.hover = None;
         self.pressed = None;
@@ -267,50 +406,68 @@ impl Files {
             self.issue = (!index.filter(&self.query.value, &self.recents)).then_some(Issue::Busy);
         }
     }
-    fn catalog_ready(&mut self, view: View, c: Catalog, recent: &Recent) {
+    fn catalog_ready(&mut self, view: View, c: Arc<Catalog>, recent: &Recent) {
         if let Some(old) = &self.catalog
             && old.project != c.project
-            && self.editor.is_some()
+            && (self.editor.is_some() || self.opening.is_some())
         {
             self.issue = Some(Issue::Changed);
             return;
         }
-        let c = Arc::new(c);
+        self.issue = None;
         self.recents = recent.in_project(&c);
         self.catalog = Some(c.clone());
+        // A direct link has already chosen its file. Starting the search
+        // worker here used to put the user's first edits into a search box.
+        if self.opening.is_some() {
+            self.read_path(view);
+            return;
+        }
         self.search = Search::new(view, c.clone());
         if self.search.is_none() {
             self.issue = Some(Issue::Busy);
             return;
         }
-        let initial = self.initial.take();
         let queued = self.queued;
         self.filter();
         self.queued = queued;
-        if let Some((path, line)) = initial {
-            if let Ok(i) = c.paths.binary_search(&path) {
-                self.request(view, Job::Read(i, line))
-            } else {
-                self.notice = Some("This file is no longer in the project.")
-            }
-        }
     }
-    fn received(&mut self, view: View, job: Job, d: Document, recent: &mut Recent) -> Outcome {
+    fn received(&mut self, job: Job, d: Document, recent: &mut Recent) -> Outcome {
         match job {
             Job::Read(_, line) => {
+                let mut next = Editor::new(d, line);
+                let rejected = self.opening.as_ref().is_some_and(|o| o.rejected);
+                if let Some(o) = &self.opening {
+                    if !self.attached || o.path != next.doc.path || o.line != line {
+                        self.issue = Some(Issue::Changed);
+                        return Outcome::Stay;
+                    }
+                    if let Err(reason) = o.insert_into(&mut next) {
+                        self.notice = Some(reason);
+                        return Outcome::Stay;
+                    }
+                    self.opening = None;
+                }
+                let previous=self.take_buffer();
+                self.tab=next_tab();
                 if let Some(c) = &self.catalog {
-                    recent.opened(c.project, &d.path);
+                    recent.opened(c.project, &next.doc.path);
                     self.recents = recent.in_project(c);
                 }
                 self.check_before_save = false;
-                self.editor = Some(Editor::new(d, line));
+                self.editor = Some(next);
                 self.picking = false;
                 self.on_disk = false;
                 self.outside = None;
                 self.query = TextField::default();
                 self.filter();
+                if rejected {
+                    self.notice = Some("Input too large while opening. Paste again.");
+                }
+                return Outcome::Opened(previous,line);
             }
             Job::Save(next) => {
+                self.saved = true;
                 if let Some(e) = &mut self.editor {
                     if e.doc.path != d.path {
                         self.issue = Some(Issue::Unknown);
@@ -323,7 +480,7 @@ impl Files {
                     }
                     self.notice = None;
                     if let Some(next) = next {
-                        return self.proceed(view, next);
+                        return self.proceed(next);
                     }
                 }
             }
@@ -341,11 +498,13 @@ impl Files {
                     });
                 } else if !e.dirty() {
                     let line = e.line(e.field.cursor);
+                    self.preview=None;
                     self.editor = Some(Editor::new(d, line + 1));
                     self.notice = Some("Updated from disk");
                 } else {
                     let line = e.line(e.field.cursor);
                     e.find = None;
+                    self.preview=None;
                     self.outside = Some(Editor::new(d, line + 1));
                     self.on_disk = true;
                     self.notice = None;
@@ -356,6 +515,9 @@ impl Files {
         Outcome::Stay
     }
     pub fn wake(&mut self, view: View, recent: &mut Recent) -> Outcome {
+        if let Some(o) = &mut self.opening {
+            o.wake(view);
+        }
         if let Some(work) = &self.pending {
             let job = work.job;
             let reply = match work.rx.try_recv() {
@@ -374,10 +536,10 @@ impl Files {
                 view.request_frame();
                 match reply {
                     Ok(Answer::List(c)) if job == Job::Catalog => {
-                        self.catalog_ready(view, c, recent)
+                        self.catalog_ready(view, Arc::new(c), recent)
                     }
                     Ok(Answer::File(d)) => {
-                        let action = self.received(view, job, d, recent);
+                        let action = self.received(job, d, recent);
                         if !matches!(action, Outcome::Stay) {
                             return action;
                         }
@@ -402,53 +564,50 @@ impl Files {
             self.hover = None;
             self.pressed = None;
             view.request_frame();
-            if std::mem::take(&mut self.queued) && self.picking {
-                return self.pick(view, 0);
+            if std::mem::take(&mut self.queued) && self.picking && self.opening.is_none() {
+                return self.pick(0);
             }
         }
         Outcome::Stay
     }
-    fn pick(&mut self, view: View, at: usize) -> Outcome {
+    fn pick(&mut self, at: usize) -> Outcome {
         if self.waiting() || matches!(self.pending.as_ref().map(|w| w.job), Some(Job::Catalog)) {
             self.queued = true;
             return Outcome::Stay;
         }
-        let Some(&i) = self.results.get(at) else {
+        let Some(path) = self.results.get(at).and_then(|&i| self.catalog.as_ref()?.paths.get(i)) else {
             return Outcome::Stay;
         };
         self.chosen = at;
         let (_, line) = search::parse(&self.query.value);
-        if let Some(e) = &mut self.editor
-            && self.catalog.as_ref().and_then(|c| c.paths.get(i)) == Some(&e.doc.path)
-        {
-            self.picking = false;
+        self.picking = false;
+        self.hover = None;
+        self.pressed = None;
+        self.query = TextField::default();
+        self.search = None;
+        if let Some(e) = &mut self.editor && path == &e.doc.path {
             if let Some(line) = line {
                 e.goto(line)
             }
             self.on_disk = false;
-            self.query = TextField::default();
-            self.filter();
             return Outcome::Stay;
         }
-        self.leave(view, Goal::Open(i, line.unwrap_or(1)))
+        // Give the window a chance to focus a parked draft before doing I/O.
+        Outcome::Selected(path.clone(), line.unwrap_or(1))
     }
-    fn leave(&mut self, view: View, goal: Goal) -> Outcome {
+    fn leave(&mut self, goal: Goal) -> Outcome {
         if self.dirty() {
             self.dialog = Dialog::Confirm(goal);
             Outcome::Stay
         } else {
-            self.proceed(view, goal)
+            self.proceed(goal)
         }
     }
-    fn proceed(&mut self, view: View, goal: Goal) -> Outcome {
+    fn proceed(&mut self, goal: Goal) -> Outcome {
         self.dialog = Dialog::None;
         match goal {
             Goal::Close => Outcome::Close,
             Goal::Command(n) => Outcome::Command(n),
-            Goal::Open(i, line) => {
-                self.request(view, Job::Read(i, line));
-                Outcome::Stay
-            }
         }
     }
     fn choose_agent(&mut self, at: usize) -> Outcome {
@@ -502,20 +661,23 @@ impl Files {
             Cancel if self.current().is_some_and(|e| e.find.is_some()) => {
                 self.current_mut().unwrap().find = None;
             }
-            Close | Cancel => return self.leave(view, Goal::Close),
-            Back => self.show_picker(),
+            Close | Cancel => return self.leave(Goal::Close),
+            Back => self.show_picker(view),
             Clear => {
                 self.query = TextField::default();
                 self.filter()
             }
             Filter => self.query.select_all(),
             Refresh => self.request(view, Job::Catalog),
-            Pick(at) => return self.pick(view, at),
+            Pick(at) => return self.pick(at),
             Code => {}
+            Preview => self.show_preview(),
+            Source => self.show_source(None),
             Save => self.request(view, Job::Save(None)),
             Check => self.request(view, Job::Check),
             Find if self.outside.is_some() => {}
             Find => {
+                self.show_source(None);
                 if let Some(e) = self.current_mut() {
                     e.search()
                 }
@@ -531,6 +693,7 @@ impl Files {
                 }
             }
             Undo | Redo => {
+                self.show_source(None);
                 if !self.on_disk
                     && let Some(e) = &mut self.editor
                 {
@@ -555,7 +718,7 @@ impl Files {
                 }
             }
             Agent(i) => return self.choose_agent(i),
-            Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(view, goal),
+            Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(goal),
             SaveThen if let Dialog::Confirm(goal) = self.dialog => {
                 self.dialog = Dialog::None;
                 self.picking = false;

@@ -4,14 +4,14 @@ mod command;
 mod console;
 mod provider;
 pub use command::run;
-pub(crate) use command::{ToolClient, json};
+pub(crate) use command::{ToolClient, json, message};
 pub use console::helper;
 
 use crate::wire::{Reader, Writer};
 
 pub const QUESTION: usize = 16 << 10;
 pub const ANSWER: usize = 64 << 10;
-const RETAIN: usize = 64;
+pub(crate) const RETAIN: usize = 64;
 pub const ACTIVE: usize = 12;
 pub const DEPTH: u32 = 4;
 
@@ -276,7 +276,9 @@ impl Book {
             }
             short
         }
-        self.0.iter().enumerate().rev().filter(|(_, t)| {
+        // Standalone bots have their own history and no opening Terminal.
+        // Inbox clients use the opener's live number to verify each reply.
+        self.0.iter().enumerate().rev().filter(|(_, t)| t.question.parent != 0).filter(|(_, t)| {
             t.open() || t.unread || self.latest(t.terminal).is_some_and(|last| last.id == t.id)
         }).map(|(index, t)| {
             let mut row = t.clone();
@@ -290,9 +292,9 @@ impl Book {
     /// A Sidebar subscriber only needs a new Overview when a turn is
     /// added, delivered or changes state. Content never rides the Sidebar.
     pub fn revision(&self) -> u64 {
-        if self.0.is_empty() { return 0; }
+        if self.0.iter().all(|t| t.question.parent == 0) { return 0; }
         let mut bytes = Vec::with_capacity(36 * self.0.len());
-        for turn in &self.0 {
+        for turn in self.0.iter().filter(|t| t.question.parent != 0) {
             bytes.extend_from_slice(turn.id.as_bytes());
             bytes.extend([0, turn.state as u8, turn.unread.into(), turn.ran.into()]);
         }
@@ -321,6 +323,9 @@ impl Book {
             return Ok(());
         }
         let current = self.current(parent).ok_or("this Helper has no active turn")?;
+        if current.question.parent == 0 {
+            return Err("Bots cannot delegate to other agents.".into());
+        }
         if current.state == State::Stopping {
             return Err("the current turn was stopped".into());
         }
@@ -520,6 +525,8 @@ pub enum Call {
     Say { task: bool, text: String, key: String },
     Reply { parent: u32, id: String, text: String, key: String },
     HumanReply { parent: u32, id: String, text: String, key: String },
+    /// Send the next user message, conditional on the last receipt shown.
+    Continue { parent: u32, id: String, task: bool, text: String, key: String },
     Resume { parent: u32, id: String },
     Cancel { parent: u32, id: String, queued_only: bool },
     Pending,
@@ -571,6 +578,9 @@ impl Call {
             }
             Self::Reply { parent, id, text, key } | Self::HumanReply { parent, id, text, key } => {
                 w.u32(if matches!(self, Self::HumanReply { .. }) { 18 } else { 7 }).u32(*parent).str(id).str(text).str(key);
+            }
+            Self::Continue { parent, id, task, text, key } => {
+                w.u32(20).u32(*parent).str(id).u32((*task).into()).str(text).str(key);
             }
             Self::Resume { parent, id } => {
                 w.u32(8).u32(*parent).str(id);
@@ -631,6 +641,11 @@ impl Call {
             17 => Self::StartTab { question: Question::read(r)?, env: r.strs()? },
             18 => Self::HumanReply { parent: r.u32()?, id: r.str()?, text: r.str()?, key: r.str()? },
             19 => Self::StartIn { tab:match r.u32()? { 0=>false,1=>true,_=>return None }, question:Question::read(r)?,env:r.strs()? },
+            20 => Self::Continue {
+                parent: r.u32()?, id: r.str()?,
+                task: match r.u32()? { 0 => false, 1 => true, _ => return None },
+                text: r.str()?, key: r.str()?,
+            },
             _ => return None,
         })
     }

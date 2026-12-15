@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -40,12 +41,12 @@ private fun ProjectFilesPage.copyText(context: Context, value: String) {
 }
 
 @Composable
-internal fun DocumentLeave(page: ProjectFilesPage, editor: ProjectEditor, dismiss: () -> Unit) {
+internal fun DocumentLeave(page: ProjectFilesPage, editor: ProjectEditor, onLeave: () -> Unit = {}, dismiss: () -> Unit) {
     val context = LocalContext.current
     var discard by remember { mutableStateOf(false) }
     if (discard) {
         Confirm(t(R.string.file_discard), t(R.string.file_discard_body, editor.path), t(R.string.file_discard),
-            { discard = false }, danger = true) { dismiss(); page.returnToList(discard = true) }
+            { discard = false }, danger = true) { dismiss(); page.returnToList(discard = true); onLeave() }
         return
     }
     Sheet(t(R.string.doc_leave), dismiss) {
@@ -55,6 +56,7 @@ internal fun DocumentLeave(page: ProjectFilesPage, editor: ProjectEditor, dismis
             Action(t(R.string.doc_keep_draft), Modifier.testTag("project-keep"), icon = G.Pencil) {
                 dismiss()
                 page.returnToList()
+                onLeave()
             }
         Action(t(R.string.doc_copy_all), icon = G.Copy, secondary = true) {
             page.copyText(context, editor.draft.body)
@@ -124,12 +126,7 @@ internal fun ProjectEditorScreen(
             else -> false
         }
     }) {
-        val title = editor.path.substringAfterLast('/')
-        val machine = page.host.profile.name
-        val subtitle = if (editor.dirty) t(R.string.file_draft) + " · " + machine else machine
-        Top(title, subtitle, {
-            Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), Modifier.testTag("project-editor-back"), onClick = back)
-        }) {
+        val tools: @Composable RowScope.() -> Unit = {
             Tool(G.Bot, t(R.string.doc_quote), Modifier.testTag("project-ask"), enabled = page.canAsk, onClick = ::ask)
             Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("project-options")) {
                 unfocus()
@@ -146,6 +143,27 @@ internal fun ProjectEditorScreen(
             ) {
                 Text(t(if (check) R.string.doc_verify else R.string.save), fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (page.tab == null) {
+            val machine = page.host.profile.name
+            val subtitle = if (editor.dirty) t(R.string.file_draft) + " · " + machine else machine
+            Top(editor.path.substringAfterLast('/'), subtitle, {
+                Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), Modifier.testTag("project-editor-back"), onClick = back)
+            }, tools)
+        } else {
+            Row(Modifier.fillMaxWidth().padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("editor-location")
+                    .clickable(page.terminal.canFindFiles && !page.busy, onClickLabel = t(R.string.nav_search_project)) {
+                        unfocus()
+                        fleet.open(ProjectFilesPage(page.terminal, workspace = fleet))
+                    }.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(G.FolderOpen, tint = ink.muted, size = 16.dp)
+                    Text(visibleText(editor.path), fontSize = 13.sp, lineHeight = 18.sp,
+                        color = ink.muted, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                }
+                tools()
             }
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())

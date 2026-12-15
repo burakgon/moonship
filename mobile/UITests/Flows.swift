@@ -19,7 +19,7 @@ final class Flows: XCTestCase {
             ]
         }
         app.launch()
-        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.buttons["terminal-overview"].waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"), app.debugDescription)
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
@@ -31,6 +31,7 @@ final class Flows: XCTestCase {
             let overview = button("terminal-overview")
             XCTAssertTrue(overview.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 4), app.debugDescription)
         }
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     private func button(_ name: String) -> XCUIElement {
@@ -123,6 +124,98 @@ final class Flows: XCTestCase {
         return toggle
     }
 
+    func testDismissingKeyboardWhileReadingRestoresTerminalHeight() throws {
+        try start()
+        let grid = try newTestTerminal()
+        func lines() -> [String] {
+            (grid.value as? String ?? "").components(separatedBy: "\n")
+        }
+        let toggle = button("keyboard")
+        let bottom = toggle.frame.maxY
+        let initial = lines().count
+        XCTAssertGreaterThan(initial, 12)
+        toggle.tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText("seq 10001 10300\n")
+        let end = NSPredicate(format: "value CONTAINS %@", "10300")
+        wait(for: [expectation(for: end, evaluatedWith: grid)], timeout: 5)
+        // Keep the software keyboard on screen throughout the drag.
+        // A simulated hardware shortcut can change its visibility.
+        let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        let finish = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        start.press(forDuration: 0.05, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.22)
+        let position = app.sliders["history-position"].firstMatch
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        position.adjust(toNormalizedSliderPosition: 0.5)
+        let middle = NSPredicate(format: "value MATCHES %@", "(?s).*101[0-9][0-9].*")
+        wait(for: [expectation(for: middle, evaluatedWith: grid)], timeout: 5)
+        let short = lines()
+        XCTAssertLessThan(short.count, initial)
+        capture("Keyboard open in history")
+        toggle.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(position.isHittable)
+        XCTAssertEqual(toggle.frame.maxY, bottom, accuracy: 2)
+        let restored = NSPredicate { _, _ in lines().count >= initial }
+        wait(for: [expectation(for: restored, evaluatedWith: grid)], timeout: 4)
+        capture("Keyboard dismissed in history")
+        XCTAssertEqual(lines().first, short.first)
+        button("history-live").tap()
+        wait(for: [expectation(for: end, evaluatedWith: grid)], timeout: 5)
+        endTestTerminal(grid)
+    }
+
+    func testKeyboardDismissalRestoresLiveOutputAcrossToolsAndProjects() throws {
+        try start()
+        let toggle = button("keyboard")
+        let bottom = toggle.frame.maxY
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let height = grid.frame.height
+        let rows = try XCTUnwrap(grid.value as? String).components(separatedBy: "\n").count
+        XCTAssertGreaterThan(rows, 12)
+        let keyboard = app.keyboards.firstMatch
+        func open() {
+            toggle.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+            XCTAssertLessThan(toggle.frame.maxY, bottom - 40)
+        }
+        func restored(on canvas: XCUIElement) {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(toggle.isHittable)
+            XCTAssertEqual(toggle.frame.maxY, bottom, accuracy: 2)
+            XCTAssertEqual(canvas.frame.height, height, accuracy: 2)
+            let full = NSPredicate { _, _ in
+                (canvas.value as? String ?? "").components(separatedBy: "\n").count == rows
+            }
+            wait(for: [expectation(for: full, evaluatedWith: canvas)], timeout: 4)
+        }
+        open()
+        capture("Terminal keyboard")
+        toggle.tap()
+        restored(on: grid)
+        open()
+        button("terminal-menu").tap()
+        XCTAssertTrue(button("workspace-commands").isHittable)
+        button("Close").tap()
+        restored(on: grid)
+        open()
+        button("compose").tap()
+        let message = app.textViews["compose-message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 4))
+        message.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        button("Close").tap()
+        restored(on: grid)
+        open()
+        button("BackButton").tap()
+        button("project-disclosure-Projects").tap()
+        button("terminal-2").tap()
+        let other = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 4))
+        restored(on: other)
+        capture("Terminal height after switching")
+    }
+
     func testSettingsSectionMenu() throws {
         try start()
         connectSimulatedKeyboard()
@@ -146,9 +239,115 @@ final class Flows: XCTestCase {
         jump("shortcuts", to: app.buttons["Key bar"].firstMatch)
         jump("privacy", to: app.switches["Lock Moonship"].firstMatch)
         jump("about", to: app.buttons["Diagnostics"].firstMatch)
+        capture("Version in Settings", fold: false)
         jump("appearance", to: app.buttons["Import Ghostty or iTerm theme"].firstMatch)
         button("Close").tap()
         XCTAssertTrue(button("terminal-overview").isHittable)
+    }
+
+    private func openAboutMoonship() {
+        connectSimulatedKeyboard()
+        app.typeKey(",", modifierFlags: .command)
+        button("settings-sections").tap()
+        visibleButton("settings-about").tap()
+    }
+
+    private func checkReleaseSummary(_ items: [String]) {
+        for phrase in items {
+            let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 3), phrase)
+        }
+    }
+
+    func testInstalledReleaseInSettings() throws {
+        try start()
+        openAboutMoonship()
+        let notes = button("settings-whats-new")
+        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(notes.label, "What’s New")
+        // The app and the test bundle share the project's marketing
+        // version and build. Check both in Settings and in the notes.
+        let info = try XCTUnwrap(Bundle(for: Flows.self).infoDictionary)
+        let version = try XCTUnwrap(info["CFBundleShortVersionString"] as? String)
+        let build = try XCTUnwrap(info["CFBundleVersion"] as? String)
+        let title = "Moonship \(version) (\(build))"
+        XCTAssertTrue(try XCTUnwrap(notes.value as? String).contains(title))
+        capture("About Moonship", fold: false, fullDisplay: true)
+        notes.tap()
+        XCTAssertTrue(app.navigationBars["What’s New"].waitForExistence(timeout: 4))
+        let installed = app.staticTexts["installed-release"].firstMatch
+        XCTAssertEqual(installed.label, title)
+        XCTAssertTrue(installed.isHittable)
+        checkReleaseSummary(["Projects", "GitHub tasks", "Bots", "update Moonship on the computer"])
+        capture("Installed release", fold: false, fullDisplay: true)
+    }
+
+    private func offlineAbout(extra: [String] = []) -> XCUIElement {
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
+        ]
+        app.launchArguments += extra
+        app.launch()
+        button("welcome-settings").tap()
+        button("settings-sections").tap()
+        visibleButton("settings-about").tap()
+        let notes = button("settings-whats-new")
+        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(notes.label, "Yenilikler")
+        return notes
+    }
+
+    func testEarlierReleaseNotesOfflineInTurkish() {
+        offlineAbout().tap()
+        XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
+        checkReleaseSummary(["Projeler", "GitHub görevleri", "Botlar", "bilgisayarda da Moonship’i güncelle"])
+        capture("Yenilikler", fold: false, fullDisplay: true)
+        presentedContent().swipeUp(velocity: .slow)
+        for version in ["0.15.1 (91)", "0.15.0 (90)"] {
+            let row = app.staticTexts[version].firstMatch
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 3), version)
+        }
+        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'okuduğun satır'")).firstMatch
+        XCTAssertTrue(last.isHittable)
+        capture("Previous releases TR", fold: false, fullDisplay: true)
+    }
+
+    func testGitHubReleaseNotesAtLargeType() {
+        let notes = offlineAbout(extra: [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
+        ])
+        capture("About large TR", fold: false, fullDisplay: true)
+        notes.tap()
+        XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
+        capture("Installed large TR", fold: false, fullDisplay: true)
+        let link = app.descendants(matching: .any)["github-release-notes"].firstMatch
+        for _ in 0..<4 where !link.exists || !link.isHittable {
+            presentedContent().swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(link.isHittable)
+        XCTAssertEqual(link.label, "GitHub sürüm notları")
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+        // Leave external navigation up to the reader.
+        capture("Before update large TR", fold: false, fullDisplay: true)
+    }
+
+    func testReadReleaseSurvivesRelaunch() throws {
+        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.1 (91)"])
+        let unread = try XCTUnwrap(previous.value as? String)
+        XCTAssertTrue(unread.hasPrefix("Okunmamış · "))
+        capture("Unread release TR", fold: false, fullDisplay: true)
+        previous.tap()
+        let installed = app.staticTexts["installed-release"].firstMatch
+        XCTAssertTrue(installed.waitForExistence(timeout: 4))
+        let title = installed.label
+        XCTAssertEqual(unread, "Okunmamış · " + title)
+        app.terminate()
+        let read = offlineAbout(extra: [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraSmall.rawValue,
+        ])
+        XCTAssertEqual(read.value as? String, title)
+        capture("Read release TR", fold: false, fullDisplay: true)
     }
 
     func testDraftAfterColdStart() throws {
@@ -225,12 +424,16 @@ final class Flows: XCTestCase {
     private func newTestTerminal() throws -> XCUIElement {
         connectSimulatedKeyboard()
         app.typeKey("t", modifierFlags: .command)
+        return try waitForTestTerminal(timeout: 6)
+    }
+
+    private func waitForTestTerminal(timeout: TimeInterval) throws -> XCUIElement {
         let other = app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
                 ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
         ).firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(other.waitForExistence(timeout: timeout), app.debugDescription)
         let key = other.identifier
         let number = try XCTUnwrap(UInt32(key.replacingOccurrences(of: "terminal-canvas-", with: "")))
         XCTAssertGreaterThan(number, 3)
@@ -316,6 +519,220 @@ final class Flows: XCTestCase {
         button("history-live").tap()
         XCTAssertTrue(slider.waitForNonExistence(timeout: 4))
         wait(for: [expectation(for: tail, evaluatedWith: grid)], timeout: 5)
+        endTestTerminal(grid)
+    }
+
+    private func startSlowOpen() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_DELAY_OPEN"] == "1" else {
+            throw XCTSkip("Run with an isolated SSH fixture delaying the open reply.")
+        }
+        try start()
+    }
+
+    func testSlowNewTerminalCannotSendEarlyInputToTheOldShell() throws {
+        try startSlowOpen()
+        let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        connectSimulatedKeyboard()
+        app.typeKey("p", modifierFlags: [])
+        let typed = NSPredicate(format: "value CONTAINS '❯ p'")
+        wait(for: [expectation(for: typed, evaluatedWith: old)], timeout: 4)
+        app.typeKey("t", modifierFlags: .command)
+        for key in ["x", "y", "z"] { app.typeKey(key, modifierFlags: []) }
+        capture("Waiting for the new terminal")
+        let pending = try XCTUnwrap(old.value as? String)
+        XCTAssertTrue(app.staticTexts["input-status"].firstMatch.exists)
+        let new = try waitForTestTerminal(timeout: 12)
+        XCTAssertTrue(new.isSelected)
+        XCTAssertFalse(try XCTUnwrap(new.value as? String).contains("xyz"))
+        let original = button("workspace-tab-1")
+        if !original.isHittable { app.scrollViews["workspace-tabs"].firstMatch.swipeRight() }
+        original.tap()
+        wait(for: [expectation(for: typed, evaluatedWith: old)], timeout: 4)
+        capture("Original terminal after opening")
+        XCTAssertFalse(pending.contains("px"), pending)
+        XCTAssertFalse(try XCTUnwrap(old.value as? String).contains("px"))
+        XCTAssertTrue(button("resume-typing").isEnabled)
+    }
+
+    func testSlowNewTerminalLeavesTheAgentReplyUntouched() throws {
+        try startSlowOpen()
+        let chat = createConversation("Ask for a color")
+        let tab = chat.identifier
+        let question = app.staticTexts["Which color?"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 8))
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        field.tap()
+        field.typeText("Teal")
+        let send = button("agent-send")
+        XCTAssertTrue(send.isEnabled)
+        connectSimulatedKeyboard()
+        app.typeKey("t", modifierFlags: .command)
+        app.typeKey("x", modifierFlags: [])
+        capture("Unsent reply while opening")
+        XCTAssertEqual(field.value as? String, "Teal")
+        XCTAssertFalse(send.isEnabled)
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(chat.wait(for: \.isSelected, toEqual: false, timeout: 12))
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 4))
+        let original = button(tab)
+        if !original.isHittable { app.scrollViews["workspace-tabs"].firstMatch.swipeRight() }
+        original.tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Teal")
+        capture("Same reply after opening")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Teal"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    func testSlowOpenHonorsAnExplicitKeyboardReselection() throws {
+        try startSlowOpen()
+        let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        func openKeyboard() {
+            button("keyboard").tap()
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+            connectSimulatedKeyboard()
+        }
+        // Verify both shortcuts before measuring the delayed open. On
+        // iPad, moving the software keyboard between two visible panes
+        // can make XCTest wait a minute for an animation notification.
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad { connectSimulatedKeyboard() } else { openKeyboard() }
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(button("terminal-overview").label.contains("Keyboard"))
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        if pad { openKeyboard() }
+        app.typeKey("t", modifierFlags: .command)
+        let opening = app.descendants(matching: .any)["terminal-opening"].firstMatch
+        XCTAssertTrue(opening.waitForExistence(timeout: 3))
+        app.typeKey("1", modifierFlags: .command)
+        capture("Reselecting tab one without typing")
+        XCTAssertTrue(opening.waitForNonExistence(timeout: 2))
+        app.typeKey("q", modifierFlags: [])
+        capture("Typing after reselecting tab one")
+        let ready = app.buttons["workspace-new-terminal"].firstMatch
+        XCTAssertTrue(ready.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(button("workspace-tab-1").isSelected)
+        XCTAssertTrue(try XCTUnwrap(old.value as? String).contains("q"))
+        XCTAssertFalse(app.staticTexts["input-status"].exists)
+        capture("Original tab after the late reply")
+    }
+
+    func testSlowSavedProjectOpenHonorsATapOnThePreviousTab() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires the wide workspace.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try startSlowOpen()
+        button("project-add").tap()
+        let folder = app.textFields["project-path"].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 4))
+        folder.tap()
+        folder.typeText("~/Sketchbook")
+        button("project-save").tap()
+        // Return to a project saved in a previous session. This also
+        // separates the keyboard in the folder sheet from the terminal.
+        XCTAssertTrue(app.buttons["project-workspace-Sketchbook"].waitForExistence(timeout: 4))
+        try startSlowOpen()
+        let saved = button("project-workspace-Sketchbook")
+        let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        connectSimulatedKeyboard()
+        app.typeText("checkpoint")
+        let typed = NSPredicate(format: "value CONTAINS 'checkpoint'")
+        wait(for: [expectation(for: typed, evaluatedWith: old)], timeout: 4)
+        saved.tap()
+        let opening = app.descendants(matching: .any)["terminal-opening"].firstMatch
+        XCTAssertTrue(opening.waitForExistence(timeout: 3))
+        app.typeKey("x", modifierFlags: [])
+        capture("Opening the saved project beside a split")
+        let tab = button("workspace-tab-1")
+        tab.tap()
+        XCTAssertTrue(opening.waitForNonExistence(timeout: 2))
+        let ready = app.buttons["workspace-new-terminal"].firstMatch
+        XCTAssertTrue(ready.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(tab.isSelected)
+        XCTAssertFalse(saved.isSelected)
+        let text = try XCTUnwrap(old.value as? String)
+        XCTAssertTrue(text.contains("checkpoint"))
+        XCTAssertFalse(text.contains("checkpointx"))
+        capture("Staying in the previous split")
+        saved.tap()
+        XCTAssertTrue(saved.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        capture("Explicitly selecting the opened project")
+    }
+
+    func testSiblingTabReturnsToTheSameHistoryRow() throws {
+        try start()
+        let grid = try newTestTerminal()
+        let id = grid.identifier.replacingOccurrences(of: "terminal-canvas-", with: "")
+        let tab = button("workspace-tab-" + id)
+        let slider = app.sliders["history-position"].firstMatch
+        func numbers() -> [Int] {
+            (grid.value as? String ?? "").split(separator: "\n").compactMap { Int($0) }
+        }
+        for streaming in [false, true] {
+            button("keyboard").tap()
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+            app.typeText(
+                streaming ? "seq 301 350; for i in $(seq 351 600); do echo $i; sleep 0.2; done\n" : "seq 1 300\n")
+            button("keyboard").tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+            let ready = NSPredicate { _, _ in (numbers().last ?? 0) >= (streaming ? 351 : 300) }
+            wait(for: [expectation(for: ready, evaluatedWith: grid)], timeout: 6)
+            let tail = try XCTUnwrap(numbers().last)
+            let point = grid.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2))
+            point.press(
+                forDuration: 0.04, thenDragTo: point.withOffset(.init(dx: 0, dy: 150)), withVelocity: .slow,
+                thenHoldForDuration: 0.22)
+            XCTAssertTrue(slider.waitForExistence(timeout: 4))
+            slider.adjust(toNormalizedSliderPosition: 0.3)
+            let earlier = NSPredicate { _, _ in (40...150).contains(numbers().first ?? 0) }
+            wait(for: [expectation(for: earlier, evaluatedWith: grid)], timeout: 5)
+            let first = try XCTUnwrap(numbers().first)
+            capture(streaming ? "Streaming before switch" : "History before switch")
+            let review = button("workspace-tab-3")
+            review.tap()
+            XCTAssertTrue(review.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertFalse(grid.exists || slider.exists)
+            capture(streaming ? "Sibling while streaming" : "Sibling while reading")
+            tab.tap()
+            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertTrue(grid.waitForExistence(timeout: 5))
+            let restored = NSPredicate { _, _ in slider.exists && numbers().first == first }
+            let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: grid)], timeout: 5)
+            capture(streaming ? "Streaming after return" : "History after return")
+            XCTAssertEqual(result, .completed, "Expected row \(first), got \(numbers())")
+            XCTAssertEqual(numbers().first, first)
+            if streaming && ProcessInfo.processInfo.environment["MS_TEST_LONG_LIST"] == "1" {
+                // Leave the first terminal off screen while six others
+                // take its place. A wide split shows panes 1 and 2 together.
+                let strip = app.scrollViews["workspace-tabs"].firstMatch
+                var selected = tab
+                for number in [3, 2, 6, 5, 4, 1] {
+                    let next = app.buttons["workspace-tab-\(number)"].firstMatch
+                    if number == 2, UIDevice.current.userInterfaceIdiom == .pad, !next.exists { continue }
+                    if next.frame.midX < strip.frame.minX { selected.swipeRight() }
+                    next.tap()
+                    XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 4))
+                    selected = next
+                }
+                if tab.frame.midX > strip.frame.maxX { button("workspace-tab-5").swipeLeft() }
+                tab.tap()
+                XCTAssertTrue(grid.waitForExistence(timeout: 5))
+                let resume = XCTNSPredicateExpectation(predicate: restored, object: grid)
+                let state = XCTWaiter.wait(for: [resume], timeout: 5)
+                capture("History after seven terminals")
+                XCTAssertEqual(state, .completed, "Expected row \(first), got \(numbers())")
+            }
+            button("history-live").tap()
+            let live = NSPredicate { _, _ in (numbers().last ?? 0) >= tail + (streaming ? 1 : 0) }
+            wait(for: [expectation(for: live, evaluatedWith: grid)], timeout: 5)
+            capture(streaming ? "New live rows" : "Back at last row")
+        }
         endTestTerminal(grid)
     }
 
@@ -416,6 +833,33 @@ final class Flows: XCTestCase {
         expect("1/1 answered")
         expect("Bilgisayarda")
         capture("Answer accepted")
+    }
+
+    func testFeedbackBarLeavesInlineAgentHistoryScrollable() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_FEEDBACK"] == "1" else {
+            throw XCTSkip("Use the isolated feedback fixture.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let slider = app.sliders["history-position"].firstMatch
+        let prompt = NSPredicate(format: "value CONTAINS %@", "Rate 1 2 3  Input 0")
+        wait(for: [expectation(for: prompt, evaluatedWith: grid)], timeout: 5)
+        func drag(_ distance: CGFloat) {
+            let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: distance > 0 ? 0.25 : 0.75))
+            let end = start.withOffset(CGVector(dx: 0, dy: distance))
+            start.press(forDuration: 0.04, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.22)
+        }
+        captureDisplay("Inline feedback")
+        drag(140)
+        XCTAssertTrue(slider.waitForExistence(timeout: 4), grid.value as? String ?? "")
+        let history = try XCTUnwrap(grid.value as? String)
+        XCTAssertTrue(history.contains("History"))
+        XCTAssertFalse(history.contains("Rate"))
+        captureDisplay("History above feedback")
+        drag(-200)
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 4))
+        wait(for: [expectation(for: prompt, evaluatedWith: grid)], timeout: 5)
+        captureDisplay("Feedback unchanged")
     }
 
     func testWheelAndArrowsAtAnInteractiveQuestion() throws {
@@ -625,6 +1069,8 @@ final class Flows: XCTestCase {
         _ = button("workspace-base-baseline")
         capture("Workspace branches")
         button("workspace-base-baseline").tap()
+        assertAboveKeyboard(create)
+        XCTAssertTrue(create.isHittable, app.debugDescription)
         XCTAssertTrue(create.isEnabled)
         create.tap()
         XCTAssertTrue(app.buttons["terminal-menu"].waitForExistence(timeout: 10), app.debugDescription)
@@ -1301,6 +1747,68 @@ final class Flows: XCTestCase {
         return source
     }
 
+    func testFileTabsKeepUnsavedWorkWithoutSendingTextToTheTerminal() throws {
+        let wide = UIDevice.current.userInterfaceIdiom == .pad
+        if wide { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if wide { XCUIDevice.shared.orientation = .portrait } }
+        try startProjectFixture()
+        let source = app.textViews["source-editor"].firstMatch
+        func open(_ path: String) -> XCUIElement {
+            if wide {
+                button("inspector-file-" + path).tap()
+            } else {
+                button("workspace-files").tap()
+                button("project-file-" + path).tap()
+            }
+            let tab = button("workspace-file-" + path)
+            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 4))
+            XCTAssertTrue(source.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["keyboard"].exists)
+            XCTAssertFalse(app.textViews["terminal-input"].exists)
+            return tab
+        }
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        // Guide changes on the baseline branch. The working file is
+        // independent so saving it doesn't block a later branch switch.
+        let working = open("Window.swift")
+        source.tap()
+        source.typeText("// Keep this local ")
+        let edited = try XCTUnwrap(source.value as? String)
+        XCTAssertTrue(edited.contains("Keep this local"))
+        XCTAssertTrue(button("project-save").isEnabled)
+        capture("Work on a project file", fold: false, fullDisplay: wide)
+        button("project-hide").tap()
+        let guide = open("Guide.md")
+        XCTAssertFalse(working.isSelected)
+        XCTAssertTrue((source.value as? String)?.contains("Review together") == true)
+        XCTAssertFalse(button("project-save").isEnabled)
+        capture("Two open files and working terminals", fold: false, fullDisplay: wide)
+        let tabs = app.scrollViews["workspace-tabs"].firstMatch
+        // A gesture from the screen's leading edge returns to Projects.
+        if !wide { working.swipeRight() }
+        capture("Scroll across project work", fold: false, fullDisplay: wide)
+        let home = button("workspace-tab-1")
+        home.tap()
+        XCTAssertTrue(button("keyboard").isHittable)
+        XCTAssertTrue(source.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        if !wide { tabs.swipeLeft() }
+        working.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        XCTAssertEqual(source.value as? String, edited)
+        XCTAssertTrue(button("project-save").isEnabled)
+        capture("Return to unsaved work", fold: false, fullDisplay: wide)
+        button("close-workspace-file").tap()
+        XCTAssertTrue(working.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("workspace-tab-1").isSelected)
+        XCTAssertTrue(guide.exists)
+        _ = open("Window.swift")
+        XCTAssertEqual(source.value as? String, edited)
+        button("project-save").tap()
+        XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 4))
+    }
+
     func testProjectFilesSearchEditAndAsk() throws {
         try start()
         let source = try openProjectFile("Sources/Views/Orbit.swift", query: "orb:3")
@@ -1327,6 +1835,27 @@ final class Flows: XCTestCase {
         let question = try XCTUnwrap(agent.value as? String)
         XCTAssertTrue(question.contains("Unsaved draft · Sources/Views/Orbit.swift:") && question.contains("new"))
         capture("Ask about source")
+    }
+
+    func testClosingATerminalIdentifiesItsUnsavedFileDrafts() throws {
+        try startProjectFixture()
+        button("workspace-files").tap()
+        button("project-file-Guide.md").tap()
+        let source = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        source.tap()
+        source.typeText("Important change ")
+        button("close-workspace-file").tap()
+        button("active-close-terminal").tap()
+        let warning = app.staticTexts["closing-file-warning"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Guide.md"].firstMatch.exists)
+        capture("Review drafts before ending a terminal", fold: false)
+        button("cancel-close").tap()
+        button("workspace-files").tap()
+        button("project-file-Guide.md").tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue((source.value as? String)?.contains("Important change") == true)
     }
 
     func testProjectFilesTurkishAccessibility() throws {
@@ -1366,7 +1895,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 5))
         button("project-editor-actions").tap()
         button("project-check-menu").tap()
-        XCTAssertTrue(app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(
+            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(source.value as? String, expected)
         capture("Direct project file")
     }
@@ -1398,7 +1928,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 5), app.debugDescription)
         button("project-editor-actions").tap()
         button("project-check-menu").tap()
-        XCTAssertTrue(app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(
+            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(source.value as? String, edited)
     }
 
@@ -1501,6 +2032,27 @@ final class Flows: XCTestCase {
         XCTAssertFalse(action.isEnabled)
         XCTAssertFalse(app.buttons["forward-copy"].exists)
         capture("Invalid tunnel ports")
+    }
+
+    func testWorkspaceServersAndPortsUseTheActiveComputer() throws {
+        try start()
+        button("terminal-menu").tap()
+        let servers = button("workspace-servers")
+        XCTAssertTrue(servers.isHittable)
+        XCTAssertEqual(servers.label, "Development servers")
+        capture("Workspace tools", fold: false, fullDisplay: true)
+        servers.tap()
+        XCTAssertTrue(button("running-server").label.contains("Python"))
+        button("Close").tap()
+        button("terminal-menu").tap()
+        let ports = button("workspace-ports")
+        XCTAssertEqual(ports.label, "Port forwarding")
+        ports.tap()
+        XCTAssertFalse(button("forward-start").isEnabled)
+        XCTAssertTrue(app.staticTexts["Studio"].exists)
+        XCTAssertTrue(app.textFields["forward-remote"].isHittable)
+        button("Close").tap()
+        XCTAssertTrue(button("terminal-menu").isHittable)
     }
 
     func testFindServersFromCommands() throws {
@@ -1728,8 +2280,9 @@ final class Flows: XCTestCase {
     func testReturnToDraftInSelectedTerminal() throws {
         try start()
         button("terminal-overview").tap()
-        let review = app.staticTexts["Review"].firstMatch
-        XCTAssertTrue(review.waitForExistence(timeout: 4))
+        // The same name also appears on a workspace tab behind the sheet.
+        let review = button("overview-terminal-3")
+        XCTAssertTrue(review.isHittable)
         review.tap()
         let title = button("terminal-overview")
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
@@ -1753,9 +2306,83 @@ final class Flows: XCTestCase {
         let body = try XCTUnwrap(grid.value as? String)
         XCTAssertFalse(body.contains(draft))
         button("terminal-overview").tap()
-        let first = app.staticTexts["Moonship"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        let first = button("overview-terminal-1")
+        XCTAssertTrue(first.isHittable)
         first.tap()
+    }
+
+    func testCommitOnlyAfterReviewingTheMessageBranchAndStagedFiles() throws {
+        let fixture = ProcessInfo.processInfo.environment["MS_TEST_COMMIT"]
+        let wide = UIDevice.current.userInterfaceIdiom == .pad
+        if wide { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if wide { XCUIDevice.shared.orientation = .portrait } }
+        try startProjectFixture()
+        if wide {
+            button("inspector-changes").tap()
+        } else {
+            button("terminal-menu").tap()
+            button("Changes").tap()
+        }
+        let begin = button("commit-open")
+        begin.tap()
+        if fixture == "legacy" {
+            let issue = app.staticTexts["commit-issue"].firstMatch
+            XCTAssertTrue(issue.waitForExistence(timeout: 5))
+            XCTAssertTrue(issue.label.contains("Update Moonship"), issue.label)
+            XCTAssertFalse(app.buttons["commit-confirm"].exists)
+            capture("Update to commit", fold: false)
+            button("commit-cancel").tap()
+            XCTAssertTrue(button("review-history").isEnabled)
+            return
+        }
+        let review = button("commit-review")
+        XCTAssertFalse(review.isEnabled)
+        XCTAssertFalse(app.buttons["commit-confirm"].exists)
+        let field = app.descendants(matching: .any)["commit-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let message = "Name the project window"
+        field.typeText(message)
+        XCTAssertTrue(review.isHittable)
+        capture("Write a commit message", fold: false, fullDisplay: wide)
+        review.tap()
+        let confirm = button("commit-confirm")
+        XCTAssertTrue(confirm.isHittable)
+        for name in [message, "main", "Window.swift"] {
+            XCTAssertTrue(app.staticTexts[name].firstMatch.waitForExistence(timeout: 5))
+        }
+        XCTAssertTrue(app.staticTexts["commit-hooks"].exists)
+        capture("Confirm only staged files", fold: false)
+        button("commit-edit").tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, message)
+        review.tap()
+        confirm.tap()
+        if fixture == "rejected" {
+            let issue = app.staticTexts["commit-issue"].firstMatch
+            XCTAssertTrue(issue.waitForExistence(timeout: 10))
+            XCTAssertTrue(issue.label.contains("History"))
+            XCTAssertFalse(app.buttons["commit-confirm"].exists || app.buttons["commit-refresh"].exists)
+            XCTAssertTrue(app.staticTexts[message].exists)
+            capture("Check History before trying again", fold: false)
+            button("commit-history").tap()
+            XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", message)).firstMatch.exists)
+            return
+        }
+        let success = app.staticTexts["commit-success"].firstMatch
+        XCTAssertTrue(success.waitForExistence(timeout: 10))
+        XCTAssertTrue(begin.waitForNonExistence(timeout: 5))
+        capture("Unstaged changes stay visible", fold: false, fullDisplay: wide)
+        if wide {
+            XCTAssertTrue(button("inspector-working-Window.swift").isHittable)
+            XCTAssertFalse(app.buttons["inspector-staged-Window.swift"].exists)
+            button("inspector-review").tap()
+        }
+        button("review-history").tap()
+        let record = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", message)).firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        capture("Committed message in History", fold: false)
     }
 
     func testFindInFilesChangesAndFloatingTerminals() throws {
@@ -2530,11 +3157,1337 @@ final class Flows: XCTestCase {
         try switchFromSidebar()
     }
 
+    func testSameNamedComputersRemainDistinctInProjects() throws {
+        continueAfterFailure = false
+        try startWithSavedComputers(large: false)
+        button("Close").tap()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        if app.buttons["rail-projects"].exists && !app.buttons["rail-projects"].isSelected {
+            button("rail-projects").tap()
+        }
+        XCTAssertTrue(button("project-workspace-Projects").isHittable)
+        func heading(_ port: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'İstanbul' AND label CONTAINS %@", port))
+                .firstMatch
+        }
+        let first = heading("2233")
+        let second = heading("2244")
+        XCTAssertTrue(first.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(second.exists && first.isHittable)
+        XCTAssertTrue(first.label.contains("build") && first.label.contains("atlas.local"))
+        XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+        capture("Same-named computers", fold: false, fullDisplay: true)
+        first.tap()
+        XCTAssertTrue((first.value as? String)?.contains("Collapsed") == true)
+        XCTAssertTrue((second.value as? String)?.contains("Expanded") == true)
+        XCTAssertTrue(button("project-workspace-Projects").isSelected)
+        XCTAssertFalse(app.buttons["terminal-1"].exists)
+        revealProjectTerminals()
+        XCTAssertTrue(button("terminal-1").isSelected)
+    }
+
+    func testSingleWorkspaceReturnsToItsLastTerminal() throws {
+        try start()
+        let back = app.buttons["BackButton"].firstMatch
+        let project = app.buttons.matching(identifier: "project-workspace-Projects")
+        func showProjects() {
+            if back.exists && back.isHittable { back.tap() }
+            let rail = app.buttons["rail-projects"].firstMatch
+            if rail.exists && !rail.isSelected {
+                XCTAssertTrue(rail.isHittable)
+                rail.tap()
+            }
+        }
+        showProjects()
+        XCTAssertTrue(project.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(project.count, 1)
+        XCTAssertTrue(project.firstMatch.label.contains("Studio"))
+        XCTAssertFalse(app.buttons["terminal-2"].exists)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let ids = [
+                "rail-agents", "rail-board", "rail-tasks", "rail-bots", "rail-activity", "list-computers",
+                "rail-settings",
+            ]
+            var edge = app.frame.minX
+            for id in ids {
+                let action = app.buttons[id].firstMatch
+                XCTAssertTrue(action.isHittable, id)
+                let frame = action.frame
+                XCTAssertGreaterThanOrEqual(frame.minX, edge, id)
+                XCTAssertGreaterThanOrEqual(frame.width, 44, id)
+                XCTAssertGreaterThanOrEqual(frame.height, 44, id)
+                edge = frame.maxX
+            }
+            XCTAssertLessThanOrEqual(edge, app.frame.maxX)
+        }
+        capture("One workspace row", fold: false, fullDisplay: true)
+        let disclosure = button("project-disclosure-Projects")
+        XCTAssertEqual(disclosure.label, "Show terminals")
+        XCTAssertTrue((disclosure.value as? String)?.contains("Moonship") == true)
+        XCTAssertGreaterThanOrEqual(disclosure.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
+        disclosure.tap()
+        XCTAssertTrue(button("terminal-1").isSelected)
+        capture("Projects and terminals")
+        button("terminal-2").tap()
+        let title = app.buttons["terminal-overview"].firstMatch
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5))
+        showProjects()
+        XCTAssertTrue(button("terminal-2").isSelected)
+        XCTAssertEqual(disclosure.label, "Hide terminals")
+        XCTAssertTrue((disclosure.value as? String)?.contains("Keyboard") == true)
+        disclosure.tap()
+        XCTAssertFalse(app.buttons["terminal-1"].exists)
+        XCTAssertTrue(project.firstMatch.isSelected)
+        project.firstMatch.tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5))
+        XCTAssertTrue(button("keyboard").isHittable)
+    }
+
+    func testWorkspaceIdentityIncludesTheComputerAndBranchForEachCheckout() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "1" else {
+            throw XCTSkip("Use the isolated project fixture.")
+        }
+        continueAfterFailure = false
+        let wide = UIDevice.current.userInterfaceIdiom == .pad
+        if wide { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if wide { XCUIDevice.shared.orientation = .portrait } }
+        func connect(_ name: String) {
+            app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
+            app.launchEnvironment["MS_TEST_COMPUTER_NAME"] = name
+            app.launch()
+            let overview = app.buttons["terminal-overview"].firstMatch
+            XCTAssertTrue(overview.waitForExistence(timeout: 12) && overview.label.contains(name))
+        }
+        func open(_ path: String, row: String) {
+            let back = app.buttons["BackButton"].firstMatch
+            if back.exists && back.isHittable { back.tap() }
+            let rail = app.buttons["rail-projects"].firstMatch
+            if rail.exists && !rail.isSelected { rail.tap() }
+            button("project-add").tap()
+            let field = app.textFields["project-path"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 4))
+            field.tap()
+            field.typeText(path)
+            button("project-save").tap()
+            button("project-workspace-" + row).tap()
+            XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8))
+        }
+        let first = "Mac · Deneme"
+        connect(first)
+        open("~/Orbit", row: "Orbit")
+        let overview = app.buttons["terminal-overview"].firstMatch
+        XCTAssertTrue(overview.label.contains(first))
+        XCTAssertTrue((overview.value as? String)?.contains("review/navigation") == true)
+        capture("Orbit and review navigation", fold: false, fullDisplay: true)
+        let long = "Mac · İstanbul çalışma bilgisayarı"
+        let branch = "feature/mobile/preserve-navigation-after-changing-workspaces"
+        connect(long)
+        open("~/Orbit-linked", row: branch)
+        capture("Long computer and linked branch", fold: false, fullDisplay: true)
+        XCTAssertTrue(overview.label.contains(long))
+        XCTAssertGreaterThanOrEqual(overview.frame.height, 44)
+        let context = try XCTUnwrap(overview.value as? String)
+        XCTAssertTrue(context.contains("Orbit") && context.contains(branch), context)
+        overview.tap()
+        capture("Full computer project and branch", fold: false, fullDisplay: true)
+        let active = app.staticTexts["overview-workspace"].firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 5))
+        XCTAssertTrue(active.label.contains("Orbit") && active.label.contains(branch))
+        let computer = app.descendants(matching: .any)["overview-computer"].firstMatch
+        XCTAssertEqual(computer.label, long, app.debugDescription)
+        XCTAssertLessThanOrEqual(computer.frame.maxY, active.frame.minY)
+        let original = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-' AND value CONTAINS 'review/navigation'")
+        ).firstMatch
+        XCTAssertTrue(original.isHittable && !original.isSelected, app.debugDescription)
+        original.tap()
+        let switched = NSPredicate(format: "value CONTAINS 'review/navigation'")
+        wait(for: [expectation(for: switched, evaluatedWith: overview)], timeout: 5)
+        XCTAssertFalse((overview.value as? String)?.contains(branch) == true)
+    }
+
+    func testProjectsAndBoardInLargeTurkishText() throws {
+        try start(turkish: true, large: true)
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        if app.buttons["rail-projects"].exists && !app.buttons["rail-projects"].isSelected {
+            button("rail-projects").tap()
+        }
+        let board = button("rail-board")
+        for (item, label) in [
+            (button("rail-agents"), "Ajan gelen kutusu"), (button("rail-activity"), "Etkinlik"),
+            (button("list-computers"), "Bilgisayarlar"), (button("rail-settings"), "Ayarlar"),
+            (board, "Çalışma alanı panosu"), (button("rail-tasks"), "GitHub görevleri"),
+            (button("rail-bots"), "Botlar"), (button("project-add"), "Proje ekle"),
+            (button("project-new-workspace-Projects"), "Yeni çalışma alanı"),
+            (button("project-disclosure-Projects"), "Terminalleri göster"),
+        ] {
+            XCTAssertEqual(item.label, label)
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(
+            button("project-new-workspace-Projects").frame.maxX, button("project-disclosure-Projects").frame.minX
+        )
+        let row = button("project-workspace-Projects")
+        XCTAssertTrue(row.label.contains("Studio") && row.isSelected)
+        capture("Projects TR large text", fold: false, fullDisplay: true)
+        // The live terminal uses a transparent UITextView sized to one
+        // grid cell. Audit font scaling on the board, outside the grid.
+        let controls: XCUIAccessibilityAuditType = [.sufficientElementDescription, .trait, .hitRegion]
+        try app.performAccessibilityAudit(for: controls)
+        board.tap()
+        let card = button("board-card-Projects")
+        XCTAssertTrue(card.label.contains("Studio"))
+        XCTAssertTrue((card.value as? String)?.contains("Sürüyor") == true)
+        XCTAssertTrue(card.isHittable)
+        let move = button("board-move-Projects")
+        XCTAssertEqual(move.label, "Çalışma alanını taşı")
+        XCTAssertGreaterThanOrEqual(move.frame.width, 44)
+        capture("Board TR large text", fold: false, fullDisplay: true)
+        try app.performAccessibilityAudit(for: [controls, .textClipped, .dynamicType])
+        card.tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Studio"))
+        XCTAssertTrue(button("keyboard").isHittable)
+    }
+
+    func testNewTerminalKeepsWorkspaceAfterChangingDirectory() throws {
+        try siblingAfterChangingDirectory(split: false)
+    }
+
+    func testSplitKeepsWorkspaceAfterChangingDirectory() throws {
+        try siblingAfterChangingDirectory(split: true)
+    }
+
+    private func siblingAfterChangingDirectory(split: Bool) throws {
+        try start()
+        let source = try newTestTerminal()
+        let sourceID = source.identifier
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        // Short output stays on one line even if the fixture HOME wraps.
+        let directory = "basename \"$PWD\" | tr a-z A-Z\n"
+        app.typeText("cd ../Sketchbook && " + directory)
+        let changed = expectation(for: NSPredicate(format: "value CONTAINS 'SKETCHBOOK'"), evaluatedWith: source)
+        wait(for: [changed], timeout: 5)
+        button("keyboard").tap()
+        if split {
+            connectSimulatedKeyboard()
+            app.typeKey("d", modifierFlags: .command)
+        } else {
+            button("terminal-menu").tap()
+            button("terminal-new").tap()
+            XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+        }
+        let other = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
+                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3", sourceID])
+        ).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText(directory)
+        let anchored = expectation(for: NSPredicate(format: "value CONTAINS 'PROJECTS'"), evaluatedWith: other)
+        wait(for: [anchored], timeout: 5)
+        button("keyboard").tap()
+        if split {
+            // Verify it really joined the original pane. A separate
+            // tab could also have opened in the correct folder.
+            connectSimulatedKeyboard()
+            app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
+            XCTAssertTrue(source.waitForExistence(timeout: 5))
+            app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
+            XCTAssertTrue(other.waitForExistence(timeout: 5))
+            capture("Split after changing directory", fold: false, fullDisplay: true)
+        }
+        endTestTerminal(other, immediately: true)
+        if !source.exists {
+            let back = app.buttons["BackButton"].firstMatch
+            if back.isHittable { back.tap() }
+            revealProjectTerminals()
+            button(sourceID.replacingOccurrences(of: "terminal-canvas-", with: "terminal-")).tap()
+        }
+        endTestTerminal(source, immediately: true)
+    }
+
+    func testNewWorkspaceStartsInProjectsWithoutAnOpenTerminal() throws {
+        try startProjectFixture()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        button("project-add").tap()
+        let folder = app.textFields["project-path"].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 4))
+        folder.tap()
+        folder.typeText("~/Constellation")
+        button("project-save").tap()
+        XCTAssertTrue(button("project-workspace-Constellation").isHittable)
+        XCTAssertFalse(app.buttons["project-disclosure-Constellation"].exists)
+        let create = button("project-new-workspace-Constellation")
+        XCTAssertGreaterThanOrEqual(create.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+        capture("Start from a closed project", fold: false)
+        create.tap()
+        let name = app.textFields["workspace-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        button("workspace-base").tap()
+        button("workspace-base-stable").tap()
+        name.tap()
+        name.typeText("Release notes")
+        let open = button("workspace-create")
+        assertAboveKeyboard(open)
+        capture("Choose a workspace from the stable branch")
+        open.tap()
+        let overview = button("terminal-overview")
+        let match = NSPredicate(format: "value CONTAINS 'ms/release-notes' AND value CONTAINS 'Constellation'")
+        wait(for: [expectation(for: match, evaluatedWith: overview)], timeout: 8)
+        if back.isHittable { back.tap() }
+        XCTAssertTrue(button("project-workspace-ms/release-notes").isSelected)
+        XCTAssertTrue(button("project-new-workspace-Constellation").isHittable)
+        XCTAssertFalse(app.buttons["project-disclosure-main"].exists)
+        capture("Two checkouts with one live terminal", fold: false)
+    }
+
+    func testOpenPlainProjectAfterClosingItsLastTerminal() throws {
+        try start()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        button("project-add").tap()
+        let folder = app.textFields["project-path"].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 4))
+        folder.tap()
+        folder.typeText("~/Sketchbook")
+        let save = button("project-save")
+        assertAboveKeyboard(save)
+        capture("Add plain folder", fold: false)
+        save.tap()
+        let project = button("project-workspace-Sketchbook")
+        XCTAssertTrue(project.label.contains("Studio"))
+        XCTAssertFalse(app.buttons["project-new-workspace-Sketchbook"].exists)
+        capture("Saved project", fold: false)
+        project.tap()
+        let newlyOpened = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
+                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
+        ).firstMatch
+        XCTAssertTrue(newlyOpened.waitForExistence(timeout: 5), app.debugDescription)
+        let first = newlyOpened.identifier
+        endTestTerminal(newlyOpened, immediately: true)
+        if back.isHittable { back.tap() }
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap()
+        XCTAssertTrue(newlyOpened.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(newlyOpened.identifier, first)
+        endTestTerminal(newlyOpened, immediately: true)
+    }
+
+    func testDuplicateProjectNamesStayDistinctOnTheBoard() throws {
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        if tablet { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if tablet { XCUIDevice.shared.orientation = .portrait } }
+        try startProjectFixture()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        let projects = app.buttons.matching(identifier: "project-workspace-api")
+        for parent in ["client", "server"] {
+            button("project-add").tap()
+            let path = app.textFields["project-path"].firstMatch
+            XCTAssertTrue(path.waitForExistence(timeout: 4))
+            path.tap()
+            path.typeText("~/\(parent)/api")
+            button("project-save").tap()
+            XCTAssertTrue(path.waitForNonExistence(timeout: 4))
+            if parent == "client" {
+                XCTAssertTrue(projects.firstMatch.waitForExistence(timeout: 4))
+                XCTAssertFalse(projects.firstMatch.label.contains("client/"))
+            }
+        }
+        let rows = projects.allElementsBoundByIndex
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.contains { $0.label.contains("client/api") })
+        XCTAssertTrue(rows.contains { $0.label.contains("server/api") })
+        capture("Two API projects", fold: false, fullDisplay: true)
+        button("rail-board").tap()
+        let cards = app.buttons.matching(identifier: "board-card-api")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 4))
+        let server = try XCTUnwrap(cards.allElementsBoundByIndex.first { $0.label.contains("server/api") })
+        XCTAssertTrue(cards.allElementsBoundByIndex.contains { $0.label.contains("client/api") })
+        capture("API workspaces on the board", fold: false, fullDisplay: true)
+        server.tap()
+        let canvas = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
+                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
+        ).firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText("basename \"$(dirname \"$PWD\")\" | tr a-z A-Z\n")
+        let launched = expectation(for: NSPredicate(format: "value CONTAINS 'SERVER'"), evaluatedWith: canvas)
+        wait(for: [launched], timeout: 5)
+        button("keyboard").tap()
+        button("active-close-terminal").tap()
+        button("confirm-close").tap()
+        button("close-now").tap()
+        XCTAssertTrue(canvas.waitForNonExistence(timeout: 6))
+    }
+
+    func testReturnToProjectsOnAnEmptyComputer() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "empty" else {
+            throw XCTSkip("Run with a dedicated, empty test computer.")
+        }
+        continueAfterFailure = false
+        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["first-terminal"].waitForExistence(timeout: 12))
+        let row = app.buttons["project-workspace-Sketchbook"].firstMatch
+        if !row.isHittable {
+            capture("Computer with no sessions", fold: false)
+            button("empty-projects").tap()
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Studio"))
+        row.tap()
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(button("terminal-overview").label.contains("Studio"))
+        button("active-close-terminal").tap()
+        button("confirm-close").tap()
+        button("close-now").tap()
+        XCTAssertTrue(app.buttons["first-terminal"].waitForExistence(timeout: 6))
+        if !row.isHittable { button("empty-projects").tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
+    func testBoardMovePersistsAndReturnsToTheChosenTerminal() throws {
+        try start()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        revealProjectTerminals()
+        button("terminal-2").tap()
+        button("terminal-menu").tap()
+        XCTAssertTrue(button("workspace-board").isHittable)
+        capture("Project tools", fold: false, fullDisplay: true)
+        button("workspace-board").tap()
+        let card = button("board-card-Projects")
+        XCTAssertTrue(card.label.contains("Studio"))
+        XCTAssertTrue((card.value as? String)?.contains("In progress") == true)
+        capture("Workspace board", fold: false, fullDisplay: true)
+        button("board-move-Projects").tap()
+        button("Done").tap()
+        let moved = expectation(for: NSPredicate(format: "value CONTAINS 'Done'"), evaluatedWith: card)
+        wait(for: [moved], timeout: 6)
+        button("Close").tap()
+        if back.isHittable { back.tap() }
+        button("rail-board").tap()
+        XCTAssertTrue(button("board-list").isHittable)
+        button("board-list").tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 4))
+        XCTAssertTrue((card.value as? String)?.contains("Done") == true)
+        capture("Workspaces by stage", fold: false, fullDisplay: true)
+        button("board-move-Projects").tap()
+        button("In progress").tap()
+        let restored = expectation(for: NSPredicate(format: "value CONTAINS 'In progress'"), evaluatedWith: card)
+        wait(for: [restored], timeout: 6)
+        card.tap()
+        let title = button("terminal-overview")
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5))
+        XCTAssertTrue(button("keyboard").isHittable)
+    }
+
+    func testChooseAndForgetAClosedFolderWithoutDeletingFiles() throws {
+        try start()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        button("project-add").tap()
+        button("project-browse").tap()
+        button("project-folder-Sketchbook").tap()
+        button("project-choose").tap()
+        XCTAssertTrue((app.textFields["project-path"].firstMatch.value as? String)?.hasSuffix("/Sketchbook") == true)
+        button("project-save").tap()
+        let row = button("project-workspace-Sketchbook")
+        button("project-options-Sketchbook").tap()
+        button("Forget workspace").tap()
+        button("Cancel").tap()
+        XCTAssertTrue(row.exists)
+        button("project-options-Sketchbook").tap()
+        button("Forget workspace").tap()
+        button("Forget").tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        button("project-add").tap()
+        button("project-browse").tap()
+        XCTAssertTrue(button("project-folder-Sketchbook").isHittable)
+    }
+
+    func testWideBoardAcceptsLocalWorkspaceDrag() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Run on an iPad simulator.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try start()
+        button("rail-board").tap()
+        let card = button("board-card-Projects")
+        let heading = app.staticTexts["Done"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        let start = card.frame
+        XCTAssertGreaterThan(heading.frame.minX, start.maxX)
+        let target = heading.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .withOffset(.init(dx: 0, dy: 100))
+        card.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: target)
+        let moved = expectation(for: NSPredicate(format: "value CONTAINS 'Done'"), evaluatedWith: card)
+        wait(for: [moved], timeout: 6)
+        XCTAssertGreaterThan(card.frame.minX, start.maxX)
+        capture("Board after drag", fold: false, fullDisplay: true)
+        button("board-move-Projects").tap()
+        button("In progress").tap()
+        let restored = expectation(for: NSPredicate(format: "value CONTAINS 'In progress'"), evaluatedWith: card)
+        wait(for: [restored], timeout: 6)
+    }
+
+    private func startProjectFixture(turkish: Bool = false, large: Bool = false) throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "1" else {
+            throw XCTSkip("Use the isolated GitHub and bot fixtures.")
+        }
+        try start(turkish: turkish, large: large)
+    }
+
+    private func createBot(name: String, agent: String, instructions: String) throws {
+        if !app.buttons["bot-new"].exists {
+            button("terminal-menu").tap()
+            button("workspace-bots").tap()
+        }
+        button("bot-new").tap()
+        let title = app.textFields["bot-name"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText(name)
+        button("bot-agent").tap()
+        button(agent).tap()
+        let instructionsField = app.descendants(matching: .any)["bot-instructions"].firstMatch
+        XCTAssertTrue(instructionsField.waitForExistence(timeout: 5))
+        instructionsField.tap()
+        instructionsField.typeText(instructions)
+        let save = button("bot-save")
+        assertAboveKeyboard(save)
+        capture("Bot setup", fold: false, fullDisplay: true)
+        save.tap()
+        XCTAssertTrue(button("bot-run").isHittable)
+    }
+
+    func testUnsentMessagesStayWithTheirOwnBot() throws {
+        try startProjectFixture()
+        let message = app.descendants(matching: .any)["bot-message"].firstMatch
+        func returnToList() throws {
+            try XCTUnwrap(app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable })
+                .tap()
+            XCTAssertTrue(button("bot-new").isHittable)
+        }
+        for name in ["North", "South"] {
+            try createBot(name: name, agent: "local", instructions: "Read the local notes.")
+            XCTAssertEqual(button("bot-run").label, "Run now")
+            message.tap()
+            message.typeText("Draft for " + name)
+            XCTAssertEqual(button("bot-run").label, "Send")
+            if name == "North", capture("Unsent bot draft") {
+                XCTAssertEqual(message.value as? String, "Draft for North")
+                XCTAssertFalse(app.buttons["bot-terminal"].exists)
+                XCTAssertEqual(button("bot-run").label, "Send")
+            }
+            try returnToList()
+        }
+        for name in ["North", "South"] {
+            button("bot-profile-" + name).tap()
+            XCTAssertTrue(message.waitForExistence(timeout: 4))
+            XCTAssertEqual(message.value as? String, "Draft for " + name)
+            XCTAssertFalse(app.buttons["bot-terminal"].exists)
+            XCTAssertFalse(app.staticTexts["History"].exists)
+            try returnToList()
+        }
+    }
+
+    func testBotDraftNeedsReviewAfterTheInstructionsChange() throws {
+        try startProjectFixture()
+        try createBot(name: "Observer", agent: "local", instructions: "Read the local notes.")
+        let draft = app.descendants(matching: .any)["bot-message"].firstMatch
+        draft.tap()
+        draft.typeText("Which folder?")
+        button("bot-options").tap()
+        button("Edit bot").tap()
+        let instructions = app.descendants(matching: .any)["bot-instructions"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 4))
+        instructions.tap()
+        instructions.typeText(" Summarize them. ")
+        button("bot-save").tap()
+        let send = button("bot-run")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 4))
+        let review = button("bot-review")
+        XCTAssertTrue(review.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertEqual(draft.value as? String, "Which folder?")
+        review.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.label.contains("Observer"))
+        capture("Review bot changes", fold: false, fullDisplay: true)
+        alert.buttons["Cancel"].tap()
+        XCTAssertFalse(send.isEnabled)
+        review.tap()
+        alert.buttons["Use updated bot"].tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["bot-terminal"].exists)
+        XCTAssertEqual(draft.value as? String, "Which folder?")
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Reading Projects in ask mode."].waitForExistence(timeout: 8))
+        button("bot-terminal").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Observer"))
+        button("active-close-terminal").tap()
+        button("confirm-close").tap()
+        button("close-now").tap()
+    }
+
+    func testManualBotRetainsItsAnswersAndOpensTheRightTerminal() throws {
+        try startProjectFixture()
+        try createBot(name: "Scout", agent: "local", instructions: "Read the local notes.")
+        button("bot-run").tap()
+        let reply = app.staticTexts["The notes are ready."].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 8))
+        let message = app.descendants(matching: .any)["bot-message"].firstMatch
+        message.tap()
+        message.typeText("Which folder?")
+        let send = button("bot-run")
+        assertAboveKeyboard(send)
+        send.tap()
+        let second = app.staticTexts["Reading Projects in ask mode."].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        capture("Bot conversation", fold: false, fullDisplay: true)
+        button("bot-terminal").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
+                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 6))
+        XCTAssertEqual(grid.label, "Scout")
+        button("active-close-terminal").tap()
+        button("confirm-close").tap()
+        button("close-now").tap()
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 6))
+        button("terminal-menu").tap()
+        button("workspace-bots").tap()
+        button("bot-profile-Scout").tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertTrue(reply.exists)
+        XCTAssertFalse(app.buttons["bot-terminal"].exists)
+    }
+
+    func testBotScheduleNeedsConfirmationAndPausesWhenEdited() throws {
+        try startProjectFixture()
+        try createBot(name: "Reader", agent: "local", instructions: "Read the local notes.")
+        let schedule = button("bot-schedule")
+        XCTAssertTrue(schedule.label.contains("Manual"))
+        schedule.tap()
+        button("Daily").tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        capture("Confirm local schedule", fold: false, fullDisplay: true)
+        let notice = alert.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS 'at most one overdue run' AND label CONTAINS 'sleep or a restart'"))
+        XCTAssertTrue(notice.firstMatch.exists)
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(schedule.label.contains("Manual"))
+        schedule.tap()
+        button("Daily").tap()
+        alert.buttons["Schedule"].tap()
+        let daily = expectation(for: NSPredicate(format: "label CONTAINS 'Daily'"), evaluatedWith: schedule)
+        wait(for: [daily], timeout: 6)
+        XCTAssertFalse(app.buttons["bot-terminal"].exists)
+        capture("Scheduled bot", fold: false, fullDisplay: true)
+        button("bot-options").tap()
+        button("Edit bot").tap()
+        let instructions = app.descendants(matching: .any)["bot-instructions"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 4))
+        instructions.tap()
+        instructions.typeText(" Summarize them. ")
+        button("bot-save").tap()
+        let paused = expectation(for: NSPredicate(format: "label CONTAINS 'Manual'"), evaluatedWith: schedule)
+        wait(for: [paused], timeout: 6)
+        button("bot-options").tap()
+        button("Remove bot").tap()
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(schedule.exists)
+        button("bot-options").tap()
+        button("Remove bot").tap()
+        alert.buttons["Remove bot"].tap()
+        XCTAssertTrue(button("bot-new").isHittable)
+        XCTAssertFalse(app.buttons["bot-profile-Reader"].exists)
+    }
+
+    func testAnswerDismissAndStopOnlyTheCurrentBotTurn() throws {
+        try startProjectFixture()
+        try createBot(name: "Colors", agent: "orbit-check", instructions: "Ask for a color")
+        let run = button("bot-run")
+        run.tap()
+        let stop = button("bot-stop")
+        XCTAssertTrue(stop.wait(for: \.label, toEqual: "Dismiss question", timeout: 5))
+        XCTAssertFalse(run.isEnabled)
+        capture("Waiting bot", fold: false, fullDisplay: true)
+        let message = app.descendants(matching: .any)["bot-message"].firstMatch
+        message.tap()
+        message.typeText("Blue")
+        run.tap()
+        XCTAssertTrue(app.staticTexts["Answered"].waitForExistence(timeout: 7))
+        XCTAssertFalse(stop.exists)
+        run.tap()
+        XCTAssertTrue(stop.wait(for: \.label, toEqual: "Dismiss question", timeout: 5))
+        stop.tap()
+        app.alerts.firstMatch.buttons["Dismiss question"].tap()
+        XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5))
+        message.tap()
+        message.typeText("Wait for cancellation")
+        run.tap()
+        XCTAssertTrue(stop.wait(for: \.label, toEqual: "Stop run", timeout: 5))
+        stop.tap()
+        app.alerts.firstMatch.buttons["Stop run"].tap()
+        XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 6))
+        XCTAssertTrue(run.isEnabled)
+        button("bot-terminal").tap()
+        XCTAssertTrue(button("terminal-overview").label.contains("Colors"))
+        button("active-close-terminal").tap()
+        button("confirm-close").tap()
+        button("close-now").tap()
+    }
+
+    func testWideGitHubBoardAndListShareResults() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Run on an iPad simulator.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try startProjectFixture()
+        button("rail-tasks").tap()
+        let issue = button("github-issue-5")
+        let draft = button("github-pr-8")
+        let closed = button("github-issue-2")
+        let merged = button("github-pr-4")
+        let toggle = button("github-list")
+        XCTAssertEqual(toggle.label, "List")
+        XCTAssertFalse(app.buttons["github-status"].exists)
+        let columns = [issue, draft, closed, merged]
+        for (index, item) in columns.enumerated() {
+            XCTAssertTrue(item.isHittable)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+            if index > 0 { XCTAssertLessThan(columns[index - 1].frame.maxX, item.frame.minX) }
+        }
+        capture("GitHub board", fold: false, fullDisplay: true)
+        issue.press(forDuration: 0.7, thenDragTo: closed)
+        XCTAssertFalse(app.alerts.firstMatch.exists || app.buttons["github-change"].exists)
+        XCTAssertLessThan(issue.frame.maxX, draft.frame.minX)
+        draft.tap()
+        XCTAssertTrue(button("github-web").isHittable)
+        XCTAssertFalse(app.buttons["github-change"].exists)
+        button("BackButton").tap()
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Board")
+        let status = button("github-status")
+        status.tap()
+        button("Drafts").tap()
+        XCTAssertFalse(issue.exists)
+        XCTAssertTrue(draft.isHittable)
+        capture("GitHub list", fold: false, fullDisplay: true)
+        toggle.tap()
+        XCTAssertTrue(issue.waitForExistence(timeout: 4))
+        XCTAssertTrue(draft.isHittable)
+        XCTAssertLessThan(issue.frame.maxX, draft.frame.minX)
+    }
+
+    func testStartFromAGitHubIssueOrPullRequestWithALocalLink() throws {
+        try startProjectFixture()
+        button("terminal-menu").tap()
+        button("workspace-tasks").tap()
+        button("github-pr-8").tap()
+        XCTAssertFalse(app.buttons["github-change"].exists)
+        button("github-new-workspace").tap()
+        let name = app.textFields["workspace-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "pr-8-group-worktrees")
+        let link = app.descendants(matching: .any)["workspace-link"].firstMatch
+        XCTAssertTrue(link.label.contains("team/Orbit#8"))
+        capture("Review the proposed pull request branch", fold: false)
+        for _ in 0..<2 {
+            try XCTUnwrap(app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable })
+                .tap()
+        }
+        button("github-issue-5").tap()
+        XCTAssertTrue(button("github-link").isHittable)
+        button("github-new-workspace").tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "issue-5-keep-the-first-workspace")
+        XCTAssertTrue(link.label.contains("team/Orbit#5"))
+        capture("Confirm local issue workspace", fold: false)
+        // The branch has the same suffix. Check the actual checkout folder.
+        let destination = app.staticTexts.matching(
+            NSPredicate(
+                format: "label BEGINSWITH %@ AND label ENDSWITH %@",
+                "~/Moonship Workspaces/projects-", "/issue-5-keep-the-first-workspace"
+            )
+        ).firstMatch
+        let create = button("workspace-create")
+        if create.frame.minY - name.frame.maxY < 440 {
+            // A short cover display needs to scroll past the branch first.
+            if !destination.isHittable { app.swipeUp() }
+        }
+        XCTAssertTrue(destination.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertLessThan(destination.frame.maxY, create.frame.minY, app.debugDescription)
+        XCTAssertTrue(destination.isHittable)
+        create.tap()
+        let overview = button("terminal-overview")
+        let match = NSPredicate(format: "value CONTAINS 'ms/issue-5-keep-the-first-workspace'")
+        wait(for: [expectation(for: match, evaluatedWith: overview)], timeout: 8)
+        button("terminal-menu").tap()
+        button("workspace-tasks").tap()
+        button("github-issue-5").tap()
+        XCTAssertTrue(button("github-unlink").isHittable)
+        XCTAssertEqual(button("github-change").label, "Close issue")
+        capture("Linked locally with issue still open", fold: false)
+    }
+
+    func testGitHubTaskStatusFilterOnPhone() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Run on a phone simulator.") }
+        try startProjectFixture()
+        button("terminal-menu").tap()
+        button("workspace-tasks").tap()
+        let issue = button("github-issue-5")
+        let status = button("github-status")
+        XCTAssertEqual(status.label, "Filter by status")
+        XCTAssertEqual(status.value as? String, "All statuses")
+        XCTAssertFalse(app.buttons["github-list"].exists)
+        XCTAssertGreaterThanOrEqual(status.frame.height, 44)
+        status.tap()
+        button("Drafts").tap()
+        XCTAssertTrue(issue.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("github-pr-8").isHittable)
+        XCTAssertFalse(app.buttons["github-pr-4"].exists)
+        capture("GitHub drafts", fold: false, fullDisplay: true)
+        status.tap()
+        button("Closed").tap()
+        XCTAssertTrue(button("github-issue-2").isHittable)
+        XCTAssertFalse(app.buttons["github-pr-8"].exists)
+        status.tap()
+        button("Merged").tap()
+        XCTAssertTrue(button("github-pr-4").isHittable)
+        XCTAssertFalse(app.buttons["github-issue-2"].exists)
+        status.tap()
+        button("All statuses").tap()
+        XCTAssertTrue(issue.waitForExistence(timeout: 4))
+        XCTAssertTrue(button("github-pr-8").isHittable)
+    }
+
+    func testGitHubTasksKeepPullRequestsReadOnlyAndConfirmIssueChanges() throws {
+        try startProjectFixture()
+        button("terminal-menu").tap()
+        button("workspace-tasks").tap()
+        let issue = button("github-issue-5")
+        let pull = button("github-pr-8")
+        XCTAssertTrue(issue.label.contains("Keep the first workspace"))
+        XCTAssertTrue(pull.label.contains("Group worktrees"))
+        capture("GitHub tasks", fold: false, fullDisplay: true)
+        pull.tap()
+        XCTAssertTrue(button("github-web").isHittable)
+        XCTAssertFalse(app.buttons["github-change"].exists)
+        try XCTUnwrap(app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable })
+            .tap()
+        issue.tap()
+        button("github-link").tap()
+        XCTAssertTrue(button("github-unlink").isHittable)
+        let change = button("github-change")
+        change.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.label.contains("team/Orbit#5"))
+        capture("Confirm shared issue change", fold: false, fullDisplay: true)
+        alert.buttons["Cancel"].tap()
+        XCTAssertEqual(change.label, "Close issue")
+        change.tap()
+        alert.buttons["Close issue"].tap()
+        XCTAssertTrue(change.wait(for: \.label, toEqual: "Reopen issue", timeout: 6))
+        change.tap()
+        alert.buttons["Reopen issue"].tap()
+        XCTAssertTrue(change.wait(for: \.label, toEqual: "Close issue", timeout: 6))
+        try XCTUnwrap(app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable })
+            .tap()
+        button("Close").tap()
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        button("rail-board").tap()
+        let card = button("board-card-Projects")
+        XCTAssertTrue((card.value as? String)?.contains("team/Orbit#5") == true)
+        XCTAssertTrue((card.value as? String)?.contains("In progress") == true)
+        // A local link can outlive the issue or the repository. Removing
+        // it here must not require another GitHub listing.
+        button("board-move-Projects").tap()
+        button("Unlink from workspace").tap()
+        let unlinked = expectation(for: NSPredicate(format: "NOT (value CONTAINS 'team/Orbit#5')"), evaluatedWith: card)
+        wait(for: [unlinked], timeout: 5)
+        XCTAssertTrue((card.value as? String)?.contains("In progress") == true)
+    }
+
+    func testPhoneWorkspaceTabsReachEveryPaneWithoutOpeningASheet() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Use a phone display.") }
+        try start()
+        let overview = button("terminal-overview")
+        let home = button("workspace-tab-1")
+        let working = button("workspace-tab-2")
+        let review = button("workspace-tab-3")
+        XCTAssertTrue(home.isSelected)
+        let context = try XCTUnwrap(overview.value as? String)
+        XCTAssertTrue(context.contains("Projects") && context.contains("main"))
+        for tab in [home, working, review, button("workspace-new-terminal")] {
+            XCTAssertTrue(tab.isHittable, tab.identifier)
+            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
+        }
+        XCTAssertTrue((working.value as? String)?.contains("Working") == true)
+        XCTAssertTrue((review.value as? String)?.contains("Needs a reply") == true)
+        capture("Workspace with three tabs")
+        working.tap()
+        XCTAssertTrue(working.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertTrue(overview.label.contains("Keyboard"))
+        let grid = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(grid.isHittable)
+        review.tap()
+        XCTAssertTrue(review.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertTrue(overview.label.contains("Review"))
+        XCTAssertFalse(grid.exists)
+        XCTAssertEqual(button("active-close-terminal").value as? String, "Review")
+        capture("Agent waiting in selected tab")
+        button("workspace-files").tap()
+        XCTAssertTrue(button("project-file-Guide.md").isHittable)
+        button("Close").tap()
+        home.tap()
+        XCTAssertTrue(home.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertTrue(overview.label.contains("Moonship"))
+    }
+
+    func testConsultationTabKeepsItsQuestionAndDraftWhenSwitchingToTerminal() throws {
+        try start()
+        button("agents").tap()
+        let provider = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'local' OR label CONTAINS 'orbit-check' OR label CONTAINS 'codex'")
+        ).firstMatch
+        XCTAssertTrue(provider.waitForExistence(timeout: 5), app.debugDescription)
+        provider.tap()
+        button("orbit-check").tap()
+        app.descendants(matching: .any)["agent-new-tab"].firstMatch.tap()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Ask for a color")
+        button("agent-send").tap()
+        let question = app.staticTexts["Which color?"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 12), app.debugDescription)
+        button("Close").tap()
+        let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).allElementsBoundByIndex
+        let chat = try XCTUnwrap(tab.last)
+        XCTAssertFalse(["workspace-tab-1", "workspace-tab-2", "workspace-tab-3"].contains(chat.identifier))
+        if !chat.isHittable { button("workspace-tab-1").swipeLeft() }
+        chat.tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(chat.isSelected)
+        XCTAssertFalse(app.buttons["keyboard"].exists)
+        capture("Consultation in a workspace tab")
+        field.tap()
+        field.typeText("Teal")
+        let terminal = button("show-agent-terminal")
+        XCTAssertTrue(terminal.isHittable)
+        terminal.tap()
+        let id = chat.identifier.replacingOccurrences(of: "workspace-tab-", with: "")
+        let grid = app.descendants(matching: .any)["terminal-canvas-" + id].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5) && grid.isHittable)
+        XCTAssertFalse(field.exists)
+        capture("Terminal behind the same conversation")
+        button("show-agent-chat").tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 6))
+        XCTAssertEqual(field.value as? String, "Teal")
+        let send = button("agent-send")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Teal"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(send.isEnabled)
+        capture("Agent reply without leaving the tab")
+    }
+
+    private func createConversation(_ message: String) -> XCUIElement {
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        button("workspace-new-terminal").tap()
+        let start = button("New conversation")
+        XCTAssertTrue(button("New agent tab").isHittable && button("New terminal").isHittable)
+        capture("Create in this workspace", fold: false)
+        start.tap()
+        let destination = app.staticTexts["conversation-destination"].firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 4))
+        XCTAssertTrue(destination.label.contains("Projects") && destination.label.contains("Studio"))
+        button("agent-provider").tap()
+        button("orbit-check").tap()
+        XCTAssertTrue(field.isHittable)
+        XCTAssertFalse(button("agent-send").isEnabled)
+        field.tap()
+        field.typeText(message)
+        capture("Conversation before sending", fold: false)
+        button("agent-send").tap()
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS %@", message)
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 9), app.debugDescription)
+        XCTAssertTrue(tab.isSelected && tab.isHittable)
+        XCTAssertTrue(button("show-agent-terminal").isHittable)
+        return tab
+    }
+
+    func testProjectSearchReturnsToTheConversationByTitle() throws {
+        try startProjectFixture()
+        let title = "Review checkout discounts"
+        let chat = createConversation(title)
+        let tab = chat.identifier
+        let terminal = tab.replacingOccurrences(of: "workspace-tab-", with: "terminal-")
+        XCTAssertTrue(app.staticTexts["Moonship • ask • " + title].firstMatch.waitForExistence(timeout: 8))
+        let back = app.buttons["BackButton"].firstMatch
+        if back.isHittable { back.tap() }
+        let project = button("project-workspace-Projects")
+        let summary = try XCTUnwrap(project.value as? String)
+        XCTAssertTrue(summary.contains("Working") && summary.contains("Needs a reply"), summary)
+        XCTAssertFalse(app.buttons[terminal].exists)
+        button("project-disclosure-Projects").tap()
+        let session = button(terminal)
+        XCTAssertTrue(session.label.contains(title), session.label)
+        XCTAssertTrue(session.isSelected)
+        capture("Select a named conversation from Projects", fold: false, fullDisplay: true)
+        button("list-search").tap()
+        let search = app.textFields["command-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("discounts main")
+        let match = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 4))
+        capture("Find by question and branch", fold: false)
+        match.tap()
+        XCTAssertTrue(button(tab).isSelected)
+        XCTAssertTrue(button("show-agent-terminal").isHittable)
+    }
+
+    func testFollowUpsStayInTheConversationWithExplicitPermissionForEveryTask() throws {
+        try startProjectFixture()
+        let chat = createConversation("Check timing")
+        let id = chat.identifier
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Check timing"].firstMatch.waitForExistence(timeout: 8))
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        button("Task").tap()
+        XCTAssertTrue(app.staticTexts["May edit files"].firstMatch.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText("Apply blue")
+        button("agent-send").tap()
+        XCTAssertTrue(app.staticTexts["Moonship • assign • Apply blue"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(button(id).isSelected && button("Ask").isSelected)
+        capture("Explicit task in the same conversation")
+        field.tap()
+        field.typeText("Check again")
+        button("agent-send").tap()
+        let latest = app.staticTexts["Moonship • ask • Check again"].firstMatch
+        XCTAssertTrue(latest.waitForExistence(timeout: 8))
+        XCTAssertTrue(button(id).isSelected)
+        capture("Follow up in Ask mode", fold: false)
+        XCTAssertEqual(app.buttons.matching(identifier: "quote-answer").count, 1)
+        XCTAssertTrue(button("quote-answer").isHittable)
+        let earlier = app.buttons.matching(identifier: "earlier-answer-actions").allElementsBoundByIndex
+        try XCTUnwrap(earlier.last(where: \.isHittable)).tap()
+        XCTAssertTrue(button("Read aloud").isHittable)
+        XCTAssertTrue(button("Quote answer").isHittable)
+        button("Copy").tap()
+        XCTAssertLessThanOrEqual(latest.frame.maxY, button("Ask").frame.minY - 6)
+        field.tap()
+        field.typeText("Keep this as a draft")
+        XCTAssertLessThanOrEqual(latest.frame.maxY, button("Ask").frame.minY - 6)
+        XCTAssertTrue(latest.isHittable)
+        capture("Continue typing without obscuring the answer", fold: false)
+    }
+
+    func testNewConversationsFromPlusStayInTheirOwnTabs() throws {
+        try start()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        let first = createConversation("Compare displays")
+        XCTAssertTrue(button("open-table").isHittable)
+        field.tap()
+        field.typeText("Keep this for the display review")
+        let second = createConversation("Ask for a color")
+        XCTAssertTrue(app.staticTexts["Which color?"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(button("agent-send").isEnabled)
+        field.tap()
+        field.typeText("Indigo")
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        let draft = NSPredicate(format: "value == %@", "Keep this for the display review")
+        wait(for: [expectation(for: draft, evaluatedWith: field)], timeout: 5)
+        XCTAssertTrue(app.buttons["open-table"].firstMatch.waitForExistence(timeout: 5))
+        capture("Return to the first agent")
+        second.tap()
+        XCTAssertTrue(app.staticTexts["Which color?"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Indigo")
+        capture("Return to the second agent", fold: false)
+    }
+
+    func testAnAnswerFromAnotherClientRequiresReviewOfTheUnsentFollowUp() throws {
+        try startProjectFixture()
+        let chat = createConversation("Review the colors")
+        let number = try XCTUnwrap(UInt32(chat.identifier.replacingOccurrences(of: "workspace-tab-", with: "")))
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Review the colors"].firstMatch.waitForExistence(timeout: 8))
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        button("Task").tap()
+        field.tap()
+        field.typeText("Keep this draft")
+        // Simulate a second client on the same isolated computer. A new
+        // answer can be ready before the conversation comes back on screen.
+        button("terminal-overview").tap()
+        button("overview-terminal-1").tap()
+        button("keyboard").tap()
+        app.typeText("moonship ask --async @\(number) 'Review another option'\n")
+        button("terminal-overview").tap()
+        button("overview-terminal-\(number)").tap()
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 10))
+        let send = button("agent-send")
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(field.value as? String, "Keep this draft")
+        button("Review draft").tap()
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 5))
+        capture("Review draft beside a changed answer", fold: false)
+        button("Use draft here").tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(button("Ask").isSelected)
+        XCTAssertFalse(app.staticTexts["Moonship • ask • Keep this draft"].exists)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Moonship • ask • Keep this draft"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    func testMentionSuggestsOnlyProjectPathsAndWaitsForSend() throws {
+        try startProjectFixture()
+        button("workspace-new-terminal").tap()
+        button("New conversation").tap()
+        button("agent-provider").tap()
+        button("orbit-check").tap()
+        let field = app.descendants(matching: .any)["agent-message"].firstMatch
+        field.tap()
+        field.typeText("Check @Gui")
+        let path = button("mention-Guide.md")
+        XCTAssertTrue(path.isHittable)
+        assertAboveKeyboard(path)
+        XCTAssertFalse(app.buttons["mention-Window.swift"].exists)
+        capture("Project path suggestions above the keyboard", fold: false)
+        path.tap()
+        XCTAssertTrue(path.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Guide.md"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "Check ")
+        let send = button("agent-send")
+        assertAboveKeyboard(send)
+        XCTAssertFalse(app.staticTexts["# Orbit"].exists)
+        capture("Ready to ask about one path", fold: false)
+        send.tap()
+        let answer = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH 'Moonship • ask • ' AND label CONTAINS '/Guide.md'")
+        ).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(answer.label.contains("Orbit"))
+        field.tap()
+        field.typeText("Review @Win")
+        button("mention-Window.swift").tap()
+        XCTAssertTrue(app.staticTexts["Window.swift"].firstMatch.waitForExistence(timeout: 4))
+        button("Remove from draft").tap()
+        XCTAssertFalse(app.staticTexts["Window.swift"].exists)
+        XCTAssertEqual(field.value as? String, "Review ")
+    }
+
+    func testWideWorkspaceKeepsProjectsTabsAndFilesBesideTheSplit() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Run on an iPad simulator.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try start()
+        capture("Landscape workspace", fold: false, fullDisplay: true)
+        let rail = button("rail-projects")
+        let project = button("project-workspace-Projects")
+        let split = button("workspace-tab-1")
+        XCTAssertTrue(split.isSelected)
+        XCTAssertEqual(split.label, "2 panes")
+        XCTAssertTrue((split.value as? String)?.contains("Moonship") == true)
+        XCTAssertFalse(app.buttons["terminal-1"].exists)
+        let tab = button("workspace-tab-3")
+        let files = button("inspector-files")
+        let guide = button("inspector-file-Guide.md")
+        let first = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let second = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
+        XCTAssertTrue(first.isHittable && second.isHittable && guide.isHittable)
+        XCTAssertLessThanOrEqual(rail.frame.maxX, project.frame.minX)
+        XCTAssertLessThanOrEqual(project.frame.maxX, first.frame.minX)
+        XCTAssertLessThanOrEqual(tab.frame.maxX, files.frame.minX)
+        XCTAssertLessThanOrEqual(second.frame.maxX, guide.frame.minX)
+        let status = app.staticTexts["workspace-status"].firstMatch
+        XCTAssertTrue(status.label.contains("Studio"))
+        XCTAssertGreaterThanOrEqual(status.frame.minY, second.frame.maxY)
+        tab.tap()
+        let title = app.buttons["terminal-overview"].firstMatch
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4))
+        XCTAssertFalse(second.exists)
+        XCTAssertTrue(split.label.contains("Moonship"))
+        XCTAssertFalse(app.buttons["terminal-3"].exists)
+        revealProjectTerminals()
+        XCTAssertTrue(button("terminal-3").isSelected)
+        XCTAssertFalse(button("terminal-1").isSelected)
+        button("project-disclosure-Projects").tap()
+        capture("Selected agent tab", fold: false, fullDisplay: true)
+        button("workspace-tab-1").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4) && second.isHittable)
+        XCTAssertTrue(guide.waitForExistence(timeout: 4))
+        XCTAssertEqual(button("project-add").frame.midY, button("list-search").frame.midY, accuracy: 1)
+        guide.tap()
+        XCTAssertTrue(button("workspace-file-Guide.md").isSelected)
+        let editor = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5) && guide.isHittable)
+        XCTAssertTrue((editor.value as? String)?.contains("Review together") == true)
+        XCTAssertFalse(button("project-save").isEnabled)
+        capture("File from inspector", fold: false, fullDisplay: true)
+        button("close-workspace-file").tap()
+        XCTAssertTrue(split.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertTrue(first.waitForExistence(timeout: 4) && second.isHittable)
+    }
+
+    func testInspectorTracksBranchChangesAndKeepsUnsavedEdits() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+            ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1"
+        else { throw XCTSkip("Run on an iPad with the isolated project files fixture.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try start()
+        let project = button("project-workspace-Projects")
+        let original = project.label
+        let file = button("inspector-file-Current.md")
+        file.tap()
+        let editor = app.textViews["source-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        editor.tap()
+        editor.typeText("Local edit ")
+        let edited = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(edited.contains("Local edit"))
+        button("project-hide").tap()
+        let tab = button("workspace-file-Current.md")
+        button("workspace-tab-1").tap()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText("git switch -q baseline\n")
+        button("keyboard").tap()
+        let branch = expectation(for: NSPredicate(format: "label CONTAINS 'baseline'"), evaluatedWith: project)
+        wait(for: [branch], timeout: 9)
+        XCTAssertTrue(button("inspector-file-Guide.md").exists)
+        XCTAssertTrue(file.waitForNonExistence(timeout: 6))
+        tab.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        XCTAssertEqual(editor.value as? String, edited)
+        XCTAssertFalse(button("project-save").isEnabled)
+        button("workspace-tab-1").tap()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
+        app.typeText("git switch -q -\n")
+        XCTAssertTrue(project.wait(for: \.label, toEqual: original, timeout: 9))
+        button("keyboard").tap()
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        file.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        XCTAssertEqual(editor.value as? String, edited)
+        XCTAssertTrue(button("project-save").isEnabled)
+    }
+
+    func testWorkspaceInspectorExpandsProjectSourcesAndFindsALine() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+            ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1"
+        else { throw XCTSkip("Run on an iPad with the isolated project files fixture.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try start()
+        let sources = button("inspector-folder-Sources")
+        XCTAssertLessThan(sources.frame.maxY, button("inspector-file-Conflict.txt").frame.minY)
+        XCTAssertEqual(sources.value as? String, "Collapsed")
+        sources.tap()
+        button("inspector-folder-Sources/Views").tap()
+        let orbit = button("inspector-file-Sources/Views/Orbit.swift")
+        XCTAssertTrue(orbit.isHittable)
+        XCTAssertEqual(sources.value as? String, "Expanded")
+        capture("Workspace and file tree", fold: false, fullDisplay: true)
+        sources.tap()
+        XCTAssertTrue(orbit.waitForNonExistence(timeout: 4))
+        let search = app.textFields["project-search"].firstMatch
+        // Hit near the edge of the 44 pt field, outside the text glyphs.
+        let center = search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.withOffset(CGVector(dx: 0, dy: -20)).tap()
+        app.typeText("orb:3")
+        XCTAssertTrue(orbit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        orbit.tap()
+        let position = app.staticTexts["project-position"].firstMatch
+        XCTAssertTrue(position.wait(for: \.label, toEqual: "Ln 3, Col 1", timeout: 5))
+        capture("Read a source file beside the inspector", fold: false, fullDisplay: true)
+        search.tap()
+        app.typeText(XCUIKeyboardKey.delete.rawValue + "1")
+        XCTAssertTrue(orbit.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        orbit.tap()
+        XCTAssertTrue(position.wait(for: \.label, toEqual: "Ln 1, Col 1", timeout: 5))
+        button("close-workspace-file").tap()
+        XCTAssertTrue(button("workspace-tab-1").isSelected)
+    }
+
+    func testReviewAndInspectServicesBesideTheWorkspace() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Run on an iPad simulator.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try start()
+        let terminal = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        button("inspector-changes").tap()
+        let working = button("inspector-working-Window.swift")
+        XCTAssertTrue(working.isHittable && terminal.isHittable)
+        capture("Changes beside terminal", fold: false, fullDisplay: true)
+        working.tap()
+        XCTAssertTrue(button("patch-search").isHittable)
+        button("Close").tap()
+        // With the file tree fixture, the untracked source files push
+        // the staged section below the fold.
+        XCTAssertTrue(working.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let staged = app.buttons["inspector-staged-Window.swift"].firstMatch
+        if !staged.exists || !staged.isHittable {
+            app.collectionViews.containing(.button, identifier: working.identifier).firstMatch.swipeUp()
+        }
+        XCTAssertTrue(staged.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        staged.tap()
+        XCTAssertTrue(button("patch-search").isHittable)
+        button("Close").tap()
+        button("inspector-servers").tap()
+        XCTAssertTrue(button("running-server").isHittable)
+        XCTAssertTrue(terminal.isHittable)
+        capture("Workspace servers", fold: false, fullDisplay: true)
+        button("inspector-ports").tap()
+        XCTAssertTrue(button("inspector-manage-ports").isHittable)
+        let original = terminal.frame
+        button("inspector-hide").tap()
+        XCTAssertTrue(button("inspector-show").isHittable)
+        XCTAssertGreaterThan(terminal.frame.width, original.width)
+        button("inspector-show").tap()
+        XCTAssertTrue(button("inspector-ports").isSelected)
+        button("inspector-files").tap()
+        XCTAssertTrue(button("inspector-file-Guide.md").isHittable)
+        XCTAssertTrue(terminal.isHittable)
+    }
+
     func testDirectSidebarInTurkish() throws {
         try useDirectOnly(turkish: true)
         backgroundAndReturn()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 10), app.debugDescription)
         try switchFromSidebar()
+    }
+
+    private func revealProjectTerminals() {
+        let disclosure = button("project-disclosure-Projects")
+        if ["Show terminals", "Terminalleri göster"].contains(disclosure.label) { disclosure.tap() }
     }
 
     private func switchFromSidebar() throws {
@@ -2543,17 +4496,22 @@ final class Flows: XCTestCase {
             let back = app.buttons["BackButton"].firstMatch
             let compact = back.exists && back.isHittable
             let row = app.buttons["terminal-\(id)"].firstMatch
+            let list = app.scrollViews["terminal-list-scroll"].firstMatch
             if compact {
                 back.tap()
                 XCTAssertTrue(active.waitForNonExistence(timeout: 4), app.debugDescription)
-            } else if !row.exists || !row.isHittable {
+            } else if !list.isHittable {
                 connectSimulatedKeyboard()
                 app.typeKey("s", modifierFlags: [.command, .control])
             }
-            let list = app.scrollViews["terminal-list-scroll"].firstMatch
             let footer = app.buttons["list-computers"].firstMatch
             XCTAssertTrue(footer.waitForExistence(timeout: 4) && list.exists, app.debugDescription)
-            XCTAssertLessThanOrEqual(list.frame.maxY, footer.frame.minY + 1)
+            revealProjectTerminals()
+            if app.buttons["rail-projects"].firstMatch.exists {
+                XCTAssertLessThanOrEqual(footer.frame.maxX, list.frame.minX + 1)
+            } else {
+                XCTAssertLessThanOrEqual(list.frame.maxY, footer.frame.minY + 1)
+            }
             // Long-lived helpers may push the next session below the fold.
             // Reveal it before the only tap. A partially visible row can
             // be marked hittable with its center behind a toolbar.
@@ -2568,7 +4526,7 @@ final class Flows: XCTestCase {
             }
             XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isHittable, app.debugDescription)
             XCTAssertGreaterThanOrEqual(row.frame.minY + 1, list.frame.minY)
-            XCTAssertLessThanOrEqual(row.frame.maxY, footer.frame.minY + 1)
+            XCTAssertLessThanOrEqual(row.frame.maxY, list.frame.maxY + 1)
             capture("Sidebar before " + title)
             row.tap()
             XCTAssertTrue(active.waitForExistence(timeout: 4), app.debugDescription)
@@ -2588,7 +4546,10 @@ final class Flows: XCTestCase {
         let echo = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
         let received = expectation(for: NSPredicate(format: "value CONTAINS %@", String(token)), evaluatedWith: echo)
         wait(for: [received], timeout: 5)
-        capture("Sidebar receiving terminal")
+        if capture("Sidebar receiving terminal") {
+            XCTAssertEqual(button("terminal-overview").label, "Keyboard, Studio")
+            XCTAssertTrue(try XCTUnwrap(echo.value as? String).contains(token))
+        }
         choose(2, "Keyboard")
         choose(3, "Review")
         choose(1, "Moonship")
@@ -3058,7 +5019,9 @@ final class Flows: XCTestCase {
         capture("Settings TR")
         button("Kapat").tap()
         button("terminal-menu").tap()
-        let computers = visibleButton("Bilgisayarlar")
+        // The iPad rail has its own Computers button behind the sheet.
+        let computers = visibleButton("workspace-computers")
+        XCTAssertEqual(computers.label, "Bilgisayarlar")
         XCTAssertGreaterThanOrEqual(computers.frame.height, 44)
         capture("Workspace destinations TR")
         computers.tap()
@@ -3157,6 +5120,55 @@ final class Flows: XCTestCase {
         button("live-release").tap()
         XCTAssertTrue(input.waitForNonExistence(timeout: 4))
         button("live-close").tap()
+    }
+
+    func testWorkspaceToolGroupsInTurkish() throws {
+        try start(turkish: true)
+        button("terminal-menu").tap()
+        let groups = [
+            ("workspace-project-tools", ["workspace-board", "workspace-tasks", "workspace-bots", "terminal-new"]),
+            ("workspace-file-tools", ["project-open", "workspace-servers", "workspace-ports"]),
+            ("workspace-computer-tools", ["remote-desktop", "workspace-computers", "terminal-settings"]),
+        ]
+        var bottom: CGFloat = 0
+        for (id, controls) in groups {
+            let group = app.otherElements[id].firstMatch
+            XCTAssertTrue(group.waitForExistence(timeout: 4), id)
+            XCTAssertGreaterThanOrEqual(group.frame.minY, bottom)
+            bottom = group.frame.maxY
+            for name in controls {
+                let control = group.buttons[name].firstMatch
+                XCTAssertTrue(control.isHittable, name)
+                XCTAssertGreaterThanOrEqual(control.frame.width, 44, name)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 44, name)
+            }
+        }
+        capture("Workspace tools in Turkish", fold: false, fullDisplay: true)
+        button("workspace-board").tap()
+        XCTAssertTrue(button("board-card-Projects").isHittable)
+    }
+
+    func testWorkspaceToolsInLargeTurkishText() throws {
+        try start(turkish: true, large: true)
+        button("terminal-menu").tap()
+        XCTAssertTrue(button("workspace-commands").isHittable)
+        capture("Workspace tools TR large text", fold: false, fullDisplay: true)
+        // The iPad status bar also names the computer and project behind the sheet.
+        let tools = presentedContent()
+        let computer = tools.staticTexts["Studio"].firstMatch
+        let project = tools.staticTexts["Projects"].firstMatch
+        XCTAssertTrue(computer.isHittable && project.isHittable)
+        XCTAssertGreaterThanOrEqual(project.frame.minY, computer.frame.maxY)
+        for name in [
+            "workspace-board", "workspace-tasks", "workspace-bots", "project-open", "workspace-servers",
+            "remote-desktop", "workspace-computers", "terminal-settings",
+        ] {
+            let control = visibleButton(name)
+            XCTAssertFalse(control.label.isEmpty, name)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, name)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, name)
+        }
+        capture("Workspace tools TR large text bottom", fold: false, fullDisplay: true)
     }
 
     func testTerminalOptions() throws {
@@ -3261,6 +5273,16 @@ final class Flows: XCTestCase {
         capture("Attention drawer")
         entry.tap()
         XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
+        if back.isHittable {
+            // The attention shortcut and the expanded workspace must point to
+            // the same terminal, even when their labels look identical.
+            back.tap()
+            revealProjectTerminals()
+            let review = button("terminal-3")
+            XCTAssertTrue(review.isSelected && review.label.contains("Review"))
+            review.tap()
+            XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5))
+        }
     }
 
     func testActivityFilter() throws {
@@ -3621,10 +5643,11 @@ final class Flows: XCTestCase {
         let row = app.buttons["terminal-2"].firstMatch
         if back.exists && back.isHittable {
             back.tap()
-        } else if !row.exists || !row.isHittable {
+        } else if !app.scrollViews["terminal-list-scroll"].firstMatch.isHittable {
             connectSimulatedKeyboard()
             app.typeKey("s", modifierFlags: [.command, .control])
         }
+        revealProjectTerminals()
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         capture("List close buttons")
         let close = button("row-close-2")

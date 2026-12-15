@@ -27,6 +27,7 @@ static std::map<unsigned, GdkRectangle> frames;
 static bool testing, isolatedProfile, started, failed, bridged, bound, switching;
 bool browserQuitting;
 static std::vector<P> pages;
+static std::map<int, cef_browser_t *> admin;
 static P selected, adopting;
 static int nextNumber, toolsFor;
 static void *library;
@@ -45,6 +46,8 @@ double monotonic() { return g_get_monotonic_time() / 1e6; }
 API(cef_api_hash);
 API(cef_initialize);
 API(cef_shutdown);
+API(cef_run_message_loop);
+API(cef_quit_message_loop);
 API(cef_do_message_loop_work);
 API(cef_browser_host_create_browser_sync);
 API(cef_string_userfree_utf16_free);
@@ -98,8 +101,6 @@ template <typename T> T *lend(Handler<T> &h) {
 }
 } // namespace
 
-static Handler<cef_app_t> application;
-static Handler<cef_browser_process_handler_t> pump;
 static Handler<cef_client_t> client;
 static Handler<cef_life_span_handler_t> life;
 static Handler<cef_display_handler_t> display;
@@ -163,9 +164,9 @@ std::string uuid() {
   return out;
 }
 
-void after(unsigned milliseconds, std::function<void()> work) {
+unsigned after(unsigned milliseconds, std::function<void()> work) {
   auto *boxed = new std::function<void()>(std::move(work));
-  g_timeout_add_full(
+  return g_timeout_add_full(
       G_PRIORITY_DEFAULT, milliseconds,
       [](gpointer data) -> gboolean {
         (*(std::function<void()> *)data)();
@@ -221,90 +222,30 @@ static void fitBrowser();
 static P newPage(unsigned anchor, const std::string &url, std::string &error, bool internal);
 static void enroll(const P &page);
 
-// Integrate with GLib's main loop. Coalesce redundant deadlines, keeping
-// earlier work. There is no periodic timer on a terminal at rest.
-static gint64 deadline;
-static guint pumpSource;
-static bool working, runAgain;
-static gboolean pumpWork(gpointer);
-static void arm(gint64 due, bool again) {
-  if (!started || (deadline && deadline <= due))
+// Chromium's Linux loop dispatches GTK sources on the same GLib context.
+// Enter it once, after the event that opened the first page returns. Leave
+// it running across tab closes so that the next page can reuse the profile.
+static bool inBrowserLoop;
+static gint64 closeDeadline;
+static void runBrowserLoop() {
+  if (!started || browserQuitting)
     return;
-  deadline = due;
-  if (pumpSource)
-    g_source_remove(pumpSource);
-  gint64 now = g_get_monotonic_time();
-  guint wait = due > now ? (guint)((due - now + 999) / 1000) : 0;
-  // The hidden test window draws from an idle of this priority. A visible
-  // window must still lay out and draw between back-to-back Chromium work.
-  int priority = again && !testing ? G_PRIORITY_HIGH_IDLE + 25 : G_PRIORITY_HIGH_IDLE;
-  pumpSource = wait ? g_timeout_add_full(priority, wait, pumpWork, nullptr, nullptr)
-                    : g_idle_add_full(priority, pumpWork, nullptr, nullptr);
+  inBrowserLoop = true;
+  fn_cef_run_message_loop();
+  inBrowserLoop = false;
 }
-static gboolean pumpWork(gpointer) {
-  pumpSource = 0;
-  deadline = 0;
-  if (!started)
-    return G_SOURCE_REMOVE;
-  if (working) {
-    runAgain = true;
-    return G_SOURCE_REMOVE;
-  }
-  working = true;
-  fn_cef_do_message_loop_work();
-  working = false;
-  if (runAgain) {
-    runAgain = false;
-    arm(g_get_monotonic_time(), true);
-  }
-  return G_SOURCE_REMOVE;
-}
-// Chromium calls this from any thread.
-static void CEF_CALLBACK schedule(cef_browser_process_handler_t *, int64_t delay) {
-  gint64 due = g_get_monotonic_time() + CLAMP(delay, 0, 60000) * 1000;
-  if (g_main_context_is_owner(g_main_context_default())) {
-    if (working && delay <= 0)
-      runAgain = true;
-    else
-      arm(due, false);
-    return;
-  }
-  g_main_context_invoke_full(
-      nullptr, G_PRIORITY_HIGH_IDLE,
-      [](gpointer data) -> gboolean {
-        arm(*(gint64 *)data, false);
-        return G_SOURCE_REMOVE;
-      },
-      new gint64(due), [](gpointer data) { delete (gint64 *)data; });
-}
-// A sleeping page can defer its wakeup. Bound the interval while a
-// command is pending or a page is starting or closing.
-static bool assisting;
-static int remaining;
-static void pumpStep() {
-  assisting = false;
-  if (!started)
-    return;
-  if (remaining > 0)
-    remaining--;
-  bool needed = remaining > 0 || browserQuitting;
-  for (auto &p : pages)
-    if (p->response || captureBusy(p))
-      needed = true;
-  arm(g_get_monotonic_time(), false);
-  if (needed) {
-    assisting = true;
-    after(25, pumpStep);
+
+static void leaveBrowserLoop() {
+  if (inBrowserLoop) {
+    inBrowserLoop = false;
+    fn_cef_quit_message_loop();
   }
 }
-void assistPump() {
-  remaining = 40;
-  if (!assisting)
-    pumpStep();
-}
-void assistCapture() {
-  if (!assisting)
-    pumpStep();
+
+// Quit from the last OnBeforeClose, including Chrome's extension windows.
+static void checkTermination() {
+  if (browserQuitting && pages.empty() && admin.empty())
+    leaveBrowserLoop();
 }
 
 std::vector<P> group(unsigned anchor) {
@@ -353,18 +294,17 @@ static void present(const P &page) {
     detach(page);
     return;
   }
-  bool shown = page->attached;
   showPane(page, r);
-  if (!shown)
-    assistPump();
   if (page->focusWhenShown && !testing)
     focusPane(page, page->address.empty() || page->address == "about:blank");
   page->focusWhenShown = false;
+  captureReattach(page);
   if (page->markWhenShown) {
-    page->markWhenShown = false;
     soon([page] {
-      if (page->attached)
+      if (page->markWhenShown && page->attached) {
+        page->markWhenShown = false;
         page->perform("annotate");
+      }
     });
   }
 }
@@ -400,6 +340,7 @@ void hidePane(const P &page) {
     return;
   page->focusWhenShown = false;
   detach(page);
+  captureDismiss(page);
   pane(page->anchor, PaneHide);
   focusTerminal();
 }
@@ -424,9 +365,6 @@ void switchPage(int delta) {
       i = j;
   tabs[(i + delta + count) % count]->activate(true);
 }
-
-// Chromium leaves its work thread before the App shuts it down.
-static void checkTermination() {}
 
 std::string hostName(const std::string &url) {
   GUri *uri = g_uri_parse(url.c_str(), G_URI_FLAGS_PARSE_RELAXED, nullptr);
@@ -469,7 +407,6 @@ bool webDocument(const std::string &url) {
 
 // ---- Chromium callbacks -------------------------------------------------
 
-static cef_browser_process_handler_t *CEF_CALLBACK getPump(cef_app_t *) { return lend(pump); }
 static cef_life_span_handler_t *CEF_CALLBACK getLife(cef_client_t *) { return lend(life); }
 static cef_display_handler_t *CEF_CALLBACK getDisplay(cef_client_t *) { return lend(display); }
 static cef_load_handler_t *CEF_CALLBACK getLoads(cef_client_t *) { return lend(loads); }
@@ -665,7 +602,10 @@ static void CEF_CALLBACK addressChanged(cef_display_handler_t *, cef_browser_t *
   if (!page)
     return;
   page->picked = 0;
-  page->address = text(url);
+  std::string next = text(url);
+  if (next != page->address)
+    captureDismiss(page);
+  page->address = std::move(next);
   if (!webDocument(page->address)) {
     page->console.clear();
     page->network.clear();
@@ -788,8 +728,11 @@ static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *bro
   bool typed = page && page->internal;
   if (page && !redirect)
     page->internal = false;
-  return !(webURL(url) || url == "about:blank" || prefixed(url, "blob:") || inspector ||
-           (internal && (gesture || fromChrome || typed)));
+  bool allowed = webURL(url) || url == "about:blank" || prefixed(url, "blob:") || inspector ||
+                 (internal && (gesture || fromChrome || typed));
+  if (page && allowed)
+    captureDismiss(page);
+  return !allowed;
 }
 // A modified click asks for another tab. Keep it in this pane.
 static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *browser,
@@ -1187,7 +1130,6 @@ static std::string language(const std::string &locales, std::string &accept) {
 // profile but outside the page registry, the CDP observer and agent commands.
 static Handler<cef_client_t> adminClient;
 static Handler<cef_life_span_handler_t> adminLife;
-static std::map<int, cef_browser_t *> admin;
 static void CEF_CALLBACK adminCreated(cef_life_span_handler_t *, cef_browser_t *browser) {
   admin.emplace(browser->get_identifier(browser), browser);
 }
@@ -1198,6 +1140,7 @@ static void CEF_CALLBACK adminClosed(cef_life_span_handler_t *, cef_browser_t *b
     admin.erase(it);
   }
   releaseCEF(browser);
+  checkTermination();
 }
 static cef_life_span_handler_t *CEF_CALLBACK getAdminLife(cef_client_t *) {
   return lend(adminLife);
@@ -1232,7 +1175,6 @@ static void extensions(bool manage) {
   if (!b && !testing)
     noticeSheet("Could not open Chromium", "The extension window could not be created.");
   releaseCEF(b);
-  assistPump();
 }
 
 static std::string startChromium() {
@@ -1269,6 +1211,8 @@ static std::string startChromium() {
     return "Incompatible Chromium framework";
   LOAD(cef_initialize);
   LOAD(cef_shutdown);
+  LOAD(cef_run_message_loop);
+  LOAD(cef_quit_message_loop);
   LOAD(cef_do_message_loop_work);
   LOAD(cef_browser_host_create_browser_sync);
   LOAD(cef_string_userfree_utf16_free);
@@ -1277,8 +1221,6 @@ static std::string startChromium() {
   LOAD(cef_string_list_free);
 #undef LOAD
 
-  init(application);
-  init(pump);
   init(client);
   init(adminClient);
   init(adminLife);
@@ -1296,8 +1238,6 @@ static std::string startChromium() {
   init(downloads);
   init(finds);
   init(observer);
-  application.value.get_browser_process_handler = getPump;
-  pump.value.on_schedule_message_pump_work = schedule;
   client.value.get_life_span_handler = getLife;
   client.value.get_display_handler = getDisplay;
   client.value.get_load_handler = getLoads;
@@ -1371,7 +1311,6 @@ static std::string startChromium() {
   cef_settings_t options = {};
   options.size = sizeof(options);
   options.no_sandbox = 0;
-  options.external_message_pump = 1;
   options.windowless_rendering_enabled = 1;
   options.remote_debugging_port = 0;
   options.disable_signal_handlers = 1;
@@ -1389,9 +1328,11 @@ static std::string startChromium() {
   options.log_file = log.s;
   options.locale = locale.s;
   options.accept_language_list = languages.s;
-  started = fn_cef_initialize(&argv, &options, lend(application), nullptr);
+  started = fn_cef_initialize(&argv, &options, nullptr, nullptr);
   free(exe);
-  if (!started)
+  if (started)
+    soon(runBrowserLoop);
+  else
     failed = true;
   return started ? "" : "Chromium initialization failed";
 }
@@ -1404,7 +1345,6 @@ static void enroll(const P &page) {
   pages.push_back(page);
   // A page starts asleep. Showing it or driving it wakes it.
   page->host->was_hidden(page->host, 1);
-  assistPump();
   if (group(page->anchor).size() == 1)
     pane(page->anchor, PaneRegister);
   page->ensureObserver();
@@ -1502,6 +1442,7 @@ void Page::activate(bool focus) {
       side = previous->side;
       switching = true;
       detach(previous);
+      captureDismiss(previous);
       switching = false;
     }
     current[anchor] = self;
@@ -1532,10 +1473,8 @@ void Page::newTab() {
   page->activate(true);
 }
 void Page::requestClose() {
-  if (host) {
+  if (host)
     host->close_browser(host, 0);
-    assistPump();
-  }
 }
 // The address row accepts an address or a search, as Chrome's does.
 void Page::navigate(const std::string &typed) {
@@ -1564,14 +1503,12 @@ void Page::navigate(const std::string &typed) {
     frame->load_url(frame, Wide(url));
     releaseCEF(frame);
   }
-  assistPump();
 }
 void Page::zoom(int direction) {
   if (!host)
     return;
   zoomLevel = direction ? CLAMP(zoomLevel + direction * 0.5, -4.0, 5.0) : 0;
   host->set_zoom_level(host, zoomLevel);
-  assistPump();
 }
 void Page::find(const std::string &needle, bool forward, bool next) {
   if (host && !needle.empty())
@@ -1656,7 +1593,6 @@ void Page::perform(const std::string &op) {
     gtk_uri_launcher_launch(launcher, browserWindow(), nullptr, nullptr, nullptr);
     g_object_unref(launcher);
   }
-  assistPump();
 }
 // Developer Tools open as a tab of the same pane. Chromium's own tools
 // window would need a display connection of its own.
@@ -1676,7 +1612,6 @@ void Page::inspect() {
   settings.windowless_frame_rate = paneRefresh();
   toolsFor = number;
   host->show_dev_tools(host, &info, lend(client), &settings, nullptr);
-  assistPump();
 }
 
 P openTab(unsigned anchor, const std::string &address) {
@@ -1716,7 +1651,6 @@ void pasteClipboard(const P &page) {
             page->host->ime_commit_text(page->host, Wide(pasted), &none, 0);
           }
           releaseCEF(frame);
-          assistPump();
         }
         g_free(pasted);
       },
@@ -1941,7 +1875,6 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
       p->operatorID = caller;
       p->run(args, done);
     }
-    assistPump();
     return;
   }
   reply("", useCurrent ? "No unique current tab. Use browser list and specify a page id."
@@ -2048,32 +1981,38 @@ void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length
       request, [](gpointer data) { delete (Request *)data; });
 }
 
-// The App calls this once its main loop has ended. Chromium must close
-// each page and write its profile before the process may leave.
-static void quitChromium() {
+// The App asks both loops to stop on the GTK thread. Force closing the
+// pages completes asynchronously, while Chromium still dispatches work.
+static void stopBrowserLoop() {
   if (browserQuitting)
     return;
   browserQuitting = true;
   if (!started)
     return;
+  closeDeadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
   closeAdmin();
   for (auto &page : std::vector<P>(pages)) {
     page->cancel("Moonship is closing");
     if (page->host)
       page->host->close_browser(page->host, 1);
   }
-  // The App's main loop has ended and its handlers must not run again.
-  // Chromium needs only its own work to close a page.
-  gint64 limit = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
-  while ((!pages.empty() || !admin.empty()) && g_get_monotonic_time() < limit) {
+  checkTermination();
+  // Keep shutdown bounded even if a renderer never acknowledges the close.
+  if (inBrowserLoop)
+    after(5000, leaveBrowserLoop);
+}
+
+// GTK has returned. A quit queued with the first open may have prevented
+// the idle from entering Chromium at all. Drain just those early closes
+// without starting a nested GTK loop or dispatching new App events.
+static void quitChromium() {
+  if (!started)
+    return;
+  stopBrowserLoop();
+  while ((!pages.empty() || !admin.empty()) && g_get_monotonic_time() < closeDeadline) {
     fn_cef_do_message_loop_work();
     g_usleep(2000);
   }
-  for (int i = 0; i < 10; i++)
-    fn_cef_do_message_loop_work();
-  if (pumpSource)
-    g_source_remove(pumpSource);
-  pumpSource = 0;
   started = false;
   fn_cef_shutdown();
 }
@@ -2097,6 +2036,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if (!bound)
     return nullptr;
+  if (!strcmp(action, "stop-loop")) {
+    stopBrowserLoop();
+    return "ok";
+  }
   if (!strcmp(action, "quit")) {
     quitChromium();
     return "ok";
@@ -2197,7 +2140,6 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     removePane(anchor);
     if (focused)
       focusTerminal();
-    assistPump();
     return "ok";
   }
   bool clicked = false;
@@ -2281,7 +2223,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("anchor", shown ? shown->anchor : 0u);
   state.set("picking", shown && shown->picking);
   state.set("recording", shown && captureRecording(shown));
+  state.set("capturing", shown && (shown->markWhenShown || captureBusy(shown)));
   state.set("draft", shown && captureDraft(shown));
+  state.set("reviewing", shown && captureReviewing(shown));
   state.set("feedback", shown && captureShared(shown));
   state.set("failure", shown ? captureFailure(shown) : "");
   state.set("barHeight", shown ? stripBarHeight(anchor) : 0);

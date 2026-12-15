@@ -97,7 +97,7 @@ impl Core {
         };
         let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. } | Call::StartIn {tab:true,..});
         let bound = matches!(call,Call::StartIn{..});
-        let human = matches!(call, Call::HumanReply { .. });
+        let human = matches!(call, Call::HumanReply { .. } | Call::Continue { .. });
         if human && owner.is_some() {
             return Err("reply as yourself from the App".into());
         }
@@ -149,6 +149,21 @@ impl Core {
                 let question = Question { agent: format!("@{}", turn.terminal), text, key, ..turn.question.clone() };
                 self.begin_turn(question, Vec::new(), user || human, Some(&id), false)?
             }
+            Call::Continue { parent, id, task, text, key } => {
+                let (turn, _) = control(&id, parent)?;
+                let book = &self.layout.consultations;
+                // Allow a lost acknowledgement to be recovered without
+                // running twice. begin_turn verifies every field of a retry.
+                let retry = book.all().iter().any(|t| t.question.parent == parent && t.question.key == key);
+                if !retry && (book.latest(turn.terminal).is_none_or(|last| last.id != id)
+                    || book.waiting(turn.terminal).is_some()
+                    || book.paused(turn.terminal).next().is_some())
+                {
+                    return Err("the conversation has changed".into());
+                }
+                let question = Question { agent: format!("@{}", turn.terminal), task, text, key, ..turn.question.clone() };
+                self.begin_turn(question, Vec::new(), true, None, false)?
+            }
             Call::Overview => {
                 if owner.is_some() {
                     return Err("a Terminal can only read its own inbox".into());
@@ -192,12 +207,7 @@ impl Core {
             }
             Call::Cancel { parent, id, queued_only } => {
                 control(&id, parent)?;
-                let mut changed = Vec::new();
-                let stopped = self.layout.consultations.stop(&id, queued_only, &mut changed)?;
-                for terminal in changed {
-                    self.wake_helper(terminal);
-                }
-                Reply::Turns(vec![stopped])
+                Reply::Turns(vec![self.stop_turn(&id, queued_only)?])
             }
             Call::Resume { parent, id } => {
                 let (turn, user) = control(&id, parent)?;
@@ -229,7 +239,9 @@ impl Core {
                     }
                     return Ok(None);
                 }
-                Reply::Turns(self.layout.consultations.next(turn.terminal))
+                let mut next = self.layout.consultations.next(turn.terminal);
+                self.projects.prepare(&mut next);
+                Reply::Turns(next)
             }
             Call::Say { task, text, key } => {
                 let turn = helper()?;
@@ -238,12 +250,16 @@ impl Core {
             }
             Call::Report { id, state, answer, ran } => {
                 let turn = helper()?;
-                if turn.id != id
+                let current = turn.id == id;
+                if !current
                     && !self.layout.consultations.all().iter().any(|t| t.terminal == turn.terminal && t.id == id && !t.pending())
                 {
                     return Err("the Helper has moved on to another turn".into());
                 }
                 let finished = self.layout.consultations.finish(&id, state, answer, ran)?;
+                // Reports can be retried after reconnecting. A receipt for a
+                // previous turn must never replace the current bot status.
+                if current { self.projects.record(&finished[0]); }
                 self.changed.insert(finished[0].terminal);
                 self.keep_layout_now();
                 Reply::Turns(finished)
@@ -282,9 +298,12 @@ impl Core {
         next.map(|until| until.saturating_duration_since(Instant::now()))
     }
 
-    fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool, reply_to: Option<&str>, tab: bool) -> Result<Reply, String> {
+    pub(super) fn begin_turn(&mut self, mut question: Question, env: Vec<String>, user: bool, reply_to: Option<&str>, tab: bool) -> Result<Reply, String> {
         question.check()?;
         let parent = question.parent;
+        if parent == 0 && question.task {
+            return Err("Bots can only answer in Ask mode.".into());
+        }
         let book = &self.layout.consultations;
         let follow = match question.target()? {
             consult::Target::Helper(id) => Some(id),
@@ -297,6 +316,15 @@ impl Core {
             let previous = book.latest(id).ok_or("that Terminal is not accepting questions")?;
             if previous.question.parent != parent {
                 return Err("that Helper belongs to another Terminal".into());
+            }
+            if parent == 0 {
+                crate::projects::continue_ask(&previous.question, &mut question)?;
+                if book.current(id).is_some() {
+                    return Err("This bot is working. Wait for the answer or stop the turn first.".into());
+                }
+                if reply_to.is_none() && book.waiting(id).is_some() {
+                    return Err("Reply to the bot’s question first.".into());
+                }
             }
             if !question.model.is_empty() && previous.question.model != question.model {
                 return Err("choose the model when opening a Helper".into());
@@ -348,7 +376,8 @@ impl Core {
                 return Err("invalid Helper environment".into());
             }
             let argv = [self.exe.display().to_string(), "consult-helper".into()];
-            self.open(&argv, &question.cwd, &env, (!tab).then_some(parent)).map_err(|e| e.to_string())?;
+            let workspace = self.projects.workspace_for(&question).map(String::from);
+            self.open_in(&argv, &question.cwd, &env, (!tab).then_some(parent), workspace.as_deref()).map_err(|e| e.to_string())?;
         }
         let turn = Turn {
             id,
@@ -363,9 +392,26 @@ impl Core {
             state,
             answer: String::new(),
         };
+        if let Err(reason) = self.projects.start(&turn) {
+            if follow.is_none() {
+                self.close(terminal);
+                self.keep_layout_now();
+            }
+            return Err(reason);
+        }
         self.layout.consultations.push(turn.clone(), expired);
         self.wake_helper(terminal);
         Ok(Reply::Turns(vec![turn]))
+    }
+
+    pub(super) fn stop_turn(&mut self, id: &str, queued_only: bool) -> Result<Turn, String> {
+        let mut changed = Vec::new();
+        let stopped = self.layout.consultations.stop(id, queued_only, &mut changed)?;
+        self.projects.record(&stopped);
+        for terminal in changed {
+            self.wake_helper(terminal);
+        }
+        Ok(stopped)
     }
 
     fn wake_helper(&mut self, terminal: u32) {

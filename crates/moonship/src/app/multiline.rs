@@ -79,6 +79,53 @@ impl Area {
     }
 }
 
+/// Read-only messages can use native line breaking. Keep byte ranges in
+/// the original string so a large transcript only copies the visible rows.
+pub(super) fn display_lines(text: &str, room: f64) -> Vec<Range<usize>> {
+    FONT.with(|font| lines_in(text, room, font.as_ref(), width))
+}
+
+pub(super) fn lines_in(text: &str, room: f64, font: Option<&Font>, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut base = 0;
+    for paragraph in text.split('\n') {
+        // Invisible trailing spaces should not force the final word onto
+        // another line. Include those bytes in the final range for copying.
+        let visible = paragraph.trim_end_matches([' ', '\t']);
+        if visible.is_empty() {
+            rows.push(base..base + paragraph.len());
+        } else if let Some(ends) = font.and_then(|f| f.line_ends(visible, room)) {
+            let mut start = 0;
+            let mut boundary = 0;
+            let mut clusters = vt::graphemes(paragraph);
+            let ascii = paragraph.is_ascii();
+            for end in ends {
+                // Platform Unicode versions can differ from the terminal's.
+                // Never split a combining sequence or a joined emoji.
+                if !ascii {
+                    while boundary < end {
+                        let Some(next) = clusters.next() else { break };
+                        boundary += next.len();
+                    }
+                } else {
+                    boundary = end.min(paragraph.len());
+                }
+                if boundary > start {
+                    rows.push(base + start..base + boundary);
+                    start = boundary;
+                }
+            }
+        } else {
+            rows.extend(wrap(visible, room, &measure).into_iter().map(|r| base + r.start..base + r.end));
+        }
+        if let Some(last) = rows.last_mut() {
+            last.end = base + paragraph.len();
+        }
+        base += paragraph.len() + 1;
+    }
+    rows
+}
+
 pub(super) fn wrap(text: &str, room: f64, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
@@ -205,6 +252,9 @@ impl Editor {
             self.offset.set(top);
         }
         (self.layout.borrow(), cursor)
+    }
+    pub fn rows(&self, width: i32, scale: f64) -> usize {
+        self.layout(Area::new(Rect {width, height: 0, ..Rect::default()},scale)).0.rows.len()
     }
     fn changed(&mut self) {
         self.column = None;
@@ -418,6 +468,9 @@ impl Editor {
         theme: &Theme,
         placeholder: &str,
     ) -> Rect {
+        self.draw_focused(p, rect, theme, placeholder, true)
+    }
+    pub fn draw_focused(&self, p: &mut Paint<'_, '_>, rect:Rect, theme:&Theme, placeholder:&str, focused:bool) -> Rect {
         let a = Area::new(rect, p.scale);
         let (l, pos) = self.layout(a);
         let top = self.offset.get();
@@ -461,7 +514,7 @@ impl Editor {
                     tint(theme.selection, 255),
                 );
             }
-            if i == focus {
+            if i == focus && focused {
                 caret.x = r.x + l.x(i, pos).round() as i32;
                 caret.y = r.y + (r.height - caret.height) / 2;
                 if self.field.selection().is_none() || !self.field.composing.is_empty() {
@@ -524,6 +577,35 @@ mod tests {
             ["a", "🧑🏽‍💻", "b", "", "e\u{301}", "a", ""]
         );
     }
+    #[test]
+    fn read_only_messages_keep_every_grapheme_and_blank_row_at_any_width() {
+        let text = "İşi seç 🧑🏽‍💻.\n\nملف 🧑🏽‍💻 e\u{301}a\n終わり\n";
+        for points in [1., 30., 100., 900.] {
+            let rows = display_lines(text, points);
+            let strings = rows.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>();
+            assert_eq!(strings.concat(), text.replace('\n', ""));
+            assert_eq!(strings.iter().filter(|s| s.is_empty()).count(), 2);
+            assert_eq!(strings.iter().filter(|s| s.contains("🧑🏽‍💻")).count(), 2);
+            assert!(strings.iter().any(|s| s.contains("e\u{301}")));
+            if points == 900. {
+                assert_eq!(strings.len(), 5);
+            }
+        }
+        assert_eq!(display_lines("", 300.), vec![0..0]);
+    }
+
+    #[test]
+    fn long_transcripts_rewrap_at_words_even_when_a_sentence_spans_a_buffer() {
+        let text = "Ada İstanbul 🌗 Orbit ".repeat(430);
+        let pairs = display_lines(&text, width("Ada İstanbul 🌗 Orbit") + 3.);
+        let rows = pairs.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>();
+        assert_eq!(rows.concat(), text);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.trim_end(), "Ada İstanbul 🌗 Orbit", "row {i} of {}", rows.len());
+        }
+        assert_eq!(display_lines(&text, width(&text) + 10.), vec![0..text.len()]);
+    }
+
     #[test]
     fn replacing_selection_never_truncates_or_overwrites_on_limit() {
         let mut e = Editor::new("Çöz\n问题".into());

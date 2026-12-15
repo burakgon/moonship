@@ -44,10 +44,6 @@ internal class KeyBarHostTest : EmulatorClient() {
         return owner
     }
 
-    private fun recorded(owner: Session) = remoteFiles {
-        it.revision("/home/guest/prompt-events-${owner.id}").bytes().decodeToString().lines().filter(String::isNotBlank)
-    }
-
     @Test fun backspaceAndDragRepeatStopOnReleaseCancelAndPaneSwitch() {
         assumeTrue(options.getString("views") == "yes")
         loginDirect()
@@ -237,6 +233,41 @@ internal class KeyBarHostTest : EmulatorClient() {
         waitFor("keyboard disabled on return") {
             !owner.keyboardVisible() && !owner.keyboard && !sibling.keyboard && owner.view?.inputEnabled == true
         }
+    }
+
+    @Test fun hidingTheKeyboardFillsScrollbackFromTheSameTopRow() = readAcrossKeyboardDismissal("feedback")
+
+    @Test fun continuousOutputCannotPostponeTheResizeUntilTheProgramStops() = readAcrossKeyboardDismissal("feedback-live")
+
+    private fun readAcrossKeyboardDismissal(prompt: String) {
+        assumeTrue(options.getString("views") == "yes")
+        loginDirect()
+        openTerminal()
+        val owner = ui.runOnUiThread { session }
+        fun fitted() = owner.ready && owner.screen?.rows == owner.view?.terminalSize?.rows
+        waitFor("initial terminal size") { !owner.keyboardVisible() && fitted() }
+        val rows = ui.runOnUiThread { owner.screen!!.rows }
+        press("terminal-keyboard")
+        waitFor("keyboard reduces the grid") { owner.keyboardVisible() && fitted() && owner.screen!!.rows < rows }
+        submit("nav-client $prompt")
+        waitFor("full transcript") { "Rate 1 2 3  Input 0" in owner.screen!!.text }
+        ui.runOnUiThread { owner.view!!.scrollToRow(80) }
+        waitFor("a settled page above the feedback") { owner.history?.top == 80L && owner.view!!.visibleText.startsWith("History") }
+        val first = ui.runOnUiThread { owner.view!!.visibleText.lineSequence().first() }
+        val end = ui.runOnUiThread { owner.history!!.end }
+        capture("history-with-keyboard")
+        ui.runOnUiThread { owner.view!!.hideKeyboard() }
+        waitFor("keyboard dismissed") { !owner.keyboardVisible() && owner.view?.terminalSize?.rows == rows }
+        try {
+            waitFor("history fills the taller viewport", 5_000) {
+                fitted() && owner.history?.top == 80L && owner.view!!.visibleText.lines().size >= rows
+            }
+        } finally {
+            capture("history-after-keyboard")
+        }
+        assertEquals(first, ui.runOnUiThread { owner.view!!.visibleText.lineSequence().first() })
+        assertTrue(ui.runOnUiThread { owner.view!!.visibleText.lines()[rows - 1].startsWith("History") })
+        if (prompt == "feedback-live") waitFor("output still arriving") { (owner.history?.end ?: 0) > end }
     }
 
     @Test fun openingAndClosingTheImeKeepsNewKeystrokesInOrder() {

@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -30,6 +31,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +56,9 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     val touch = WorkspaceTouch(this)
     val drag = PaneDrag(fleet, null)
     var actions by mutableStateOf<Target?>(null)
+    var conversation by mutableStateOf<AgentPage?>(null)
+    var launch by mutableStateOf<AgentFolder?>(null)
+    var tabOptions by mutableStateOf<Target?>(null)
     var rename by mutableStateOf<Target?>(null)
     var closing by mutableStateOf<CloseIntent?>(null)
     var clear by mutableStateOf<Target?>(null)
@@ -63,23 +69,28 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var selectPreview by mutableStateOf(false)
 
     val keyBarAvailable get() = fleet.selected === host && !fleet.locked && fleet.panel == null &&
-        !host.overview && actions == null && rename == null && closing == null && clear == null &&
+        !host.overview && actions == null && launch == null && tabOptions == null && rename == null && closing == null && clear == null &&
         paste == null && link == null && composing == null && finding == null && !selectPreview
 
-    fun shortcut(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
-        val terminal = host.selectedSession ?: return false
-        val command = event.isMetaPressed || event.isCtrlPressed && event.isShiftPressed
+    fun tabShortcut(event: KeyEvent): Boolean {
+        if (!keyBarAvailable || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val code = event.keyCode
         if (event.isCtrlPressed && code == KeyEvent.KEYCODE_TAB) {
             relative(if (event.isShiftPressed) -1 else 1)
             return true
         }
         if (event.isAltPressed && !event.isCtrlPressed && code in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) {
-            val next = host.sidebar.ordered.getOrNull(code - KeyEvent.KEYCODE_1) ?: return false
-            host.select(next)
-            return true
+            return selectTab(code - KeyEvent.KEYCODE_1)
         }
+        return false
+    }
+
+    fun shortcut(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+        val terminal = host.selectedSession ?: return false
+        if (tabShortcut(event)) return true
+        val command = event.isMetaPressed || event.isCtrlPressed && event.isShiftPressed
+        val code = event.keyCode
         if (!command) return false
         when (code) {
             KeyEvent.KEYCODE_F -> finding = Target(terminal)
@@ -89,11 +100,11 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             ) fleet.open(ProjectFilesPage(terminal)) else return false
             KeyEvent.KEYCODE_P -> actions = Target(terminal)
             KeyEvent.KEYCODE_B -> fleet.open(Panel.Terminals(host))
-            KeyEvent.KEYCODE_T -> if (host.interactive) host.newTerminal()
+            KeyEvent.KEYCODE_T -> if (host.interactive) host.projects.newTerminal(fleet, terminal)
             KeyEvent.KEYCODE_W -> closing = CloseIntent(Target(terminal))
-            KeyEvent.KEYCODE_D -> if (host.interactive && host.profile.isBridge) host.perform(
-                Request.beside(terminal.id, if (event.isAltPressed) Side.Down else Side.Right, terminal.facts.folder),
-            )
+            KeyEvent.KEYCODE_D -> if (host.interactive && host.profile.isBridge) {
+                host.projects.split(fleet, Target(terminal), if (event.isAltPressed) Side.Down else Side.Right)
+            }
             KeyEvent.KEYCODE_K -> clear = Target(terminal)
             KeyEvent.KEYCODE_I -> if (event.isAltPressed) fleet.open(Mailbox(fleet)) else composing = Target(terminal)
             KeyEvent.KEYCODE_A -> if (host.profile.isBridge) fleet.open(AgentPage(host, terminal))
@@ -107,11 +118,21 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         return true
     }
 
+    private fun selectTab(index: Int): Boolean {
+        val tabs = host.projects.tabs
+        val id = tabs.getOrNull(index)
+        if (id != null) host.select(id)
+        else (host.projects.documents.getOrNull(index - tabs.size) ?: return false).select()
+        return true
+    }
+
     fun relative(offset: Int) {
-        val order = host.sidebar.ordered
-        if (order.size < 2) return
-        val current = order.indexOf(host.selected)
-        host.select(order[(current + offset + order.size) % order.size])
+        val tabs = host.projects.tabs
+        val documents = host.projects.documents
+        val size = tabs.size + documents.size
+        if (size < 2) return
+        val current = host.selectedSession?.document?.let { tabs.size + documents.indexOf(it) } ?: tabs.indexOf(host.selected)
+        selectTab((current + offset + size) % size)
     }
 
     fun paste(session: Session, value: String?) {
@@ -149,17 +170,14 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
     BoxWithConstraints(Modifier.fillMaxSize().paneDrags(state.drag)) {
         val wide = maxWidth >= 598.dp || folded
         LaunchedEffect(wide) { host.expandWorkspace(wide) }
-        val shortcuts = active != null && maxHeight >= 410.dp
-        Column(Modifier.fillMaxSize()) {
-            if (!host.fullScreen) {
-                WorkspaceHeader(state, wide, shortcuts)
-                if (shortcuts) Destinations(fleet, host, LaunchPoint.Workspace)
-                HorizontalDivider(color = ink.hairline)
-            }
+        WorkspaceLayout(state, maxWidth, maxHeight, wide) {
             Status(fleet, host)
             val tree = host.group
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (active != null && tree != null) {
+            Box(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
+                val document = active?.document
+                if (document != null) {
+                    key(document) { WorkspaceEditor(fleet, document) }
+                } else if (active != null && tree != null) {
                     TerminalCanvas(state, tree, Modifier.fillMaxSize().graphicsLayer {
                         val factor = if (reduced || host.overview) 1f else state.touch.scale
                         scaleX = factor
@@ -169,8 +187,17 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                     val preview = host.floating
                     if (preview != null && preview.id !in tree.ids && !host.overview && !host.fullScreen) Floating(preview)
                 } else NoTerminal(fleet, host)
+                if (host.openingTerminal) {
+                    Row(Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .background(ink.raised, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = ink.tint, strokeWidth = 2.dp)
+                        Text(t(R.string.terminal_opening), fontSize = 14.sp, lineHeight = 18.sp)
+                    }
+                }
             }
-            if (active != null) {
+            if (active != null && active.document == null) {
                 val pending = host.pendingClose
                 if (pending != null) Closing(host, pending)
                 val code = active.facts.exitStatus
@@ -185,11 +212,14 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                     code != null || active.ended -> Detail(
                         if (code == null) t(R.string.ended) else t(R.string.terminal_end, code),
                         icon = G.CircleStop, end = {
-                            Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { host.newTerminal() }
+                            Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) {
+                                host.projects.newTerminal(fleet, active)
+                            }
                             Tool(G.X, t(R.string.close), enabled = host.interactive) { state.closing = CloseIntent(Target(active)) }
                         },
                     )
                     state.finding?.session === active -> FindBar(state, active)
+                    active.showChat -> Unit
                     active.history != null -> HistoryBar(state, active)
                     !host.fullScreen || ime -> KeyShelf(state, active, ime)
                 }
@@ -202,10 +232,12 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
         SideEffect { host.cancelClose() }
     }
     WorkspaceDialogs(state)
+    state.launch?.let { WorkspaceLaunch(state, it) }
+    state.tabOptions?.let { TabActions(state, it) }
 }
 
 @Composable
-private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boolean) {
+internal fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boolean) {
     val host = state.host
     val current = host.selectedSession
     val fleet = state.fleet
@@ -256,7 +288,7 @@ private fun WorkspaceHeader(state: WorkspaceState, wide: Boolean, shortcuts: Boo
             Tool(G.Maximize, t(R.string.full_screen), Modifier.testTag("full-screen")) { host.full() }
         }
         if (current != null && (shortcuts || wide)) Tool(G.Plus, t(R.string.new_terminal),
-            enabled = host.interactive) { host.newTerminal() }
+            enabled = host.interactive) { host.projects.newTerminal(fleet) }
         if (current != null) Tool(G.LayoutGrid, t(R.string.terminal_overview), Modifier.testTag("overview")) {
             host.overview(true)
         }
@@ -310,6 +342,10 @@ private fun NoTerminal(fleet: Fleet, host: Computer) {
             }
             Group {
                 if (host.profile.isBridge) {
+                    if (!host.projects.legacy) {
+                        FirstProject(fleet, host)
+                        Rule()
+                    }
                     Detail(t(R.string.agents), Modifier.testTag("first-agents"), icon = G.Bot,
                         subtitle = t(R.string.start_agent_hint)) { fleet.openAgents(host) }
                 }
@@ -479,7 +515,10 @@ private fun Overview(state: WorkspaceState) {
         Top(t(if (state.selectPreview) R.string.float_choose else R.string.terminal_overview),
             androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_count, order.size, order.size), { Tool(G.X, t(R.string.close), onClick = exit) }) {
             Tool(G.List, t(R.string.all_terminals)) { exit(); state.fleet.open(Panel.Terminals(host)) }
-            Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) { exit(); host.newTerminal() }
+            Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) {
+                exit()
+                host.projects.newTerminal(state.fleet)
+            }
         }
         LazyVerticalGrid(
             cells,

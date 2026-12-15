@@ -39,24 +39,7 @@ fn nearest(line: &str, x: f64, b: Bounds) -> usize {
     }
 }
 fn colored(c: &mut Canvas, b: Bounds, r: Rect, x0: i32, line: &str, lang: syntax::Language) {
-    let end = right(b.body);
-    let mut x = x0;
-    for (span, tone) in syntax::lex(lang, line) {
-        if x >= end {
-            break;
-        }
-        let text = visible(&line[span.clone()]);
-        if !text.trim().is_empty() {
-            c.p.text(
-                rect(x, r.y, end - x + c.px(100.), r.height),
-                &text,
-                Style::Diff,
-                Align::Start,
-                tone.ink(c.theme),
-            )
-        }
-        x = x0 + offset(line, span.end, b);
-    }
+    syntax::draw(&mut c.p,c.theme,Rect{x:x0,width:right(b.body)-x0,..r},line,lang);
 }
 impl Editor {
     pub fn locate(&mut self, b: Bounds, x: f64, y: f64, drag: bool, shift: bool, clicks: usize) {

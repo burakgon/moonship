@@ -1,5 +1,5 @@
-//! Fixed destinations above the terminal tree. Never base hit areas on
-//! the number of agents, open projects, connection state or hover.
+//! The rail, inspector and status bar share geometry with the terminal
+//! viewport. Hiding a surface removes its pointer targets too.
 use super::{Bar, Button, Icon, Mark, Rect, Style, Theme, size};
 use crate::app::{
     card::{Paint, tint},
@@ -18,6 +18,16 @@ pub enum Tool {
     Ports,
     Settings,
     Phone,
+    Panel,
+    Search,
+    TerminalList,
+    Board,
+    Tasks,
+    Bots,
+    AddFolder,
+    Back,
+    Forward,
+    Projects,
 }
 
 impl Tool {
@@ -32,6 +42,16 @@ impl Tool {
             Self::Ports => Command::ForwardedPorts,
             Self::Settings => Command::Settings,
             Self::Phone => Command::PairPhone,
+            Self::Panel => Command::ToggleInspector,
+            Self::Search => Command::GoToTerminal,
+            Self::Projects => Command::Projects,
+            Self::TerminalList => Command::TerminalList,
+            Self::Board => Command::Board,
+            Self::Tasks => Command::Tasks,
+            Self::Bots => Command::Bots,
+            Self::AddFolder => Command::OpenFolder,
+            Self::Back => Command::NavigateBack,
+            Self::Forward => Command::NavigateForward,
         }
     }
 
@@ -46,6 +66,16 @@ impl Tool {
             Self::Ports => "Ports",
             Self::Settings => "Settings",
             Self::Phone => "Connect phone",
+            Self::Panel => "Panel",
+            Self::Search => "Search",
+            Self::Projects => "Projects",
+            Self::TerminalList => "Terminals",
+            Self::Board => "Board",
+            Self::Tasks => "Tasks",
+            Self::Bots => "Bots",
+            Self::AddFolder => "Open folder",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
         }
     }
 
@@ -60,13 +90,23 @@ impl Tool {
             Self::Ports => "Manage forwarded ports",
             Self::Settings => "Open Settings",
             Self::Phone => "Connect a phone with Moonship Direct",
+            Self::Panel => "Show or hide the right panel",
+            Self::Search => "Find a terminal or project across computers",
+            Self::Projects => "Show project folders and workspaces",
+            Self::TerminalList => "Show all terminals and helpers in order",
+            Self::Board => "Organize workspaces by stage",
+            Self::Tasks => "GitHub issues and pull requests",
+            Self::Bots => "Local bots and schedules",
+            Self::AddFolder => "Open a project folder",
+            Self::Back => "Navigate back",
+            Self::Forward => "Navigate forward",
         }
     }
 
     pub fn icon(self) -> Icon {
         match self {
             Self::Agents => Icon::Agent,
-            Self::NewAgent => Icon::Plus,
+            Self::NewAgent => Icon::Compose,
             Self::Workspaces => Icon::Workspace,
             Self::Files => Icon::Folder,
             Self::Changes => Icon::Branch,
@@ -74,114 +114,164 @@ impl Tool {
             Self::Ports => Icon::Ports,
             Self::Settings => Icon::Settings,
             Self::Phone => Icon::Phone,
+            Self::Panel => Icon::Inspector,
+            Self::Search => Icon::Search,
+            Self::Projects => Icon::Projects,
+            Self::TerminalList => Icon::Prompt,
+            Self::Board => Icon::Board,
+            Self::Tasks => Icon::Tasks,
+            Self::Bots => Icon::Bot,
+            Self::AddFolder => Icon::Plus,
+            Self::Back => Icon::Left,
+            Self::Forward => Icon::Right,
         }
     }
 }
 
-pub(super) fn list_top(height: i32, scale: f64) -> i32 {
-    let px = |n: f64| (scale * n).round() as i32;
-    if height < px(300.) {
-        return px(size::HEAD);
-    }
-    let rows = if height >= px(540.) {
-        4
-    } else if height >= px(408.) {
-        3
-    } else if height >= px(336.) {
-        2
-    } else {
-        1
-    };
-    px(size::HEAD - 8.) + rows * px(32.) + px(14.)
+pub(super) fn rail_width(height: i32, scale: f64) -> i32 {
+    if height < (230. * scale).round() as i32 { 0 } else { (40. * scale).round() as i32 }
 }
 
-pub(super) fn footer_tools(height: i32, scale: f64) -> i32 {
-    (scale
-        * if cfg!(target_os = "macos") || height < (300. * scale).round() as i32 {
-            70.
-        } else {
-            34.
-        })
-    .round() as i32
+pub(super) fn list_top(height: i32, scale: f64) -> i32 {
+    let points = if height < (230. * scale).round() as i32 {
+        size::HEAD
+    } else if height < (330. * scale).round() as i32 {
+        72.
+    } else {
+        102.
+    };
+    (points * scale).round() as i32
 }
+
 impl Bar {
     pub(super) fn list_top(&self) -> i32 {
         list_top(self.size.1 as i32, self.scale)
     }
 
-    pub(super) fn navigation(&self) -> impl Iterator<Item = (Button, Rect)> {
-        use Tool::*;
-        let px = |n: f64| (self.scale * n).round() as i32;
-        let x = px(size::PAD);
-        let w = self.side() - x * 2;
-        let start = px(size::HEAD - 8.);
-        let side = px(32.);
-        let y = self.size.1 as i32 - px(45.);
-        let height = side - px(2.);
-        let row = |ix| Rect {
-            x,
-            y: start + side * ix,
-            width: w,
-            height,
-        };
-        let half = |ix, second| {
-            let mut r = row(ix);
-            let mid = (w - px(4.)) / 2;
-            if second {
-                r.x += mid + px(4.);
-                r.width -= mid + px(4.);
-            } else {
-                r.width = mid;
-            }
-            r
-        };
-        let last = |ix| Rect {
-            x: x + w - px(32.) - ix * px(36.),
-            y,
-            width: px(32.),
-            height: px(35.),
-        };
-        let available = |r: Rect| r.y + height <= self.list_top() - px(9.);
-        let first = Rect {
-            width: w - side - px(3.),
-            ..row(0)
-        };
-        let plus = Rect {
-            x: x + w - side,
-            width: side,
-            ..row(0)
-        };
-        let compact = self.size.1 < px(408.) as usize;
-        let collapsed = self.size.1 < px(336.) as usize;
-        let narrow = compact && !collapsed;
-        let shown = !self.shelved();
-        let tiny = self.size.1 < px(300.) as usize;
-        [
-            (Agents, if tiny { last(1) } else { first }, true),
-            (NewAgent, plus, !tiny),
-            (Workspaces, row(1), !compact),
-            (Files, half(if narrow { 1 } else { 2 }, false), !collapsed),
-            (Changes, half(if narrow { 1 } else { 2 }, true), !collapsed),
-            (Servers, half(3, false), available(row(3))),
-            (Ports, half(3, true), available(row(3))),
-            (Settings, last(0), y >= self.list_top()),
-            (
-                Phone,
-                last(1),
-                cfg!(target_os = "macos") && y >= self.list_top() && !tiny,
-            ),
-        ]
-        .into_iter()
-        .filter_map(move |(tool, r, include)| {
-            (shown && include && r.width > 0 && r.y + r.height <= self.size.1 as i32)
-                .then_some((Button::Tool(tool), r))
+    pub(super) fn rail_width(&self) -> i32 {
+        rail_width(self.size.1 as i32, self.scale)
+    }
+
+    pub(super) fn rail(&self) -> Option<Rect> {
+        let width = self.rail_width();
+        let y = (36. * self.scale).round() as i32;
+        (!self.shelved() && width > 0).then(|| Rect { x: 0, y, width, height: self.list_bottom() - y })
+    }
+
+    pub fn status_bar(&self) -> Option<Rect> {
+        (!self.shelved()).then(|| Rect {
+            x: 0,
+            y: self.list_bottom(),
+            width: self.size.0 as i32,
+            height: self.size.1 as i32 - self.list_bottom(),
         })
     }
 
-    fn navigation_counts(&self) -> (usize, usize) {
+    pub fn inspector(&self) -> Option<Rect> {
+        let px = |n: f64| (self.scale * n).round() as i32;
+        let edge = self.size.0 as i32;
+        let space = edge - self.side() - px(424.);
+        if self.shelved() || self.inspector_hidden || space < px(220.) || self.list_bottom() < px(240.) {
+            return None;
+        }
+        let width = space.min(px(self.inspector_width));
+        Some(Rect { x: edge - width, y: 0, width, height: self.list_bottom() })
+    }
+
+    pub fn inspector_grip(&self, x: f64, y: f64) -> bool {
+        self.inspector().is_some_and(|panel| {
+            (x - f64::from(panel.x)).abs() < 5. * self.scale && y >= 0. && y < f64::from(panel.height)
+        })
+    }
+
+    pub fn resize_inspector(&mut self, width: f64) -> bool {
+        let room = f64::from(self.size.0 as i32 - self.side()) / self.scale - 424.;
+        let width = width.round().clamp(220., room.clamp(220., 480.));
+        if width == self.inspector_width {
+            return false;
+        }
+        self.inspector_width = width;
+        true
+    }
+
+    pub(super) fn navigation(&self) -> impl Iterator<Item = (Button, Rect)> {
+        use Tool::*;
+        let px = |n: f64| (self.scale * n).round() as i32;
+        let mut buttons = [None; 24];
+        let mut count = 0;
+        let mut push = |tool, r: Rect| {
+            if r.width > 0 && r.height > 0 && r.y >= 0 {
+                buttons[count] = Some((Button::Tool(tool), r));
+                count += 1;
+            }
+        };
+        let side = self.side();
+        let bottom = self.list_bottom();
+        let right = self.size.0 as i32;
+        let dock = self.inspector();
+        if let Some(rail) = self.rail() {
+            let r = self.button(Button::Computers);
+            if r.x - 2 * r.width >= px(103.) {
+                push(Back, Rect {x:r.x - 2 * r.width, ..r});
+                push(Forward, Rect {x:r.x - r.width, ..r});
+            }
+            let square = |y| Rect { x: px(4.), y, width: px(32.), height: px(32.) };
+            push(Projects, square(rail.y));
+            push(Agents, square(rail.y + px(36.)));
+            if rail.height >= px(190.) {
+                push(Board, square(rail.y + px(72.)));
+            }
+            if rail.height >= px(228.) {
+                push(Tasks, square(rail.y + px(108.)));
+            }
+            if rail.height >= px(264.) {
+                push(Bots, square(rail.y + px(144.)));
+            }
+            if rail.height >= px(300.) {
+                push(NewAgent, square(rail.y + px(180.)));
+            }
+            push(Settings, square(bottom - px(36.)));
+            if cfg!(target_os = "macos") && rail.height >= px(160.) {
+                push(Phone, square(bottom - px(72.)));
+            }
+            let head = self.list_top() - px(30.);
+            let to = side - px(size::PAD);
+            let button = |i| Rect { x: to - i * px(26.), y: head, width: px(26.), height: px(26.) };
+            push(AddFolder, button(1));
+            push(Workspaces, button(2));
+            push(TerminalList, button(3));
+            if head >= px(70.) {
+                push(
+                    Search,
+                    Rect { x: rail.width + px(8.), y: px(39.), width: side - rail.width - px(18.), height: px(26.) },
+                );
+            }
+        }
+        let tools = [Files, Changes, Servers, Ports];
+        if let Some(panel) = dock {
+            for (i, tool) in tools.into_iter().enumerate() {
+                push(tool, Rect { x: panel.x + px(6. + i as f64 * 34.), y: px(8.), width: px(32.), height: px(30.) });
+            }
+            push(Panel, Rect { x: right - px(38.), y: px(8.), width: px(30.), height: px(30.) });
+        } else {
+            for (i, tool) in tools.into_iter().enumerate() {
+                push(tool, Rect { x: right - px(154. - i as f64 * 30.), y: bottom, width: px(28.), height: px(24.) });
+            }
+            if self.rail().is_none() {
+                push(Agents, Rect { x: right - px(184.), y: bottom, width: px(28.), height: px(24.) });
+            }
+            if self.inspector_hidden && right - side >= px(644.) && bottom >= px(240.) {
+                push(Panel, Rect { x: right - px(34.), y: bottom, width: px(28.), height: px(24.) });
+            }
+        }
+        let shown = !self.shelved();
+        buttons.into_iter().flatten().filter(move |_| shown)
+    }
+
+    pub(super) fn navigation_counts(&self) -> (usize, usize) {
         let (mut waiting, mut active) = self.machines.agent_counts();
         for facts in self.facts.values() {
-            if facts.exited.is_some() {
+            if facts.exited.is_some() || facts.inferred {
                 continue;
             }
             match facts.attention_status() {
@@ -198,102 +288,72 @@ impl Bar {
         let scale = self.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let mut p = Paint { marks, scale };
-        let tint_color = if theme.is_dark() {
-            [154, 190, 255]
-        } else {
-            [37, 86, 174]
-        };
-        let mut y = 0;
+        let accent = theme.accent();
+        let line = px(0.5).max(1);
+        if let Some(rail) = self.rail() {
+            p.fill(rail, 0., tint(c.window, 255));
+            p.fill(Rect { x: rail.width - line, width: line, ..rail }, 0., c.rule);
+            let start = rail.width + px(12.);
+            p.text(
+                Rect { x: start, y: self.list_top() - px(30.), width: self.side() - px(94.) - start, height: px(26.) },
+                if self.project_mode() { "Projects" } else { "Terminals" },
+                Style::Caption,
+                Align::Start,
+                c.secondary,
+            );
+        }
+        if let Some(panel) = self.inspector() {
+            p.fill(Rect { x: panel.x, width: line, ..panel }, 0., c.rule);
+            p.fill(Rect { y: px(43.), height: line, ..panel }, 0., c.rule);
+        }
+        if let Some(line) = self.status_line() {
+            line.draw(self, &mut p, theme);
+        }
         for (button, r) in self.navigation() {
             let Button::Tool(tool) = button else { continue };
-            let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-            let active = self.section == Some(tool);
+            let enabled = match tool {
+                Tool::Back => self.history[0],
+                Tool::Forward => self.history[1],
+                _ => true,
+            };
+            let hover = enabled && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            let active = if matches!(tool,Tool::Files|Tool::Servers|Tool::Ports|Tool::Changes) && self.inspector().is_some()
+                && !matches!(self.section,Some(Tool::Changes|Tool::Servers|Tool::Ports)) {
+                self.inspector_section.unwrap_or(Tool::Files)==tool
+            }else{self.section == Some(tool)
+                || self.section.is_none()
+                    && match tool {
+                        Tool::Projects => self.project_mode(),
+                        Tool::TerminalList => !self.project_mode(),
+                        _ => false,
+                    }};
             if active {
-                p.fill(r, 7., tint(tint_color, 32));
-            } else if hover {
-                p.fill(r, 7., c.tile);
+                p.fill(r, 6., tint(accent, 32));
+            } else if hover || tool == Tool::Search {
+                p.fill(r, 6., if hover { c.tile } else { c.group });
             }
-            let fg = if active { tint_color } else { c.label };
-            let ink = if hover || active { fg } else { c.secondary };
-            if r.width <= px(36.) {
-                p.icon(
-                    r,
-                    tool.icon(),
-                    if tool == Tool::NewAgent {
-                        tint_color
-                    } else {
-                        ink
-                    },
-                );
+            let ink = if !enabled {
+                super::blend(c.window, tint(c.secondary, 94))
+            } else if active {
+                accent
+            } else if hover {
+                c.label
+            } else {
+                c.secondary
+            };
+            if tool == Tool::Search {
+                let key = if cfg!(target_os = "linux") { "Ctrl+Shift+O" } else { "⌘P" };
+                p.find(r, "Quick open", key, ink);
                 continue;
             }
-            let icon_width = px(if r.width < px(104.) { 25. } else { 31. });
-            let mut end = r.x + r.width - px(5.);
+            p.icon(r, tool.icon(), ink);
             if tool == Tool::Agents {
-                let (waiting, working) = self.navigation_counts();
-                let (amount, label, color) = if waiting > 0 {
-                    (waiting, "waiting", c.status[2])
-                } else {
-                    (working, "running", tint_color)
-                };
-                if amount > 0 {
-                    let short = amount >= 100 || r.width < px(171.);
-                    let w = px(if short { 34. } else { 80. });
-                    let count = if amount > 999 {
-                        "999+".into()
-                    } else if short {
-                        amount.to_string()
-                    } else {
-                        format!("{amount} {label}")
-                    };
-                    let badge = Rect {
-                        x: end - w,
-                        y: r.y + (r.height - px(21.)) / 2,
-                        width: w,
-                        height: px(21.),
-                    };
-                    p.fill(badge, 6., tint(color, 27));
-                    p.text(badge, &count, Style::Note, Align::Center, color);
-                    end -= w + px(4.);
+                let (waiting, _) = self.navigation_counts();
+                if waiting > 0 {
+                    let dot = Rect { x: r.x + r.width - px(9.), y: r.y + px(3.), width: px(6.), height: px(6.) };
+                    p.fill(dot, 3., tint(c.status[2], 255));
                 }
             }
-            p.icon(
-                Rect {
-                    width: icon_width,
-                    ..r
-                },
-                tool.icon(),
-                if tool == Tool::Agents {
-                    tint_color
-                } else {
-                    ink
-                },
-            );
-            p.text(
-                Rect {
-                    x: r.x + icon_width,
-                    width: end - r.x - icon_width,
-                    ..r
-                },
-                tool.label(),
-                Style::Entry,
-                Align::Start,
-                fg,
-            );
-            y = y.max(r.y + r.height);
-        }
-        if y > 0 {
-            let left = px(size::PAD + 6.);
-            p.fill(
-                Rect {
-                    x: left,
-                    y: (y + self.list_top()) / 2,
-                    width: self.side() - left * 2,
-                    height: px(0.5).max(1),
-                },
-                0.,
-                c.rule,
-            );
         }
     }
 }

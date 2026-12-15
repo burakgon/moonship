@@ -72,6 +72,11 @@ internal fun ServicesScreen(fleet: Fleet, page: ServicesPage) {
         }
         if (matches == 0 && available.isNotEmpty()) CopyText(t(R.string.no_results))
     }
+    ServerReview(fleet, page)
+}
+
+@Composable
+internal fun ServerReview(fleet: Fleet, page: ServicesPage) {
     page.choice?.let { chosen ->
         val host = chosen.source.host
         val visit = remember(chosen) { WebVisit(host, listOf(SavedPage(chosen.url)), choice = chosen) }

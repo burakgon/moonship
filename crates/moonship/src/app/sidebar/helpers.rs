@@ -24,6 +24,7 @@ impl Bar {
 
     pub fn tip(&self) -> Option<Cow<'_, str>> {
         let (x, y) = self.pointer?;
+        if let Some(tip) = self.project_tip(x,y) { return Some(tip); }
         if let Some(tip) = self.machine_tip(x, y) { return Some(tip); }
         if self.browsers.slots.iter().any(|s| s.divider.contains(x, y)) {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
@@ -89,8 +90,8 @@ impl Bar {
                 }
             }
             Button::Tool(tool) => tool.tip(),
-            Button::Terminals => "Go to Terminal",
-            Button::NewTerminal => "New Terminal",
+            Button::Terminals => "Find a terminal or project",
+            Button::NewTerminal => "Open a terminal, chat, file or browser tab",
             Button::Computers => "Computers",
             Button::Unread => "Show all unread terminals on this computer",
             Button::Commands => {
@@ -100,7 +101,10 @@ impl Bar {
                     "Search Commands (⇧⌘P)"
                 }
             }
-            Button::Update => return None,
+            Button::Update => return Some(match &self.update {
+                Some((_, text, _)) => Cow::Owned(format!("{text} · Review release notes")),
+                None => Cow::Borrowed(concat!("What’s New in Moonship ", env!("CARGO_PKG_VERSION"))),
+            }),
         }))
     }
 
@@ -167,6 +171,9 @@ impl Bar {
 
     pub(super) fn visible_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let mut actions = self.card_buttons(shown);
+        if self.tab_header(shown) {
+            return actions;
+        }
         let mut chips = self.chips(shown, &actions);
         let px = |n: f64| (n * self.scale).round() as i32;
         let end = chips.last().or(actions.last()).map_or(shown.header.x + shown.header.width - px(size::HEADER_X), |(_, r)| r.x - px(size::FOLDER_GAP));
@@ -189,6 +196,7 @@ impl Bar {
 
     fn footer_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let id = shown.id;
+        if self.native_chat(id) { return vec![]; }
         let Some(foot) = self.conversation_footer(id, shown.part) else { return vec![] };
         let px = |n: f64| (n * self.scale).round() as i32;
         let send = Rect { x: foot.x + foot.width - px(94.), y: foot.y + px(9.), width: px(82.), height: px(28.) };
@@ -202,6 +210,7 @@ impl Bar {
     pub(super) fn draw_footer(&self, shown: &Shown, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         use crate::app::card::{Paint, tint};
         let id = shown.id;
+        if self.native_chat(id) { return; }
         let Some(foot) = self.conversation_footer(id, shown.part) else { return };
         let c = &theme.chrome;
         let px = |n: f64| (n * self.scale).round() as i32;
@@ -225,8 +234,11 @@ impl Bar {
             4 => "Turn failed · Check the error above",
             _ => "Type a message to continue",
         };
-        p.fill(Rect { x:foot.x+px(15.), y:foot.y+px(20.), width:px(7.), height:px(7.) }, 4., tint(c.status[state],255));
-        p.text(Rect {x:foot.x+px(30.),width:end-foot.x-px(40.),..foot},hint,Style::Message,Align::Start,c.secondary);
+        let x = foot.x + px(91.);
+        if end - x > px(50.) {
+            p.fill(Rect { x, y:foot.y+px(20.), width:px(7.), height:px(7.) }, 4., tint(c.status[state],255));
+            p.text(Rect {x:x+px(15.),width:end-x-px(25.),..foot},hint,Style::Message,Align::Start,c.secondary);
+        }
     }
 
     /// The open Helper or one on the way to it, even several levels in.
@@ -338,6 +350,7 @@ impl Bar {
         }
         self.machines.shift(offset);
         for rect in self.lines.iter_mut().map(|line| &mut line.rect)
+            .chain(self.places.iter_mut().map(|place| &mut place.rect))
             .chain(self.entries.iter_mut().map(|(_, rect)| rect))
             .chain(&mut self.strip).chain(&mut self.rule).chain(&mut self.room)
         {

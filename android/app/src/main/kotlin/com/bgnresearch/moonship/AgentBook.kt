@@ -24,8 +24,8 @@ internal data class ModelPick(val id: String = "", val effort: String = "") {
     }
 }
 
-/** A draft belongs to one conversation. A clarification also belongs to
- * one receipt. A new question never inherits a previous reply as consent. */
+/** A draft belongs to the question or last turn the author actually saw.
+ * A new message or clarification requires a new review before sending. */
 internal class AgentDraft(val recovery: DraftWriter? = null) {
     val references = FileReferences()
     var input by mutableStateOf(TextFieldState())
@@ -45,13 +45,15 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         private set
     var replyTo by mutableStateOf<String?>(null)
         private set
+    var after by mutableStateOf<String?>(null)
+        private set
     val uncertain get() = !sending && attempt != null
     val editable get() = !sending && attempt == null
     val size get() = text.toByteArray().size
 
     fun savedBody(): DraftBody {
         val previous = attempt ?: prior?.takeIf { it.message.body == text }
-        return DraftBody(text, replyTo, previous, if (attempt != null) start else priorStart)
+        return DraftBody(text, replyTo, previous, if (attempt != null) start else priorStart, after)
     }
 
     fun review(body: DraftBody) {
@@ -60,37 +62,45 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         prior = body.attempt?.takeIf { it.message.body == body.text }
         priorStart = body.start
         replyTo = body.replyTo
+        after = body.after
         input.setTextAndPlaceCursorAtEnd(body.text)
     }
 
-    fun arm(waiting: Turn?) {
-        if (editable && text.isBlank()) replyTo = waiting?.id
+    private fun bind(turn: Turn?) {
+        replyTo = turn?.takeIf { it.waiting }?.id
+        after = turn?.takeUnless { it.waiting }?.id
     }
 
-    fun change(value: String, waiting: Turn? = null) {
+    fun arm(turn: Turn?) {
+        if (editable && text.isBlank()) bind(turn)
+    }
+
+    fun change(value: String, turn: Turn? = null) {
         if (!editable) return
-        if (text.isBlank()) replyTo = waiting?.id
+        if (text.isBlank() || value.isBlank()) bind(turn)
         input.setTextAndPlaceCursorAtEnd(value)
-        if (value.isBlank()) replyTo = waiting?.id
         recovery?.schedule(savedBody())
     }
 
-    fun stale(waiting: Turn?) = text.isNotBlank() && replyTo != waiting?.id
+    fun stale(turn: Turn?) = text.isNotBlank() &&
+        ((replyTo ?: after) != turn?.id || (replyTo != null) != (turn?.waiting == true))
 
-    fun readdress(waiting: Turn?) {
+    fun readdress(turn: Turn?) {
         if (!editable) return
         task = false
-        replyTo = waiting?.id
+        bind(turn)
     }
 
-    fun append(value: String, waiting: Turn? = null) {
-        if (!editable || stale(waiting)) throw LinkException(Failure.Conflict)
-        if (value.isNotEmpty()) change(appendReview(text, value), waiting)
+    fun append(value: String, turn: Turn? = null) {
+        if (!editable || stale(turn)) throw LinkException(Failure.Conflict)
+        if (value.isNotEmpty()) change(appendReview(text, value), turn)
     }
 
     fun prepare(message: AgentMessage, launch: Boolean): AgentAttempt {
         val previous = attempt
-        if (sending || message.body != text || previous != null && (previous.message != message || launch != start)) {
+        if (sending || message.body != text || message.replyTo != replyTo || message.after != after ||
+            previous != null && (previous.message != message || launch != start)
+        ) {
             throw LinkException(Failure.Conflict)
         }
         val next = message.attempt(previous ?: prior?.takeIf { priorStart == launch })
@@ -121,7 +131,7 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         task = false
         input = TextFieldState()
         references.items.clear()
-        replyTo = null
+        bind(null)
         recovery?.schedule(DraftBody(""), immediate = true)
     }
 
@@ -129,7 +139,7 @@ internal class AgentDraft(val recovery: DraftWriter? = null) {
         if (!editable || text.isNotEmpty() || recalled !== turn) return
         task = false
         input.setTextAndPlaceCursorAtEnd(turn.question)
-        replyTo = null
+        bind(turn)
         recalled = null
     }
 }
@@ -159,7 +169,12 @@ internal class AgentBook(private val host: Computer) {
             if (keeper != host.profile.greeting) null else DraftScope.of(host.profile, id, DraftKind.Conversation)
         })
     }
-    fun preview(id: Int) = previews.filter { it.terminal == id }.maxByOrNull(Turn::number)
+    private val byTerminal by derivedStateOf {
+        buildMap<Int, Turn> {
+            for (turn in previews) if ((get(turn.terminal)?.number ?: 0) < turn.number) put(turn.terminal, turn)
+        }
+    }
+    fun preview(id: Int) = byTerminal[id]
     fun receipt(id: Int) = preview(id)?.id ?: latest[id] ?: host.profile.receipts[id]
 
     suspend fun refresh(force: Boolean = false) = lock.withLock {
@@ -172,6 +187,7 @@ internal class AgentBook(private val host: Computer) {
         if (version != host.sidebar.inboxRevision) return@withLock
         support = rows != null
         previews = rows.orEmpty()
+        for (row in previews) host.sessions[row.terminal]?.rememberTitle(row)
         connection = expected
         revision = version
         val active = rows.orEmpty().mapTo(mutableSetOf()) { it.terminal }
@@ -182,6 +198,7 @@ internal class AgentBook(private val host: Computer) {
     }
 
     fun remember(turn: Turn) {
+        host.sessions[turn.terminal]?.rememberTitle(turn)
         latest[turn.terminal] = turn.id
         host.rememberReceipt(turn)
     }
@@ -197,6 +214,15 @@ internal class AgentBook(private val host: Computer) {
         support = null
     }
 }
+
+internal val Session.latestTurn: Turn?
+    get() = if (facts.conversation && host.agents.modern == true) host.agents.preview(id) else null
+
+internal val Session.tabTitle: String
+    get() = facts.name.ifBlank {
+        if (!facts.conversation) facts.label
+        else conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty().ifBlank { facts.label } }
+    }
 
 internal val Turn.statusLabel: Int
     get() = when (state) {
@@ -237,7 +263,7 @@ internal fun Exception.agentMessage(delivery: Boolean = false): Int {
         "malformed request" -> R.string.failure_unsupported
         "the opening Terminal is no longer running", "the Helper is closed" -> R.string.agent_closed
         "that question is no longer waiting for input", "that turn has already ended",
-        "these questions have changed", "this message is no longer queued" -> R.string.agent_changed
+        "these questions have changed", "this message is no longer queued", "the conversation has changed" -> R.string.agent_changed
         "unknown or expired receipt", "unknown receipt" -> R.string.agent_expired
         "too many concurrent tasks, wait for a reply" -> R.string.agent_limit
         "request key already used for a different turn" -> R.string.agent_key_used

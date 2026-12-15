@@ -10,12 +10,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -180,12 +180,15 @@ internal fun AgentIntro(page: AgentPage, compact: Boolean) {
 internal fun MessageEditor(page: AgentPage, short: Boolean, typing: Boolean, send: () -> Unit) {
     val draft = page.draft
     val waiting = page.waiting
-    val stale = draft.stale(waiting)
-    val editable = draft.editable && !page.busy && !stale
+    val stale = draft.stale(page.address)
+    var focused by remember(draft) { mutableStateOf(false) }
+    val editable = page.currentEditor && draft.editable && !page.busy && !stale
     val task = waiting?.task ?: draft.task
     val allowed = page.envelope(start = draft.uncertain && draft.start) != null
+    val mentions = (if (page.isNew) page.parent else page.shown)?.canFindFiles == true && !page.sourceChanged
     val prompt = t(when {
         waiting != null -> R.string.agent_reply
+        mentions -> if (task) R.string.prompt_task_files else R.string.prompt_ask_files
         task -> R.string.prompt_task_hint
         else -> R.string.prompt_ask_hint
     })
@@ -220,7 +223,8 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, typing: Boolean, sen
                     enabled = draft.text.isEmpty() && waiting == null && editable) { Text(t(R.string.agent_recalled)) }
                 Tool(G.Trash, t(R.string.agent_discard), color = ink.danger) { page.dialog = AgentDialog.DiscardRecall }
             }
-            if (!condensed) References(draft.references, draft.text, editable) { draft.change(it, page.waiting) }
+            if (focused && editable && !condensed) ProjectMentions(page)
+            if (!condensed) References(draft.references, draft.text, editable) { draft.change(it, page.address) }
             if (!condensed && draft.size > AgentMessage.MAX_BYTES) CopyText(t(R.string.agent_too_long), color = ink.danger)
             Row(Modifier.fillMaxWidth(), verticalAlignment = if (condensed) Alignment.CenterVertically else Alignment.Bottom) {
                 if (typing) {
@@ -245,8 +249,14 @@ internal fun MessageEditor(page: AgentPage, short: Boolean, typing: Boolean, sen
                         fontSize = 16.sp, lineHeight = 21.sp, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         draft.input, Modifier.fillMaxWidth().testTag("agent-text").semantics { contentDescription = prompt }
+                            .onFocusChanged { focused = it.isFocused }
                             .padding(vertical = if (condensed) 2.dp else 10.dp),
-                        readOnly = !editable, inputTransformation = InputTransformation.maxLengthReject(AgentMessage.MAX_BYTES * 2),
+                        readOnly = !editable,
+                        inputTransformation = InputTransformation {
+                            // An IME edit may arrive before readOnly is recomposed.
+                            if (!page.currentEditor || page.draft !== draft || length > AgentMessage.MAX_BYTES * 2)
+                                revertAllChanges()
+                        },
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
                             condensed || short && tiny -> 1
                             short -> 2
@@ -312,7 +322,11 @@ private fun ProviderButton(page: AgentPage, editable: Boolean, modifier: Modifie
         else -> page.modelSummary?.label() ?: t(R.string.prompt_default_model)
     }
     val enabled = if (page.isNew) editable else !page.draft.sending
-    val action = t(if (page.isNew) R.string.prompt_agent else R.string.agent_choose)
+    val action = t(when {
+        page.embedded -> R.string.options
+        page.isNew -> R.string.prompt_agent
+        else -> R.string.agent_choose
+    })
     val label = if (detail.isBlank()) action else t(R.string.prompt_selection_label, action, name, detail)
     val concise = compact && largeText && page.program == "claude"
     Row(
@@ -320,7 +334,11 @@ private fun ProviderButton(page: AgentPage, editable: Boolean, modifier: Modifie
             .semantics { contentDescription = label }
             .clickable(enabled, role = Role.Button, onClickLabel = action) {
                 focus.clearFocus()
-                page.dialog = if (page.isNew) AgentDialog.Models else AgentDialog.Program
+                page.dialog = when {
+                    page.embedded -> AgentDialog.More
+                    page.isNew -> AgentDialog.Models
+                    else -> AgentDialog.Program
+                }
             }.padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -367,7 +385,7 @@ private fun PermissionChoice(page: AgentPage, editable: Boolean, narrow: Boolean
                     .semantics { contentDescription = note }
                     .selectable(chosen, enabled = editable, role = Role.RadioButton) {
                         if (page.draft === draft && draft.editable && !page.busy &&
-                            page.waiting == null && !draft.stale(null)) draft.task = edit
+                            page.waiting == null && !draft.stale(page.address)) draft.task = edit
                     }.padding(horizontal = 2.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {

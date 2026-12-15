@@ -109,6 +109,18 @@ class TerminalGesturesTest {
         }
     }
 
+    @Test fun anInlinePromptWithFingerScrollbackStillGetsPhysicalWheelEvents() = onMain {
+        TerminalScreen(30, 5, history = TerminalHistory.FULL).use { screen ->
+            val events = object : Events() { override fun preferHistoryForFingerPan() = true }
+            val view = terminalView(screen, events)
+            screen.feed(("line\r\n".repeat(30) + "\u001b[?1002h\u001b[?1006h").encodeToByteArray())
+            assertTrue(mouse(view, MotionEvent.ACTION_SCROLL, 50f, 50f, 1f))
+            assertTrue(events.writes.single().startsWith("\u001b[<64;"))
+            assertTrue(events.wheels.single())
+            assertFalse(view.readingHistory)
+        }
+    }
+
     @Test fun disabledProgramScrollLetsAPreciseWheelReadLocalHistory() = onMain {
         TerminalScreen(30, 5, history = TerminalHistory.FULL).use { screen ->
             screen.feed(("line\r\n".repeat(24) + "\u001b[?1002h\u001b[?1006h").encodeToByteArray())

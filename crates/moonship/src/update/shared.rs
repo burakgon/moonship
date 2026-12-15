@@ -32,6 +32,62 @@ impl fmt::Display for Version {
     }
 }
 
+impl super::Source {
+    /// Plain text for the selected version. This is a separate request from
+    /// either platform's signed update path. Missing notes cannot authorize
+    /// or prevent an update. Do not follow a URL supplied in the feed.
+    pub fn release_notes(&self, version: Version) -> Option<Vec<u8>> {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        const MAX: u64 = 32768;
+        #[cfg(target_os = "macos")]
+        if self.feed != super::FEED {
+            // Ad hoc test builds remain entirely local.
+            let path =
+                Path::new(self.feed.strip_prefix("file://")?).with_file_name("release-notes.md");
+            if !path.is_file() || path.metadata().ok()?.len() > MAX {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .ok()?
+                .take(MAX + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            return (bytes.len() <= MAX as usize).then_some(bytes);
+        }
+        let url = format!(
+            "https://github.com/burakgon/moonship/releases/download/v{version}/release-notes.md"
+        );
+        let mut curl = Command::new("/usr/bin/curl")
+            .args([
+                "--disable",
+                "--silent",
+                "--fail",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "12",
+                "--max-filesize",
+                &MAX.to_string(),
+                "--url",
+                &url,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut bytes = Vec::new();
+        let read = curl.stdout.take()?.take(MAX + 1).read_to_end(&mut bytes);
+        (curl.wait().ok()?.success() && read.is_ok() && bytes.len() <= MAX as usize)
+            .then_some(bytes)
+    }
+}
+
 /// Holds the updates' cache for one update at a time.
 pub struct Lock(#[allow(dead_code)] std::fs::File);
 

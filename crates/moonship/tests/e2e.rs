@@ -25,7 +25,16 @@ impl Moonship {
         // Short on purpose: a Unix socket path must fit in 104 bytes on macOS.
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(env!("CARGO_BIN_EXE_moonship"), dir.join("moonship")).unwrap();
+        let binary = env!("CARGO_BIN_EXE_moonship");
+        let installed = dir.join("moonship");
+        if cfg!(target_os = "linux") {
+            // Only this short-lived child opens the new executable for
+            // writing. A concurrent test forking during the copy cannot
+            // inherit the descriptor and make exec fail with ETXTBSY.
+            assert!(Command::new("/bin/cp").arg(binary).arg(installed).status().unwrap().success());
+        } else {
+            std::fs::copy(binary, installed).unwrap();
+        }
         Self { dir, agents: false }
     }
 
@@ -282,6 +291,14 @@ impl AppWindow {
         let mut child = ms.command(&["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let replies = std::io::BufReader::new(child.stdout.take().unwrap());
         AppWindow { child, replies }
+    }
+
+    /// Exercise individual Terminal rows, including pinned and helper rows,
+    /// with the same menu command that shows them in a window.
+    fn open_terminal_list(ms: &Moonship) -> AppWindow {
+        let mut app = Self::open_app(ms);
+        assert_eq!(app.ask("terminal-list"), "ok");
+        app
     }
 
     fn describe(&mut self) -> Described {
@@ -881,6 +898,13 @@ fn after_a_handoff_no_process_runs_the_old_version() {
 /// The inode of the binary a process is running, as the kernel sees it: an
 /// update renames a new file over the old path, so the old binary lives on
 /// under its own inode for as long as a process runs it.
+#[cfg(target_os = "linux")]
+fn executable_inode(pid: &str) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}/exe")).unwrap().ino()
+}
+
+#[cfg(target_os = "macos")]
 fn executable_inode(pid: &str) -> u64 {
     let out = Command::new("/usr/sbin/lsof").args(["-a", "-p", pid, "-d", "txt", "-F", "i"]).output().unwrap();
     let listing = String::from_utf8(out.stdout).unwrap();
@@ -1057,6 +1081,12 @@ fn finish(mut child: Child, within: Duration) -> std::process::ExitStatus {
 }
 
 /// How many descriptors a process has open.
+#[cfg(target_os = "linux")]
+fn open_descriptors(pid: &str) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().count()
+}
+
+#[cfg(target_os = "macos")]
 fn open_descriptors(pid: &str) -> usize {
     let out = Command::new("/usr/sbin/lsof").args(["-p", pid, "-F", "f"]).output().unwrap();
     let listing = String::from_utf8(out.stdout).unwrap();
@@ -2191,7 +2221,23 @@ fn a_window_draws_each_image_as_it_was_sent_after_the_core_crashes() {
     ms.ok(&["write", &id, "\r"]);
     wait_for_line(&ms, &id, "two", 30);
     app.frame_until(&ms, |pixels| at(pixels, 0, 2) == [255, 0, 0, 255] && at(pixels, 4, 2) == [0, 255, 0, 255]);
-    ms.crash_core();
+    // The App can reconnect to the listening socket before a replacement
+    // Core has sent its screen. Draw the old images again in that gap.
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let signal = |name: &str, pid: &str| assert!(Command::new("kill").args([name, pid.trim()]).status().unwrap().success());
+    let (resume, wait) = std::sync::mpsc::channel();
+    signal("-STOP", &keeper);
+    let restart = std::thread::spawn(move || {
+        // Also release the Keeper if drawing fails or blocks.
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+        signal("-CONT", &keeper);
+    });
+    signal("-9", &ms.core_pid());
+    app.settles();
+    let (_, _, previous) = app.frame(&ms);
+    resume.send(()).expect("the App could not redraw while waiting for the Core");
+    restart.join().unwrap();
+    assert_eq!(at(&previous, 4, 2), [0, 255, 0, 255], "the previous image stays visible");
     // The window, which outlived the crash, draws image 3 green still.
     let (_, _, pixels) = app.frame_until(&ms, |pixels| at(pixels, 0, 2) == [255, 0, 0, 255] && at(pixels, 0, 1) != [0, 0, 255, 255]);
     assert_eq!(at(&pixels, 4, 2), [0, 255, 0, 255], "image 3 is drawn as it was sent");
@@ -2557,6 +2603,9 @@ fn a_click_with_shift_moves_the_end_of_the_selection_there() {
     let (cw, ch) = Picture::render(&ms, &id, 30, 3).cell;
     let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
     let mut app = AppWindow::open(&ms, &id);
+    // A real drag begins on the rendered text. Wait for this viewer's
+    // first frame as well as the rows that the Core has received.
+    app.frame(&ms);
     let shift_click = |app: &mut AppWindow, (col, row): (usize, usize)| {
         for kind in ["down", "up"] {
             assert_eq!(app.ask(&format!("mouse {kind} 0 {} 1 shift", at(col, row))), "ok");
@@ -3887,7 +3936,7 @@ fn the_helper_popup_owns_its_pixels_and_input_without_resizing_the_split() {
     let other = ms.open(&["cat"]);
     ms.ok(&["join", &other, &root, "right"]);
     ms.ok(&["focus", &root]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     assert_eq!(app.ask("resize 1280 720"), "ok");
     let before = app.describe_until(|d| d.find("pane", &root).is_some() && d.find("pane", &other).is_some());
     let child = helper(&ms, &root, &["sh", "-c", r"printf '\033[?25l\033[38;2;240;180;80mreview ready\r\n'; exec cat"]);
@@ -3940,7 +3989,7 @@ fn the_helper_popup_owns_its_pixels_and_input_without_resizing_the_split() {
 fn a_helper_from_the_header_opens_in_place_and_overflow_lists_only_its_siblings() {
     let ms = Moonship::new();
     let parent = ms.open(&["cat"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let new = format!("{parent}.new-helper");
     let initial = app.describe_until(|d| d.find("button", &new).is_some());
     app.click_at(initial.center("button", &new));
@@ -3985,8 +4034,8 @@ fn an_agent_chosen_in_the_header_opens_as_an_interactive_helper() {
     right_click(&mut app, shown.center("button", &button), "");
     assert_eq!(context_shown(&mut app), ["New Agent Tab…", "New Helper", "Message Claude Code…", "Message Codex…", "Message OpenCode…", "Message Pi…", "Claude Code", "Codex", "OpenCode", "Pi"]);
     assert_eq!(app.ask("context-choose Codex"), "ok");
-    let shown = app.describe_until(|d| rows(d).len() == 2);
-    let child = rows(&shown)[1].clone();
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "popup"));
+    let child = shown.0.iter().find(|(kind, _, _)| kind == "popup").unwrap().1.clone();
     assert!(shown.find("popup", &child).is_some());
     ms.wait_for_screen(&child, |rows| rows.iter().any(|row| row.starts_with("reported")));
     assert!(facts_line(&ms, &child).starts_with(&format!("terminal {child}\tCodex\t")));
@@ -4002,7 +4051,7 @@ fn confirmation_closes_only_the_helpers_still_in_the_branch_that_the_user_saw() 
     let child = helper(&ms, &root, &["cat"]);
     let moved = helper(&ms, &child, &["cat"]);
     ms.ok(&["focus", &root]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| rows(d).len() == 3);
     key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
     app.describe_until(|d| d.find("close", "helpers-on").is_some());
@@ -5048,7 +5097,7 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     let a = ms.open(&["sh", "-c", r#"printf '\033]0;first\007'; while read line; do printf '\033]0;%s\007' "$line"; done"#]);
     let b = ms.open(&["sleep", "60"]);
     ms.ok(&["focus", &a]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("row", &b).is_some() && d.find("pane", &a).is_some());
     let card = |app: &mut AppWindow| -> Option<String> {
         let described = app.ask("describe");
@@ -5215,8 +5264,8 @@ fn one_card_shows_at_a_time_and_any_other_command_puts_it_away() {
     // Any other command puts it away, and does what it does: ⌘T opens a
     // Terminal, which has the keys, and Find its find bar.
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
-    let shown = app.describe_until(|d| cards(d).is_empty() && rows(d).len() == 2);
-    let opened = rows(&shown).into_iter().find(|row| *row != id).unwrap();
+    let shown = app.describe_until(|d| cards(d).is_empty() && tabs(d).len() == 2);
+    let opened = tabs(&shown).into_iter().find(|row| *row != id).unwrap();
     app.describe_until(|d| d.find("pane", &opened).is_some());
     shows(&mut app, &go_to, &["switcher"]);
     key(&mut app, "down", 0x03, COMMAND, ["f"; 3]);
@@ -5289,7 +5338,7 @@ fn a_terminal_that_closes_while_it_is_named_takes_its_card_with_it() {
     let other = ms.open(&["sh", "-c", "echo behind the card; exec cat"]);
     let third = ms.open(&["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &named]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("pane", &named).is_some() && d.find("row", &third).is_some());
     ms.wait_for_screen(&other, |rows| rows.contains(&"behind the card"));
     let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
@@ -5542,7 +5591,7 @@ fn the_app_shows_the_terminal_whose_sidebar_row_is_clicked() {
     ms.wait_for_screen(&b, |rows| rows[0] == "bravo");
     // A cell's size, before the App gives the Terminals a size of its own.
     let (cw, ch) = Picture::render(&ms, &b, 80, 24).cell;
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     // Before anything is looked at, the Main area shows the first row.
     app.describe_until(|d| d.find("pane", &a).is_some());
     let row = app.describe().center("row", &b);
@@ -5569,7 +5618,7 @@ fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
         assert!(Instant::now() < deadline, "the Agent never reported");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     // What it says takes a line of its own under its title.
     let described = app.describe_until(|d| matches!((d.find("row", &agent), d.find("row", &shell)), (Some(a), Some(s)) if a[3] > s[3]) && d.find("status", &agent).is_some());
     assert!(described.0.iter().any(|(kind, id, _)| kind == "status" && id == &agent), "{:?}", described.0);
@@ -5599,7 +5648,7 @@ fn the_ring_round_an_agents_dot_takes_its_color_while_it_waits_for_the_user_unle
     let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Ready\033\\'; exec cat"]);
     wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent} {guessed}\n")));
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     // In the ring round a dot, out from its left; their rows lie on the
     // window, keys going to the shell.
     let ring = |app: &mut AppWindow, id: &str| -> [u8; 3] {
@@ -5719,7 +5768,7 @@ fn a_terminal_that_leaves_the_screen_costs_the_app_nothing_even_after_a_crash() 
     let ms = Moonship::new();
     let busy = ms.open(&["sh", "-c", "while :; do echo busy; sleep 0.01; done"]);
     let idle = ms.open(&["sh", "-c", "exec cat"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let reads = |app: &mut AppWindow| -> u64 { app.ask("stats").split(' ').nth(4).unwrap().parse().unwrap() };
     let rising = |app: &mut AppWindow| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -5754,7 +5803,7 @@ fn sidebar_rows(ms: &Moonship) -> Vec<String> {
 fn a_row_dragged_up_the_sidebar_is_moved_there() {
     let ms = Moonship::new();
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("row", &c).is_some());
     let [x, y, _, h] = described.find("row", &a).unwrap();
     // The rows stand apart by a little.
@@ -5795,7 +5844,7 @@ fn a_panes_row_dragged_out_of_its_split_becomes_a_tab_there() {
     let ms = Moonship::new();
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     ms.ok(&["join", &b, &a, "right"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("row", &c).is_some() && d.find("row", &b).is_some());
     let [x, y, _, h] = described.find("row", &c).unwrap();
     // Below the last row.
@@ -5812,7 +5861,7 @@ fn a_panes_row_dragged_out_of_its_split_becomes_a_tab_there() {
 fn a_row_dragged_onto_a_half_of_a_pane_joins_it_on_that_side() {
     let ms = Moonship::new();
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("row", &c).is_some());
     // Onto the right of the Pane shown: the App shows that half, then the
     // two share the Main area.
@@ -5847,7 +5896,7 @@ fn a_pane_dragged_by_its_header_to_the_sidebar_becomes_a_tab() {
     let ms = Moonship::new();
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     ms.ok(&["join", &b, &a, "right"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("header", &b).is_some() && d.find("row", &c).is_some());
     let [x, y, _, h] = described.find("row", &c).unwrap();
     let dragging = app.drag(described.center("header", &b), (x + 40, y + h + 4));
@@ -5912,6 +5961,14 @@ fn balance_gives_every_part_of_each_row_and_column_of_a_split_the_same_share() {
     assert_eq!(ms.ok(&["layout"]), balanced);
 }
 
+// The Core can acknowledge an external focus change before the App hears it.
+// With the pointer outside, only the focused Pane shows its Close button.
+fn wait_for_split_focus(app: &mut AppWindow, id: &str) {
+    assert_eq!(app.ask("leave"), "ok");
+    let close = format!("{id}.close");
+    app.describe_until(|d| d.find("button", &close).is_some());
+}
+
 #[test]
 fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balance_evens_the_split() {
     let ms = Moonship::new();
@@ -5954,6 +6011,7 @@ fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balanc
     // From m, between two: the divider after its part.
     ms.ok(&["focus", &m]);
     wait_for_layout(&ms, |l| l.contains(&format!("focus {m}\n")));
+    wait_for_split_focus(&mut app, &m);
     let after = format!("{m}.right");
     let was = divider(&mut app, &after);
     press(&mut app, right.0, right.1);
@@ -5964,6 +6022,7 @@ fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balanc
     // From x, the last part of its row: the divider before it.
     ms.ok(&["focus", &x]);
     wait_for_layout(&ms, |l| l.contains(&format!("focus {x}\n")));
+    wait_for_split_focus(&mut app, &x);
     let inner = format!("{a}.right");
     let was = divider(&mut app, &inner);
     press(&mut app, right.0, right.1);
@@ -5981,6 +6040,7 @@ fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balanc
     // From c, no column holds it: nothing moves.
     ms.ok(&["focus", &c]);
     wait_for_layout(&ms, |l| l.contains(&format!("focus {c}\n")));
+    wait_for_split_focus(&mut app, &c);
     let before = ms.ok(&["layout"]);
     press(&mut app, up.0, up.1);
     app.settles();
@@ -6073,7 +6133,7 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
 fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_a_double_click_puts_it_back() {
     let ms = Moonship::new();
     let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let (width, height, _) = app.frame(&ms);
     let scale = width / 1100;
     let edge = |d: &Described| d.find("edge", "sidebar");
@@ -6146,7 +6206,11 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     app.drag((307 * scale, height / 2), (285 * scale, height / 2));
     app.drag((285 * scale, height / 2), (395 * scale, height / 2));
     assert_eq!(app.ask("resize 1100 700"), "ok");
-    app.describe_until(|d| d.find("header", &shell).is_some_and(|header| header[0] + header[2] == 1092 * scale));
+    app.describe_until(|d| {
+        d.find("header", &shell).is_some_and(|header| {
+            d.find("inspector", "right").is_some_and(|panel| header[0] + header[2] + 8 * scale == panel[0])
+        })
+    });
     assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(312 * scale));
 
     // A double click puts it back as it starts, and keeps no width.
@@ -6168,18 +6232,21 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     for (i, id) in ids.iter().enumerate() {
         ms.ok(&["rename", id, &format!("t{i:02}")]);
     }
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let (width, height, _) = app.frame(&ms);
     let scale = width / 1100;
     app.describe_until(|d| ids.iter().all(|id| d.find("row", id).is_some()));
     app.settles();
     // The bytes of glyphs the App has sent the GPU.
     let uploaded = |app: &mut AppWindow| app.ask("stats").split(' ').nth(5).unwrap().to_owned();
-    let before = uploaded(&mut app);
     // From its least to its most, a point at a time, each width drawn.
     let y = height / 2;
     assert_eq!(app.ask(&format!("mouse down 0 {} {y}", 255 * scale)), "ok");
     assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", 215 * scale)), "ok");
+    // The compact footer replaces “What’s New” with the version. Draw
+    // both captions once before measuring all 140 changes of width.
+    app.frame(&ms);
+    let before = uploaded(&mut app);
     for points in 216..=355 {
         let drawn = app.frames();
         assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", points * scale)), "ok");
@@ -6199,7 +6266,7 @@ fn a_row_dragged_above_the_pinned_rows_goes_first_of_the_others() {
     let ms = Moonship::new();
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     ms.ok(&["pin", &a]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("row", &c).is_some());
     let [x, y, _, h] = described.find("row", &a).unwrap();
     let dragging = app.drag(described.center("row", &c), (x + 40, y));
@@ -6225,7 +6292,7 @@ fn programs_hear_when_keys_go_to_them_and_when_they_no_longer_do() {
     }
     ms.ok(&["join", &b, &a, "right"]);
     ms.ok(&["focus", &a]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|described| described.find("pane", &b).is_some() && described.find("row", &d).is_some());
     // The window comes to the front: the Pane keys go to hears it.
     assert_eq!(app.ask("focus in"), "ok");
@@ -6287,7 +6354,7 @@ fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
     let script = r"printf '\033]7501;state=working:app=test-agent:msg=UmVhZGluZyBmaWxlcw\033\\'; read x;
         printf '\033]7501;state=working:msg=V3JpdGluZyB0ZXN0cw\033\\'; read x";
     let agent = ms.open(&["sh", "-c", script]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("row", &agent).is_some());
     app.settles();
     let uploaded = |app: &mut AppWindow| -> u64 {
@@ -6335,7 +6402,7 @@ fn agents_that_need_you_are_listed_in_the_attention_strip_until_you_look_at_them
     let shell = ms.open(&["sh", "-c", "exec cat"]);
     let a = ms.open(&["sh", "-c", blocked]);
     let b = ms.open(&["sh", "-c", done]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("row", &b).is_some());
     assert!(!described.0.iter().any(|(kind, _, _)| kind == "strip"), "no Agent needs you yet: {:?}", described.0);
     let first_row = described.find("row", &shell).unwrap();
@@ -6365,7 +6432,7 @@ fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
     let a = ms.open(&["sh", "-c", blocked]);
     let b = ms.open(&["sh", "-c", done]);
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("row", &b).is_some());
     // With none waiting, ⌘J shows nothing else.
     assert_eq!(app.ask("show-waiting-agent"), "ok");
@@ -6419,7 +6486,7 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     let docs = titled("Review the docs");
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
-    app.describe_until(|d| d.find("row", &docs).is_some() && d.find("pane", &shell).is_some());
+    app.describe_until(|d| d.find("tab", &shell).is_some() && d.find("pane", &shell).is_some());
     let until = |app: &mut AppWindow, wanted: &dyn Fn(&Switcher) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -6679,7 +6746,7 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
 fn command_slash_puts_the_sidebar_away_and_shows_it_again() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "exec cat"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("row", &id).is_some() && d.find("pane", &id).is_some());
     let shown = described.find("pane", &id).unwrap();
     assert!(described.find("button", "new").is_some());
@@ -6725,7 +6792,7 @@ fn a_right_click_shows_what_can_be_done_where_no_program_takes_the_mouse() {
     let shell = ms.open(&["sh", "-c", "printf 'some words\\n'; exec cat"]);
     let mouse = ms.open(&["sh", "-c", r"printf '\033[?1000h'; exec cat"]);
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("row", &mouse).is_some());
     ms.wait_for_screen(&shell, |rows| rows.contains(&"some words"));
     let (x, y) = described.center("pane", &shell);
@@ -6812,7 +6879,7 @@ fn what_you_look_at_does_not_wait_for_you() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("pane", &b).is_some());
     assert_eq!(app.ask("focus in"), "ok");
     // a has the keys of the window at the front: done, it is seen.
@@ -6890,7 +6957,7 @@ fn an_alert_sounds_when_an_agent_comes_to_need_you_unless_you_see_it() {
     ms.ok(&["join", &b, &a, "right"]);
     ms.ok(&["focus", &a]);
     wait_for_status(&ms, &early, "blocked");
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("strip", &early).is_some() && d.find("pane", &b).is_some());
     assert_eq!(app.ask("focus in"), "ok");
     // Out of sight, an Agent that comes to need you sounds.
@@ -6921,7 +6988,7 @@ fn alerts_that_come_together_sound_once_as_the_most_urgent() {
     let ms = Moonship::new();
     let a = ms.open(&["sh", "-c", DONES]);
     let b = ms.open(&["sh", "-c", BLOCKS]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("row", &b).is_some());
     for round in 1..=2 {
         wait_for_status(&ms, &a, "working");
@@ -6979,7 +7046,7 @@ fn the_dock_counts_the_agents_that_need_you() {
     let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", BLOCKS]));
     let shell = ms.open(&["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("row", &shell).is_some());
     let badge = |app: &mut AppWindow| {
         let reply = app.ask("badge");
@@ -7152,9 +7219,12 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
         assert!(Instant::now() < deadline, "the settings never applied");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let before = focus(&ms);
+    // The command should run from the restored pane. The Core can have
+    // finished restoring its layout before the window shows that pane.
+    let before = focus(&ms).expect("restored focus");
+    app.describe_until(|d| d.find("pane", &before).is_some());
     assert_eq!(app.ask("new-terminal"), "ok");
-    let changed = opened(&ms, before);
+    let changed = opened(&ms, Some(before));
     ms.wait_for_screen(&changed, |rows| rows.contains(&"changed"));
 }
 
@@ -7297,12 +7367,12 @@ fn the_app_opens_as_its_settings_say() {
         }
     };
     let (rows, cols) = {
-        let mut app = AppWindow::open_app(&ms);
+        let mut app = AppWindow::open_terminal_list(&ms);
         app.describe_until(|d| d.find("pane", &shell).is_some());
         fitted_until(&|(rows, cols)| rows > 10 && cols > 40)
     };
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     // Twice the size: half the columns and rows, give or take a cell.
     let (big_rows, big_cols) = fitted_until(&|(r, c)| {
         (r as isize * 2 - rows as isize).abs() <= 2
@@ -7534,8 +7604,10 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
     app.click_at(shown.center("setting", "size-up"));
     file_until(&|text| text == "# mine\ncolour = red\ntheme = light   # black, for my screen\nfont-size = 14\n");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while last_size(&ms, &shell).is_none_or(|(r, c)| r >= rows || c >= cols) {
-        assert!(Instant::now() < deadline, "the font never grew");
+    // A one-point increase can round to the same pixel height in Pango.
+    // The grid must hold fewer cells without growing in either direction.
+    while last_size(&ms, &shell).is_none_or(|(r, c)| r > rows || c > cols || (r, c) == (rows, cols)) {
+        assert!(Instant::now() < deadline, "the grid never shrank from {cols}×{rows}");
         std::thread::sleep(Duration::from_millis(10));
     }
     // Following the system: the dark theme the file had is remembered.
@@ -8396,6 +8468,10 @@ fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
     assert_eq!(problems, ["1", "2", "more"]);
 }
 
+fn tabs(described: &Described) -> Vec<String> {
+    described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
+}
+
 /// The rows of the Sidebar, by Terminal, in their order.
 fn rows(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "row").map(|(_, id, _)| id.clone()).collect()
@@ -8406,8 +8482,8 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
     // Opened with no Terminal, the App opens a shell and shows it.
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "pane"));
-    let first = rows(&shown);
+    let shown = app.describe_until(|d| !tabs(d).is_empty());
+    let first = tabs(&shown);
     assert_eq!(first.len(), 1, "{:?}", shown.0);
     assert!(shown.find("pane", &first[0]).is_some(), "{:?}", shown.0);
     assert!(shown.find("hint", "new-terminal").is_none());
@@ -8417,22 +8493,22 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     let home = ms.dir.join("home");
     let real = std::fs::canonicalize(&home).unwrap();
     ms.wait_for_screen(&first[0], |rows| rows.iter().any(|row| row.trim() == home.to_str().unwrap() || row.trim() == real.to_str().unwrap()));
-    // ⌘T opens another at the end of the Sidebar, and shows it.
+    // ⌘T opens another at the end of this workspace, and shows it.
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
-    let shown = app.describe_until(|d| rows(d).len() == 2 && d.find("pane", &rows(d)[1]).is_some());
-    assert_eq!(rows(&shown)[0], first[0]);
+    let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
+    assert_eq!(tabs(&shown)[0], first[0]);
     // With none left, the Main area says how to open one.
-    for id in rows(&shown) {
+    for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    app.describe_until(|d| d.find("hint", "new-terminal").is_some() && rows(d).is_empty());
+    app.describe_until(|d| d.find("hint", "new-terminal").is_some() && tabs(d).is_empty());
 }
 
 #[test]
 fn the_plus_beside_the_computer_opens_a_shell_and_shows_it() {
     let ms = Moonship::new();
     let first = ms.open(&["sh", "-c", "exec cat"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("pane", &first).is_some());
     let machine = described.find("machine", "local").unwrap();
     let [x, y, w, h] = described.find("button", "new").unwrap_or_else(|| panic!("no plus: {:?}", described.0));
@@ -8456,7 +8532,7 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     let ms = Moonship::new();
     let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     ms.ok(&["focus", &a]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("row", &b).is_some());
     // AppKit moves it by no press on the view, under the title bar either:
     // the App does.
@@ -8465,9 +8541,11 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     // with the pointer, and how many clicks each was.
     let moves = |app: &mut AppWindow| app.ask("moves");
     assert_eq!(moves(&mut app), "ok");
-    // Drag the unused part of the head, left of the buttons.
-    let [x, y, _, h] = described.find("button", "computers").unwrap();
-    let head = (x - 40, y + h / 2);
+    // The two history buttons now precede Computers. Neither is a drag target.
+    app.click_at(described.center("button", "nav-forward"));
+    assert_eq!(moves(&mut app), "ok");
+    let [x, y, w, h] = described.find("button", "nav-back").unwrap();
+    let head = (x - w / 2, y + h / 2);
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", head.0, head.1)), "ok");
     assert_eq!(moves(&mut app), "ok 1");
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", head.0, head.1)), "ok");
@@ -8548,7 +8626,9 @@ fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
     // The shell the App opened, waiting at its prompt, closes at once.
     let shown = app.describe_until(|d| rows(d).len() == 1 && d.find("pane", &rows(d)[0]).is_some());
     let shell = rows(&shown)[0].clone();
-    assert_eq!(app.ask("commit echo ready"), "ok");
+    // The first command may reach the PTY before the shell writes its
+    // initial prompt. Keep the response on a line of its own.
+    assert_eq!(app.ask(r"commit printf '\nready\n'"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
     ms.wait_for_screen(&shell, |rows| rows.iter().any(|row| row.trim() == "ready"));
     close(&mut app);
@@ -8590,7 +8670,7 @@ fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
 #[test]
 fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     let ms = Moonship::new();
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
     let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
     // The shell the App opened, alone in the Main area: at its header's
@@ -8621,7 +8701,7 @@ fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
     let (b, c) = (shown.find("pane", &second).unwrap(), shown.find("pane", &third).unwrap());
     assert!(c[1] > b[1] + b[3] && c[0] == b[0], "{b:?} {c:?}");
     // A shell at its prompt closes at once.
-    assert_eq!(app.ask("commit echo ready"), "ok");
+    assert_eq!(app.ask(r"commit printf '\nready\n'"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
     ms.wait_for_screen(&third, |rows| rows.iter().any(|row| row.trim() == "ready"));
     app.click_at(center(&shown, &third, "close"));
@@ -8699,7 +8779,7 @@ fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
         ms.wait_for_screen(id, at_prompt);
     }
     ms.ok(&["focus", &left]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
     let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
     let point = |app: &mut AppWindow, (x, y): (usize, usize)| assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
@@ -8875,7 +8955,7 @@ fn a_terminal_whose_program_the_user_ends_closes_and_one_whose_program_ends_on_i
     let script = format!("printf 'failed\\n\\033[?1003h\\033[?1006h'; while [ ! -e '{}' ]; do sleep 0.01; done; echo; echo cannot go on; exit 3", go.display());
     let failed = ms.open(&["sh", "-c", &script]);
     ms.ok(&["join", &failed, &interrupted, "right"]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     ms.ok(&["focus", &interrupted]);
     let shown = app.describe_until(|d| d.find("pane", &interrupted).is_some() && d.find("pane", &failed).is_some());
     for (id, first) in [(&interrupted, "interrupted"), (&failed, "failed")] {
@@ -8923,7 +9003,7 @@ fn closing_an_agent_asks_whether_its_helpers_close_too() {
         (agent, helper)
     };
     let (agent, helper) = agent_with_helper("sleep 60");
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     app.describe_until(|d| d.find("pane", &agent).is_some());
     let close = |app: &mut AppWindow| key(app, "down", 0x0d, COMMAND, ["w"; 3]);
     // Its Helpers close with it, unless the user says otherwise.
@@ -9350,7 +9430,7 @@ fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
     let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Approve?\033\\'; exec cat"]);
     wait_for_status(&ms, &reported, "blocked");
     wait_for_status(&ms, &guessed, "blocked");
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let found = |d: &Described, kind: &str| d.find(kind, &reported).is_some() && d.find(kind, &guessed).is_some();
     let described = app.describe_until(|d| found(d, "row") && found(d, "strip"));
     let (width, _, pixels) = app.frame(&ms);
@@ -9425,7 +9505,7 @@ fn the_sidebar_shows_beside_each_title_the_folder_its_terminal_works_in() {
     let other = open_in(&home, &["sh", "-c", "exec cat"]);
     let long = open_in(&home, &["sh", "-c", r"printf '\033]0;a title long enough to need the whole of its row\007'; exec cat"]);
     ms.wait_for_screen(&shell, at_prompt);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let until = |app: &mut AppWindow, id: &str, wanted: &str| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -9463,7 +9543,7 @@ fn the_app_shows_a_working_agent_as_an_arc_that_turns_and_draws_only_while_it_tu
     let shell = ms.open(&["sh", "-c", "exec cat"]);
     let agent = ms.open(&["sh", "-c", DONES]);
     wait_for_status(&ms, &agent, "working");
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let described = app.describe_until(|d| d.find("spinner", &agent).is_some() && d.find("row", &shell).is_some());
     assert_eq!(described.find("spinner", &shell), None, "only an Agent at work has one");
     let [x, y, w, h] = described.find("spinner", &agent).unwrap();
@@ -9516,11 +9596,12 @@ fn a_working_agents_arc_turns_only_while_its_row_or_its_card_is_in_sight() {
     let agent = ms.open(&["sh", "-c", DONES]);
     wait_for_status(&ms, &agent, "working");
     ms.ok(&["focus", &agent]);
-    let mut app = AppWindow::open_app(&ms);
-    // Consume the initial focus reveal while the window still has
-    // room for every row. A resize must not scroll to that row again.
+    let mut app = AppWindow::open_terminal_list(&ms);
+    // A resize keeps the focused job visible. Scroll away from it
+    // deliberately to check the animation of the card alone.
     app.describe_until(|d| d.find("pane", &agent).is_some());
     assert_eq!(app.ask("resize 900 200"), "ok");
+    assert_eq!(app.ask("wheel 100 150 20"), "ok");
     // Its row lies below the window's bottom; its card shows it, with its
     // arc in the header.
     let (_, height, _) = app.frame(&ms);
@@ -9817,7 +9898,7 @@ fn closing_an_agent_and_opening_another_leaves_no_stale_state_in_the_app() {
     let a = ms.open(&["sh", "-c", r"printf '\033]2;Agent A Title\033\\\033]7501;state=blocked:kind=permission:app=claude:msg=QXBwcm92ZQ\033\\ready-a\n'; exec cat"]);
     ms.wait_for_screen(&a, |rows| rows.contains(&"ready-a"));
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let badge = |app: &mut AppWindow| {
         let reply = app.ask("badge");
         reply.strip_prefix("ok").unwrap_or_else(|| panic!("badge: {reply}")).trim().to_owned()
@@ -10073,8 +10154,9 @@ fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
     let resumed = resumed.trim();
     let there = std::fs::canonicalize(&project).unwrap();
     let said = format!("resumed claude {CONVERSATION} in {}", there.display());
-    // Wrapped as it may be, the screen's rows run on.
-    ms.wait_for_screen(resumed, |rows| rows.concat().contains(&said));
+    // A space exactly at the right margin is trimmed from a screen row.
+    // The path in this fixture can cross the edge either there or mid-word.
+    ms.wait_for_screen(resumed, |rows| rows.concat().contains(&said) || rows.join(" ").contains(&said));
     assert!(!there.join("pwned").exists() && !ms.dir.join("home/pwned").exists());
     // Once the agent quits, the shell is there.
     ms.ok(&["write", resumed, "\r"]);
@@ -10529,11 +10611,13 @@ fn claudes_hook_ends_within_a_second_says_nothing_and_starts_no_moonship() {
         if in_terminal {
             command.env("MOONSHIP_TERMINAL", &a);
         }
-        let started = Instant::now();
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
+        // Outside a Terminal the hook can exit before its parent gets
+        // scheduled again. Put the small event in the pipe before spawn.
+        let (reader, mut stdin) = std::io::pipe().unwrap();
         stdin.write_all(input.as_bytes()).unwrap();
-        let kept = if close { None } else { Some(stdin) };
+        let kept = (!close).then_some(stdin);
+        let started = Instant::now();
+        let mut child = command.stdin(reader).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         // A hook that hangs is ended, after far longer than it may take.
         while child.try_wait().unwrap().is_none() {
             if started.elapsed() > Duration::from_secs(5) {
@@ -12271,6 +12355,8 @@ fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click
     let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
     let [x, y, ..] = described.find("pane", &a).unwrap();
     let at = format!("{} {}", x + cw / 2, y + ch / 2);
+    // The initial project directory arrives independently of pointer input.
+    app.settles();
     let (width, _, plain) = app.frame(&ms);
     assert_eq!(app.ask(&format!("mouse move 0 {at} 1 command")), "ok");
     assert_eq!(app.ask("link"), "ok https://example.com/a");
@@ -13846,6 +13932,9 @@ fn clearing_a_terminal_forgets_its_history_and_keeps_the_line_at_work() {
     assert_eq!(all(&id), cleared);
     // A shell at its prompt draws it anew at the top, whole though it takes
     // two rows, of which the cursor is on the second.
+    #[cfg(target_os = "linux")]
+    let shell = ms.open(&["/bin/bash", "--norc", "-i"]);
+    #[cfg(not(target_os = "linux"))]
     let shell = ms.open(&["sh", "-i"]);
     ms.wait_for_screen(&shell, at_prompt);
     ms.ok(&["write", &shell, "PS1='first row\\n$ '; seq 1 40\r"]);
@@ -13853,6 +13942,57 @@ fn clearing_a_terminal_forgets_its_history_and_keeps_the_line_at_work() {
     ms.ok(&["clear", &shell]);
     ms.wait_for_screen(&shell, |rows| rows[0] == "first row" && at_prompt(&rows[1..2]) && rows[2..].iter().all(|row| row.is_empty()));
     assert_eq!(all(&shell), "first row\n$");
+}
+
+#[test]
+fn clearing_a_terminal_leaves_a_canonical_shells_input_alone() {
+    let ms = Moonship::new();
+    let script = r#"stty icanon echo
+printf 'waiting '
+IFS= read -r line
+if [ "$line" = answer ]; then echo clean; else echo changed; fi"#;
+    let id = ms.open(&["/bin/sh", "-c", script]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"waiting"));
+    ms.ok(&["write", &id, "ans"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"waiting ans"));
+    ms.ok(&["clear", &id]);
+    ms.ok(&["write", &id, "wer\r"]);
+    ms.ok(&["wait", &id]);
+    let screen = ms.ok(&["read", &id]);
+    assert!(screen.lines().any(|line| line == "clean"), "{screen}");
+}
+
+#[test]
+fn clearing_a_terminal_leaves_a_raw_programs_input_alone() {
+    let ms = Moonship::new();
+    // The shell stays leader of the foreground group while cat reads.
+    for mode in ["raw -echo", "-icanon -echo", "raw -echo isig"] {
+        let script = format!("stty {mode}; printf 'ready\\r\\n'; cat -v; :");
+        let id = ms.open(&["sh", "-c", &script]);
+        ms.wait_for_screen(&id, |rows| rows.contains(&"ready"));
+        ms.ok(&["write", &id, "working"]);
+        ms.wait_for_screen(&id, |rows| rows.contains(&"working"));
+        ms.ok(&["clear", &id]);
+        ms.ok(&["write", &id, "-still"]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|s| s.ends_with("-still")));
+        let screen = ms.ok(&["read", &id]);
+        assert!(screen.lines().any(|line| line == "working-still"), "{mode} {screen}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn clearing_a_terminal_keeps_the_next_dash_command_intact() {
+    if !std::path::Path::new("/bin/dash").is_file() {
+        return;
+    }
+    let ms = Moonship::new();
+    let id = ms.open(&["env", "PS1=ready$ ", "/bin/dash", "-i"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"ready$"));
+    ms.ok(&["clear", &id]);
+    ms.ok(&["write", &id, "echo next-''command\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"next-command"));
+    assert!(!ms.ok(&["read", &id]).contains("^L"));
 }
 
 #[test]
@@ -13993,29 +14133,30 @@ fn a_scroll_bar_comes_out_as_the_wheel_moves_the_history_and_moves_it_when_dragg
 }
 
 #[test]
-fn a_new_pane_opens_beside_the_terminal_in_its_folder_and_is_looked_at() {
+fn a_new_pane_uses_the_workspace_folder_even_after_cd_and_is_looked_at() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");
     let work = home.join("work");
     std::fs::create_dir_all(&work).unwrap();
     // A shell that moved to another folder.
-    let first = ms.open(&["sh", "-i"]);
+    let first = ms.command(&["open", "--", "sh", "-i"]).current_dir(&home).output().unwrap();
+    assert!(first.status.success());
+    let first = String::from_utf8(first.stdout).unwrap().trim().to_owned();
     ms.wait_for_screen(&first, at_prompt);
     ms.ok(&["write", &first, "cd ~/work\r"]);
     ms.wait_for_screen(&first, |rows| rows.iter().any(|row| row.ends_with("cd ~/work")) && at_prompt(rows));
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &first).is_some());
-    // ⌘D: a shell on its right, in its folder, looked at.
+    // ⌘D: a shell on its right, in the workspace folder, looked at.
     assert_eq!(app.ask("new-pane-right"), "ok");
     let layout = wait_for_layout(&ms, |layout| layout.starts_with("split row("));
     let second = layout.split(['(', ':', ',']).nth(3).unwrap().to_owned();
     assert_eq!(layout, format!("split row({first}:1,{second}:1)\nfocus {second}\n"));
     ms.wait_for_screen(&second, at_prompt);
-    ms.ok(&["write", &second, "pwd\r"]);
-    let folder = work.canonicalize().unwrap();
-    // The path, though a narrow Pane wraps it.
-    ms.wait_for_screen(&second, |rows| rows.concat().contains(folder.to_str().unwrap()));
+    check_pwd(&ms, &first, &work);
+    check_pwd(&ms, &second, &home);
     // ⇧⌘D: one below the one looked at.
+    app.describe_until(|d| d.find("pane", &second).is_some());
     assert_eq!(app.ask("new-pane-below"), "ok");
     let layout = wait_for_layout(&ms, |layout| layout.contains("column("));
     assert!(layout.starts_with(&format!("split row({first}:1,column({second}:1,")), "{layout}");
@@ -14072,12 +14213,12 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
 }
 
 #[test]
-fn a_new_terminal_opens_in_the_folder_of_the_one_with_keys() {
+fn the_terminal_list_opens_a_terminal_in_the_folder_of_the_one_with_keys() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");
     let work = home.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let opened = |app: &mut AppWindow, count: usize| {
         assert_eq!(app.ask("new-terminal"), "ok");
         let id = newly_focused(&ms, count);
@@ -14268,7 +14409,9 @@ fn a_file_dropped_on_a_pane_is_pasted_there_as_its_path_escaped_for_a_shell() {
     // A file with what a shell would take otherwise in its name, and text:
     // pasted where they were dropped, as Ghostty pastes them.
     assert_eq!(app.ask(&format!("drop {x} {y}\tfile:/tmp/a b(1)$&.png\ttext:hello")), "ok");
-    ms.wait_for_screen(&right, |rows| rows[1] == "^[[200~/tmp/a\\ b\\(1\\)\\$\\&.png hello^[[201~");
+    ms.wait_for_screen(&right, |rows| {
+        rows[1..].concat().trim_end() == "^[[200~/tmp/a\\ b\\(1\\)\\$\\&.png hello^[[201~"
+    });
     assert_eq!(ms.ok(&["read", &left]).lines().nth(1), Some(""));
 }
 
@@ -14550,9 +14693,42 @@ impl AppWindow {
     }
 }
 
+#[test]
+fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf ready; exec cat -v"]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    assert!(app.ask("menus").contains("What’s New"));
+    app.click_at(shown.center("whats-new", "unread"));
+    let notes = app.describe_until(|d| d.find("notes", "installed").is_some());
+    assert!(notes.find("release", env!("CARGO_PKG_VERSION")).is_some());
+    assert!(notes.find("notes", "install").is_none());
+    assert_eq!(app.ask("links").trim(), "ok");
+    app.click_at(notes.center("notes", "github"));
+    assert_eq!(app.ask("links"), "ok https://github.com/burakgon/moonship/releases");
+    key(&mut app, "down", 0x07, 0, ["x", "x", "X"]);
+    key(&mut app, "down", 0x77, 0, ["", "", ""]);
+    let end = app.describe();
+    assert!(end.find("release", "0.12.0").is_some());
+    key(&mut app, "down", 0x35, 0, ["", "", ""]);
+    assert!(app.describe().find("notes", "installed").is_none());
+    key(&mut app, "down", 0x0b, 0, ["b", "b", "B"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"readyb"));
+    drop(app);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    assert!(shown.find("whats-new", "read").is_some());
+    assert!(shown.find("notes", "installed").is_none());
+    assert_eq!(app.ask("command 80"), "ok");
+    let card = app.describe();
+    app.click_at(card.center("notes", "close"));
+    assert!(app.describe().find("notes", "installed").is_none());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
-fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
+fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
     let current = env!("CARGO_PKG_VERSION");
@@ -14579,13 +14755,33 @@ fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
     assert_eq!(app.ask("check-updates"), "ok");
     let shown = stage(&mut app, "newest");
     assert!(shown.find("button", "update").is_none());
+    app.click_at(shown.center("notes", "close"));
     publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let notes = release.join("release-notes.md");
+    std::fs::write(&notes, "## 97.0.0\n### Changes\n- Wrong version\n").unwrap();
     assert_eq!(app.ask("check-updates"), "ok");
-    let shown = stage(&mut app, "available");
+    stage(&mut app, "available");
+    let wrong = app.describe_until(|d| d.find("notes", "retry").is_some());
+    assert!(wrong.find("release", "97.0.0").is_none());
+    app.click_at(wrong.center("notes", "github"));
+    assert_eq!(app.ask("links"), "ok https://github.com/burakgon/moonship/releases/tag/v99.0.0");
+    std::fs::write(&notes, "## 99.0.0\n### Changes\n- Preview this update before installing it.\n").unwrap();
+    app.click_at(wrong.center("notes", "retry"));
+    let preview = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     assert!(!fetched.exists());
-    // Clicked, it is fetched, takes the bundle's place, and the App opens
-    // anew from it, the Terminal in it already.
+    assert_eq!(bundle_version(&installed), current);
+    // An offer never takes the navigation or computer controls away.
+    assert!(preview.find("button", "nav-back").is_some());
+    assert!(preview.find("button", "computers").is_some());
+    // Cancel is the safe keyboard default.
+    key(&mut app, "down", 0x24, 0, ["\r", "\r", "\r"]);
+    let shown = app.describe();
+    assert!(preview.find("notes", "install").is_some());
+    assert!(shown.find("notes", "install").is_none());
+    assert!(!fetched.exists());
     app.click_at(shown.center("update", "available"));
+    let again = app.describe_until(|d| d.find("release", "99.0.0").is_some());
+    app.click_at(again.center("notes", "install"));
     let canonical = std::fs::canonicalize(&installed).unwrap().display().to_string();
     let relaunched = |app: &mut AppWindow| {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -14610,13 +14806,19 @@ fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
     publish_release(&release, "99.0.0", "99.0.0", "com.example.other");
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
     assert_eq!(app.ask("check-updates"), "ok");
-    stage(&mut app, "failed");
+    let failed = stage(&mut app, "failed");
+    assert!(failed.find("notes", "install").is_none());
+    app.click_at(failed.center("notes", "close"));
     publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
     assert_eq!(app.ask("check-updates"), "ok");
     let shown = stage(&mut app, "ready");
     assert!(fetched.exists());
     assert_eq!(bundle_version(&installed), current);
+    app.click_at(shown.center("notes", "close"));
     app.click_at(shown.center("update", "ready"));
+    let preview = app.describe_until(|d| d.find("release", "99.0.0").is_some());
+    assert_eq!(bundle_version(&installed), current);
+    app.click_at(preview.center("notes", "install"));
     relaunched(&mut app);
     drop(app);
 
@@ -14636,7 +14838,9 @@ fn the_app_tells_of_an_update_and_takes_it_on_with_a_click_or_at_quit() {
     let mut app = AppWindow::open_app_from(&ms, &binary, &[]);
     app.describe_until(|d| d.find("row", &id).is_some());
     assert_eq!(app.ask("check-updates"), "ok");
-    stage(&mut app, "failed");
+    let manual = stage(&mut app, "manual");
+    assert!(manual.find("notes", "check").is_none());
+    assert!(manual.find("notes", "github").is_some());
 }
 
 #[test]
@@ -15051,7 +15255,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     ms.ok(&["join", b, a, "right"]);
     ms.ok(&["join", c, b, "down"]);
     ms.ok(&["focus", t]);
-    let mut app = AppWindow::open_app(&ms);
+    let mut app = AppWindow::open_terminal_list(&ms);
     let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
     let full_pane = tab_desc.find("pane", t).unwrap();
     let full_header = tab_desc.find("header", t).unwrap();
@@ -15125,6 +15329,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     ms.ok(&["focus", c]);
     focused(c);
+    wait_for_split_focus(&mut app, c);
     key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
     app.describe_until(|d| d.find("pane", c) == Some(full_pane) && d.find("pane", a).is_none());
     key(&mut app, "down", 0x1e, COMMAND, ["ü", "ü", "Ü"]);
@@ -15133,6 +15338,7 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     // Zoom b, then ⌥⌘← focuses a and puts it back.
     ms.ok(&["focus", b]);
     focused(b);
+    wait_for_split_focus(&mut app, b);
     const ARROWS: usize = 1 << 21 | 1 << 23;
     key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
     app.describe_until(|d| d.find("pane", b) == Some(full_pane) && d.find("pane", a).is_none());
@@ -15261,7 +15467,7 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     }
 
     // 4. Windowed layout baseline: Commands sits on the traffic-light line (higher than
-    //    the card header's center), the navigation tools precede the first computer, and
+    //    the card header's center), the navigation tools flank the workspace, and
     //    clicking the Sidebar head or lone card header moves the window.
     let win_commands = windowed.find("button", "commands").unwrap();
     let win_header = windowed.find("header", &id).unwrap();
@@ -15270,8 +15476,12 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     assert!(win_commands[1] + win_commands[3] / 2 < win_header[1] + win_header[3] / 2, "windowed commands {win_commands:?} should align above header {win_header:?}");
     let agents = windowed.find("button", "nav-agents").unwrap();
     let ports = windowed.find("button", "nav-ports").unwrap();
-    assert!(win_commands[1]+win_commands[3] <= agents[1] && agents[1] < ports[1]);
-    assert!(ports[1]+ports[3] <= win_row[1]);
+    let rail = windowed.find("rail", "left").unwrap();
+    let panel = windowed.find("inspector", "right").unwrap();
+    assert!(agents[0] >= rail[0] && agents[0] + agents[2] <= rail[0] + rail[2]);
+    assert!(agents[0] + agents[2] <= win_row[0]);
+    assert!(ports[0] >= panel[0] && ports[0] + ports[2] <= panel[0] + panel[2]);
+    assert!(ports[1] + ports[3] <= win_pane[1]);
     // Navigation never eats into the terminal's height.
     assert!(win_pane[1] <= agents[1]+agents[3]);
     app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
@@ -15458,7 +15668,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
 
     // 1. Unbundled binary: never uses notifications, behaves exactly as today.
     {
-        let mut unbundled = AppWindow::open_app(&ms);
+        let mut unbundled = AppWindow::open_terminal_list(&ms);
         unbundled.describe_until(|d| d.find("pane", &shell).is_some());
         assert_eq!(unbundled.ask("notify-auth"), "ok unavailable");
         assert_eq!(unbundled.ask("focus out"), "ok");
@@ -15596,11 +15806,11 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     assert!(!removed.contains(&b_notif), "unattended b should not be removed: {removed:?}");
     assert!(!removed.contains(&c_notif), "unattended c should not be removed: {removed:?}");
 
-    // Attending to b by clicking its Sidebar row removes b's delivered
+    // Attending to b by clicking its tab removes b's delivered
     // notification, leaving c untouched.
     assert_eq!(app.ask("focus in"), "ok");
-    let described = app.describe_until(|d| d.find("row", &b).is_some());
-    app.click_at(described.center("row", &b));
+    let described = app.describe_until(|d| d.find("tab", &b).is_some());
+    app.click_at(described.center("tab", &b));
     app.describe_until(|d| d.find("pane", &b).is_some());
     let removed = removed_until(&mut app, &[&b_notif]);
     assert!(!removed.contains(&c_notif), "unattended c should not be removed: {removed:?}");
@@ -15931,9 +16141,9 @@ fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
     let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("resize 1100 740"), "ok");
-    let button = format!("{id}.changes");
-    let first = app.describe_until(|d| d.find("button", &button).is_some());
-    app.click_at(first.center("button", &button));
+    let button = "nav-changes";
+    let first = app.describe_until(|d| d.find("pane", &id).is_some() && d.find("button", button).is_some());
+    app.click_at(first.center("button", button));
     let patch = app.describe_until(|d| d.find("change", "stage").is_some());
     assert!(app.ask("copy").contains("+two"));
     app.click_at(patch.center("change", "stage"));
@@ -16008,7 +16218,7 @@ fn command_palette_runs_the_matching_menu_action_without_typing_into_the_termina
     assert_eq!(app.ask(&format!("command {palette}")), "ok");
     assert_eq!(app.ask("commit pane below"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
-    app.describe_until(|d| cards(d).is_empty() && rows(d).len() == 2);
+    app.describe_until(|d| cards(d).is_empty() && d.0.iter().filter(|(kind, _, _)| kind == "pane").count() == 2);
     assert!(!ms.ok(&["read", &id]).contains("rename term"));
 }
 

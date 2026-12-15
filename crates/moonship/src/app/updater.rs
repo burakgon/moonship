@@ -1,9 +1,10 @@
 //! The App's updates (ADR-0007): a thread asks the feed soon after launch
 //! and once a day, fetches what is newer unless the settings say only to
-//! tell of it, and installs it when asked; the Sidebar's head shows where
-//! it stands.
+//! tell of it, and installs it when asked. The Sidebar's version button
+//! also shows where the update stands.
 
 use crate::update::{self, Release, Source, Version};
+use super::releases::{self, Preview};
 use desktop::window::Waker;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -47,23 +48,32 @@ pub enum Stage {
     Installed(Version),
     /// The user asked, and this is the newest.
     Newest,
+    /// A local build without a configured update source.
+    Manual,
     /// The user asked or clicked, and it went wrong.
     Failed(String),
 }
 
 impl Stage {
+    pub(super) fn target(&self) -> Option<Version> {
+        match self {
+            Self::Available(v) | Self::Fetching(v) | Self::Ready(v) | Self::Installing(v) | Self::Installed(v) => Some(*v),
+            _ => None,
+        }
+    }
     /// How the Sidebar names it: a word for the tests, what it shows, and
     /// whether a click does something.
     pub fn shown(&self) -> Option<(&'static str, String, bool)> {
         Some(match self {
             Stage::Quiet => return None,
             Stage::Checking => ("checking", "Checking…".into(), false),
-            Stage::Available(version) => ("available", format!("Update to {version}"), true),
-            Stage::Fetching(_) => ("fetching", "Updating…".into(), false),
-            Stage::Ready(version) => ("ready", format!("Update to {version}"), true),
+            Stage::Available(version) => ("available", format!("Update {version}"), true),
+            Stage::Fetching(version) => ("fetching", format!("Getting {version}"), true),
+            Stage::Ready(version) => ("ready", format!("Update {version}"), true),
             Stage::Installing(_) => ("installing", "Updating…".into(), false),
-            Stage::Installed(_) => ("installed", "Updating…".into(), false),
+            Stage::Installed(_) => ("installed", "Restart to finish".into(), true),
             Stage::Newest => ("newest", "Up to date".into(), false),
+            Stage::Manual => ("manual", "Manual update".into(), true),
             Stage::Failed(_) => ("failed", "Update failed".into(), true),
         })
     }
@@ -99,6 +109,7 @@ struct State {
     /// Where updates come from, once the thread has checked the bundle's
     /// signature: none for a build that updates by hand.
     source: Option<Source>,
+    preview: Option<(Version, Preview)>,
 }
 
 struct Shared {
@@ -131,7 +142,7 @@ impl Updater {
     /// finds out: the window opens meanwhile.
     pub fn new(mode: Mode, first: Duration) -> Option<(Updater, Worker)> {
         let bundle = update::running_bundle()?;
-        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None, source: None };
+        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None, source: None, preview: None };
         let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new() });
         let worker = Worker { shared: shared.clone(), bundle: bundle.clone(), first };
         Some((Updater { shared, bundle }, worker))
@@ -150,26 +161,52 @@ impl Updater {
         self.shared.changed.notify_all();
     }
 
-    fn ask(&self, asked: Asked) {
-        lock(&self.shared).asked = asked;
+    /// Keep a pending review pinned to its version. In particular, a
+    /// second click must not replace the package under an Install button.
+    pub fn check_now(&self) {
+        let mut state = lock(&self.shared);
+        if matches!(state.stage, Stage::Quiet | Stage::Failed(_) | Stage::Newest) {
+            state.asked = Asked::Check;
+            state.stage = Stage::Checking;
+            state.until = None;
+            self.shared.changed.notify_all();
+        }
+    }
+
+    pub fn confirm(&self, reviewed: Version) {
+        let mut state = lock(&self.shared);
+        if state.asked != Asked::Nothing || state.stage.target() != Some(reviewed) {
+            return;
+        }
+        (state.asked, state.stage) = match state.stage {
+            Stage::Ready(_) => (Asked::Install, Stage::Installing(reviewed)),
+            Stage::Available(_) => (Asked::Update, Stage::Fetching(reviewed)),
+            _ => return,
+        };
         self.shared.changed.notify_all();
     }
 
-    /// Check for Updates…
-    pub fn check_now(&self) {
-        self.ask(Asked::Check);
-    }
-
-    /// What a click on the Sidebar's head does: install what is ready,
-    /// fetch and install what is out, or look again after a failure.
-    pub fn click(&self) {
-        let asked = match lock(&self.shared).stage {
-            Stage::Ready(_) => Asked::Install,
-            Stage::Available(_) => Asked::Update,
-            Stage::Failed(_) => Asked::Check,
-            _ => return,
-        };
-        self.ask(asked);
+    /// Only load a preview when the user asks. Keep a single request per
+    /// release even if the window closes and reopens while it is loading.
+    pub(super) fn preview(&self, version: Version, retry: bool, waker: Waker) -> Preview {
+        let mut state = lock(&self.shared);
+        if let Some((v, preview)) = &state.preview && *v == version
+            && !(retry && matches!(preview, Preview::Unavailable(_))) {
+            return preview.clone();
+        }
+        let Some(source) = state.source.clone() else { return Preview::Unavailable("This build updates by hand.") };
+        state.preview = Some((version, Preview::Loading));
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            let loaded = releases::preview(version, source.release_notes(version));
+            let mut state = lock(&shared);
+            if let Some((v, preview)) = &mut state.preview && *v == version {
+                *preview = loaded;
+            }
+            drop(state);
+            waker.wake();
+        });
+        Preview::Loading
     }
 
     /// At quit: installs what is ready, here and now, so that the next
@@ -211,7 +248,7 @@ impl Worker {
     pub fn run(self, waker: &Waker) {
         let tell = |stage: Stage| {
             let mut state = lock(&self.shared);
-            state.until = matches!(stage, Stage::Newest | Stage::Failed(_)).then(|| Instant::now() + TOLD);
+            state.until = matches!(stage, Stage::Manual | Stage::Newest | Stage::Failed(_)).then(|| Instant::now() + TOLD);
             state.stage = stage;
             drop(state);
             waker.wake();
@@ -220,14 +257,14 @@ impl Worker {
         let Some(source) = Source::of(&self.bundle) else {
             // A build that updates by hand says so when asked.
             loop {
-                if self.wait(&mut next) != Asked::Nothing {
-                    tell(Stage::Failed("this Moonship was not signed by BGN Research: it is updated by hand".into()));
+                if self.wait(&mut next, waker) != Asked::Nothing {
+                    tell(Stage::Manual);
                 }
             }
         };
         lock(&self.shared).source = Some(source.clone());
         loop {
-            let asked = self.wait(&mut next);
+            let asked = self.wait(&mut next, waker);
             let manual = asked != Asked::Nothing;
             match asked {
                 Asked::Install => self.install(&source, &tell),
@@ -238,6 +275,9 @@ impl Worker {
                 }
                 Asked::Check | Asked::Nothing => {
                     if manual {
+                        // A check just after launch already answers the
+                        // first scheduled query. Do not fetch it twice.
+                        next = Instant::now() + DAY;
                         tell(Stage::Checking);
                     }
                     match update::check(&source) {
@@ -267,7 +307,7 @@ impl Worker {
     /// Waits for what the user asks, or the next look of its own, which it
     /// skips with the settings off or an update already in hand; clears
     /// what was told for a while once that while is over.
-    fn wait(&self, next: &mut Instant) -> Asked {
+    fn wait(&self, next: &mut Instant, waker: &Waker) -> Asked {
         let mut state = lock(&self.shared);
         loop {
             if state.asked != Asked::Nothing {
@@ -276,6 +316,10 @@ impl Worker {
             let now = Instant::now();
             if state.until.is_some_and(|until| now >= until) {
                 (state.until, state.stage) = (None, Stage::Quiet);
+                drop(state);
+                waker.wake();
+                state = lock(&self.shared);
+                continue;
             }
             if now >= *next {
                 *next = now + DAY;
@@ -303,7 +347,8 @@ impl Worker {
             }
             Err(why) => {
                 eprintln!("moonship: cannot fetch Moonship {}: {why}", release.version);
-                tell(if manual { Stage::Failed(why) } else { Stage::Quiet });
+                let reviewing = lock(&self.shared).preview.as_ref().is_some_and(|(v,_)| *v == release.version);
+                tell(if manual || reviewing { Stage::Failed(why) } else { Stage::Quiet });
                 false
             }
         }

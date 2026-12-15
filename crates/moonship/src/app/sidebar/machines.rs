@@ -16,15 +16,25 @@ pub enum Action {
     Manage(String),
     Toggle(String, bool),
     Terminal(String, u32),
+    Tab(String, u32),
+    Saved(String, String),
 }
 
 #[derive(PartialEq, Eq)]
 pub struct Preview {
+    tabs: Vec<super::activity::TabSummary>,
     id: u32,
     title: String,
+    shared_prefix: usize,
+    branch: String,
     depth: usize,
     status: Option<usize>,
+    inferred: bool,
     browser: bool,
+    workspace: Option<String>,
+    count: usize,
+    waiting: usize,
+    running: usize,
 }
 
 #[derive(PartialEq, Eq)]
@@ -44,7 +54,7 @@ impl Group {
         } else if cfg!(target_os = "macos") {
             "This Mac"
         } else {
-            "This computer"
+            "Local"
         }
     }
 
@@ -64,26 +74,40 @@ pub struct List {
     folded: HashSet<String>,
     hits: Vec<(Rect, Action)>,
     add: Rect,
+    pub(super) version: Rect,
+    pub(super) unread: bool,
+    inset: i32,
 }
 impl Default for List {
     fn default() -> Self {
-        Self { groups: vec![Group::local()], active: "local".into(), folded: HashSet::new(), hits: vec![], add: Rect::default() }
+        Self {
+            groups: vec![Group::local()],
+            active: "local".into(),
+            folded: HashSet::new(),
+            hits: vec![],
+            add: Rect::default(),
+            version: Rect::default(),
+            unread: crate::app::releases::unread(),
+            inset: 0,
+        }
     }
 }
 impl List {
+    pub(super) fn computer(&self) -> &str {
+        &self.active
+    }
     pub(super) fn is_local(&self) -> bool {
         self.active == "local"
     }
     pub(super) fn agent_counts(&self) -> (usize,usize) {
         let mut counts = (0, 0);
         for group in &self.groups {
-            if group.name == self.active || group.status != "online" { continue; }
+            if group.name == self.active || !matches!(group.status.as_str(), "local" | "online") {
+                continue;
+            }
             for row in &group.rows {
-                match row.status {
-                    Some(2 | 4) => counts.0 += 1,
-                    Some(1) => counts.1 += 1,
-                    _ => {}
-                }
+                counts.0 += row.waiting;
+                counts.1 += row.running;
             }
         }
         counts
@@ -94,8 +118,11 @@ impl List {
     pub(super) fn begin(&mut self, width: i32, height: i32, scale: f64) -> i32 {
         self.hits.clear();
         let px = |n: f64| (n * scale).round() as i32;
-        self.add = Rect { x: px(size::PAD), y: height - px(45.), width: width - px(size::PAD) * 2, height: px(35.) };
-        self.add.width = (self.add.width - super::navigation::footer_tools(height, scale)).max(0);
+        self.inset = super::navigation::rail_width(height, scale);
+        self.add = Rect { x: px(6.), y: height - px(24.), width: width - px(12.), height: px(24.) };
+        let w = (width - px(132.)).clamp(0, px(114.));
+        self.add.width -= w;
+        self.version = Rect { x: self.add.x + self.add.width, width: w, ..self.add };
         let mut y = super::navigation::list_top(height, scale);
         for group in &self.groups {
             Self::layout(group, &mut self.hits, &mut y, width, scale, self.folded.contains(&group.name));
@@ -109,6 +136,14 @@ impl List {
         for group in self.groups.iter().skip_while(|g| g.name != self.active).skip(1) {
             Self::layout(group, &mut self.hits, &mut y, width, scale, self.folded.contains(&group.name));
         }
+        for (rect, action) in &mut self.hits {
+            if matches!(action, Action::Select(_) | Action::Terminal(..) | Action::Tab(..) | Action::Saved(..) | Action::Fold(_)) {
+                rect.x += self.inset;
+                if !matches!(action, Action::Fold(_)) {
+                    rect.width -= self.inset;
+                }
+            }
+        }
         y
     }
     fn layout(group: &Group, hits: &mut Vec<(Rect, Action)>, y: &mut i32, side: i32, scale: f64, folded: bool) {
@@ -118,7 +153,7 @@ impl List {
         if !local {
             *y += px(8.)
         }
-        let header = Rect { x: pad, y: *y, width: side - pad * 2, height: px(if local { 34. } else { 38. }) };
+        let header = Rect { x: pad, y: *y, width: side - pad * 2, height: px(if local { 30. } else { 32. }) };
         let name = || group.name.clone();
         let b = px(26.);
         let button = |i| Rect { x: side - pad - b - i * px(28.), y: *y + (header.height - b) / 2, width: b, height: b };
@@ -137,11 +172,23 @@ impl List {
         if !folded {
             for row in &group.rows {
                 let indent = px(15. * row.depth.min(5) as f64);
+                let h = if row.workspace.is_some() {28.} else {size::ROW};
                 hits.push((
-                    Rect { x: pad + indent, y: *y, width: header.width - indent, height: px(size::ROW) },
-                    Action::Terminal(name(), row.id),
+                    Rect { x: pad + indent, y: *y, width: header.width - indent, height: px(h) },
+                    if row.id == 0
+                        && let Some(id) = &row.workspace
+                    {
+                        Action::Saved(name(), id.clone())
+                    } else {
+                        Action::Terminal(name(), row.id)
+                    },
                 ));
-                *y += px(size::ROW) + px(size::ROW_GAP);
+                *y += px(h) + px(size::ROW_GAP);
+                for tab in &row.tabs {
+                    let rect = Rect {x:pad,y:*y,width:header.width,height:px(tab.height())};
+                    hits.push((rect,Action::Tab(name(),tab.id)));
+                    *y+=rect.height+px(1.);
+                }
             }
         }
     }
@@ -153,6 +200,9 @@ impl List {
     #[cfg(test)]
     pub(super) fn plus(&self) -> Option<Rect> {
         self.hits.iter().find_map(|(r, a)| matches!(a,Action::New(name) if *name==self.active).then_some(*r))
+    }
+    fn tab(&self, computer:&str, id:u32)->Option<&super::activity::TabSummary> {
+        self.groups.iter().find(|g| g.name==computer)?.rows.iter().flat_map(|p|&p.tabs).find(|tab|tab.id==id)
     }
     pub(super) fn describe(&self, out: &mut String) {
         let _ = writeln!(out, "active-computer {} 0 0 0 0", self.active);
@@ -178,8 +228,40 @@ impl List {
                 Action::Fold(name) => {
                     let _ = writeln!(out, "machine-fold {name} {r}");
                 }
+                Action::Tab(name,id) => {
+                    if let Some(tab)=self.tab(name,*id) {
+                        let _=writeln!(out,"machine-tab {name}.{id} {r} {}",tab.tip());
+                    }
+                }
                 Action::Terminal(name, id) => {
                     let _ = writeln!(out, "machine-row {name}.{id} {r}");
+                    if let Some(row) = self
+                        .groups
+                        .iter()
+                        .find(|g| &g.name == name)
+                        .and_then(|g| g.rows.iter().find(|p| p.id == *id && p.workspace.is_some()))
+                    {
+                        let _ = writeln!(
+                            out,
+                            "machine-workspace {name}.{} {r} {}",
+                            row.title.replace(char::is_whitespace, "_"),
+                            row.count
+                        );
+                    }
+                }
+                Action::Saved(name, id) => {
+                    if let Some(row) = self
+                        .groups
+                        .iter()
+                        .find(|g| &g.name == name)
+                        .and_then(|g| g.rows.iter().find(|p| p.workspace.as_ref() == Some(id)))
+                    {
+                        let _ = writeln!(
+                            out,
+                            "machine-workspace {name}.{} {r} 0",
+                            row.title.replace(char::is_whitespace, "_")
+                        );
+                    }
                 }
                 Action::Add => unreachable!(),
             }
@@ -188,7 +270,76 @@ impl List {
 }
 
 impl Bar {
-    pub fn previews(&self) -> Vec<Preview> {
+    pub fn previews(&self, grouped: bool) -> Vec<Preview> {
+        if grouped && self.projects.grouped() {
+            let tabs = self.workspace_tabs();
+            let mut counts = std::collections::HashMap::new();
+            for ws in &self.projects.workspaces {
+                *counts.entry(&ws.root).or_insert(0) += 1;
+            }
+            return self
+                .projects
+                .workspaces
+                .iter()
+                .zip(tabs)
+                .map(|(ws,members)| {
+                    let title = if counts[&ws.root] > 1 {
+                        format!("{} · {}", ws.project, ws.name)
+                    } else {
+                        ws.project.clone()
+                    };
+                    let id = self.workspace_terminal(ws).unwrap_or(0);
+                    let mut count = 0;
+                    let mut waiting = 0;
+                    let mut running = 0;
+                    let top = ws
+                        .terminals
+                        .iter()
+                        .filter(|&&t| !self.projects.busy() || self.sidebar.contains(t))
+                        .inspect(|_| count += 1)
+                        .filter_map(|&id| self.status(id).map(|s| (id, s)))
+                        .inspect(|&(id, s)| {
+                            if !self.guessed(id) && self.terminal_facts(id).is_some_and(|f| f.exited.is_none()) {
+                                match s {
+                                    2 | 4 => waiting += 1,
+                                    1 => running += 1,
+                                    _ => {}
+                                }
+                            }
+                        })
+                        .min_by_key(|&(id, s)| {
+                            (
+                                match s {
+                                    4 => 0,
+                                    2 => 1,
+                                    1 => 2,
+                                    _ => 3,
+                                },
+                                self.guessed(id),
+                            )
+                        });
+                    let status = top.map(|(_, s)| s);
+                    let inferred = top.is_some_and(|(id, _)| self.guessed(id));
+                    Preview {
+                        tabs: if self.expandable(&members) && !self.projects.collapsed_tabs.contains(&ws.id) {
+                            members.into_iter().map(|t|self.tab_summary(t)).collect()
+                        } else {Vec::new()},
+                        id,
+                        title,
+                        shared_prefix: ws.shared_prefix,
+                        branch: if counts[&ws.root]==1 {ws.branch.clone()}else{String::new()},
+                        depth: 0,
+                        status,
+                        inferred,
+                        browser: false,
+                        workspace: Some(ws.id.clone()),
+                        count,
+                        waiting,
+                        running,
+                    }
+                })
+                .collect();
+        }
         self.ids()
             .into_iter()
             .map(|id| {
@@ -202,11 +353,19 @@ impl Bar {
                     }
                 }
                 Preview {
+                    tabs:Vec::new(),
                     id,
                     title: self.name(id).into_owned(),
+                    shared_prefix: 0,
+                    branch:String::new(),
                     depth,
                     status: self.status(id),
+                    inferred: self.guessed(id),
                     browser: self.browsers.anchor(id).is_some(),
+                    workspace: None,
+                    count: 1,
+                    waiting: usize::from(!self.guessed(id) && matches!(self.status(id), Some(2 | 4))),
+                    running: usize::from(!self.guessed(id) && self.status(id) == Some(1)),
                 }
             })
             .collect()
@@ -239,6 +398,9 @@ impl Bar {
         self.width = old.width;
         self.full_screen = old.full_screen;
         self.hidden = old.hidden;
+        self.projects.list_terminals = old.projects.list_terminals;
+        self.inspector_hidden = old.inspector_hidden;
+        self.inspector_width = old.inspector_width;
         self.scroll = old.scroll;
         self.machines = std::mem::take(&mut old.machines);
         self.update = old.update.take();
@@ -246,7 +408,7 @@ impl Bar {
         self.reveal = self.focus();
     }
     pub(super) fn list_bottom(&self) -> i32 {
-        (self.size.1 as i32 - (52. * self.scale).round() as i32).max(0)
+        (self.size.1 as i32 - (24. * self.scale).round() as i32).max(0)
     }
     pub fn machine_at(&self, x: f64, y: f64) -> Option<Action> {
         if !self.owns(x) || self.in_head(y) {
@@ -276,10 +438,15 @@ impl Bar {
             }
             Action::Toggle(n, true) => format!("Connect to {n}"),
             Action::Toggle(n, false) => format!("Disconnect from {n}"),
+            Action::Tab(n, id) => format!("{n} · {}",self.machines.tab(&n,id)?.tip()),
             Action::Manage(n) => format!("Manage {n}"),
             Action::Select(n) => {
                 let group = self.machines.groups.iter().find(|g| g.name == n)?;
                 if n == "local" { group.detail.clone() } else { format!("{n} · {}", group.detail) }
+            }
+            Action::Saved(n, id) => {
+                let row=self.machines.groups.iter().find(|g|g.name==n)?.rows.iter().find(|p|p.workspace.as_ref()==Some(&id))?;
+                format!("Open {} on {n}",row.title)
             }
             Action::Terminal(n, id) => self.machines.groups.iter().find(|g| g.name == n)?.rows.iter().find(|p| p.id == id)?.title.clone(),
         }))
@@ -305,13 +472,14 @@ impl Bar {
         let mut on_header = false;
         let mut groups = self.machines.groups.iter();
         let mut rows = [].iter();
+        let mut tabs = [].iter();
         for (r, a) in &self.machines.hits {
             let r = *r;
             let cx = r.x + r.width / 2;
             let cy = r.y + r.height / 2;
             let hot = hover.as_ref() == Some(a);
             let visible = r.y < self.list_bottom() && r.y + r.height > self.list_top();
-            if visible && hot {
+            if visible && hot && !matches!(a,Action::Tab(..)) {
                 marks.push(filled(r, 7., scale, c.tile));
             }
             let fg = if hot { c.label } else { c.secondary };
@@ -323,6 +491,9 @@ impl Bar {
                         continue;
                     }
                     let active = n == &self.machines.active;
+                    if !hot {
+                        marks.push(filled(r,6.,scale,if active {c.tile} else {c.group}));
+                    }
                     let local = n == "local";
                     on_header = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
                     let color = match group.status.as_str() {
@@ -352,9 +523,50 @@ impl Bar {
                         marks.push(label(Cow::Borrowed(group.state_label()), Style::Note, dx + px(12.), cy + px(4.), px(70.), c.secondary));
                     }
                 }
-                Action::Terminal(_, _) => {
+                Action::Tab(..) => {
+                    let Some(tab): Option<&super::activity::TabSummary> = tabs.next() else {continue};
+                    if visible {
+                        let mut p=crate::app::card::Paint{marks,scale};
+                        tab.draw(r,theme,&mut p,false,hot,self.spin);
+                    }
+                }
+                Action::Terminal(_, _) | Action::Saved(..) => {
                     let Some(row) = rows.next() else { continue };
+                    tabs=row.tabs.iter();
                     if !visible {
+                        continue;
+                    }
+                    if row.workspace.is_some() {
+                        let mut end = r.x + r.width - px(8.);
+                        if let Some(s @ (1..=4)) = row.status {
+                            end -= px(7.);
+                            super::status_dot(
+                                Rect { x: end, y: cy - px(3.5), width: px(7.), height: px(7.) },
+                                c.status[s],
+                                row.inferred,
+                                scale,
+                                marks,
+                            );
+                            end -= px(5.);
+                        }
+                        if row.count > 1 {
+                            end -= px(20.);
+                            marks.push(label(
+                                Cow::Owned(row.count.to_string()),
+                                Style::Note,
+                                end,
+                                cy + px(4.),
+                                px(20.),
+                                c.secondary,
+                            ));
+                        }
+                        marks.push(icon(Icon::Folder, r.x + px(14.), cy, c.secondary));
+                        super::activity::project_caption(
+                            &mut crate::app::card::Paint{marks,scale},
+                            Rect{x:r.x+px(29.),width:end-r.x-px(31.),..r},
+                            (&row.title, row.shared_prefix), &row.branch, Style::Entry,
+                            if row.id == 0 { c.secondary } else { c.label }, c.secondary,
+                        );
                         continue;
                     }
                     let glyph = if row.browser {
@@ -408,12 +620,88 @@ impl Bar {
         let r = self.machines.add;
         let active = hover == Some(Action::Add);
         let fg = if active { c.label } else { c.secondary };
-        marks.push(filled(Rect { x: r.x, y: r.y - px(6.), width: self.side() - r.x * 2, height: px(0.5).max(1) }, 0., scale, c.rule));
+        marks.push(filled(
+            Rect { x: r.x, y: r.y, width: self.side() - r.x * 2, height: px(0.5).max(1) },
+            0.,
+            scale,
+            c.rule,
+        ));
         if active {
             marks.push(filled(r, 8., scale, c.tile));
         }
         let cy = r.y + r.height / 2;
         marks.push(icon(Icon::Plus, r.x + px(14.), cy, fg));
-        marks.push(label(Cow::Borrowed("Add computer"), Style::Entry, r.x + px(30.), cy + px(4.5), r.width - px(36.), fg));
+        marks.push(label(Cow::Borrowed("Add computer"), Style::Note, r.x + px(30.), cy + px(4.5), r.width - px(36.), fg));
+        let r = self.machines.version;
+        let mut p = crate::app::card::Paint { scale, marks };
+        let over = self.pointer.is_some_and(|(x,y)| r.contains(x,y));
+        if let Some((stage, text, active)) = &self.update {
+            let ink = if *stage == "failed" { theme.status_label("error") } else { accent };
+            let title = match *stage {
+                "ready" | "available" if r.width < px(104.) => "Update…",
+                "fetching" => "Downloading…",
+                "installed" => "Restart",
+                _ => text,
+            };
+            if *active || over {
+                let inset = p.inset(r, 1., 2.);
+                p.fill(inset, 6., alpha(ink, if over { 54 } else { 28 }));
+            }
+            let inset = p.inset(r, 3., 0.);
+            p.text(inset, title, Style::Note, Align::Center, if *active { ink } else { c.secondary });
+        } else {
+            if over { p.fill(r, 6., c.tile); }
+            let unread = self.machines.unread;
+            let title = if unread && r.width >= px(104.) { "What’s New" } else { concat!("v", env!("CARGO_PKG_VERSION")) };
+            let ink = if over { c.label } else if unread { accent } else { c.secondary };
+            if unread {
+                p.fill(Rect { x: r.x + px(8.), y: cy - px(2.5), width: px(5.), height: px(5.) }, 3., alpha(ink, 255));
+            }
+            p.text(Rect { x: r.x + px(11.), width: r.width - px(12.), ..r }, title, Style::Note, Align::Center, ink);
+        }
     }
+}
+
+#[test]
+fn a_remote_project_follows_the_live_tabs_while_its_listing_is_still_in_flight() {
+    use crate::layout::Node;
+
+    let mut bar = Bar::new(Default::default());
+    bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2)];
+    bar.projects.preview([1, 2].into_iter().map(|id| (id, id, "/Orbit".into())));
+    bar.projects.ready = true;
+    bar.projects.remember(2);
+    assert_eq!(bar.previews(true)[0].id, 2);
+
+    // The layout and the workspace listing travel over different connections.
+    // Closing the active tab can arrive before the updated listing.
+    bar.sidebar.rows.pop();
+    let rows = bar.previews(true);
+    assert_eq!((rows[0].id, rows[0].count), (1, 1));
+    bar.sidebar.rows.clear();
+    let rows = bar.previews(true);
+    assert_eq!((rows[0].id, rows[0].count), (0, 0));
+    assert!(rows[0].workspace.is_some());
+}
+
+#[test]
+fn choosing_another_project_before_the_first_listing_keeps_the_previous_tab() {
+    use crate::layout::Node;
+
+    let mut bar = Bar::new(Default::default());
+    bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
+    bar.projects.preview(
+        [(1, "/Atlas"), (2, "/Orbit"), (3, "/Orbit")]
+            .into_iter()
+            .map(|(id, folder)| (id, id, folder.into())),
+    );
+    bar.projects.remember(3);
+    bar.projects.remember(1);
+    assert_eq!(bar.previews(true)[1].id, 3);
+
+    // The host uses persistent workspace IDs in place of the provisional
+    // folder groups. It can also combine two subfolders of one checkout.
+    bar.projects.workspaces[1].id = "host-orbit".into();
+    bar.projects.ready = true;
+    assert_eq!(bar.previews(true)[1].id, 3);
 }

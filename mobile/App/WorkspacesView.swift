@@ -346,7 +346,7 @@ private struct WorkspaceSessions: View {
         var rows = [Data: [Facts]]()
         for id in host.layout.ordered {
             guard let item = host.terminals[id], !item.isClosing, item.facts.exitStatus == nil,
-                let row = project.owner(of: item.facts.folder)
+                let row = project.owner(of: item.workspaceFolder)
             else { continue }
             rows[row.id, default: []].append(item.facts)
         }
@@ -391,14 +391,103 @@ private struct WorkspaceSessions: View {
     }
 }
 
+/// A saved folder can create a checkout even when its last terminal has
+/// closed. Keep the selected base, folder and computer together until launch.
+struct NewWorkspace: View {
+    let host: Computer
+    let workspace: ProjectWorkspace
+    var task: (GitHubTask, ProjectTasks)?
+    @Environment(Fleet.self) private var fleet
+    @State private var project: WorkspaceProject?
+    @State private var attempt = UUID()
+    @State private var visible = false
+    @State private var error: String?
+    @State private var warning: String?
+    @State private var title = ""
+    @State private var base: Data?
+    @State private var program: AgentSetup.Program?
+
+    var body: some View {
+        Group {
+            if let error {
+                RetryNotice(error: error) { attempt = UUID() }
+            } else if let project {
+                WorkspaceForm(
+                    project: project, host: fleet.computerName(host),
+                    reference: task.map { $0.1.reference($0.0) }, title: $title, baseID: $base, agent: $program
+                ) { choice in
+                    create(in: project, from: choice)
+                }
+                .disabled(host.workspaceOpening != nil || !host.canInteract)
+                .overlay {
+                    if host.workspaceOpening != nil {
+                        ProgressView("Opening workspace").padding(20)
+                            .background(.regularMaterial, in: .rect(cornerRadius: 18))
+                    }
+                }
+            } else {
+                ProgressView("Loading workspaces")
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .task(id: attempt) {
+            guard project == nil || error != nil else { return }
+            if error == nil, let (item, _) = task {
+                let prefix = item.kind == .issue ? "issue" : "pr"
+                title = WorkspaceProject.slug("\(prefix)-\(item.number)-" + item.title)
+            }
+            project = nil
+            error = nil
+            do {
+                guard host.canInteract, let bridge = host.bridge else { throw WorkspaceIssue.offline }
+                let value = try await bridge.workspaces(in: workspace, linking: task)
+                guard !Task.isCancelled else { return }
+                guard host.bridge === bridge else { throw WorkspaceIssue.changed }
+                if !value.bases.contains(where: { $0.id == base }) { base = nil }
+                if let program, !value.agents.contains(program) { self.program = nil }
+                project = value
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+        .alert("Workspaces", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            if let warning { Text(verbatim: warning) }
+        }
+    }
+
+    private func create(in project: WorkspaceProject, from choice: WorkspaceBase) {
+        let name = title
+        let agent = program
+        fleet.openWorkspace(
+            on: host, visible: { visible },
+            failure: { problem in
+                switch problem as? WorkspaceIssue {
+                case .conflict, .busy, .invalid: warning = problem.localizedDescription
+                default: error = problem.localizedDescription
+                }
+            }
+        ) { bridge in
+            let result = try await bridge.newWorkspace(name, in: project, from: choice, agent: agent)
+            guard case .opened(let id) = result else { throw WorkspaceIssue.launch }
+            return id
+        }
+    }
+}
+
 private struct WorkspaceForm: View {
     let project: WorkspaceProject
     let host: String
+    var reference: String?
     @Binding var title: String
     @Binding var baseID: Data?
     @Binding var agent: AgentSetup.Program?
     let create: (WorkspaceBase) -> Void
     @FocusState private var focused: Bool
+    @State private var opened = false
+    @State private var choosingBase = false
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.theme) private var theme
 
@@ -406,21 +495,50 @@ private struct WorkspaceForm: View {
     var body: some View {
         let name = WorkspaceProject.slug(title)
         let invalid = project.conflict(name) || name.isEmpty
+        VStack(spacing: 0) {
+            fields(name, invalid: invalid)
+            submit(name, invalid: invalid)
+        }
+        .navigationTitle("New workspace").navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $choosingBase) {
+            WorkspaceBases(items: project.bases, selection: base?.id) { baseID = $0.id }
+        }
+        .onAppear {
+            // Restoring focus during the pop from the branch picker can
+            // cover Create with the keyboard until the next dismissal.
+            guard !opened else { return }
+            opened = true
+            focused = title.isEmpty && !type.isAccessibilitySize
+        }
+    }
+
+    private func fields(_ name: String, invalid: Bool) -> some View {
         Form {
             Section {
+                if let reference {
+                    Label(reference, systemImage: "link").font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("workspace-link")
+                }
                 TextField("Workspace name", text: $title).literalInput()
                     .accessibilityIdentifier("workspace-name").focused($focused)
                     .onChange(of: title) { _, value in
                         if value.count > 256 { title = String(value.prefix(256)) }
                     }
                     .frame(minHeight: 34).submitLabel(.done).onSubmit { focused = false }
-                NavigationLink {
-                    WorkspaceBases(items: project.bases, selection: base?.id) { baseID = $0.id }
+                Button {
+                    // Resign the field before pushing. Restoring the keyboard on
+                    // pop can leave Create and open behind it on small phones.
+                    focused = false
+                    choosingBase = true
                 } label: {
                     LabeledContent("Start from") {
-                        Text(verbatim: ReviewSource.visible(base?.name ?? "HEAD")).lineLimit(2).truncationMode(.middle)
-                    }.frame(minHeight: 32)
-                }.accessibilityIdentifier("workspace-base")
+                        HStack {
+                            Text(verbatim: ReviewSource.visible(base?.name ?? "HEAD")).lineLimit(2).truncationMode(.middle)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                        }
+                    }.foregroundStyle(.primary, .secondary).frame(minHeight: 32)
+                }
+                .accessibilityIdentifier("workspace-base")
                 if !name.isEmpty && !focused {
                     Label {
                         Text(verbatim: "ms/" + name).font(.subheadline.monospaced()).textSelection(.enabled)
@@ -438,11 +556,13 @@ private struct WorkspaceForm: View {
                         verbatim: (name.isEmpty ? WorkspaceIssue.invalid : WorkspaceIssue.conflict).localizedDescription
                     )
                     .foregroundStyle(StatusInk.error.color)
+                } else if reference != nil {
+                    Text("The link is saved on this computer. The task on GitHub stays unchanged.")
                 }
             }
             Section {
                 if project.agents.isEmpty {
-                    LabeledContent("Open with") { Label("Terminal", systemImage: "terminal") }.frame(minHeight: 40)
+                    LabeledContent("Open with", value: String(localized: "Terminal"))
                 } else {
                     Picker("Open with", selection: $agent) {
                         Label("Terminal", systemImage: "terminal").tag(AgentSetup.Program?.none)
@@ -463,27 +583,26 @@ private struct WorkspaceForm: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                if let base, !invalid {
-                    focused = false
-                    create(base)
+    }
+
+    private func submit(_ name: String, invalid: Bool) -> some View {
+        Button {
+            if let base, !invalid {
+                focused = false
+                create(base)
+            }
+        } label: {
+            VStack(spacing: 2) {
+                Label("Create and open", systemImage: "plus").font(.body.weight(.semibold))
+                if focused && !invalid && !type.isAccessibilitySize {
+                    Text(verbatim: "ms/" + name).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
                 }
-            } label: {
-                VStack(spacing: 2) {
-                    Label("Create and open", systemImage: "plus").font(.body.weight(.semibold))
-                    if focused && !invalid && !type.isAccessibilitySize {
-                        Text(verbatim: "ms/" + name).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                    }
-                }.frame(maxWidth: .infinity, minHeight: 38)
-            }.prominentAction().buttonBorderShape(.capsule)
-                .disabled(invalid || base == nil)
-                .accessibilityIdentifier("workspace-create")
-                .padding(.horizontal).padding(.vertical, 8)
-                .background(.bar)
-        }
-        .navigationTitle("New workspace").navigationBarTitleDisplayMode(.inline)
-        .onAppear { if title.isEmpty && !type.isAccessibilitySize { focused = true } }
+            }.frame(maxWidth: .infinity, minHeight: 38)
+        }.prominentAction().buttonBorderShape(.capsule)
+            .disabled(invalid || base == nil)
+            .accessibilityIdentifier("workspace-create")
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(.bar)
     }
 }
 
@@ -533,10 +652,11 @@ private struct WorkspaceBases: View {
     }
 }
 
-private struct ProjectFolders: View {
+struct ProjectFolders: View {
     let host: Computer
     let terminal: Terminal
     let folder: String
+    var choosing = false
     let open: (WorkspaceFolders) -> Void
     @State private var rows: WorkspaceFolders?
     @State private var location = WorkspaceLocation()
@@ -616,10 +736,14 @@ private struct ProjectFolders: View {
                 Button {
                     open(rows)
                 } label: {
-                    Label("Open in terminal", systemImage: "terminal").font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 38)
+                    Label(
+                        choosing ? "Choose folder" : "Open in terminal",
+                        systemImage: choosing ? "checkmark" : "terminal"
+                    )
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 38)
                 }
-                .accessibilityIdentifier("project-open")
+                .accessibilityIdentifier(choosing ? "project-choose" : "project-open")
                 .prominentAction().buttonBorderShape(.capsule)
                 .padding(.horizontal).padding(.vertical, 8).background(.bar)
             }

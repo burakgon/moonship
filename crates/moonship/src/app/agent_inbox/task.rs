@@ -29,6 +29,7 @@ pub(super) const STARTERS: [(&str, &str); 3] = [
 
 pub(super) struct Task {
     pub source: Source,
+    preferred:Option<String>,
     pub editor: Editor,
     pub providers: Vec<Provider>,
     pub message: Option<FirstMessage>,
@@ -168,7 +169,10 @@ impl Task {
                     self.pending = None;
                     // A custom executable runs with account permissions.
                     // Never auto-select one when several are available.
-                    if self.providers.len() == 1 {
+                    if let Some(name)=self.preferred.take() {
+                        if let Some(i)=self.providers.iter().position(|p|p.agent==name){self.choose(view,i);}
+                        else{self.choose_provider=true;}
+                    }else if self.providers.len() == 1 {
                         self.choose(view, 0);
                     }
                     view.request_frame();
@@ -224,6 +228,12 @@ impl Inbox {
     pub(super) fn task_mut(&mut self) -> Option<&mut Task> {
         self.tasks.get_mut(self.composing?)
     }
+    pub fn prefer_agent(&mut self,view:View,name:String) {
+        if let Some(task)=self.task_mut() && !task.keep() {
+            if task.pending.is_some(){task.preferred=Some(name);}
+            else if let Some(i)=task.providers.iter().position(|p|p.agent==name){task.choose(view,i);}
+        }
+    }
     pub fn new_task(&mut self, view: View) {
         let Some(source) = self.source.clone() else {
             return;
@@ -247,6 +257,7 @@ impl Inbox {
                 .unwrap_or_else(|| {
                     let mut t = Task {
                         source,
+                        preferred:None,
                         editor: Editor::new(String::new()),
                         providers: vec![],
                         message: None,

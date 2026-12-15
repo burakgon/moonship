@@ -108,6 +108,7 @@ methods! {
     fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
     fn set_content_view(view: Id) = Instance c"NSWindow" c"setContentView:";
     fn set_window_delegate(delegate: Id) = Instance c"NSWindow" c"setDelegate:";
+    fn perform_close(sender: Id) = Instance c"NSWindow" c"performClose:";
     fn make_first_responder(responder: Id) -> bool = Instance c"NSWindow" c"makeFirstResponder:";
     fn make_key_and_order_front(sender: Id) = Instance c"NSWindow" c"makeKeyAndOrderFront:";
     fn set_content_size(size: CGSize) = Instance c"NSWindow" c"setContentSize:";
@@ -292,6 +293,19 @@ pub fn set_pointer(pointer: Pointer) {
 #[derive(Debug, Clone, Copy)]
 pub struct App(Id);
 
+// AppKit asks synchronously whether a system quit may proceed. A handler
+// approving that request must answer it without re-entering terminate:.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quit {
+    Idle,
+    Asking,
+    Approved,
+}
+
+thread_local! {
+    static QUIT: Cell<Quit> = const { Cell::new(Quit::Idle) };
+}
+
 impl App {
     pub fn new(policy: Policy) -> Result<App, String> {
         os()?;
@@ -318,8 +332,33 @@ impl App {
     }
 
     pub fn terminate(&self) {
+        if QUIT.replace(Quit::Approved) != Quit::Idle {
+            return;
+        }
         // SAFETY: as above.
         unsafe { terminate(self.0, std::ptr::null_mut()) }
+        QUIT.set(Quit::Idle);
+    }
+
+    /// Exercise the same AppKit entry points as the Dock and red button
+    /// between events, when the view can process a close synchronously.
+    pub fn request_close(&self, view: View, window_only: bool) {
+        extern "C" fn close_window(view: *mut c_void) {
+            // SAFETY: the served view and its window live for this process.
+            unsafe { perform_close(view_window(view.cast()), std::ptr::null_mut()) }
+        }
+        extern "C" fn quit_app(app: *mut c_void) {
+            // SAFETY: the shared application, on its main thread.
+            unsafe { terminate(app.cast(), std::ptr::null_mut()) }
+        }
+        // SAFETY: both objects live through the next turn of the main loop.
+        unsafe {
+            if window_only {
+                crate::dispatch::main_async(view.0.cast(), close_window);
+            } else {
+                crate::dispatch::main_async(self.0.cast(), quit_app);
+            }
+        }
     }
 
     /// Whether the application looks dark: as the system does, unless
@@ -1465,6 +1504,11 @@ static SERVED: OnceLock<Served> = OnceLock::new();
 pub const DELEGATE_CALLBACKS: &[Signature] = &[
     Signature {
         owner: Owner::Protocol(c"NSApplicationDelegate"),
+        selector: c"applicationShouldTerminate:",
+        declared: || <extern "C" fn(Id, Sel, Id) -> usize as objc::Imp>::encoding(),
+    },
+    Signature {
+        owner: Owner::Protocol(c"NSApplicationDelegate"),
         selector: c"applicationDockMenu:",
         declared: || <extern "C" fn(Id, Sel, Id) -> Id as objc::Imp>::encoding(),
     },
@@ -1481,11 +1525,13 @@ fn delegate_class() -> Result<Id, String> {
     CLASS
         .get_or_init(|| {
             let mut decl = ClassDecl::new(c"MoonshipAppDelegate", c"NSObject").ok_or("cannot define MoonshipAppDelegate")?;
+            let should_terminate: extern "C" fn(Id, Sel, Id) -> usize = should_terminate;
             let dock_menu: extern "C" fn(Id, Sel, Id) -> Id = dock_menu;
             let dock_command: extern "C" fn(Id, Sel, Id) = dock_command;
             let open_urls: extern "C" fn(Id, Sel, Id, Id) = open_urls;
             let open_folder: extern "C" fn(Id, Sel, Id, Id, *mut Id) = open_folder;
             if !(decl.protocol(c"NSApplicationDelegate")
+                && decl.method(c"applicationShouldTerminate:", should_terminate)
                 && decl.method(c"applicationDockMenu:", dock_menu)
                 && decl.method(c"dockCommand:", dock_command)
                 && decl.method(c"application:openURLs:", open_urls)
@@ -1497,6 +1543,24 @@ fn delegate_class() -> Result<Id, String> {
         })
         .clone()
         .map(|class| class as Id)
+}
+
+/// A quit from outside the menu follows the usual save/discard path. If
+/// there is a pending decision, cancel this request. The user's response
+/// can start a new quit after the last affected document has been checked.
+extern "C" fn should_terminate(_: Id, _: Sel, _: Id) -> usize {
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+    let Some(served) = SERVED.get() else { return NOW };
+    match QUIT.get() {
+        Quit::Approved => NOW,
+        Quit::Asking => CANCEL,
+        Quit::Idle => {
+            QUIT.set(Quit::Asking);
+            deliver(served.view as Id, Event::Close);
+            if QUIT.replace(Quit::Idle) == Quit::Approved { NOW } else { CANCEL }
+        }
+    }
 }
 
 /// The Dock's menu: made once, and kept, as AppKit asks for it each time.
@@ -1898,7 +1962,7 @@ callbacks! {
     fn character_index(point: CGPoint) -> usize = Protocol c"NSTextInputClient" c"characterIndexForPoint:";
     fn window_did_resize(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResize:";
     fn window_did_change_backing(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeBackingProperties:";
-    fn window_will_close(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillClose:";
+    fn window_should_close(window: Id) -> bool = Protocol c"NSWindowDelegate" c"windowShouldClose:";
     fn window_did_become_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn window_did_resign_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn window_did_change_occlusion_state(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeOcclusionState:";
@@ -2183,8 +2247,11 @@ extern "C" fn window_did_change_backing(this: Id, _: Sel, _: Id) {
     fit(this);
 }
 
-extern "C" fn window_will_close(this: Id, _: Sel, _: Id) {
+extern "C" fn window_should_close(this: Id, _: Sel, _: Id) -> bool {
+    // The only window must remain visible while a decision is pending.
+    // The handler quits the application itself when it is safe to do so.
     deliver(this, Event::Close);
+    false
 }
 
 extern "C" fn command(this: Id, _: Sel, sender: Id) {

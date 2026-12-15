@@ -5,6 +5,7 @@ struct TerminalCard: View {
     let host: Computer
     let id: TerminalID
     let selected: Bool
+    let heading: Projects.Heading?
     @Environment(\.theme) private var theme
     @Environment(Preferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var textSize
@@ -20,12 +21,20 @@ struct TerminalCard: View {
                     Image(systemName: facts.glyph).font(.subheadline).foregroundStyle(accent)
                 }
                 Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(
-                    textSize.isAccessibilitySize ? nil : 2)
+                    textSize.isAccessibilitySize ? nil : 1
+                ).minimumScaleFactor(0.85).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if host.layout.pins.contains(id) {
                     Image(systemName: "pin.fill").font(.caption2).foregroundStyle(theme.muted)
                 }
             }.padding(.trailing, host.online ? 27 : 0)
+            if let heading, !heading.detail.isEmpty,
+                host.projects.groups.count > 1 || (host.projects.groups.first?.workspaces.count ?? 0) > 1
+            {
+                Label(heading.detail, systemImage: heading.symbol)
+                    .font(.caption).foregroundStyle(theme.muted).lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                    .truncationMode(.middle).multilineTextAlignment(.leading)
+            }
             if let t = host.terminals[id], let screen = t.visible, !textSize.isAccessibilitySize,
                 Int(screen.rows) * Int(screen.columns) <= 24_000
             {

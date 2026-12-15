@@ -13,10 +13,18 @@ Users must not miss an update, and an update must not cost them a Terminal (ADR-
   - No key of our own needs keeping beside the Developer ID.
 - **Installing.** The new app is copied beside the running bundle and checked again there. Then the old bundle is renamed out and the new one renamed in. Then the Keeper and the Core hand off to it (ADR-0005), so every Terminal runs on in the new code. The App then opens anew from the new bundle.
 - **Modes.** The settings' `updates` follows Ghostty's `auto-update`:
-  - `download` (the default) fetches by itself and shows "Update to x.y.z" at the Sidebar's head. A click installs it, and so does quitting, so the next launch is of it.
+  - `download` (the default) fetches by itself and shows the new version beside Add computer. A click opens the preview. Install now starts the installation. Quitting also installs a ready update.
   - `check` only tells.
   - `off` looks only when asked, through Check for Updates….
 - **Builds that update by hand.** A build BGN Research did not sign never updates itself. Such a build, and only such a build, takes its feed and its requirement from `MOONSHIP_UPDATE_FEED` and `MOONSHIP_UPDATE_TRUST`, which is how the tests run the whole flow on bundles signed ad hoc. A signed build never reads them, so no environment can lead it to install anything else.
+
+## Release notes
+
+From 0.15.5, **What’s New** shows the installed version and recent entries from [CHANGELOG.md](../../CHANGELOG.md) without a network request. The version at the foot of the sidebar marks unread notes. Opening them writes only the version to `release-read` beside the local restore file. No dialog takes focus on launch.
+
+**Check for Updates** or opening an update notice starts a review. The App requests the `release-notes.md` asset for that numeric GitHub tag in the background. The plain text must fit in 32 KiB and describe the exact offered version. Links, installers and commands cannot come from it. If notes are missing or invalid, the reviewer can retry, open that tag on GitHub or continue through the same verified installer. The default selection closes the review. Save edits and finish drafts to enable an immediate restart.
+
+To release, prepend a section to the changelog with a heading like `## 1.2.3 · 2026-12-15`, third-level subheadings and one dash-prefixed line per change. Run `python3 -I tools/release-notes.py 1.2.3` to review the text. The packaging script exports this section for the release body and includes the asset alongside the update manifests. Keep the Linux manifest and signature unchanged.
 
 ## Smaller downloads
 

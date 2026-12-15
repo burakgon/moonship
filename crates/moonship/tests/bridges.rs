@@ -313,10 +313,38 @@ fn changing_routes_keeps_the_original_computers_identity() {
     assert!(!pair.here.run(&["--on", "studio", "shutdown"]).status.success());
 }
 
+// Hold only the test's simulated SSH pipe. The viewer, both Cores and
+// both Keepers stay live so typing races the reply in a reproducible way.
+struct PausedBridge(Option<String>);
+
+impl PausedBridge {
+    fn disconnect(mut self) {
+        let pid = self.0.take().unwrap();
+        assert!(Command::new("kill").args(["-KILL", &pid]).status().unwrap().success());
+    }
+}
+
+impl Drop for PausedBridge {
+    fn drop(&mut self) {
+        if let Some(pid) = &self.0 {
+            let _ = Command::new("kill").args(["-CONT", pid]).status();
+        }
+    }
+}
+
+fn pause_bridge(pair: &Pair) -> PausedBridge {
+    let pid = std::fs::read_to_string(pair.here.0.join("connections"))
+        .unwrap().trim().parse::<u32>().unwrap().to_string();
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    PausedBridge(Some(pid))
+}
+
 #[path = "agent_inbox/flows.rs"]
 mod agent_inbox;
 #[path = "project_files/flows.rs"]
 mod project_files;
+#[path = "desktop/flows.rs"]
+mod desktop;
 
 struct App {
     child: std::process::Child,
@@ -513,6 +541,9 @@ fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
     let id = id.trim();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     until(|| app.ask("describe").contains(&format!("pane {id} ")));
+    // The pane can be described before the first frame. Drawing that
+    // frame sets the native window title, including the remote computer.
+    until(|| app.ask("stats").split_whitespace().nth(1).is_some_and(|time| time != "0"));
     assert!(app.ask("window-title").contains("studio"));
     for _ in 0..30 {
         app.ask("commit ab");
@@ -868,9 +899,10 @@ printf 'gemini-low\tGemini (Low)\n'
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let id = pair.there.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    let button = format!("button {}.agents", id.trim());
-    until(|| app.scene().contains(&button));
-    app.right_click(&button);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    let button = "button nav-new-task";
+    until(|| app.scene().contains(button));
+    app.right_click(button);
     app.ask("context-choose Message Gemini · Antigravity…");
     app.ask("paste Check the layout");
     until(|| app.scene().contains("composer retry "));
@@ -898,9 +930,10 @@ fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
     }
     let id = pair.there.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    let button = format!("button {}.agents", id.trim());
-    until(|| app.scene().contains(&button));
-    app.right_click(&button);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    let button = "button nav-new-task";
+    until(|| app.scene().contains(button));
+    app.right_click(button);
     app.ask("context-choose Message Gemini · Antigravity…");
     until(|| app.scene().contains("composer model "));
     app.click("composer model");
@@ -926,9 +959,10 @@ fn the_agents_button_uses_the_selected_computers_programs() {
     let id = pair.there.ok(&["open", "--", "cat"]);
     let id = id.trim();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    let button = format!("button {id}.agents");
-    until(|| app.scene().contains(&button));
-    app.right_click(&button);
+    until(|| app.scene().contains(&format!("pane {} ", id)));
+    let button = "button nav-new-task";
+    until(|| app.scene().contains(button));
+    app.right_click(button);
     let scene = app.scene();
     assert!(scene.contains("Message there-only…") && !scene.contains("Message here-only…"), "{scene}");
     app.ask("context-choose Message there-only…");
@@ -1080,9 +1114,10 @@ fn change_review_compares_commits_and_branches_without_staging_historical_lines(
     let remote=String::from_utf8(remote.stdout).unwrap();
     let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
     app.ask("resize 1120 754");
-    let it=format!("button {}.changes",remote.trim());
-    until(||app.scene().contains(&it));
-    app.click(&it);
+    until(|| app.scene().contains(&format!("pane {} ", remote.trim())));
+    let it = "button nav-changes";
+    until(||app.scene().contains(it));
+    app.click(it);
     until(||app.scene().contains("change stage "));
     app.click("change history");
     until(||app.scene().contains("change-revision 3 "));
@@ -1165,9 +1200,10 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     assert_eq!(remote.trim(), local.trim());
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1160 792");
-    let it = format!("button {}.changes", remote.trim());
-    until(|| app.scene().contains(&it));
-    app.click(&it);
+    until(|| app.scene().contains(&format!("pane {} ", remote.trim())));
+    let it = "button nav-changes";
+    until(|| app.scene().contains(it));
+    app.click(it);
     until(|| app.scene().contains("change stage "));
     assert!(app.ask("copy").contains("activeID"));
     maybe_save_frame(&mut app, &pair.here.0, "review-studio");
@@ -1210,7 +1246,10 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     maybe_save_frame(&mut app, &pair.here.0, "review-edit");
     app.click("change save");
     app.click("change-file 1");
-    until(|| app.scene().contains("change stage ") && !app.scene().contains("change-line 4 "));
+    until(|| {
+        let scene = app.scene();
+        scene.contains("change stage ") && scene.contains("change-line 2 ") && !scene.contains("change-line 4 ")
+    });
     app.click("change-line 2");
     app.click("change comment");
     app.ask("commit Add a test for closing the last tab.");
@@ -1258,7 +1297,7 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     // A binary file sorts first. Search must still reach the other files.
     std::fs::write(project.join("A.bin"),[1,0,3,5,0,7]).unwrap();
     app.ask("resize 1000 650");
-    app.click(&it);
+    app.click(it);
     until(|| app.scene().contains("change find "));
     app.click("change find");
     app.ask("paste active");
@@ -1534,6 +1573,7 @@ fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
     assert_eq!(a,b);
     let (a,b)=(a.trim(),b.trim());
     let mut app=App::start(&pair.here,&["app","--control"]);
+    assert_eq!(app.ask("terminal-list").trim(), "ok");
     until(|| app.scene().contains(&format!("pane {a} ")));
     let scene=app.scene();
     assert!(scene.contains("machine local ") && scene.contains("add-computer sidebar "),"{scene}");
@@ -1600,6 +1640,7 @@ fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
     }
     here.ok(&["focus", "1"]);
     let mut app = App::start(&here, &["app", "--control"]);
+    assert_eq!(app.ask("terminal-list").trim(), "ok");
     app.ask("resize 960 544");
     until(|| app.scene().contains("\nrow 8 "));
     for id in 2..=8 {
@@ -1737,6 +1778,7 @@ fn terminal_search_fits_short_and_narrow_windows_at_each_scale() {
     std::fs::create_dir_all(here.0.join("config")).unwrap();
     std::fs::write(here.0.join("config/settings"), "theme = light\n").unwrap();
     let mut app = App::start(&here, &["app", "--control"]);
+    assert_eq!(app.ask("terminal-list").trim(), "ok");
     until(|| app.scene().contains("row 3 "));
     app.ask("go-to-terminal");
     for (w, h) in [
@@ -1881,6 +1923,7 @@ fn listing_offline_computers_never_dials_and_plus_connects_only_the_chosen_host(
     pair.here.ok(&["bridge", "add", "spare", "different"]);
     let first = pair.here.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
+    assert_eq!(app.ask("terminal-list").trim(), "ok");
     until(|| app.scene().contains("machine studio "));
     app.click("machine-fold studio");
     app.click("machine-manage studio");
@@ -2783,9 +2826,10 @@ exec /bin/cat
         let id=id.trim();
         let mut app=App::start(&pair.here,if local{&["app","--control"]}else{&["--on","studio","app","--control"]});
         app.ask("resize 1120 754");
-        let button=format!("button {id}.workspaces");
-        until(||app.scene().contains(&button));
-        app.click(&button);
+        until(|| app.scene().contains(&format!("pane {} ", id)));
+        let button = "button nav-workspaces";
+        until(||app.scene().contains(button));
+        app.click(button);
         let ready=|app:&mut App,what:&str|{
             until(||{let s=app.scene();assert!(!s.contains("workspace-error"),"{s}");s.contains(what)})
         };
@@ -2863,7 +2907,7 @@ fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
     let id=pair.run(&["--on","studio","open","--","/bin/cat"]);
     let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
     app.ask("resize 1050 689");
-    until(||app.scene().contains(&format!("button {}.workspaces",id.trim())));
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
     app.ask("workspaces");
     until(||app.scene().contains("workspace browse "));
     maybe_save_frame(&mut app,&pair.here.0,"ws-before-project");

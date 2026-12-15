@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -45,6 +46,11 @@ internal sealed interface Panel {
     data object Terms : Panel
     data object Tools : Panel
     data object Activity : Panel
+    class Projects(val host: Computer, board: Boolean = false) : Panel {
+        var board by mutableStateOf(board)
+        var query by mutableStateOf<String?>(null)
+        val expanded = mutableStateMapOf<Computer, Boolean>()
+    }
     class Manage(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
     class Terminals(val host: Computer) : Panel {
@@ -202,6 +208,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun open(value: Panel) {
         if (panel == value) return
+        selected?.leaveOpening()
         cancelPendingClose()
         val previous = panel
         for (page in pages) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(value)) {
@@ -212,6 +219,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun back() {
+        selected?.leaveOpening()
         cancelPendingClose()
         if (pages.isNotEmpty()) {
             (pages.removeAt(pages.lastIndex) as? Closeable)?.close()
@@ -227,6 +235,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun reset() {
+        selected?.leaveOpening()
         cancelPendingClose()
         pages.asReversed().forEach { (it as? Closeable)?.close() }
         pages.clear()

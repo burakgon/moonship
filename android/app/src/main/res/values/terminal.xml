@@ -4,6 +4,7 @@
         <item quantity="other">%1$d terminals</item>
     </plurals>
     <string name="terminal_paused">Last screen · Read only</string>
+    <string name="terminal_opening">Opening terminal… Input is paused.</string>
     <string name="terminal_unconfirmed">Some keystrokes may not have arrived. Check the command before continuing. Nothing will be resent.</string>
     <string name="terminal_missed">Input stopped because a key couldn’t be sent. Check the command before continuing.</string>
     <string name="terminal_continue">Resume typing</string>

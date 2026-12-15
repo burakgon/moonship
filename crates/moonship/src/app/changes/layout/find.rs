@@ -23,6 +23,7 @@ impl Changes {
             let at = self.rows.partition_point(|r| {
                 r.line < hit.line || r.line == hit.line && r.to <= hit.span.start
             });
+            let at = self.display.at(at);
             let page = g.page(false).max(1.);
             if (at as f64) < self.scroll || at as f64 + 1. > self.scroll + page {
                 self.scroll = (at as f64 - (page * 0.35).floor()).max(0.);

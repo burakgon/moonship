@@ -105,6 +105,15 @@ class ProtocolTest {
         }
     }
 
+    @Test fun aProjectOnlyChangeProducesANewLayoutEvenWithTheSameInboxAndTerminals() {
+        val frame = Writer().apply { tag(13, 0, 0, 0, 0, 0); long(13) }.data()
+        val before = (Reply.decode(frame) as Reply.Layout).sidebar
+        val after = (Reply.decode(frame + Writer().apply { long(0x700000002L) }.data()) as Reply.Layout).sidebar
+        assertEquals(before.inboxRevision, after.inboxRevision)
+        assertEquals(0L, before.projectsRevision)
+        assertEquals(0x700000002L, after.projectsRevision)
+    }
+
     @Test fun readNestedLayoutAndHelpersOnceInSidebarOrder() {
         val frame = Writer().apply {
             tag(13, 4)
@@ -209,6 +218,28 @@ class ProtocolTest {
             closed = true
             incoming.offer(byteArrayOf())
         }
+    }
+
+    @Test fun aSlowGitHubLookupCanFinishAndDoesNotPreventRouteRecovery() = runBlocking {
+        var now = 0L
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, clock = { now },
+            dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        bridge.start()
+        try {
+            val response = async { runCatching { ProjectDirectory(bridge::request).github("workspace") } }
+            withTimeout(1_500) { while (pipe.outgoing.isEmpty()) delay(1) }
+            now = 30_000L
+            pipe.feed(Packet.make(6, 1))
+            delay(650) // pass the clock check with the connection alive
+            assertTrue(bridge.canReplace)
+            val tasks = Writer().apply {
+                tag(18)
+                string("""{"version":1,"repo":"team/Orbit","items":[]}""")
+            }.frame()
+            pipe.feed(Packet.make(2, 1, tasks))
+            assertEquals("team/Orbit", withTimeout(1_500) { response.await().getOrThrow() }.repository)
+        } finally { bridge.close() }
     }
 
     @Test fun replacementKeeperStopsBeforeAnySubscriptionOrInput() = runBlocking {

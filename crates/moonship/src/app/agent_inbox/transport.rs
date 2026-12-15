@@ -8,7 +8,7 @@ pub(super) enum Job {
     Overview,
     Read(String),
     History(String),
-    Change(Request),
+    Change(Box<Request>),
 }
 pub(super) struct Pending {
     out: mpsc::Receiver<Result<Vec<Turn>, &'static str>>,
@@ -16,7 +16,10 @@ pub(super) struct Pending {
 }
 impl Pending {
     pub fn start(view: View, route: &Connection, job: Job) -> Self {
-        let replying = matches!(job, Job::Change(Request::Consult(Call::HumanReply { .. })));
+        let replying = matches!(
+            &job,
+            Job::Change(req) if matches!(req.as_ref(), Request::Consult(Call::HumanReply { .. } | Call::Continue { .. }))
+        );
         let (tx, out) = mpsc::channel();
         let epoch = route.interruptions();
         let r = route.clone();
@@ -49,7 +52,7 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
         Job::Overview => Request::Consult(Call::Overview),
         Job::Read(id) => Request::Consult(Call::Get { id, history: false }),
         Job::History(id) => Request::Consult(Call::Get { id, history: true }),
-        Job::Change(req) => req,
+        Job::Change(req) => *req,
     };
     let current = || !route.stale() && !route.retired() && route.interruptions() == epoch;
     let request = || -> io::Result<Reply> {
@@ -74,12 +77,12 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
     };
     match request() {
         Ok(Reply::Turns(turns)) if current() => {
-            if let Request::Consult(Call::HumanReply {
-                parent,
-                id,
-                text,
-                key,
-            }) = &req
+            if let Request::Consult(
+                Call::HumanReply { parent, id, text, key }
+                | Call::Continue {
+                    parent, id, text, key, ..
+                },
+            ) = &req
                 && !matches!(turns.as_slice(),[turn] if turn.user && !turn.id.is_empty()
                    && turn.id != *id && turn.question.parent == *parent
                    && turn.question.text==*text && turn.question.key == *key)
@@ -88,12 +91,11 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
             }
             Ok(turns)
         }
-        Ok(Reply::Done) if matches!(req, Request::DismissQuestions { .. }) && current() => {
-            Ok(vec![])
-        }
+        Ok(Reply::Done) if matches!(req, Request::DismissQuestions { .. }) && current() => Ok(vec![]),
         Ok(Reply::Failed { reason }) => Err(match reason.as_str() {
             "malformed request" => "Update Moonship on this computer",
             "the opening Terminal is no longer running" => "The original Terminal has closed",
+            "the conversation has changed" => "The conversation changed. Check the latest message.",
             "that question is no longer waiting for input" | "that turn has already ended" => {
                 "Already handled. Check the conversation."
             }

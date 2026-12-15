@@ -3,6 +3,8 @@
     <string name="prompt_task">Assign task</string>
     <string name="prompt_ask_hint">Ask a question</string>
     <string name="prompt_task_hint">Describe the task</string>
+    <string name="prompt_ask_files">Ask a question or use @file</string>
+    <string name="prompt_task_files">Describe the task or use @file</string>
     <string name="prompt_ask_guide">The agent can read your files. Assign a task to allow edits.</string>
     <string name="prompt_task_guide">The agent can edit files in this folder. Review the task before sending.</string>
     <string name="prompt_read_note">Ask a question. The agent can read your project files.</string>

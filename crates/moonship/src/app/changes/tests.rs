@@ -125,7 +125,15 @@ fn every_control_fits_the_smallest_window_and_hits_its_own_center() {
         ] {
             for detail in [false, true] {
                 let g = Geometry::new(
-                    ((w * scale).round() as usize, (h * scale).round() as usize),
+                    Surface {
+                        main: crate::app::sidebar::Rect {
+                            x: 0,
+                            y: 0,
+                            width: (w * scale).round() as i32,
+                            height: (h * scale).round() as i32,
+                        },
+                        inspector: None,
+                    },
                     scale,
                     detail,
                 );

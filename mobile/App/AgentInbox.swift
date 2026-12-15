@@ -211,6 +211,7 @@ final class AgentMailbox {
     private struct Page {
         let anchor: InboxObservation
         let turns: [Turn]
+        let latest: [TerminalID: Turn]
     }
     private let request: Send
     private var pages = [UUID: Page]()
@@ -283,7 +284,10 @@ final class AgentMailbox {
             guard !Task.isCancelled, attempts[id] == ticket, anchor == InboxObservation(host),
                 anchor.target.resolve(fleet) === host
             else { return }
-            pages[id] = Page(anchor: anchor, turns: turns)
+            // The overview is newest first. Keep only a reference to the
+            // current subject per terminal for the sidebar and tabs.
+            let latest = Dictionary(turns.map { ($0.terminal, $0) }, uniquingKeysWith: { first, _ in first })
+            pages[id] = Page(anchor: anchor, turns: turns, latest: latest)
         } catch {
             guard !Task.isCancelled, attempts[id] == ticket, anchor == InboxObservation(host),
                 anchor.target.resolve(fleet) === host
@@ -292,6 +296,20 @@ final class AgentMailbox {
             issues[id] = error.localizedDescription
         }
     }
+    func latest(on host: Computer, for id: TerminalID) -> Turn? {
+        guard host.canInteract, host.facts[id]?.conversation == true,
+            let page = pages[host.id], page.anchor.target == InboxTarget(host)
+        else { return nil }
+        return page.latest[id]
+    }
+
+    func title(on host: Computer, for facts: Facts) -> String {
+        guard facts.name.isEmpty, let turn = latest(on: host, for: facts.id),
+            let line = turn.question.split(whereSeparator: \.isNewline).first
+        else { return facts.displayName }
+        return ReviewSource.visible(String(line.prefix(120)))
+    }
+
     func items(_ fleet: Fleet) -> [InboxEntry] {
         var entries = [InboxEntry]()
         guard fleet.started, !fleet.locked, !fleet.finished, !fleet.suspended else { return [] }
@@ -411,5 +429,26 @@ final class AgentMailbox {
             if reason == "malformed request" { throw Failure.newer }
             throw Failure.changed
         } catch { throw Failure.unknown }
+    }
+}
+
+/// Read one bounded set of consultation summaries per active connection
+/// and revision, including tabs opened elsewhere. A shell needs no read.
+struct ConversationUpdates: View {
+    let fleet: Fleet
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        if phase == .active && !fleet.locked && !fleet.suspended {
+            ForEach(fleet.computers) { host in
+                if host.canInteract && host.layout.inboxRevision != 0
+                    && host.facts.values.contains(where: \.conversation)
+                {
+                    Color.clear.task(id: InboxObservation(host)) {
+                        await fleet.mailbox.refresh(host, in: fleet)
+                    }
+                }
+            }
+        }
     }
 }

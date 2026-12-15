@@ -1,3 +1,4 @@
+import MoonshipBridge
 import MoonshipLink
 import SwiftUI
 import UIKit
@@ -213,6 +214,17 @@ final class TerminalInput: UITextView, UITextViewDelegate {
             deletion = .hardware
         }
         guard enabledForInput, terminal?.canType == true else {
+            // Keep window shortcuts such as ⌘1 available while Open is
+            // pending. Consuming Command here also swallows the chord.
+            if terminal?.pendingOpen != nil {
+                let shortcuts = presses.filter { press in
+                    guard let key = press.key else { return false }
+                    return key.modifierFlags.contains(.command) || key.keyCode == .keyboardLeftGUI
+                        || key.keyCode == .keyboardRightGUI
+                }
+                if !shortcuts.isEmpty { super.pressesBegan(shortcuts, with: event) }
+                if shortcuts.count == presses.count { return }
+            }
             terminal?.rejectInput()
             return
         }
@@ -271,9 +283,21 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     }
 }
 
+extension Screen {
+    func routesPanToProgram(_ facts: Facts, direct: Bool) -> Bool {
+        guard tracksMouse else { return false }
+        guard direct, !alternate else { return true }
+        // An inline Antigravity prompt can request mouse clicks while its
+        // transcript still lives in the terminal's normal scrollback.
+        let agent = facts.app.isEmpty ? facts.program.split(separator: "/").last?.lowercased() : facts.app.lowercased()
+        return agent != "antigravity" && agent != "agy"
+    }
+}
+
 /// UIKit resets translation at the recognition threshold. Keep the
 /// original contact so a drag out and back ends on the original row.
 private final class GridPan: UIPanGestureRecognizer {
+    var sendsWheel = false
     private(set) var contact: CGPoint?
     private var vertical = VerticalRelease()
     private(set) var rested = false
@@ -745,8 +769,10 @@ final class GridView: UIView {
             if !active { activate?() }
             terminal.reclaimSize()
             let point = hit(at: pan.contact ?? pan.location(in: self))
+            pan.sendsWheel =
+                !terminal.showingHistory && screen.routesPanToProgram(terminal.facts, direct: pan.contact != nil)
             let continuing =
-                active && acceptsWheel && !reduceMotion
+                pan.sendsWheel && active && acceptsWheel && !reduceMotion
                 && program?.valid(for: terminal, painter: painter, area: area) == true
                 && point.map { program?.continueDrag(at: $0) == true } == true
             if !continuing { cancelGlide(settle: false) }
@@ -759,7 +785,7 @@ final class GridView: UIView {
             if terminal.selection != nil { terminal.selection = nil }
             if continuing {
                 dragging = true
-            } else if screen.tracksMouse && !terminal.showingHistory, let painter, let point,
+            } else if pan.sendsWheel, let painter, let point,
                 let scroll = ProgramScroll(
                     terminal, grid: screen, hit: point, painter: painter, area: area, scale: scale, rowHeight: rowHeight
                 )
@@ -769,7 +795,7 @@ final class GridView: UIView {
                 program = scroll
                 dragging = true
                 tick()
-            } else if (!screen.tracksMouse || terminal.showingHistory) && !screen.alternate && terminal.beginPan() {
+            } else if !pan.sendsWheel && !screen.alternate && terminal.beginPan() {
                 panTicket = terminal.scrollGeneration
                 dragging = true
                 tick()
@@ -795,10 +821,13 @@ final class GridView: UIView {
                 let n = Int(dy / rowHeight)
                 guard n != 0 else { return }
                 lastRow += CGFloat(n) * rowHeight
-                if screen.tracksMouse && !terminal.showingHistory, let hit = hit(at: pan.location(in: self)) {
-                    guard acceptsWheel else { return }
+                if pan.sendsWheel {
+                    guard acceptsWheel, screen.tracksMouse, !terminal.showingHistory,
+                        let hit = hit(at: pan.location(in: self))
+                    else { return }
                     terminal.sendWheel(n, on: screen, at: hit)
                 } else if screen.alternate || screen.first > 0 || terminal.showingHistory {
+                    guard !screen.alternate || !screen.tracksMouse else { return }
                     terminal.scroll(lines: -n)
                 }
             }

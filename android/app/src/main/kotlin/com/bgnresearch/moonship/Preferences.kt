@@ -34,12 +34,23 @@ class Preferences(context: Context) {
         private set
     var keepKeyboard by mutableStateOf(file.getBoolean("keepKeyboard", true))
         private set
+    var openChat by mutableStateOf(file.getBoolean("openChat", true))
+        private set
     internal var keyLayout by mutableStateOf(KeyLayout.decode(file.getString("keyLayout.v1", null)))
         private set
     var locked by mutableStateOf(file.getBoolean("lock", false))
         private set
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
+
+    internal var unreadRelease by mutableStateOf(file.getInt("readRelease", 0) < BuildConfig.VERSION_CODE)
+        private set
+
+    internal fun markReleaseRead() {
+        if (!unreadRelease) return
+        file.edit { putInt("readRelease", BuildConfig.VERSION_CODE) }
+        unreadRelease = false
+    }
 
     internal fun keys(layout: KeyLayout) {
         keyLayout = layout.safe()
@@ -61,6 +72,7 @@ class Preferences(context: Context) {
             "reduceMotion" -> reduceMotion = value
             "haptics" -> haptics = value
             "keepKeyboard" -> keepKeyboard = value
+            "openChat" -> openChat = value
             "lock" -> locked = value
             "alerts" -> alerts = value
             else -> error("Unknown option")

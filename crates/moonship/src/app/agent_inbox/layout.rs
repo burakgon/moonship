@@ -110,6 +110,13 @@ impl Scene {
                 }
                 Action::Row(i) => {
                     let e = &ui.entries[i];
+                    let _ = writeln!(
+                        s,
+                        "inbox status {} {} {}",
+                        ui.hosts[e.key.host].route.name(),
+                        e.key.terminal,
+                        e.label()
+                    );
                     if e.activity == Activity::Saved {
                         let _ = writeln!(s, "inbox draft {r}");
                     }
@@ -355,7 +362,13 @@ impl Canvas<'_> {
         let x = r.x + px(if self.small { 9. } else { 13. });
         let end = r.x + r.width - px(if self.small { 10. } else { 16. });
         let label = e.label();
-        let badge_w = if self.small { px(74.) } else { px(92.) };
+        let badge_w = if e.inferred {
+            px(100.)
+        } else if self.small {
+            px(74.)
+        } else {
+            px(92.)
+        };
         let top = (r.height - px(if self.tight { 36. } else { 56. })) / 2 + r.y;
         let left = if self.small {
             x
@@ -946,11 +959,7 @@ impl Body {
                 }
                 self.lines.push((heading.to_owned(), true));
                 let text = clean(body).replace('\t', "    ");
-                for range in multiline::wrap(
-                    &text,
-                    (width as f64 / scale - 2.).max(12.),
-                    multiline::width,
-                ) {
+                for range in multiline::display_lines(&text, (width as f64 / scale - 2.).max(12.)) {
                     self.lines.push((text[range].to_owned(), false));
                 }
                 self.basis.push((heading, body.to_owned()));

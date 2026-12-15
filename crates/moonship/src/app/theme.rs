@@ -502,6 +502,10 @@ impl Theme {
         is_dark_background(self.background)
     }
 
+    pub fn accent(&self) -> Rgb {
+        if self.is_dark() { [145, 184, 255] } else { [37, 86, 174] }
+    }
+
     // Small text is read over both the plain and the selected card.
     // The brighter status dots used in the sidebar don't have enough contrast here.
     pub fn status_label(&self, status: &str) -> Rgb {

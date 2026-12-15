@@ -159,6 +159,41 @@ open another terminal, and verify that the completed launch doesn't
 steal focus. Drop the connection during creation and look for the
 new folder before retrying.
 
+## Return to a workspace on a second screen
+
+Use separate Moonship homes and an offline Ask agent and GitHub CLI.
+Start on a wide desktop with the right panel visible, then join from
+a phone and a wide tablet. Repeat with a narrow window and large text.
+Use [the Projects commands](projects.md) to check the receiving computer.
+
+1. Open a plain folder twice. Switch tabs, split a pane and add a third
+   tab. Check the pane sizes before and after. Change directory in a
+   shell. Close all three Terminals from the second device. Reopen the
+   saved workspace and check its original folder. No Git setup is needed.
+2. Open two folders named `api` under different parents on one computer.
+   Open one more on a second computer. Find each by name, check the
+   destination, then verify it with `pwd`. Repeat after disconnecting one
+   computer with a result selected.
+3. Move a workspace card into review. Use drag and keyboard controls on
+   desktop and a touch action on the phone. Link a GitHub issue. Check
+   that moving the card leaves the issue alone. Cancel a state change,
+   switch issues and return. No old approval should be available.
+4. Create a manual bot. Compose two messages to different bots and switch
+   computers. Verify that the drafts remain separate. Answer a question
+   on another device while a draft is open. Review the new turn and
+   verify that a separate action sends the draft exactly once.
+5. Schedule a test bot, close all clients and check the Core at the
+   scheduled time. Leave a request unanswered across the next interval.
+   It must stay open. Change the instructions and check for manual mode.
+6. Switch branches in the same shell with a file open and an unsaved
+   edit. Verify the branch, file list and changes on another screen.
+   Check the draft and the copy on disk separately.
+7. Switch between the GitHub board and list. Change the status filter
+   and verify the CLI call count stays put. Make the CLI unavailable.
+   Unlink a missing task on the Workspace board and check the remote
+   issue is unchanged. On desktop, hold Return over a confirmation
+   and verify key repeat alone cannot submit it.
+
 ## Verify what changed
 
 Use the smallest supported phone, a regular phone, both Duo displays, a

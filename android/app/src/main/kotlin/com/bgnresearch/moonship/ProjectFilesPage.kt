@@ -127,7 +127,7 @@ internal class ProjectEditor(
     fun clearPrevious() { previous = null }
 }
 
-internal class ExactFile(val folder: String, val root: String, val path: String, val line: Int)
+internal class ExactFile(val folder: String, val root: String, val path: String, val line: Int?)
 internal class FileSave(val target: Target, val editor: ProjectEditor) {
     val original = editor.source
     val text = editor.draft.body
@@ -147,7 +147,10 @@ internal class FileQuestion(
 
 internal enum class DocumentJob { Catalog, Open, Save, Check, Excerpt }
 
-internal class ProjectFilesPage(val terminal: Session, initial: ExactFile? = null) : TaskPanel() {
+internal class ProjectFilesPage(
+    val terminal: Session, initial: ExactFile? = null, val tab: WorkspaceFile? = null,
+    private val workspace: Fleet? = null,
+) : TaskPanel() {
     val host = terminal.host
     val folder = terminal.facts.folder
     private val greeting = host.profile.greeting
@@ -203,7 +206,13 @@ internal class ProjectFilesPage(val terminal: Session, initial: ExactFile? = nul
                 filter()
             }
         }
-        refresh()
+        val listing = tab?.takeCatalog()
+        if (listing == null || initial == null || initial.path !in listing) refresh()
+        else {
+            catalog = listing
+            this.initial = null
+            open(initial.path, initial.line)
+        }
     }
 
     private fun valid(target: Target) = sameTarget && target.session === terminal && target.selected
@@ -296,7 +305,13 @@ internal class ProjectFilesPage(val terminal: Session, initial: ExactFile? = nul
         if (busy || !validListing || searching || hits !== row ||
             row.query != query.text.toString() || path !in row.paths
         ) return
-        open(path, row.line)
+        val listing = catalog ?: return
+        if (workspace != null && workspace.panel === this && workspace.selected === host &&
+            !workspace.locked && terminal.canFindFiles && listing.root == terminal.workspaceFolder
+        ) {
+            terminal.openFileTab(path, listing, row.line)
+            workspace.back()
+        } else open(path, row.line)
     }
 
     private fun open(path: String, line: Int?) {
@@ -412,7 +427,9 @@ internal class ProjectFilesPage(val terminal: Session, initial: ExactFile? = nul
     fun attach(fleet: Fleet, question: FileQuestion) {
         val current = editor ?: return
         val agent = terminal.agent
-        fun matches() = valid(question.target) && fleet.panel === this && editor === question.editor &&
+        fun visible() = if (tab == null) fleet.panel === this
+            else fleet.panel == null && fleet.selected === host && !fleet.locked && terminal.document === tab
+        fun matches() = valid(question.target) && visible() && editor === question.editor &&
             current.source === question.original && current.draft.body == question.text &&
             current.draft.selection == question.range && agent.text == question.previous && agent.editable && !agent.stale(null)
         if (!canAsk || !matches()) {
@@ -430,7 +447,8 @@ internal class ProjectFilesPage(val terminal: Session, initial: ExactFile? = nul
             }
             agent.task = false
             agent.change(question.updated)
-            fleet.open(AgentPage(host, terminal, forceNew = true))
+            fleet.open(AgentPage(host, terminal, forceNew = true, openTab = tab != null,
+                launch = if (tab != null) AgentFolder(terminal) else null))
         }
     }
 

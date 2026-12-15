@@ -56,7 +56,7 @@ internal class WorkspaceGestureTest : EmulatorClient() {
     private fun trace(owner: Session): List<String> {
         request(Request.programs())
         return remoteFiles {
-            it.revision("/home/guest/trace-${owner.id}").bytes().decodeToString().lines()
+            it.revision("${it.list().path}/trace-${owner.id}").bytes().decodeToString().lines()
                 .filter { event -> event == "focus" || event == "resize" }
         }
     }
@@ -200,6 +200,16 @@ internal class WorkspaceGestureTest : EmulatorClient() {
             bounds("pane-${first.id}").right <= gap.bounds.left &&
                 bounds("pane-${second.id}").left >= gap.bounds.right
         }
+        val project = ui.runOnUiThread { host.projects.active!!.project }
+        ui.onAllNodesWithText(project).assertCountEquals(1)
+        val heading = bounds("workspace-heading")
+        for (action in listOf("workspace-new-tab", "workspace-browser", "overview")) {
+            val button = bounds(action)
+            assertTrue(button.left >= gap.bounds.right)
+            if (heading.right - gap.bounds.right >= button.width * 7) {
+                assertTrue(button.center.y in heading.top..heading.bottom)
+            } else assertTrue(button.top >= heading.bottom)
+        }
         capture("pinch-hinge")
         press("overview")
         waitFor("split button visible") { fleet.touches?.splits?.get(second.id)?.isEmpty == false }
@@ -222,6 +232,37 @@ internal class WorkspaceGestureTest : EmulatorClient() {
         waitFor("both panes restored") { !host.zoomed && first.view != null }
     }
 
+    @Test fun fingerPansReadHistoryAboveAnInlineFeedbackPromptWithoutSendingInput() {
+        assumeTrue(options.getString("views") == "yes")
+        loginDirect()
+        openTerminal()
+        val owner = ui.runOnUiThread { session }
+        submit("nav-client feedback")
+        val prompt = "Rate 1 2 3  Input 0"
+        waitFor("mouse-enabled prompt on the primary screen") {
+            owner.facts.app == "antigravity" && owner.screen?.let { it.tracksMouse && !it.alternate && prompt in it.text } == true
+        }
+        fun drag(from: Float, to: Float) = terminal(owner).performTouchInput {
+            down(Offset(width * .5f, height * from))
+            moveTo(Offset(width * .5f, height * to), 240)
+            advanceEventTime(160)
+            up()
+        }
+        val revision = ui.runOnUiThread { host.bridge!!.inputRevision }
+        capture("inline-feedback")
+        drag(.25f, .6f)
+        waitFor("settled finger pan", 4_000) { owner.history != null || prompt !in owner.screen!!.text }
+        capture("history-above-feedback")
+        val transcript = ui.runOnUiThread { owner.view!!.visibleText }
+        assertTrue(transcript, "History" in transcript && "Rate" !in transcript)
+        drag(.8f, .2f)
+        waitFor("return to the same prompt") { owner.view?.readingHistory == false && prompt in owner.screen!!.text }
+        assertEquals(revision, ui.runOnUiThread { host.bridge!!.inputRevision })
+        capture("feedback-returned")
+        terminal(owner).performTouchInput { click(center) }
+        waitFor("a tap still reaches the prompt") { prompt !in owner.screen!!.text && "Rate" in owner.screen!!.text }
+    }
+
     @Test fun verticalEdgesTravelEvenDuringInteractiveScrollingAndScrollback() {
         assumeTrue(options.getString("views") == "yes")
         loginDirect()
@@ -238,16 +279,13 @@ internal class WorkspaceGestureTest : EmulatorClient() {
         waitFor("middle gesture scrolled the program") {
             session === second && "Last wheel" in second.screen!!.text && host.bridge?.pendingWrites == 0
         }
-        fun wheel() = remoteFiles {
-            it.revision("/home/guest/prompt-events-${second.id}").bytes().decodeToString().lines().filter(String::isNotBlank)
-        }
-        val before = wheel()
+        val before = recorded(second)
         assertTrue(before.isNotEmpty() && before.all { it == "wheel" })
         terminal(second).performTouchInput {
             swipe(Offset(width * .08f, height * .22f), Offset(width * .08f, height * .78f), 330)
         }
         active(first)
-        assertEquals(before, wheel())
+        assertEquals(before, recorded(second))
         submit("for i in $(seq 1 250); do echo line-\$i; done; printf 'history %s\\n' ready")
         waitFor("history available") { "history ready" in first.screen!!.text }
         ui.runOnUiThread { first.view!!.scrollToTop() }
@@ -258,7 +296,7 @@ internal class WorkspaceGestureTest : EmulatorClient() {
         }
         active(second)
         assertEquals(revision, ui.runOnUiThread { host.bridge!!.inputRevision })
-        assertEquals(before, wheel())
+        assertEquals(before, recorded(second))
     }
 
     private fun dragToLowerLeft(tag: String, handle: Boolean = false): Rect {

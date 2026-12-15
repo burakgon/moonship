@@ -121,6 +121,7 @@ unsafe extern "C" {
     fn kill(pid: Pid, sig: c_int) -> c_int;
     fn flock(fd: c_int, operation: c_int) -> c_int;
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
+    fn tcgetpgrp(fd: c_int) -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -332,6 +333,15 @@ pub fn executable(path: &Path) -> bool {
     let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: name is NUL-terminated and lives through the call.
     path.is_file() && unsafe { access(name.as_ptr(), 1) == 0 }
+}
+
+/// Readline and ZLE read individual keys and draw them while retaining
+/// signals. A raw program can share the shell's foreground group. Skip
+/// redraws in raw mode, and check the group again on the actual PTY.
+pub fn editing_line(fd: RawFd, shell: Pid) -> bool {
+    let mut mode = Termios::default();
+    // SAFETY: tcgetattr fills one termios. tcgetpgrp takes only the live fd.
+    unsafe { tcgetattr(fd, &mut mode) == 0 && mode.edits_line() && tcgetpgrp(fd) == shell }
 }
 
 /// A terminal in raw mode: every byte typed reaches the program at once,

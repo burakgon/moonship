@@ -33,6 +33,17 @@ internal class LandingTest : EmulatorClient() {
         return ui.runOnUiThread { fleet.panel as AgentPage }
     }
 
+    private fun checkInbox(page: AgentPage) {
+        val sideBySide = ui.runOnUiThread { page.wide }
+        if (!sideBySide) {
+            press("agent-inbox")
+            waitFor("inbox") { page.inbox }
+        }
+        ui.onNodeWithTag("inbox-list").assertIsDisplayed()
+        if (!sideBySide) back()
+        assertSame(page, composer())
+    }
+
     @Test fun firstAgentStartsOnlyAnApprovedEmptyTerminalAndReturnsToLiveTools() {
         assumeTrue(options.getString("fresh") == "yes")
         fixture()
@@ -88,11 +99,7 @@ internal class LandingTest : EmulatorClient() {
         waitFor("visible sessions") { fleet.panel is Panel.Terminals }
         capture("launch-sessions")
         press("sessions-agents")
-        val area = composer()
-        press("agent-inbox")
-        waitFor("inbox") { area.inbox }
-        back()
-        assertSame(area, composer())
+        checkInbox(composer())
         back()
         press("select-${owner.id}")
         waitFor("return from sessions") { fleet.panel == null && owner.view?.inputEnabled == true }
@@ -196,10 +203,7 @@ internal class LandingTest : EmulatorClient() {
         ui.onNodeWithTag("tab-browser").performScrollTo().assertIsOff()
         back()
         assertSame(page, composer())
-        press("agent-inbox")
-        waitFor("large inbox") { page.inbox }
-        back()
-        assertSame(page, composer())
+        checkInbox(page)
         back()
         press("workspace-sessions")
         ui.onNodeWithTag("sessions-agents").assertIsDisplayed()

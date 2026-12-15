@@ -71,6 +71,7 @@ struct PortAddressButton: View {
 struct PreviewPortRows: View {
     let host: Computer
     let previews: [PreviewPort]
+    var narrow = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
@@ -114,7 +115,7 @@ struct PreviewPortRows: View {
         let address = "127.0.0.1:\(forward.localPort)"
         let reachable = entry.terminal != nil || host.browser === entry.browser
         let caption = entry.source(on: host)
-        let stacked = type >= .xLarge
+        let stacked = narrow || type >= .xLarge
         let layout =
             stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
         return layout {

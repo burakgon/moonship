@@ -118,6 +118,7 @@ data class Sidebar(
     val parents: Map<Int, Int> = emptyMap(),
     val focus: Int? = null,
     val inboxRevision: Long = 0,
+    val projectsRevision: Long = 0,
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -201,16 +202,27 @@ class Request private constructor(
     private val variant: Int?,
     internal val projectLimit: Int?,
     internal val projectGreeting: Greeting?,
+    private val directoryOperation: String? = null,
 ) {
+    /** Open and Beside return a new terminal number before or after the sidebar changes. */
+    val opensTerminal get() = tag == 1 || tag == 27
+
     internal val timeout get() = when (tag) {
         45 -> 35_000L
         46 -> 125_000L
         47 -> 40_000L
+        57 -> 90_000L
+        // The remote Bridge budgets 75 s for a sequence of gh invocations.
+        56 -> when (directoryOperation) {
+            "github", "github-state", "link" -> 80_000L
+            else -> 20_000L
+        }
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
+        56 -> directoryOperation != "list" && directoryOperation != "github" && directoryOperation != "bot-history"
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21
@@ -230,6 +242,14 @@ class Request private constructor(
         }
 
         fun open(args: List<String> = emptyList(), cwd: String = "") = command(1) { launch(args, cwd) }
+        internal fun projects(args: Array<out String>): Request {
+            val frame = Writer().apply {
+                tag(56, args.size)
+                args.forEach { blob(it.encodeToByteArray(throwOnInvalidSequence = true)) }
+            }.frame()
+            verify(frame.size <= 32 * 1024 + 4, Failure.Overflow)
+            return Request(56, frame, null, null, null, args.first())
+        }
         internal fun write(id: Int, data: ByteArray) = command(4, id) { blob(data) }
         internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }
         fun attach(id: Int) = command(9, id)
@@ -297,6 +317,13 @@ class Request private constructor(
         }
         fun history(receipt: String) = command(40, 2) { string(receipt); flag(true) }
         fun turn(receipt: String) = command(40, 2) { string(receipt); flag(false) }
+        fun followUp(parent: Int, receipt: String, task: Boolean, text: String, key: String) =
+            command(40, 20, parent) {
+                string(receipt)
+                flag(task)
+                string(text)
+                string(key)
+            }
         fun reply(parent: Int, receipt: String, text: String, key: String, human: Boolean = false) =
             command(40, if (human) 18 else 7, parent) {
                 string(receipt)

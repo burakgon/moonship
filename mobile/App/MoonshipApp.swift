@@ -104,6 +104,8 @@ struct WindowRoot: View {
                         detail
                     }
             }
+        } else if !book, let host = fleet.current {
+            ProjectDesk(host: host)
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
                 TerminalList(narrow: sidebarWidth < 244)
@@ -241,6 +243,7 @@ struct WindowRoot: View {
                 }
                 .ignoresSafeArea(.keyboard)
             LiveStatusUpdates(fleet: fleet)
+            ConversationUpdates(fleet: fleet)
             NavigationEvents(fleet: fleet)
         }
     }
@@ -355,12 +358,39 @@ struct PanelContent: View {
                 unavailable
             }
         case .project(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { ProjectPicker(host: c, terminal: t, standalone: true) }
-            else { unavailable }
+            if let c = host(h), let t = c.terminals[id] {
+                ProjectPicker(host: c, terminal: t, standalone: true)
+            } else {
+                unavailable
+            }
+        case .patch(let h, let id, let target):
+            if let c = host(h), let t = c.terminals[id], c.connectionID == target.connection {
+                PatchView(
+                    host: c, terminal: t, repo: target.repo, file: target.file, staged: target.staged,
+                    folder: target.folder, version: nil, refresh: {}
+                )
+                .toolbar { closeInspectorDetail }
+            } else {
+                unavailable
+            }
         case .files(let h, let id):
             if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
         case .workspaces(let h, let id):
             if let c = host(h), let t = c.terminals[id] { WorkspacesView(host: c, terminal: t) } else { unavailable }
+        case .newWorkspace(let h, let item):
+            if let c = host(h) {
+                NewWorkspace(host: c, workspace: item).sheetTitle("New workspace")
+            } else {
+                unavailable
+            }
+        case .addProject(let h):
+            if let c = host(h) { AddProject(host: c) } else { unavailable }
+        case .board(let h):
+            if let c = host(h) { WorkspaceBoard(host: c) } else { unavailable }
+        case .githubTasks(let h):
+            if let c = host(h) { GitHubTasks(host: c) } else { unavailable }
+        case .bots(let h):
+            if let c = host(h) { Bots(host: c) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
@@ -373,11 +403,25 @@ struct PanelContent: View {
         case .agentTab(let h, let id):
             if let c = host(h), let t = c.terminals[id] {
                 NewAgentTab(host: c, terminal: t, pushed: false)
-            } else { unavailable }
+            } else {
+                unavailable
+            }
         case .agents(let h, let id):
             if let c = host(h), let t = c.terminals[id] { AgentsView(host: c, terminal: t) } else { unavailable }
+        case .newConversation(let h, let id):
+            if let c = host(h), let t = c.terminals[id] {
+                AgentsView(host: c, terminal: t, mode: .newTab)
+            } else {
+                unavailable
+            }
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
+        }
+    }
+
+    private var closeInspectorDetail: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Close", systemImage: "xmark") { fleet.panel = nil }.keyboardShortcut(.cancelAction)
         }
     }
 

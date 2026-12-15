@@ -40,6 +40,21 @@ windows with their own CEF client. They share the profile and have no
 entries in the pane or agent registries. Agent commands reach web pages
 through the existing private socket and process ownership checks.
 
+Let CEF run the GLib loop on the GTK thread once the first browser
+event has returned. GTK continues to receive input on that context.
+The [pinned Chromium implementation](https://github.com/chromium/chromium/blob/156.0.8078.129/base/message_loop/message_pump_glib.cc)
+can request a zero poll timeout while its own loop is inactive. With
+an external pump, a delayed navigation could also stall until the next
+user action. Driving the native loop lets GLib block between events
+and keeps it ready for a later tab without a periodic timer.
+
+Closing the last tab releases its page. Keep the loop until App exit.
+On exit, close the regular and extension windows and leave CEF's loop
+after their close callbacks. Bound that wait to five seconds. If the
+App exits before the first idle callback, drain the pending closes on
+the same thread before shutting down CEF. The outer GTK loop owns
+final cleanup.
+
 The helper starts without elevated permissions. Chromium uses Linux
 user namespaces and seccomp. There is no setuid helper or debugging
 port. The installation includes the CEF license and Chromium credits.

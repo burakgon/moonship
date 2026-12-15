@@ -2,8 +2,9 @@
 //! Selection and host resolution never share mutable filesystem state.
 mod input;
 mod layout;
+pub(super) use layout::compact_path;
 
-use super::{connection::Connection, search::fold, sidebar::Bar, text_field::TextField};
+use super::{connection::Connection, projects::Workspace, search::fold, sidebar::Bar, text_field::TextField};
 use crate::review::workspaces::{
     self, Answer, Browse, Call, Checkout, Folders, Issue, Launch, Project, Target, slug,
 };
@@ -93,7 +94,8 @@ impl Running {
             else {
                 continue;
             };
-            if let Some(i) = owner(&project.checkouts, &f.folder) {
+            let folder = bar.projects.workspace(id).map_or(f.folder.as_str(), |ws| &ws.folder);
+            if let Some(i) = owner(&project.checkouts, folder) {
                 rows[i].push(Session {
                     terminal: id,
                     title: bar.name(id).into_owned(),
@@ -131,11 +133,55 @@ fn empty() -> TextField {
     TextField::new(String::new(), false)
 }
 
+/// A saved checkout is independent of every shell's current directory.
+struct Source {
+    id: String,
+    label: String,
+    task: Option<LinkedTask>,
+    initialized: bool,
+}
+
+pub struct LinkedTask {
+    pub link: String,
+    pub name: String,
+    pub pr: bool,
+}
+
+fn taken(project: &Project) -> impl Iterator<Item = &str> {
+    let branches = project.bases.iter().filter(|b| b.detail != "Remote branch").map(|b| &b.name);
+    project.checkouts.iter().map(|c| &c.branch).chain(branches).filter_map(|s| s.strip_prefix("ms/"))
+}
+
+/// A first Return should work, including when starting another workspace
+/// for the same task. Never rename a user's draft on refresh.
+fn suggested_name(project: &Project, hint: &str) -> String {
+    let names: std::collections::HashSet<_> = taken(project).collect();
+    let key = slug(hint);
+    if !key.is_empty() && !names.contains(key.as_str()) {
+        return hint.to_owned();
+    }
+    let (base, first) = if key.is_empty() { ("Workspace", 1) } else { (hint, 2) };
+    for n in first.. {
+        // Leave room for the numeric suffix even with a long task title.
+        let suffix = format!(" {n}");
+        let mut end = (64 - suffix.len()).min(base.len());
+        while !base.is_char_boundary(end) {
+            end -= 1;
+        }
+        let title = format!("{}{suffix}", base[..end].trim_end());
+        if !names.contains(slug(&title).as_str()) {
+            return title;
+        }
+    }
+    unreachable!()
+}
+
 pub struct Workspaces {
     pub id: u32,
     pub folder: String,
     pub connection: Connection,
     pub visible: bool,
+    source: Option<Source>,
     pending: Option<Pending>,
     project: Option<Project>,
     places: Option<Folders>,
@@ -147,8 +193,12 @@ pub struct Workspaces {
     query: TextField,
     title: TextField,
     branch_query: TextField,
-    base: usize,
-    program: usize,
+    // The destination can be occupied without any corresponding branch.
+    rejected_name: Option<String>,
+    // A refresh can reorder both lists. Reuse an explicit choice by name
+    // while taking the new commit key only from the refreshed preview.
+    base: Option<(String, String)>,
+    program: Option<String>,
     focus: Action,
     hover: Option<Action>,
     pressed: Option<Action>,
@@ -157,12 +207,13 @@ pub struct Workspaces {
 }
 
 impl Workspaces {
-    pub fn open(view: View, id: u32, folder: String, connection: Connection, browse: bool) -> Self {
-        let mut ui = Self {
+    fn picker(id: u32, folder: String, connection: Connection) -> Self {
+        Self {
             id,
             folder,
             connection,
             visible: true,
+            source: None,
             pending: None,
             project: None,
             places: None,
@@ -174,20 +225,53 @@ impl Workspaces {
             query: empty(),
             title: empty(),
             branch_query: empty(),
-            base: 0,
-            program: 0,
+            rejected_name: None,
+            base: None,
+            program: None,
             focus: Action::Search,
             hover: None,
             pressed: None,
             scroll: 0.,
             at: 0,
-        };
+        }
+    }
+    pub fn open(view: View, id: u32, folder: String, connection: Connection, browse: bool) -> Self {
+        let mut ui = Self::picker(id, folder, connection);
         if browse {
             ui.browse(view, Browse::default())
         } else {
             ui.refresh(view)
         }
         ui
+    }
+    pub fn create(view: View, ws: &Workspace, connection: Connection, task: Option<LinkedTask>) -> Self {
+        let mut ui = Self::picker(0, ws.folder.clone(), connection);
+        ui.source = Some(Source {
+            id: ws.id.clone(),
+            label: ws.project.clone(),
+            task,
+            initialized: false,
+        });
+        ui.refresh(view);
+        ui
+    }
+    pub fn current(&self, bar: &Bar) -> bool {
+        if let Some(source) = &self.source {
+            return bar.projects.workspaces.iter().any(|ws| ws.id == source.id && ws.folder == self.folder);
+        }
+        self.id == 0 && self.folder.is_empty()
+            || bar.has_terminal(self.id) && bar.works_in(self.id).unwrap_or_default() == self.folder
+    }
+    fn call(&self, link: bool) -> Call {
+        if let Some(source) = &self.source {
+            let issue = source.task.as_ref().filter(|_| link).map_or("", |task| task.link.as_str());
+            Call::saved(&source.id, &self.folder, issue)
+        } else {
+            Call::list(self.id, &self.folder)
+        }
+    }
+    fn initial_page(&self) -> Page {
+        if self.source.is_some() { Page::Create } else { Page::List }
     }
     pub fn starting(&self) -> bool {
         self.pending.as_ref().is_some_and(|w| w.started)
@@ -238,15 +322,18 @@ impl Workspaces {
         if self.pending.is_some() {
             return;
         }
-        self.page(Page::List);
-        self.base = 0;
-        self.program = 0;
+        self.page(self.initial_page());
+        self.rejected_name = None;
+        if self.source.is_none() {
+            self.base = None;
+            self.program = None;
+        }
         self.project = None;
         if self.folder.is_empty() {
             self.problem = Some(Issue::NotRepo);
             return;
         }
-        self.request(view, Call::list(self.id, &self.folder), false)
+        self.request(view, self.call(true), false)
     }
     pub fn wake(&mut self, view: View) -> Outcome {
         let Some(w) = &self.pending else {
@@ -271,8 +358,17 @@ impl Workspaces {
                 self.filter = empty();
             }
             Ok(Answer::Project(p)) => {
+                if self.source.is_some() && p.bases.is_empty() {
+                    self.problem = Some(Issue::NoHistory);
+                    return Outcome::Stay;
+                }
+                if let Some(source) = self.source.as_mut().filter(|s| !s.initialized) {
+                    let hint = source.task.as_ref().map_or("", |task| task.name.as_str());
+                    self.title = TextField::new(suggested_name(&p, hint), true);
+                    source.initialized = true;
+                }
                 self.project = Some(p);
-                self.page(Page::List)
+                self.page(self.initial_page())
             }
             Ok(Answer::Opened(id)) => {
                 return if self.visible {
@@ -292,6 +388,9 @@ impl Workspaces {
             }
             Err(issue) => {
                 self.loading = None;
+                if issue == Issue::Conflict && self.page == Page::Create {
+                    self.rejected_name = Some(slug(&self.title.value));
+                }
                 if self.page == Page::Browse
                     && self.places.is_some()
                     && matches!(issue, Issue::Access | Issue::Missing)
@@ -302,8 +401,9 @@ impl Workspaces {
                 if matches!(
                     issue,
                     Issue::Changed | Issue::Missing | Issue::Check | Issue::Old | Issue::Offline
+                        | Issue::Save | Issue::Repository | Issue::NotRepo | Issue::NoHistory
                 ) {
-                    self.page(Page::List);
+                    self.page(self.initial_page());
                     self.project = None;
                 }
                 self.problem = Some(issue)
@@ -332,12 +432,27 @@ impl Workspaces {
         }
     }
     fn field(&mut self) -> Option<&mut TextField> {
+        if self.source.is_some() && self.project.is_none() {
+            return None;
+        }
         match self.page {
             Page::List => Some(&mut self.query),
             Page::Browse => Some(&mut self.filter),
             Page::Create if self.focus == Action::Title => Some(&mut self.title),
             Page::Bases => Some(&mut self.branch_query),
             _ => None,
+        }
+    }
+    fn starting_point<'a>(&self, p: &'a Project) -> Option<&'a workspaces::Base> {
+        match &self.base {
+            Some((name, detail)) => p.bases.iter().find(|b| &b.name == name && &b.detail == detail),
+            None => p.bases.first(),
+        }
+    }
+    fn program_index(&self, p: &Project) -> Option<usize> {
+        match &self.program {
+            Some(name) => p.agents.iter().position(|a| a == name).map(|i| i + 1),
+            None => Some(0),
         }
     }
     fn valid_name(&self) -> Result<String, Issue> {
@@ -349,12 +464,9 @@ impl Workspaces {
         if p.bases.is_empty() {
             return Err(Issue::NoHistory);
         }
-        let branch = format!("ms/{name}");
-        if p.checkouts.iter().any(|c| c.branch == branch)
-            || p.bases
-                .iter()
-                .any(|b| b.name == branch && b.detail != "Remote branch")
-        {
+        self.starting_point(p).ok_or(Issue::Changed)?;
+        self.program_index(p).ok_or(Issue::Unavailable)?;
+        if self.rejected_name.as_ref() == Some(&name) || taken(p).any(|branch| branch == name) {
             return Err(Issue::Conflict);
         }
         Ok(name)
@@ -372,7 +484,7 @@ impl Workspaces {
             };
             a.clone()
         };
-        let call = Call::list(self.id, &self.folder).launch(Launch { target, agent });
+        let call = self.call(matches!(target, Target::New { .. })).launch(Launch { target, agent });
         self.request(view, call, true)
     }
     fn actions(&self, live: &Running) -> Vec<Action> {
@@ -437,12 +549,13 @@ impl Workspaces {
             Page::List if self.query.value.is_empty() => Action::Close,
             Page::List => Action::Clear,
             Page::Bases if !self.branch_query.value.is_empty() => Action::Clear,
+            Page::Create | Page::Sessions(_) if self.source.is_some() => Action::Close,
             _ => Action::Back,
         }
     }
     fn activate(&mut self, view: View, bar: &Bar, action: Action) -> Outcome {
         use Action::*;
-        if action == Close {
+        if action == Close || action == Back && self.source.is_some() && matches!(self.page, Page::Create | Page::Sessions(_)) {
             return Outcome::Close;
         }
         if self.pending.is_some() {
@@ -513,11 +626,12 @@ impl Workspaces {
             Base => self.page(Page::Bases),
             Program => self.page(Page::Programs),
             Choose(i) if i < p.bases.len() => {
-                self.base = i;
+                let choice = &p.bases[i];
+                self.base = Some((choice.name.clone(), choice.detail.clone()));
                 self.page(Page::Create)
             }
             Use(i) if i <= p.agents.len() => {
-                self.program = i;
+                self.program = i.checked_sub(1).map(|index| p.agents[index].clone());
                 self.page(Page::Create)
             }
             Search | Title => self.focus = action,
@@ -529,8 +643,8 @@ impl Workspaces {
             }
             Create if self.page == Page::Create => match self.valid_name() {
                 Ok(name) => {
-                    if let Some(b) = p.bases.get(self.base) {
-                        self.start(view, Target::New { base: b.key, name }, self.program)
+                    if let (Some(b), Some(program)) = (self.starting_point(p), self.program_index(p)) {
+                        self.start(view, Target::New { base: b.key, name }, program)
                     }
                 }
                 Err(e) => self.problem = Some(e),

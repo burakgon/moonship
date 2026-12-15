@@ -248,6 +248,31 @@ class TerminalHistoryTest {
         }
     }
 
+    @Test fun growOnlyASettledPageAtTheSameWidth() = onMain {
+        TerminalScreen(24, 5, 600).use { screen ->
+            val events = Events()
+            val view = terminalView(screen, events)
+            val cell = checkNotNull(view.terminalSize)
+            fun fit(columns: Int, rows: Int) = view.fit(columns * cell.cellWidth, rows * cell.cellHeight)
+            fit(24, 5)
+            events.sizes.clear()
+            view.scrollToRow(100)
+            fit(24, 9)
+            assertTrue(events.sizes.isEmpty())
+            events.requests.single().second(TerminalPage(100, 0, 600, "numbered row".encodeToByteArray()))
+            val growth = events.sizes.single()
+            assertEquals(9, growth.rows)
+            assertTrue(view.canResize(growth.columns, growth.rows))
+            // A rotation during the host's debounce invalidates the earlier offer.
+            fit(38, 9)
+            assertFalse(view.canResize(growth.columns, growth.rows))
+            fit(24, 4)
+            assertEquals(1, events.sizes.size)
+            view.scrollToBottom()
+            assertEquals(4, events.sizes.last().rows)
+        }
+    }
+
     @Test fun localOutputStaysStillAndDefersSizeUntilLive() = onMain {
         val base = (1L shl 55) + 19
         TerminalScreen(24, 5, base, history = TerminalHistory.FULL).use { s ->

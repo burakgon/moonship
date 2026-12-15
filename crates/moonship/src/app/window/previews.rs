@@ -56,6 +56,7 @@ impl Viewer {
 
     pub(super) fn refresh_previews(&mut self, view: View) {
         let changed = self.forwards.retain_live();
+        if changed{self.services.refresh_ports(self.forwards.list());view.request_frame();}
         let Some(picker) = &mut self.switching else {
             return;
         };
@@ -84,7 +85,7 @@ impl Viewer {
         view.request_frame();
     }
 
-    fn preview_step(&mut self, view: View, picker: &mut Switcher, id: Option<u32>) -> bool {
+    pub(super) fn preview_step(&mut self, view: View, picker: &mut Switcher, id: Option<u32>) -> bool {
         let Some(id) = id else {
             return picker.back();
         };

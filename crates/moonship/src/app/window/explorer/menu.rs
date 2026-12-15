@@ -1,0 +1,134 @@
+//! Context actions stay bound to the computer and catalog the user clicked.
+//! A remote path is never interpreted as a local path.
+use super::*;
+const MENU: isize = 1 << 19;
+const OPEN: isize = MENU;
+const SIDE: isize = MENU + 1;
+const ENTER: isize = MENU + 2;
+const RELATIVE: isize = MENU + 3;
+const FULL: isize = MENU + 4;
+const REVEAL: isize = MENU + 5;
+const REVIEW: isize = MENU + 6;
+
+pub(super) struct Target {
+    source: Source,
+    catalog: Arc<Catalog>,
+    path: String,
+    directory: bool,
+}
+
+impl Viewer {
+    pub(super) fn file_menu(&mut self, view: View, i: usize) {
+        let tree = &self.explorer;
+        let Some(bar) = &self.bar else { return };
+        let Some(source) = tree.source.as_ref().filter(|s| s.current(&self.connection, bar)) else {
+            return;
+        };
+        let (Some(catalog), Some(row)) = (&tree.catalog, tree.rows.get(i)) else {
+            return;
+        };
+        let path = row.path(catalog).to_owned();
+        let directory = row.directory;
+        let mut items = vec![];
+        if directory {
+            items.push(MenuItem::Choice("Find in Folder".into(), ENTER));
+        } else {
+            items.push(MenuItem::Choice("Open".into(), OPEN));
+            if bar.can_dock_file() {
+                items.push(MenuItem::Choice("Open to the Side".into(), SIDE));
+            }
+            if tree.badges.contains_key(&path) {
+                items.push(MenuItem::Choice("Review Changes".into(), REVIEW));
+            }
+        }
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::Choice("Copy Relative Path".into(), RELATIVE));
+        items.push(MenuItem::Choice("Copy Path".into(), FULL));
+        if !source.computer.remote() {
+            let label = if cfg!(target_os = "macos") {
+                "Reveal in Finder"
+            } else {
+                "Show in File Manager"
+            };
+            items.push(MenuItem::Choice(label.into(), REVEAL));
+        }
+        self.explorer.menu = Some(Target {
+            source: source.clone(),
+            catalog: catalog.clone(),
+            path,
+            directory,
+        });
+        self.explorer.pressed = None;
+        if self.control {
+            self.context = Some(items);
+        } else {
+            view.pop_up_menu(items);
+        }
+    }
+
+    pub(in crate::app::window) fn file_menu_input(&mut self, view: View, event: &Event) -> bool {
+        let Event::Command(n) = event else { return false };
+        if !(MENU..=REVIEW).contains(n) {
+            return false;
+        }
+        let Some(target) = self.explorer.menu.take() else {
+            return true;
+        };
+        let Some(bar) = self.bar.as_ref() else { return true };
+        if !target.source.current(&self.connection, bar)
+            || self.blocking_dialog()
+            || self.pages.visible()
+            || !self
+                .explorer
+                .catalog
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &target.catalog))
+        {
+            return true;
+        }
+        let id = target.source.terminal;
+        let full = Path::new(&target.catalog.root).join(&target.path);
+        match *n {
+            RELATIVE => {
+                let _ = view.set_pasteboard_text(&target.path);
+            }
+            FULL => {
+                if let Some(s) = full.to_str() {
+                    let _ = view.set_pasteboard_text(s);
+                }
+            }
+            ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),
+            OPEN | SIDE if !target.directory => {
+                self.hide_inbox();
+                self.open_file(view, id, Some((target.path, 1)));
+                if *n == SIDE
+                    && let Some(file) = &mut self.files
+                {
+                    file.split.get_or_insert(5000);
+                    file.terminal_focus = false;
+                }
+            }
+            REVIEW if !target.directory => {
+                self.hide_inbox();
+                self.park_editor();
+                self.open_changes(view, id);
+                if let Some(review) = &mut self.changes {
+                    review.focus_path(view,target.path);
+                }
+            }
+            REVEAL if !self.connection.remote() && full.is_absolute() && !self.control => {
+                let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(full).status();
+                    #[cfg(target_os = "linux")]
+                    if let Some(dir) = full.parent() {
+                        let _ = std::process::Command::new("xdg-open").arg(dir).status();
+                    }
+                });
+            }
+            _ => {}
+        }
+        view.request_frame();
+        true
+    }
+}

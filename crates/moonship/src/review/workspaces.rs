@@ -1,7 +1,7 @@
 //! Each checkout belongs to one repository and one computer. A viewer
 //! selects host-generated keys. Only the host resolves paths and programs.
 use super::{git, git_with_limit, history, repository, sys};
-use crate::{agents, cli, directory, settings};
+use crate::{agents, cli, settings};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -35,12 +35,15 @@ pub enum Issue {
     InProject,
     Broken,
     Access,
+    Repository,
+    Save,
+    Capacity,
 }
 impl Issue {
     pub fn message(self) -> &'static str {
         match self {
             Self::Access => "Can’t read this folder. Choose another or check its permissions.",
-            Self::NotRepo => "Choose a terminal in a Git project to see its workspaces.",
+            Self::NotRepo => "New workspaces need a Git checkout. This folder can still open in a terminal.",
             Self::NoAccess => {
                 "Check that you can write to Moonship Workspaces in your home folder."
             }
@@ -62,6 +65,9 @@ impl Issue {
             Self::Broken => {
                 "Couldn’t read the project. Check the repository and folder permissions."
             }
+            Self::Repository => "The task doesn’t match this GitHub repository. Refresh Tasks and check the origin.",
+            Self::Save => "The worktree was created but could not be saved. Check the folder before trying again.",
+            Self::Capacity => "Projects is full. Forget a closed workspace first.",
         }
     }
 }
@@ -108,6 +114,21 @@ pub enum Answer {
 pub struct Launch {
     pub target: Target,
     pub agent: String,
+}
+
+/// The host resolves the program by name. Never interpret a branch, a task
+/// title or a user-supplied executable path as a command.
+pub(crate) fn program(agent: &str) -> Result<(Vec<String>, Vec<String>)> {
+    let (mut argv, _, mut env) = cli::local_shell(&settings::current());
+    env.retain(|s| !s.starts_with("SSH_"));
+    if !agent.is_empty() {
+        let path = agents::Agent::named(agent)
+            .and_then(|a| a.program())
+            .filter(|p| p.is_absolute())
+            .ok_or(Issue::Unavailable)?;
+        argv = vec![path.to_str().ok_or(Issue::Unavailable)?.into()];
+    }
+    Ok((argv, env))
 }
 
 /// The preview and git use the same rule. Never pass the raw label to Git.

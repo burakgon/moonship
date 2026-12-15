@@ -922,6 +922,20 @@ private func credentials() throws -> (Endpoint, Credential) {
         await #expect(throws: BridgeFailure.self) {
             try await client.request(.humanReply(parent, job.id, "Red", "second-user"))
         }
+        let followUp = Request.continueConversation(
+            parent: parent, receipt: done.id, task: false, text: "Check blue", key: "user-next")
+        guard case .turns(let continued) = try await client.request(followUp),
+            continued.count == 1, let nextTurn = continued.first
+        else { throw BridgeFailure.malformed }
+        #expect(nextTurn.isUser && !nextTurn.task && nextTurn.parent == parent && nextTurn.terminal == job.terminal)
+        #expect(nextTurn.key == "user-next" && nextTurn.question == "Check blue")
+        _ = try await result(nextTurn.id, expected: .answered)
+        await #expect(throws: BridgeFailure.remote("the conversation has changed")) {
+            try await client.request(
+                .continueConversation(parent: parent, receipt: done.id, task: true, text: "Stale", key: "user-stale"))
+        }
+        guard case .turns(let retry) = try await client.request(followUp) else { throw BridgeFailure.malformed }
+        #expect(retry.first?.id == nextTurn.id)
         #expect(try await client.request(.close(job.terminal, [])) == .done)
     }
 
@@ -1043,6 +1057,333 @@ private func credentials() throws -> (Endpoint, Credential) {
         await #expect(throws: FileEditIssue.tooLarge) { try await session.revision(of: large) }
         #expect(try !fileManager.contentsOfDirectory(atPath: root).contains { $0.hasSuffix(".part") })
         #expect(try await session.download(path) == replacement)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func reopenAPlainProjectAfterItsLastTerminalCloses() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let path = try #require(env["MS_TEST_DIR"]) + "/Ay ışığı"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let client = link.client
+        let catalog = try await client.addProject(path)
+        let original = try #require(catalog.workspaces.first { $0.folder == path })
+        let terminal = try await client.openProject(original.id)
+        try await link.wait { link.facts[terminal]?.folder == path }
+        #expect(try await client.request(.close(terminal, [])) == .done)
+        try await link.wait { link.sidebar?.ordered.contains(terminal) == false }
+        let updated = try await client.projects()
+        let saved = try #require(updated.workspaces.first { $0.id == original.id })
+        #expect(saved.terminals.isEmpty)
+        let reopened = try await client.openProject(saved.id)
+        try await link.wait { link.facts[reopened]?.folder == path }
+        #expect(try await client.request(.close(reopened, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func aBoardMoveReachesAnotherViewerWithoutAnOpenTerminal() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let path = try #require(env["MS_TEST_DIR"]) + "/Board"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let initial = try await link.client.addProject(path)
+        let workspace = try #require(initial.workspaces.first { $0.folder == path })
+        #expect(workspace.stage == .doing)
+        let other = try await Link.connect(again: link.client.greeting)
+        defer { other.stop() }
+        try await other.wait { (other.sidebar?.projectsRevision ?? 0) > 0 }
+        let version = other.sidebar?.projectsRevision
+        let moved = try await link.client.moveProject(workspace.id, to: .review)
+        #expect(moved.workspaces.first { $0.id == workspace.id }?.stage == .review)
+        try await other.wait { other.sidebar?.projectsRevision != version }
+        let saved = try await other.client.projects()
+        let current = try #require(saved.workspaces.first { $0.folder == path })
+        #expect(current.stage == .review && current.terminals.isEmpty && current.issue.isEmpty)
+        let result = try await other.client.forgetProject(current.id)
+        #expect(!result.workspaces.contains { $0.folder == path })
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func aProjectSelectionCannotLaunchOnAReplacementConnection() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let path = try #require(env["MS_TEST_DIR"]) + "/Scope"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await link.client.addProject(path)
+        let selected = try #require(catalog.workspaces.first { $0.folder == path })
+        let other = try await Link.connect(again: link.client.greeting)
+        defer { other.stop() }
+        await #expect(throws: WorkspaceIssue.changed) {
+            try await other.client.openProject(selected.id)
+        }
+        let current = try await other.client.projects()
+        #expect(current.workspaces.first { $0.folder == path }?.terminals.isEmpty == true)
+    }
+
+    @MainActor private func githubFixture(_ link: Link) async throws -> ProjectWorkspace {
+        let home = try #require(env["MS_TEST_DIR"])
+        let executable = try await link.session.run("command -v gh")
+        try #require(String(decoding: executable, as: UTF8.self) == home + "/.local/bin/gh\n")
+        let path = home + "/GitHub " + UUID().uuidString
+        _ = try await link.session.run(
+            "git init -q -b main -- " + Shell.quote(path) + " && cd " + Shell.quote(path)
+                + " && git remote add origin https://github.com/team/Orbit.git")
+        let catalog = try await link.client.addProject(path)
+        return try #require(catalog.workspaces.first { $0.folder == path })
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func stagedCommitChecksTheActualIndexAndSkipsWorkingEdits() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let home = try #require(env["MS_TEST_DIR"])
+        try #require(URL(filePath: home).lastPathComponent.hasPrefix(".moonship-check."))
+        let path = home + "/Local work " + UUID().uuidString
+        let cd = "cd " + Shell.quote(path) + " && "
+        _ = try await link.session.run(
+            "git init -q -b main -- " + Shell.quote(path) + " && " + cd
+                + "git config user.name Test && git config user.email fixture@example.invalid"
+                + " && echo first > Guide && git add Guide")
+        let project = try await client.addProject(path)
+        let row = try #require(project.workspaces.first { $0.folder == path })
+        let terminal = try await client.openProject(row.id)
+        let first = try await client.previewCommit(terminal: terminal, in: path)
+        #expect(first.paths == ["Guide"] && first.head.isEmpty && first.branch == "main")
+        let other = try await Link.connect()
+        defer { other.stop() }
+        await #expect(throws: CommitIssue.changed) {
+            try await other.client.commit(first, message: "Wrong link", terminal: terminal, in: path)
+        }
+        _ = try await link.session.run(cd + "echo second > Guide && git add Guide && echo third > Guide")
+        await #expect(throws: CommitIssue.changed) {
+            try await client.commit(first, message: "Changed index", terminal: terminal, in: path)
+        }
+        let review = try await client.previewCommit(terminal: terminal, in: path)
+        #expect(review.paths == ["Guide"] && review.head.isEmpty)
+        let message = "Add tour guide"
+        _ = try await client.commit(review, message: message, terminal: terminal, in: path)
+        let result = try await link.session.run(cd + "git log -1 --format=%s && git show HEAD:Guide && cat Guide")
+        #expect(String(decoding: result, as: UTF8.self) == "Add tour guide\nsecond\nthird\n")
+        await #expect(throws: CommitIssue.changed) {
+            try await client.commit(review, message: message, terminal: terminal, in: path)
+        }
+        #expect(try await client.request(.close(terminal, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func newWorkspaceFromAClosedProjectLinksOnlyTheNewCheckout() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let item = try await githubFixture(link)
+        let root = "cd " + Shell.quote(item.folder)
+        _ = try await link.session.run(
+            root + " && echo initial > App && git add App"
+                + " && git -c user.name=Test -c user.email=fixture@example.invalid commit -qm First"
+                + " && git branch baseline")
+        let tasks = try await client.github(item.id)
+        let issue = try #require(tasks.items.first { $0.number == 5 })
+        #expect(item.isGit)
+        let project = try await client.workspaces(in: item, linking: (issue, tasks))
+        let base = try #require(project.bases.first { $0.name == "baseline" })
+        let listed = try await client.projects()
+        #expect(listed.workspaces.first { $0.id == item.id }?.terminals.isEmpty == true)
+        let other = try await Link.connect()
+        defer { other.stop() }
+        await #expect(throws: WorkspaceIssue.changed) { try await other.client.workspaces(in: item) }
+        await #expect(throws: WorkspaceIssue.changed) {
+            try await other.client.newWorkspace("Issue 5", in: project, from: base)
+        }
+        guard case .opened(let terminal) = try await client.newWorkspace("Issue 5", in: project, from: base) else {
+            throw BridgeFailure.malformed
+        }
+        let catalog = try await client.projects()
+        let child = try #require(catalog.workspaces.first { $0.terminals.contains(terminal) })
+        #expect(child.issue == tasks.reference(issue) && child.branch == "ms/issue-5")
+        #expect(catalog.workspaces.first { $0.id == item.id }?.issue.isEmpty == true)
+        #expect(try await client.github(item.id).items.contains(issue))
+        _ = try await link.session.run(root + " && git remote set-url origin https://github.com/team/Other.git")
+        await #expect(throws: WorkspaceIssue.repositoryChanged) {
+            try await client.newWorkspace("Stale", in: project, from: base)
+        }
+        #expect(try await client.request(.close(terminal, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func linkingAnIssueOnTheComputerKeepsGitHubAndBoardStateIndependent() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let item = try await githubFixture(link)
+        let tasks = try await client.github(item.id)
+        #expect(tasks.repo == "team/Orbit")
+        let issue = try #require(tasks.items.first { $0.number == 5 })
+        let pr = try #require(tasks.items.first { $0.number == 8 })
+        #expect(issue.kind == .issue && issue.state == .open && issue.author == "scout")
+        #expect(pr.kind == .pr && pr.state == .draft && pr.url.absoluteString == "https://github.com/team/Orbit/pull/8")
+        let linked = try await client.linkProject(issue, in: tasks)
+        let card = try #require(linked.workspaces.first { $0.id == item.id })
+        #expect(card.issue == "team/Orbit#5" && card.stage == .doing)
+        _ = try await client.moveProject(item.id, to: .done)
+        let later = try await client.github(item.id)
+        #expect(later.items.first { $0.number == 5 }?.state == .open)
+        let cleared = try await client.unlinkProject(item.id)
+        #expect(cleared.workspaces.first { $0.id == item.id }?.issue == "")
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func aManualBotRunsStandingInstructionsAndKeepsHistoryWhenItsTerminalCloses() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let home = try #require(env["MS_TEST_DIR"])
+        let path = home + "/Notebook"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await client.addProject(path)
+        try #require(catalog.agents.contains("local"))
+        let item = try #require(catalog.workspaces.first { $0.folder == path })
+        let saved = try await client.addBot(
+            in: item.id, name: "Scout", agent: "local", instructions: "Read the local notes.")
+        let bot = try #require(saved.bots.first { $0.name == "Scout" })
+        #expect(bot.workspace == item.id && bot.interval == .manual && bot.status == .idle)
+        #expect(bot.terminal == 0 && bot.next == 0)
+        let first = try await client.runBot(bot)
+        try await link.wait { link.facts[first]?.folder == path }
+        let answer = try await botResult(link, id: bot.id, status: .answered)
+        #expect(answer.terminal == first)
+        #expect(try await client.runBot(answer, message: "Which folder?") == first)
+        let updated = try await botResult(link, id: bot.id, status: .answered)
+        #expect(updated.terminal == first)
+        #expect(try await client.request(.close(first, [])) == .done)
+        try await link.wait { link.sidebar?.ordered.contains(first) == false }
+        let history = try await client.botHistory(updated)
+        #expect(history.map(\.role) == [.user, .assistant, .user, .assistant])
+        #expect(history[1].text.contains("The notes are ready."))
+        #expect(history.last?.text.contains("Reading Notebook in ask mode.") == true)
+    }
+
+    @MainActor private func botResult(_ link: Link, id: ProjectID, status: ProjectBot.Status) async throws -> ProjectBot
+    {
+        let deadline = ContinuousClock.now + .seconds(6)
+        while ContinuousClock.now < deadline {
+            let snapshot = try await link.client.projects()
+            if let bot = snapshot.bots.first(where: { $0.id == id }), bot.status == status { return bot }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        throw BridgeFailure.timeout
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func changingStandingInstructionsPausesAnOptedInSchedule() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let path = try #require(env["MS_TEST_DIR"]) + "/Routine"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await client.addProject(path)
+        let item = try #require(catalog.workspaces.first { $0.folder == path })
+        let saved = try await client.addBot(
+            in: item.id, name: "Reader", agent: "local", instructions: "Read the local notes.")
+        let bot = try #require(saved.bots.first { $0.name == "Reader" })
+        let planned = try await client.scheduleBot(bot, interval: .daily)
+        let active = try #require(planned.bots.first { $0.id == bot.id })
+        #expect(active.interval == .daily && active.next > UInt64(Date().timeIntervalSince1970))
+        #expect(active.terminal == 0)
+        let updated = try await client.editBot(
+            active, name: "Reading list", agent: "local", instructions: "Read the local notes. Summarize them.")
+        let edited = try #require(updated.bots.first { $0.id == bot.id })
+        #expect(edited.interval == .manual && edited.next == 0)
+        #expect(edited.name == "Reading list" && edited.instructions.hasSuffix("Summarize them."))
+        let result = try await client.removeBot(edited)
+        #expect(!result.bots.contains { $0.id == bot.id })
+        #expect(result.workspaces.contains { $0.id == item.id })
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func aStaleBotSnapshotCannotChangeOrRunAnotherViewersEditedBot() async throws {
+        let first = try await Link.connect()
+        defer { first.stop() }
+        let second = try await Link.connect()
+        defer { second.stop() }
+        let path = try #require(env["MS_TEST_DIR"]) + "/Readings"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await first.client.addProject(path)
+        let item = try #require(catalog.workspaces.first { $0.folder == path })
+        let saved = try await first.client.addBot(
+            in: item.id, name: "Observer", agent: "local", instructions: "Read the local notes.")
+        let shown = try #require(saved.bots.first { $0.workspace == item.id })
+        let other = try await second.client.projects()
+        let editing = try #require(other.bots.first { $0.name == shown.name })
+        _ = try await second.client.editBot(editing, name: "Observer", agent: "local", instructions: "Which folder?")
+        let changed = BridgeFailure.remote("This bot has changed. Refresh Bots and review it before trying again.")
+        await #expect(throws: changed) { try await first.client.scheduleBot(shown, interval: .daily) }
+        await #expect(throws: changed) {
+            try await first.client.editBot(shown, name: "Edited", agent: "local", instructions: shown.instructions)
+        }
+        await #expect(throws: changed) { try await first.client.runBot(shown, message: "Which folder?") }
+        await #expect(throws: changed) { try await first.client.removeBot(shown) }
+        let latest = try await first.client.projects()
+        let reviewed = try #require(latest.bots.first { $0.id == shown.id })
+        #expect(reviewed.interval == .manual && reviewed.terminal == 0 && reviewed.instructions == "Which folder?")
+        #expect(try await first.client.botHistory(reviewed).isEmpty)
+        _ = try await first.client.removeBot(reviewed)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func aStopReceiptCannotCancelANewerBotTurn() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let path = try #require(env["MS_TEST_DIR"]) + "/Questions"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await client.addProject(path)
+        try #require(catalog.agents.contains("orbit-check"))
+        let item = try #require(catalog.workspaces.first { $0.folder == path })
+        let saved = try await client.addBot(
+            in: item.id, name: "Colors", agent: "orbit-check", instructions: "Ask for a color")
+        let bot = try #require(saved.bots.first { $0.name == "Colors" })
+        let first = try await client.runBot(bot)
+        let pending = try await botResult(link, id: bot.id, status: .needsInput)
+        #expect(pending.canStop)
+        #expect(try await client.runBot(pending, message: "Blue") == first)
+        let complete = try await botResult(link, id: bot.id, status: .answered)
+        #expect(!complete.canStop)
+        _ = try await client.runBot(complete, message: "Wait for cancellation")
+        let running = try await botResult(link, id: bot.id, status: .running)
+        await #expect(throws: BridgeFailure.self) { try await client.stopBot(pending) }
+        _ = try await client.stopBot(running)
+        let cancelled = try await botResult(link, id: bot.id, status: .cancelled)
+        _ = try await client.runBot(cancelled)
+        let waiting = try await botResult(link, id: bot.id, status: .needsInput)
+        let dismissed = try await client.stopBot(waiting)
+        #expect(dismissed.bots.first { $0.id == bot.id }?.status == .cancelled)
+        #expect(try await client.request(.close(first, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func anIssueChangeRequiresTheShownStateAndRejectsPullRequests() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let item = try await githubFixture(link)
+        let tasks = try await client.github(item.id)
+        let issue = try #require(tasks.items.first { $0.number == 5 })
+        let pr = try #require(tasks.items.first { $0.number == 8 })
+        await #expect(throws: WorkspaceIssue.changed) {
+            try await client.confirmIssueChange(pr, in: tasks)
+        }
+        try await client.confirmIssueChange(issue, in: tasks)
+        let after = try await client.github(item.id)
+        let closed = try #require(after.items.first { $0.number == 5 })
+        #expect(closed.state == .closed)
+        await #expect(throws: BridgeFailure.self) {
+            try await client.confirmIssueChange(issue, in: tasks)
+        }
+        try await client.confirmIssueChange(closed, in: after)
+        let restored = try await client.github(item.id)
+        #expect(restored.items.first { $0.number == 5 }?.state == .open)
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor

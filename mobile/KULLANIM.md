@@ -13,6 +13,17 @@ türüne ve etkin bölmeye göre seçenekler değişir.
 kestirmeler, gizlilik veya taslaklar bölümüne geç. Yazı boyutunu
 büyüttüğünde çalışma araçları tek sütunda listelenir.
 
+## Sürüm notlarına bak
+
+Karşılama ekranında veya çalışma alanında **Ayarlar → Moonship hakkında
+→ Yenilikler** yolunu izle. Yüklü sürümü ve yapım numarasını burada
+görebilir, bu sürümün ve önceki sürümlerin notlarını çevrimdışı
+okuyabilirsin. **Yenilikler**’in yanındaki nokta, notları açınca kaybolur.
+
+Güncellemeden önce **GitHub sürüm notları**’na dokunarak son masaüstü
+sürümünü ve mobil uygulamaların kaynak kodunu inceleyebilirsin.
+Moonship bu bağlantıyı yalnızca dokunduğunda açar.
+
 ## Yanıt bekleyen terminali bul
 
 - Üstteki terminal adına dokunup büyüteci aç. Bir bilgisayarı, klasörü,
@@ -292,11 +303,15 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
   kendi belirler. İstem ve durum çubuğu yerinde kalabilir. Ekrana
   dokunduğunda telefon yeni kaydırma komutu göndermez. Yavaş ağlarda
   daha önce istenmiş satırlar kısa bir süre daha gelebilir.
+- Antigravity normal terminal görünümündeyken puan çubuğu açık olsa da
+  parmağınla geçmişi kaydırabilirsin. Kaydırma hareketi ankete yanıt
+  göndermez. Tam ekranda kaydırmayı Antigravity yönetir.
 - **+ → Terminal geçmişi → İlk çıktıya git** ile en eski çıktıyı aç.
   Zaman çizgisini sürükleyip bırak. Önceki ve sonraki komuta geçiş
   için kabuğun OSC 133 işaretlerini göndermesi gerekir. Geçmişe bakarken
-  ekranı çevirirsen aynı satırlar ekrana sığar. **Canlı**’ya dokununca
-  uygulama terminali yeni genişliğe göre düzenler.
+  klavyeyi kapatırsan kaydırma durduğunda boşalan alanda daha fazla satır
+  görürsün. Ekranı çevirirsen aynı satırlar ekrana sığar. **Canlı**’ya
+  dokununca uygulama terminali yeni genişliğe göre düzenler.
 
 ## iPhone Duo’da kapaktan iç ekrana
 
@@ -317,6 +332,128 @@ Mac’te pencere kapandıysa listeden yeni bir pencere seç.
 - **Yüzen terminal**’den aynı bilgisayardaki ikinci bir terminali seç.
   Başlığından sürükleyerek köşeye taşı. Önizlemeye dokununca iki terminal
   yer değiştirir. Küçültünce önizlemenin canlı takibi durur.
+
+## Projeye geri dön
+
+iPhone’da terminalden geri dönünce her bilgisayarın projelerini
+görürsün. **Proje ekle**’ye dokun, bilgisayarda var olan bir klasörün
+yolunu yaz ve kaydet. Açık bir terminal varsa **Klasörlere göz at**
+ile de seçim yapabilirsin. Örneğin `~/Çizimler` klasörü için Git gerekmez.
+Tek çalışma alanı olan proje tek satırda görünür. Satıra dokununca
+o çalışma alanında son kullandığın terminale dönersin. Sağdaki sayıya
+ve oka dokunarak terminalleri, yardımcıları ve tarayıcı sekmelerini
+gösterebilir ya da gizleyebilirsin. Liste kapalıyken de terminalleri
+aramayla bulabilirsin.
+
+Son terminali kapatsan da çalışma alanı bilgisayarda kalır. Yeniden açmak için
+satıra dokun. Kapalı bir çalışma alanını listeden kaldırmak için
+**…** düğmesine dokun ve **Çalışma alanını unut**’u onayla.
+Dosyalar ve dallar bilgisayarda kalır. Aynı adlı projelerde üst
+klasörü de görürsün. Örneğin iki `api` klasörü `client/api` ve
+`server/api` olarak görünür. Aynı adlı bilgisayarlarda kullanıcı
+adı ve adres de görünür.
+
+Açık terminal yoksa bilgisayar ekranındaki **Projeler**’e dokunup
+kayıtlı bir çalışma alanı açabilirsin.
+
+`cd` ile dizin değiştirdiğinde terminal ilk çalışma alanında kalır.
+Yeni terminal ve bölmeler çalışma alanının klasöründe açılır. Dosya
+ve inceleme araçları terminalin o anki klasörünü kullanır.
+
+Terminal açılırken **+** yerine dönen bir simge görünür. Yazmak için
+yeni sekmeyi bekle. Bu sırada bastığın tuşlar gönderilmez ve önceki
+sekmede ajana yazdığın yanıt korunur. Bir sekme seçersen orada çalışmayı
+sürdürebilirsin. Yeni terminal arka planda açılır. **Tuş iletilmedi**
+uyarısı görürsen satırı kontrol edip **Devam et**’e dokun.
+
+Geniş iPad ekranında soldaki simge şeridinden **Projeler**’i açıp
+kapatabilirsin. Ortadaki sekmeler her terminalin bölmelerini korur.
+Sağ panelden dosya açabilir, Git değişikliklerini inceleyebilir,
+geliştirme sunucularını bulabilir ve yönlendirilen portları
+görebilirsin. Alt çubukta etkin bilgisayar ve çalışma alanı görünür.
+iPhone’da veya dar pencerede **Çalışma araçları**’ndan **Sunucular**
+ya da **Portlar**’ı seç. **Portlar**’dan açık bir tarayıcı
+önizlemesine de dönebilirsin.
+
+Bilgisayarda eski bir Moonship sürümü varsa uygulama açık terminalleri
+bilinen ilk klasöre göre gruplar. Proje kaydetmek için o bilgisayarda
+Moonship’i güncelle ve yeniden bağlan.
+
+## Çalışma alanlarını panoda taşı
+
+Çalışma araçlarından **Pano**’yu aç veya Projeler’deki sütun simgesine
+dokun. Her kart, adı görünen bilgisayardaki bir çalışma alanıdır.
+iPhone’da aşamalar arasında kaydır. Geniş iPad ekranında kartı
+sütunlar arasında sürükle. Her iki aygıtta da kartın **…** düğmesinden
+aşama seçebilirsin. **Liste** tüm aşamaları birlikte gösterir.
+Tek projeye odaklanmak için **Tüm projeler**’den seçim yap.
+
+İşe dönmek için karta dokun. Taşıdığında çalışma alanının aşaması o
+bilgisayarda kaydedilir. Ajanın durumu ve bağlantılı GitHub kaydı aynı kalır.
+
+## GitHub talebi veya çekme isteği bağla
+
+**GitHub görevleri**’ni aç. Üstte bilgisayarı ve çalışma alanını
+kontrol et. O bilgisayarda GitHub CLI (`gh`) ile github.com oturumu
+açılmış olmalı. Git deposunun `origin` adresi de github.com’daki depoyu
+göstermeli. Görevler’i açınca en fazla 100 talep ve 100 çekme isteği
+yüklenir. Proje listesi ve pano bunları arka planda yüklemez.
+
+iPhone’da veya dar bir pencerede duruma göre süzmek için **Tüm durumlar**’a
+dokun. Geniş iPad ekranında **Açık**, **Taslaklar**, **Kapalı** ve
+**Birleştirildi** sütunları yan yana görünür. **Liste**’ye dokunarak
+burada da durum seçebilirsin. Görünüm değiştirirken veya ararken
+aynı sonuçları kullanırsın. Bu kartlar GitHub’daki durum değişene
+kadar kendi sütunlarında kalır.
+
+Bir sonuç seç ve **Çalışma alanına bağla**’ya dokun. Kartın tek
+bağlantısı bilgisayarda saklanır. Bağlantıyı değiştirebilir veya
+kaldırabilirsin. GitHub’ı açmadan bağlantıyı kaldırmak için panodaki
+kartın **…** düğmesine dokun ve **Çalışma alanı bağlantısını kaldır**’ı
+seç. **Talebi kapat** ve **Talebi yeniden aç** GitHub’daki
+kaydı değiştirir. Onaylamadan önce depoyu, numarayı ve bilgisayarı
+kontrol et. Çekme isteklerini GitHub’da açabilirsin. Bağlantı kesilirse
+yeniden denemeden önce listeyi yenile ve durumunu kontrol et.
+
+## Bir bota soru sor
+
+**Botlar**’ı aç ve **Yeni bot**’a dokun. Bilgisayarı kontrol et,
+çalışma alanını ve o bilgisayarda kurulu bir ajanı seç. Bota ad ver
+ve kalıcı talimatlarını yaz. Moonship bunları o bilgisayarda saklar.
+Botlar **Sor** modunu kullanır. Özel programlar Sor isteğini alır ve
+hesabının izinleriyle çalışır. Yalnızca güvendiğin programları seç.
+
+Talimatları göndermek için **Şimdi çalıştır**’a dokun. Sohbeti
+sürdürmek için ileti yaz. Terminal simgesiyle o botun oturumuna
+geçebilirsin. Terminali kapatsan da özel geçmiş botta kalır.
+
+Göndermediğin ileti bu bağlantıda o bota ait bir taslak olarak kalır.
+Sen yazarken talimatlar veya sohbet değişirse **Değişiklikleri incele**’ye
+dokun. **Güncel botu kullan** taslağını korur. Hazır olduğunda **Gönder**’e
+dokun. Geçmiş yüklenemezse değişiklikleri onaylamadan veya zamanlama
+başlatmadan önce **Yenile**’ye dokun. **Elle**’yi seçerek zamanlamayı
+yine de duraklatabilirsin. Bağlantı kesilirse, botu kaldırırsan veya
+ajanı değiştirirsen taslak silinir.
+
+Bot soru sorarsa yanıtını yaz veya **Soruyu kapat**’a dokun.
+Çalışan botu durdurmak için **Çalıştırmayı durdur**’a dokun.
+Onayladığında yalnızca o işlem sonlanır. Terminal, zamanlama ve
+geçmiş korunur.
+
+Yeni botların çalışma sıklığı **Elle**’dir. Otomatik çalıştırmak için
+**Her saat**, **Her gün** veya **Her hafta** seç ve programla çalışma
+alanını kontrol edip onayla. İlk çalıştırma seçtiğin süre dolunca başlar.
+Bilgisayar uyanık, Moonship Core açık olmalı. Bağlantıyı kestiğinde
+Core çalışmayı sürdürebilir. Uykudan veya yeniden başlatmadan sonra
+her bot en fazla bir gecikmiş Sor isteği çalıştırır. Diğer gecikmiş
+istekleri ve çalışırken veya yanıt beklerken gelenleri atlar.
+
+**Elle**’yi seçmek veya botu düzenlemek zamanlamayı duraklatır.
+Ajanı değiştirirsen eski terminal açık kalır, yeni ajanla ayrı bir
+sohbet başlar.
+
+Botu kaldırınca profili, zamanlaması ve özel geçmişi silinir. Açık
+terminallere ve bu terminallerdeki Sor sohbetlerine erişmeye devam edersin.
 
 ## İkinci bir işi ayrı klasörde başlat
 
@@ -391,6 +528,10 @@ vermek için **Asistanlar** içindeki **Sor** veya **Görev** seçeneğini kulla
    iki dalı karşılaştır. Yerel düzenlemelere **Çalışma ağacı** ile dön.
    **Hazırla**’yı onayladığında bilgisayardaki bir sonraki commit’in
    içeriği değişir. Önizleme eskidiyse yenileyip tekrar kontrol et.
+   Bilgisayarda Moonship 0.15.0 veya sonrası varsa **Commit oluştur**’a
+   dokun. Mesajını yazıp bilgisayarı, klasörü, dalı ve
+   hazırlanan tüm dosyaları kontrol et. Onayladığında commit o bilgisayarda
+   kalır. Bağlantı kesilirse yeniden denemeden önce **Geçmiş**’e bak.
 2. **Asistanlar**’da **Sor** veya **Görev**’i seç. **Yaz**’da sesle yazabilir,
    görsel ekleyebilir ve metni göndermeden önce gözden geçirebilirsin.
    Bir yanıtın bir bölümünü **Yanıtı alıntıla** ile taslağa al.

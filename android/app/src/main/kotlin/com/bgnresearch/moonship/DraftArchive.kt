@@ -47,6 +47,7 @@ internal data class DraftScope(val computer: String, val kind: DraftKind, val bi
 
 internal data class DraftBody(
     val text: String, val replyTo: String? = null, val attempt: AgentAttempt? = null, val start: Boolean = false,
+    val after: String? = null,
 ) {
     val fits get() = text.length <= LIMIT && text.toByteArray().let { it.size <= LIMIT && it.decodeToString() == text }
     override fun toString() = "DraftBody(redacted)"
@@ -63,14 +64,14 @@ internal data class SavedDraft(
     fun storage(): JSONObject {
         val row = JSONObject().put("id", id).put("launch", launch).put("computer", owner.computer)
             .put("kind", owner.kind.name).put("binding", owner.binding).put("date", date)
-            .put("text", body.text).put("reply", body.replyTo)
+            .put("text", body.text).put("reply", body.replyTo).put("after", body.after)
         val attempt = body.attempt?.takeIf { owner.kind != DraftKind.Command && it.message.body == body.text }
         if (attempt != null) {
             val message = attempt.message
             row.put("attempt", JSONObject()
                 .put("parent", message.parent).put("target", message.target).put("program", message.program)
                 .put("model", message.model).put("task", message.task).put("tab", message.tab)
-                .put("start", body.start).put("reply", message.replyTo).put("key", attempt.key))
+                .put("start", body.start).put("reply", message.replyTo).put("after", message.after).put("key", attempt.key))
         }
         return row
     }
@@ -85,13 +86,16 @@ internal data class SavedDraft(
             val previous = row.optJSONObject("attempt")
             val attempt = previous?.let {
                 require(kind != DraftKind.Command)
+                // Old follow-ups lacked a receipt. Recover the text without restoring delivery authority.
+                if (it.has("target") && !it.has("reply") && !it.has("after")) return@let null
                 AgentAttempt(AgentMessage(
                     it.getInt("parent"), it.getString("program"), text, it.getBoolean("task"),
                     it.getString("model"), if (it.has("target")) it.getInt("target") else null,
-                    it.optString("reply").ifEmpty { null }, it.getBoolean("tab"),
+                    it.optString("reply").ifEmpty { null }, it.getBoolean("tab"), it.optString("after").ifEmpty { null },
                 ), it.getString("key"))
             }
-            val value = DraftBody(text, row.optString("reply").ifEmpty { null }, attempt, previous?.optBoolean("start") == true)
+            val value = DraftBody(text, row.optString("reply").ifEmpty { null }, attempt,
+                previous?.optBoolean("start") == true, row.optString("after").ifEmpty { null })
             return SavedDraft(row.getString("id"), row.getString("launch"), owner, row.getLong("date"), value)
         }
     }

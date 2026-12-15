@@ -43,6 +43,9 @@ struct Close: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let drafts = ([id] + (include ? helpers : [])).flatMap { target in
+            host.terminals[target]?.projectDrafts.filter(\.retained) ?? []
+        }
         Form {
             Section {
                 TerminalRow(host: host, id: id).accessibilityIdentifier("closing-terminal-\(id)")
@@ -64,6 +67,17 @@ struct Close: View {
                     }
                 }
             }
+            if !drafts.isEmpty {
+                Section {
+                    Text("Closing will discard local drafts for these files.")
+                        .foregroundStyle(StatusInk.waiting.color)
+                        .accessibilityIdentifier("closing-file-warning")
+                    ForEach(drafts) { draft in
+                        Text(verbatim: ReviewSource.visible(draft.file.path))
+                            .font(.subheadline.monospaced())
+                    }
+                }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(role: .destructive) {
@@ -72,7 +86,7 @@ struct Close: View {
                 Text("Close terminal").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.bordered).controlSize(.large)
-            .disabled(!host.canInteract || host.terminals[id] == nil)
+            .disabled(!host.canInteract || host.terminals[id] == nil || drafts.contains(where: \.busy))
             .accessibilityIdentifier("confirm-close")
             .padding(.horizontal, 18).padding(.vertical, 8).background(.bar)
         }
@@ -362,11 +376,12 @@ private struct TerminalMatch: View {
     let selected: Bool
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.theme) private var theme
+    @Environment(Fleet.self) private var fleet
 
     var body: some View {
         let facts = host.facts[id] ?? Facts(id: id)
         let tint = host.online && !facts.attentionStatus.isEmpty ? facts.accent : theme.tint
-        let name = facts.displayName
+        let name = fleet.mailbox.title(on: host, for: facts)
         let folder = (facts.folder as NSString).lastPathComponent
         let status = host.online ? facts.subtitle : String(localized: "Offline")
         let subtitle = [status, folder == status ? "" : folder].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -411,7 +426,7 @@ struct Overview: View {
     @State private var search = ""
     var body: some View {
         let query = CommandSearch(search)
-        let groups = fleet.computers.compactMap { OverviewGroup($0, query: query) }
+        let groups = fleet.computers.compactMap { OverviewGroup($0, query: query, mailbox: fleet.mailbox) }
         let searching = !query.isEmpty
         ScrollView {
             if groups.isEmpty && searching {
@@ -422,19 +437,26 @@ struct Overview: View {
                 VStack(alignment: .leading, spacing: searching ? 8 : 14) {
                     HStack {
                         StatusDot(color: host.statusColor).accessibilityHidden(true)
-                        Text(verbatim: host.profile.name).font(.headline)
+                        Text(verbatim: fleet.computerName(host)).font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("overview-computer")
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityValue(Text(host.statusLabel))
                         Spacer()
                         if !searching && host.online && host.profile.mode == .moonship {
                             Button {
-                                host.open(.open([], ""))
-                                dismiss()
+                                fleet.panel = nil
+                                fleet.newTerminal(on: host)
                             } label: {
                                 ToolIcon(name: "plus", label: "New terminal")
                             }.buttonStyle(.plain).foregroundStyle(theme.tint)
                                 .accessibilityIdentifier("overview-new-terminal")
                         }
+                    }
+                    if !searching, host === fleet.current, let heading = host.projects.heading(for: host.selected) {
+                        Text(verbatim: heading.title).font(.subheadline).foregroundStyle(theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("overview-workspace")
                     }
                     LazyVGrid(
                         columns: searching || type.isAccessibilitySize
@@ -445,6 +467,7 @@ struct Overview: View {
                         ForEach(group.terminals, id: \.self) { id in
                             let selected = fleet.current === host && host.selected == id
                             let target = host.terminals[id]
+                            let heading = host.projects.heading(for: id)
                             Button {
                                 guard let target, host.terminals[id] === target else { return }
                                 fleet.select(host, id)
@@ -453,10 +476,11 @@ struct Overview: View {
                                 if searching {
                                     TerminalMatch(host: host, id: id, selected: selected)
                                 } else {
-                                    TerminalCard(host: host, id: id, selected: selected)
+                                    TerminalCard(host: host, id: id, selected: selected, heading: heading)
                                 }
                             }.buttonStyle(.plain)
                                 .accessibilityIdentifier("overview-terminal-\(id)")
+                                .accessibilityValue(Text(verbatim: heading?.title ?? ""))
                                 .accessibilityAddTraits(
                                     fleet.current === host && host.selected == id ? .isSelected : []
                                 )
@@ -492,13 +516,14 @@ struct OverviewGroup: Identifiable {
     let tabs: [Tab]
     let id: UUID
 
-    init?(_ host: Computer, query: CommandSearch) {
+    init?(_ host: Computer, query: CommandSearch, mailbox: AgentMailbox? = nil) {
         id = host.id
         self.host = host
         let all = query.isEmpty
         let ordered = host.layout.ordered
         terminals = ordered.filter { id in
-            all || query.score(host.facts[id] ?? Facts(id: id), on: host) != nil
+            let facts = host.facts[id] ?? Facts(id: id)
+            return all || query.score(facts, on: host, title: mailbox?.title(on: host, for: facts)) != nil
         }
         tabs = ordered.flatMap { id -> [Tab] in
             (host.terminals[id]?.browser.pages ?? []).compactMap { page in

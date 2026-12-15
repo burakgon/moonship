@@ -250,9 +250,9 @@ echo '{"type":"agent_settled","aborted":false}'
 "#).unwrap();
     let parent = ms.open(&["cat"]);
     let mut app = AppWindow::open_app(&ms);
-    let button = format!("{parent}.agents");
-    let scene = app.describe_until(|s| s.find("button", &button).is_some());
-    right_click(&mut app, scene.center("button", &button), "");
+    let button = "nav-new-task";
+    let scene = app.describe_until(|s| s.find("pane", &parent).is_some() && s.find("button", button).is_some());
+    right_click(&mut app, scene.center("button", button), "");
     assert_eq!(app.ask("context-choose Message Pi…"), "ok");
     assert_eq!(app.ask("paste Query"), "ok");
     app.describe_until(|s| s.find("composer", "model").is_some() || s.find("composer", "retry").is_some());
@@ -269,8 +269,8 @@ echo '{"type":"agent_settled","aborted":false}'
     assert!(levels.contains("option max ") && !levels.contains("option low ") && !levels.contains("option xhigh "), "{levels}");
     click(&mut app, "option", "max");
     click(&mut app, "composer", "send");
-    let shown = app.describe_until(|d| rows(d).len() == 2);
-    ms.wait_for_screen(&rows(&shown)[1], |rows| rows.iter().any(|s| s.contains("Pi answered.")));
+    let shown = app.describe_until(|d| tabs(d).len() == 2);
+    ms.wait_for_screen(&tabs(&shown)[1], |rows| rows.iter().any(|s| s.contains("Pi answered.")));
 }
 
 #[test]
@@ -291,9 +291,9 @@ esac
 "#).unwrap();
     let parent = ms.open(&["cat"]);
     let mut app = AppWindow::open_app(&ms);
-    let button = format!("{parent}.agents");
-    let scene = app.describe_until(|s| s.find("button", &button).is_some());
-    right_click(&mut app, scene.center("button", &button), "");
+    let button = "nav-new-task";
+    let scene = app.describe_until(|s| s.find("pane", &parent).is_some() && s.find("button", button).is_some());
+    right_click(&mut app, scene.center("button", button), "");
     assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     assert_eq!(app.ask("paste Explain the errr"), "ok");
     key(&mut app, "down", 0x7b, 0, LEFT);
@@ -310,8 +310,8 @@ esac
     click("composer", "effort");
     click("option", "high");
     click("composer", "send");
-    let shown = app.describe_until(|d| rows(d).len() == 2);
-    let helper = rows(&shown)[1].clone();
+    let shown = app.describe_until(|d| tabs(d).len() == 2);
+    let helper = tabs(&shown)[1].clone();
     ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Selected model answered.")));
     assert!(ms.ok(&["read", &helper, "--all"]).contains("Advice only"));
     assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "Continue"]), "Selected model answered.\n");
@@ -319,8 +319,8 @@ esac
     let hide = format!("{helper}.hide");
     let shown = app.describe_until(|s| s.find("button", &hide).is_some());
     app.click_at(shown.center("button", &hide));
-    let shown = app.describe_until(|s| s.find("button", &button).is_some());
-    right_click(&mut app, shown.center("button", &button), "");
+    let shown = app.describe_until(|s| s.find("button", button).is_some());
+    right_click(&mut app, shown.center("button", button), "");
     assert_eq!(app.ask("context-choose Message Codex…"), "ok");
     app.describe_until(|s| s.find("composer", "model").is_some());
     assert!(described_text(&mut app).contains("codex second@high"));
@@ -356,8 +356,8 @@ esac
     key(&mut app, "down", 0x30, 0, ["\t"; 3]);
     assert!(described_text(&mut app).contains("assign card"));
     key(&mut app, "down", 0x24, 0, RETURN);
-    let shown = app.describe_until(|d| rows(d).len() == 2 && d.0.iter().any(|(kind, _, _)| kind == "popup"));
-    let helper = rows(&shown)[1].clone();
+    let shown = app.describe_until(|d| tabs(d).len() == 2 && d.0.iter().any(|(kind, _, _)| kind == "popup"));
+    let helper = tabs(&shown)[1].clone();
     ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Example ready.")));
     assert_eq!(app.ask("paste Why here?"), "ok");
     let send = format!("{helper}.send");
@@ -821,10 +821,10 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     }
     let parent = ms.open(&["cat"]);
     let mut app = AppWindow::open_app(&ms);
-    let button = format!("{parent}.agents");
+    let button = "nav-new-task";
     let shown = app.describe_until(|d| d.find("button", &format!("{parent}.new-helper")).is_some());
-    assert!(shown.find("button", &button).is_some(), "agent discovery requires a right click");
-    app.click_at(shown.center("button", &button));
+    assert!(shown.find("button", button).is_some(), "agent discovery requires a right click");
+    app.click_at(shown.center("button", button));
     for provider in ["codex", "claude", "local-review", "agy"] {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -836,8 +836,8 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     }
     key(&mut app,"down",0x35,0,["\u{1b}";3]);
     key(&mut app,"down",0x35,0,["\u{1b}";3]);
-    // A quick-action menu still works from the same header control.
-    right_click(&mut app, shown.center("button", &button),"");
+    // A quick-action menu still works from the same rail control.
+    right_click(&mut app, shown.center("button", button), "");
     let menu = context_shown(&mut app);
     for label in ["Message Codex…", "Message local-review…", "Message Gemini · Antigravity…", "Message Claude Code…"] {
         assert!(menu.contains(&label.to_owned()), "{menu:?}");
@@ -846,15 +846,15 @@ fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
     assert!(described_text(&mut app).contains("ask card"));
     assert_eq!(app.ask("paste Try it"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
-    let shown = app.describe_until(|d| rows(d).len() == 2);
-    let helper = rows(&shown)[1].clone();
+    let shown = app.describe_until(|d| tabs(d).len() == 2);
+    let helper = tabs(&shown)[1].clone();
     ms.wait_for_screen(&helper, |lines| lines.iter().any(|line| line.contains("Local reply")));
     assert!(ms.ok(&["read", &helper]).contains("Runs with your account permissions"));
     let hide = format!("{helper}.hide");
     let visible = app.describe_until(|d| d.find("button", &hide).is_some());
     app.click_at(visible.center("button", &hide));
-    let shown = app.describe_until(|d| d.find("button", &button).is_some() && d.find("popup", &helper).is_none());
-    right_click(&mut app, shown.center("button", &button),"");
+    let shown = app.describe_until(|d| d.find("button", button).is_some() && d.find("popup", &helper).is_none());
+    right_click(&mut app, shown.center("button", button), "");
     let resume = format!("Continue local-review @{helper}");
     let items = context_shown(&mut app);
     assert!(items.contains(&resume), "{items:?}");

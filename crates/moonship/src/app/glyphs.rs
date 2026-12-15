@@ -116,10 +116,12 @@ pub enum Style {
     /// A file or a command, as the user would type it: in SF Mono.
     Code,
     Diff,
+    Body,
+    Strong,
 }
 
 impl Style {
-    const ALL: [Style; 9] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code, Style::Dialog, Style::Diff];
+    const ALL: [Style; 11] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code, Style::Dialog, Style::Diff, Style::Body, Style::Strong];
 
     /// Its size in points, and its weight.
     pub(super) fn font(self) -> (f64, f64) {
@@ -133,6 +135,8 @@ impl Style {
             Style::Note => (11.5, 0.0),
             Style::Code => (11.0, 0.0),
             Style::Diff => (12.5, 0.0),
+            Style::Body => (14., 0.0),
+            Style::Strong => (14., 0.32),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;

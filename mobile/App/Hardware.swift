@@ -3,7 +3,11 @@ import SwiftUI
 
 extension Computer {
     func selectFromKeyboard(_ id: TerminalID) {
-        guard terminals[id] != nil, selected != id else { return }
+        guard let terminal = terminals[id] else { return }
+        guard selected != id else {
+            terminal.pendingOpen = nil
+            return
+        }
         let keepKeyboard = selectedTerminal?.keyboard == true
         select(id)
         if keepKeyboard { selectedTerminal?.keyboard = true }
@@ -105,12 +109,21 @@ extension Fleet {
                 host.shiftRow(-1)
             }
             bind(String(localized: "New terminal"), "t") {
-                host.openDefault(in: host.selectedTerminal?.facts.folder ?? "")
+                self.newTerminal(on: host)
             }
         }
         guard let terminal = host.selectedTerminal else { return keys }
+        if let document = host.activeDocument {
+            bind(String(localized: "Close file"), "w") { host.closeDocument(document, in: terminal) }
+            bind(String(localized: "Open file"), "o", [.command, .shift]) {
+                self.panel = .project(host.id, terminal.id)
+            }
+            return keys
+        }
         bind(String(localized: "Close terminal"), "w") { self.panel = .close(host.id, terminal.id) }
-        bind(String(localized: "Compose"), "e", [.command, .shift]) { self.panel = .compose(host.id, terminal.id) }
+        if !terminal.showingChat {
+            bind(String(localized: "Compose"), "e", [.command, .shift]) { self.panel = .compose(host.id, terminal.id) }
+        }
         bind(String(localized: "Browser"), "b", [.command, .shift]) {
             if host.browser.dockedTo == terminal.id {
                 host.browser.dockedTo = nil
@@ -137,7 +150,7 @@ extension Fleet {
         } else {
             bind(String(localized: "Agents"), "j") { self.panel = .agents(host.id, terminal.id) }
         }
-        if !terminal.raw || terminal.visible != nil {
+        if !terminal.showingChat && (!terminal.raw || terminal.visible != nil) {
             bind(String(localized: "Find"), "f") {
                 if terminal.isFinding { terminal.endFind() } else { terminal.isFinding = true }
             }
@@ -177,7 +190,7 @@ extension Fleet {
                 if terminal.raw {
                     self.panel = .sessions(host.id, terminal.id, side)
                 } else {
-                    host.open(.beside(terminal.id, side, terminal.facts.folder))
+                    self.split(terminal, on: host, toward: side)
                 }
             }
             bind(String(localized: "Split right"), "d") { split(.right) }
@@ -290,7 +303,10 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
                     fleet.current?.notice == nil
                 else { return }
                 guard viewIfLoaded?.window?.isKeyWindow == true, presentedViewController == nil else { continue }
-                if let active = fleet.currentTerminal, active.isFinding || (active.keyboard && active.keepsControls) {
+                if let active = fleet.currentTerminal,
+                    fleet.current?.activeDocument != nil || active.showingChat || active.isFinding
+                        || (active.keyboard && active.keepsControls)
+                {
                     UIMenuSystem.main.setNeedsRebuild()
                     return
                 }

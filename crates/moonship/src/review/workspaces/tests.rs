@@ -150,6 +150,37 @@ fn an_unborn_project_can_be_opened_without_inventing_a_base() {
 }
 
 #[test]
+fn a_saved_workspace_on_the_bridge_cannot_browse_or_relink_existing_checkouts() {
+    use crate::wire::Request;
+    let id = "0102030405060708090a0b0c0d0e0f10";
+    let folder = "/home/test/Orbit";
+    let saved = Call::saved(id, folder, "team/Orbit#8");
+    let valid = [
+        saved.clone(),
+        saved.clone().launch(Launch {
+            target: Target::New { base: [2; 32], name: "orbit".into() },
+            agent: "codex".into(),
+        }),
+        Call::saved(id, folder, "").launch(Launch { target: Target::Existing([1; 32]), agent: String::new() }),
+    ];
+    for call in valid {
+        let req = Request::Workspace(call);
+        let bytes = req.encode();
+        assert_eq!(Request::decode(&bytes[4..]), Some(req));
+    }
+    for call in [
+        saved.clone().browse(Browse::default()),
+        saved.launch(Launch { target: Target::Existing([1; 32]), agent: String::new() }),
+        Call::saved("project-name", folder, ""),
+        Call::saved(id, folder, "team/Orbit#-1"),
+        Call::saved(id, folder, "https://github.com/team/Orbit/issues/8"),
+    ] {
+        let bytes = Request::Workspace(call).encode();
+        assert!(Request::decode(&bytes[4..]).is_none());
+    }
+}
+
+#[test]
 fn distinguish_draft_titles_from_the_only_names_allowed_on_the_wire() {
     use crate::wire::Request;
     assert_eq!(slug("  Plan / Bug + #18 🎉  "), "plan-bug-18");

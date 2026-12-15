@@ -1436,7 +1436,10 @@ struct EngineTests {
             task.cancel()
         }
         @MainActor func views(_ id: UInt32 = 1) throws -> [UInt8] {
-            let req = try Request.attach(id).encode()
+            try requests(.attach(id))
+        }
+        @MainActor func requests(_ command: Request) throws -> [UInt8] {
+            let req = try command.encode()
             return pipe.sent.compactMap { data -> UInt8? in
                 guard data.first == 1, data.count >= 18, data.suffix(req.count) == req else { return nil }
                 return data[1]
@@ -1453,6 +1456,50 @@ struct EngineTests {
         func screen(_ id: UInt8, waiting: UInt8 = 0) {
             receive(id, [8, 24, 0, 80, 0, waiting, 0, 0, 0, 0, 0, 0, 0])
         }
+        func page(_ stream: UInt8, top: UInt8 = 79, start: UInt8 = 0) {
+            func row(_ value: UInt8) -> [UInt8] { [value] + Array(repeating: 0, count: 7) }
+            let range = row(top) + row(start) + row(180)
+            let text = Array("row \(top)".utf8)
+            receive(stream, [11] + range + [UInt8(text.count), 0, 0, 0] + text)
+        }
+        @MainActor func interactiveFleet() async throws -> Fleet {
+            let fleet = Fleet(windows: ProfileWindows())
+            fleet.computers = [host]
+            fleet.focused = host.id
+            fleet.locked = false
+            fleet.started = true
+            fleet.scene(.active)
+            fleet.compactColumn = .detail
+            screen(try #require(try views().first))
+            try await until { terminal.canType }
+            terminal.keyboard = true
+            return fleet
+        }
+        @MainActor func evictReadingPane() async throws {
+            screen(try #require(try views().first))
+            try await until { terminal.canType }
+            terminal.ingest(.output(Data((0..<120).map { "row \($0)\r\n" }.joined().utf8)))
+            try #require(terminal.beginPan())
+            _ = terminal.pages.move(-18, on: terminal)
+            terminal.finishPan()
+            try #require(terminal.historyTop == 79)
+            weak let screen = terminal.live
+            weak let page = terminal.visible
+            host.select(2)
+            host.trimCache(aggressive: true)
+            #expect(screen == nil && page == nil && terminal.visible == nil)
+            #expect(!terminal.showingHistory)
+        }
+        @MainActor func returnToPane(_ text: String = "live") {
+            host.select(1)
+            terminal.ingest(.attached(80, 24, UInt64(text.utf8.count)))
+            terminal.ingest(.numbered(180))
+            terminal.ingest(.output(Data(text.utf8)))
+        }
+        @MainActor func readingRequest(_ count: Int = 1, at top: UInt64 = 79) async throws -> UInt8 {
+            try await until { try requests(.scroll(1, top)).count == count }
+            return try #require(try requests(.scroll(1, top)).last)
+        }
         @MainActor func until(_ condition: () throws -> Bool) async throws {
             for _ in 0..<240 {
                 if try condition() { return }
@@ -1460,6 +1507,223 @@ struct EngineTests {
             }
             try #require(try condition())
         }
+    }
+
+    @Test func aLateWorkspaceReplyCannotOverrideAnExplicitReturnToTheOriginalTab() async throws {
+        enum Choice: CaseIterable { case tap, keyboard, awayAndBack }
+        for choice in Choice.allCases {
+            let f = try await ViewerFixture(sample())
+            defer { f.finish() }
+            let fleet = try await f.interactiveFleet()
+            fleet.openWorkspace(on: f.host) { _ in 3 }
+            #expect(!f.terminal.canType)
+            // Choose before the server can acknowledge the new terminal.
+            switch choice {
+            case .keyboard: f.host.selectFromKeyboard(1)
+            case .tap: fleet.select(f.host, 1)
+            case .awayAndBack:
+                fleet.select(f.host, 2)
+                f.returnToPane()
+            }
+            #expect(f.terminal.canType)
+            try await f.until { f.host.workspaceOpening == nil }
+            #expect(fleet.currentTerminal === f.terminal)
+        }
+    }
+
+    @Test func openingWithoutProjectsCannotSendToThePreviousShellOrOverrideASwitch() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let fleet = try await f.interactiveFleet()
+        f.terminal.firstFolder = "/work"
+        let heldPress = f.terminal.keyBarSession
+        fleet.newTerminal(on: f.host)
+        #expect(!f.terminal.acceptsKeyBar(in: fleet, session: heldPress))
+        #expect(!f.terminal.send(Data("x".utf8)))
+        #expect(f.terminal.inputIssue == .unsent)
+        #expect(f.bridge.unacknowledgedWrites == 0)
+        try await f.until { try !f.requests(.open([], "/work")).isEmpty }
+        let stream = try #require(try f.requests(.open([], "/work")).first)
+        fleet.select(f.host, 2)
+        f.receive(stream, [1, 3, 0, 0, 0])
+        f.screen(try #require(try f.views(2).first))
+        try await f.until {
+            f.host.workspaceOpening == nil && (f.host.selected == 3 || f.host.selectedTerminal?.ready == true)
+        }
+        #expect(f.host.selected == 2)
+        #expect(f.host.selectedTerminal?.canType == true)
+    }
+
+    @Test func openingALegacySplitWaitsForTheJoinAndHonorsAnExplicitReselection() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let fleet = try await f.interactiveFleet()
+        f.terminal.firstFolder = "/work"
+        fleet.split(f.terminal, on: f.host, toward: .right)
+        #expect(!f.terminal.canType)
+        try await f.until { try !f.requests(.open([], "/work")).isEmpty }
+        let open = try #require(try f.requests(.open([], "/work")).first)
+        f.receive(open, [1, 3, 0, 0, 0])
+        try await f.until { try !f.requests(.join(3, 1, .right)).isEmpty }
+        let join = try #require(try f.requests(.join(3, 1, .right)).first)
+        #expect(!f.terminal.canType)
+        fleet.select(f.host, 1)
+        #expect(f.terminal.canType)
+        f.receive(join, [3])
+        try await f.until { f.host.workspaceOpening == nil }
+        #expect(f.host.selected == 1)
+    }
+
+    @Test func closingOrLeavingTheWorkspaceCancelsPendingFocus() async throws {
+        for closing in [false, true] {
+            let f = try await ViewerFixture(sample())
+            defer { f.finish() }
+            let fleet = try await f.interactiveFleet()
+            fleet.openWorkspace(on: f.host) { _ in 3 }
+            if closing {
+                try #require(fleet.prepareClose(f.host, id: 1, helpers: []))
+                fleet.cancelClose()
+            } else {
+                let other = sample()
+                fleet.computers.append(other)
+                fleet.show(other)
+                fleet.show(f.host)
+            }
+            try await f.until { f.host.workspaceOpening == nil }
+            #expect(f.host.selected == 1)
+            #expect(!f.terminal.isClosing)
+        }
+    }
+
+    @Test func aFailedOpenNeverReplaysInputOrAcceptsReturnAfterDroppedKeys() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        let fleet = try await f.interactiveFleet()
+        fleet.openWorkspace(on: f.host) { _ in throw WorkspaceIssue.busy }
+        #expect(!f.terminal.send(Data("wrong".utf8)))
+        try await f.until { f.host.workspaceOpening == nil }
+        #expect(fleet.notice != nil)
+        #expect(f.terminal.inputReady && !f.terminal.canType)
+        #expect(!f.terminal.send(Data([13])))
+        #expect(f.bridge.unacknowledgedWrites == 0)
+        f.terminal.resumeTyping()
+        #expect(f.terminal.canType)
+        #expect(f.bridge.unacknowledgedWrites == 0)
+        fleet.openWorkspace(on: f.host) { _ in 3 }
+        f.host.disconnect()
+        try await f.until { f.host.workspaceOpening == nil }
+        #expect(f.host.selected == 1)
+        #expect(!f.terminal.canType)
+    }
+
+    @Test func evictedPaneReloadsItsReadingRowWithoutRetainingEitherScreen() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        f.returnToPane()
+        let stream = try await f.readingRequest()
+        f.page(stream)
+        try await f.until { f.terminal.historyTop == 79 }
+        #expect(f.terminal.visible?.text.hasPrefix("row 79") == true)
+        #expect(f.terminal.live?.text.hasPrefix("live") == true)
+    }
+
+    @Test func anAlternateScreenCancelsAnEvictedReadingRowEvenDuringReload() async throws {
+        for pending in [false, true] {
+            let f = try await ViewerFixture(sample())
+            defer { f.finish() }
+            try await f.evictReadingPane()
+            let alternate = "\u{1b}[?1049hother"
+            if pending {
+                f.returnToPane()
+                let stream = try await f.readingRequest()
+                f.terminal.ingest(.output(Data(alternate.utf8)))
+                f.page(stream)
+            } else {
+                f.returnToPane(alternate)
+            }
+            try await Task.sleep(for: .milliseconds(40))
+            if !pending { #expect(try f.requests(.scroll(1, 79)).isEmpty) }
+            #expect(f.terminal.visible?.alternate == true)
+            #expect(!f.terminal.showingHistory)
+        }
+    }
+
+    @Test func anEvictedReadingRowDefersReflowUntilInputCancelsTheReload() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        let cover = GridSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
+        f.terminal.grid = cover
+        f.returnToPane()
+        let stream = try await f.readingRequest()
+        let claim = try Request.present(1, cover, claim: true).encode()
+        #expect(!f.pipe.sent.contains { $0.suffix(claim.count) == claim })
+        #expect(f.terminal.send(Data("x".utf8)))
+        #expect(f.pipe.sent.contains { $0.suffix(claim.count) == claim })
+        f.page(stream)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(!f.terminal.showingHistory)
+        #expect(f.terminal.visible?.text.hasPrefix("live") == true)
+    }
+
+    @Test func anEarlyReconnectScreenWaitsForTheSidebarBeforeReloadingHistory() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        f.host.state = .dialing
+        f.host.select(1)
+        f.terminal.attach()
+        f.terminal.ingest(.attached(80, 24, 0))
+        f.terminal.ingest(.numbered(180))
+        #expect(try f.requests(.scroll(1, 79)).isEmpty)
+        f.host.state = .online
+        f.host.reconcile()
+        let stream = try await f.readingRequest()
+        f.host.reconcile()
+        f.page(stream)
+        try await f.until { f.terminal.historyTop == 79 }
+        #expect(try f.requests(.scroll(1, 79)) == [stream])
+    }
+
+    @Test func interruptedHistoryRestoresOnlyTheRowsStillAvailableOnTheKeeper() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        f.returnToPane()
+        let stale = try await f.readingRequest()
+        f.host.select(2)
+        f.host.trimCache(aggressive: true)
+        f.returnToPane()
+        let current = try await f.readingRequest(2)
+        f.page(stale)
+        f.page(current, top: 121, start: 121)
+        try await f.until { f.terminal.historyTop == 121 }
+        #expect(f.terminal.visible?.text.hasPrefix("row 121") == true)
+        f.host.select(2)
+        f.host.trimCache(aggressive: true)
+        f.returnToPane()
+        let last = try await f.readingRequest(at: 121)
+        f.page(last, top: 180, start: 180)
+        try await f.until { f.terminal.canSwitchStream }
+        #expect(f.terminal.visible?.text.hasPrefix("live") == true)
+    }
+
+    @Test func aNewTerminalWithTheSameNumberCannotInheritAnEvictedReadingRow() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        f.host.clearWorkspace()
+        let replacement = Terminal(id: 1, host: f.host)
+        f.host.terminals[1] = replacement
+        f.host.layout.rows = [.terminal(1)]
+        f.host.select(1)
+        replacement.ingest(.attached(80, 24, 3))
+        replacement.ingest(.numbered(180))
+        replacement.ingest(.output(Data("new".utf8)))
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(try f.requests(.scroll(1, 79)).isEmpty)
+        #expect(replacement.visible?.text.hasPrefix("new") == true)
     }
 
     @Test func aClosedViewerReopensOnTheSameBridgeWithoutReplayingInput() async throws {
@@ -2064,6 +2328,27 @@ struct EngineTests {
             wheel.frame(
                 on: canvas, surface: surface, terminal: terminal, dt: 1 / 60, now: CACurrentMediaTime() + seconds)
         }
+    }
+
+    @Test func onlyInlineAntigravityUsesHistoryForTrackedTouchDrags() {
+        let screen = Screen(32, 8)
+        var facts = Facts(id: 1)
+        facts.program = "/bin/agy"
+        #expect(!screen.routesPanToProgram(facts, direct: true))
+        screen.feed(Data("\u{1b}[?1002h\u{1b}[?1006h".utf8))
+        #expect(!screen.routesPanToProgram(facts, direct: true))
+        #expect(screen.routesPanToProgram(facts, direct: false))
+        #expect(!screen.mouse(0, .init(row: 2, col: 1), 10, 8).isEmpty)
+        facts.app = "codex"
+        #expect(screen.routesPanToProgram(facts, direct: true))
+        facts.program = "zsh"
+        facts.app = "antigravity"
+        #expect(!screen.routesPanToProgram(facts, direct: true))
+        screen.feed(Data("\u{1b}[?1049h".utf8))
+        #expect(screen.routesPanToProgram(facts, direct: true))
+        screen.feed(Data("\u{1b}[?1049l\u{1b}[?1002l".utf8))
+        #expect(!screen.routesPanToProgram(facts, direct: true))
+        #expect(!screen.routesPanToProgram(facts, direct: false))
     }
 
     @Test func wheelStopsAtAModeChangeAndDoesNotBecomeKeyboardInput() throws {

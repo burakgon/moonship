@@ -17,6 +17,35 @@ xcodebuild -project mobile/Moonship.xcodeproj -scheme MoonshipFlows -configurati
     -onlyUsePackageVersionsFromResolvedFile -parallel-testing-enabled NO build-for-testing
 xcrun simctl install "$sim" target/ios/Build/Products/Debug-iphonesimulator/Moonship.app
 tests=$(find target/ios/Build/Products -maxdepth 1 -name "MoonshipFlows_iphonesimulator$(xcrun --sdk iphonesimulator --show-sdk-version)-*.xctestrun" -print -quit)
+if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty ||
+      "${MS_TEST_PROJECT_FILES:-}" == 1 ||
+      "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ]]; then
+    # Keep the test runner in sync with this temporary computer. Only
+    # enable Tasks and Bots with the isolated service fixtures.
+    copy=$(mktemp "${tests%/*}/.projects.XXXXXXXX")
+    trap 'rm -f "$copy" "$copy.xctestrun"' EXIT
+    cp "$tests" "$copy.xctestrun"
+    tests="$copy.xctestrun"
+    if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_DELAY_OPEN -string 1 "$tests"
+    fi
+    if [[ "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_PROJECTS -string "$MS_TEST_PROJECTS" "$tests"
+        if [[ -n "${MS_TEST_COMMIT:-}" ]]; then
+            plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_COMMIT -string "$MS_TEST_COMMIT" "$tests"
+        fi
+    fi
+    if [[ "${MS_TEST_PROJECT_FILES:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_PROJECT_FILES -string 1 "$tests"
+    fi
+    if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_LONG_LIST -string 1 "$tests"
+    fi
+    case "${MS_TEST_LOAD:-}" in
+        question) plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_QUESTION -string 1 "$tests" ;;
+        feedback) plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_FEEDBACK -string 1 "$tests" ;;
+    esac
+fi
 # Desktop browser tests require a real packaged app in control mode.
 # The Python harness opens a new, isolated test profile.
 if [[ -n "${MS_TEST_DESKTOP:-}" ]]; then

@@ -1,0 +1,52 @@
+# Moonship release notes
+
+## 0.15.5 · 2026-12-15
+
+### Pick up where you left off
+
+- Open a folder once. It stays in Projects after you close its last terminal, even without Git. Click a workspace to return to its last tab.
+- Press ⌘P on Mac or Ctrl+Shift+O on Linux. Type a project or branch to find your open file, review or agent. Add the computer name to narrow the results.
+- Scroll back in a terminal and switch projects. When you return, Moonship keeps your place while the host still has those lines.
+
+### Review and ship
+
+- Open Changes to compare staged and unstaged edits, add a note or ask an agent. If the staged files change, review them again before committing.
+- Track workspaces on the Board. Find and link issues or pull requests in GitHub tasks using the selected computer’s GitHub CLI. Moving a workspace card leaves GitHub untouched.
+
+### Agents and bots
+
+- Save instructions and a conversation with a bot. Run it by hand, or enable a schedule on its computer. Schedules need the host awake and Moonship’s Core running.
+- Opening tabs and splits in quick succession keeps your input out of the previous session. If a launch gets interrupted, check the destination and retype any missing input.
+- Quitting now warns you about unsent agent replies and bot drafts, including those in other projects.
+
+### Updates
+
+- Open What’s New from the sidebar to read the installed notes offline. Starting with this version, you can preview the next release in Moonship before choosing to install it.
+- Save open documents, browser work and unsent replies before restarting. Running terminal programs stay connected through a live upgrade. Update remote computers too for Projects, Tasks and Bots.
+- On Linux, this release fixes a crash when exiting the desktop app after a checksum check.
+
+### Mobile source
+
+- On iPhone, iPad and Android, return to a workspace, keep your place in terminal history and read What’s New in Settings. Wait for a new terminal to open before typing.
+- Scroll past inline feedback prompts and dismiss the keyboard without losing the bottom of the terminal. This release includes mobile source code. The downloads here are for Mac and Linux.
+
+## 0.14.0 · 2026-12-14
+
+### Work with agents from the sidebar
+
+- Find questions and results across connected computers in Agents. Open the original terminal to answer a permission request.
+- Use New task to choose an agent and review a draft before sending. Open project files to find, edit and discuss code.
+
+## 0.13.0 · 2026-12-14
+
+### Review a project with an agent
+
+- Select Share Git changes when opening an agent tab. The agent can inspect a diff, compare a branch and list worktrees.
+- Choose Git review, browser tools and question reporting independently for each client.
+
+## 0.12.0 · 2026-12-14
+
+### Let an agent use Moonship
+
+- Open a new agent tab to give a supported client tools for that tab. An agent can ask another agent for help and follow the reply.
+- Enable browser tools only for pages you want to share with that client.

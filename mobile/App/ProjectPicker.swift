@@ -7,6 +7,7 @@ struct ProjectPicker: View {
     let host: Computer
     let terminal: Terminal
     var standalone = false
+    var inInspector = false
     var initial: ProjectTarget?
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
@@ -44,14 +45,21 @@ struct ProjectPicker: View {
                     ProgressView("Opening file").navigationTitle((initial.path as NSString).lastPathComponent)
                 }
             } else {
-                if standalone {
-                    picker.sheetTitle("Open file")
+                if inInspector {
+                    picker
+                } else if standalone {
+                    fileBrowser.sheetTitle("Open file")
                 } else {
-                    picker.navigationTitle("Open file").navigationBarTitleDisplayMode(.inline)
+                    fileBrowser.navigationTitle("Open file").navigationBarTitleDisplayMode(.inline)
                 }
             }
         }
         .task(id: ticket) { await load() }
+        .onChange(of: inInspector ? terminal.workspaceBranch : nil) { previous, branch in
+            // A checkout can change beneath the same terminal. Refresh the
+            // file names while preserving the search text and editor drafts.
+            if previous != nil && branch != nil { ticket = UUID() }
+        }
         .onChange(of: available) { _, online in
             if online && draft == nil && (failure != nil || model == nil) { ticket = UUID() }
         }
@@ -64,13 +72,24 @@ struct ProjectPicker: View {
 
     private var picker: some View {
         VStack(spacing: 0) {
+            if inInspector { inspectorHeading(model?.root ?? terminal.facts.folder) }
             if let model {
                 field
-                resultsList(model)
-                    .scrollDismissesKeyboard(.interactively)
-                    .task(id: SearchID(current: ticket, text: query, ready: index != nil)) {
-                        await filter()
+                Group {
+                    if inInspector {
+                        InspectorFiles(
+                            paths: model.paths, matches: results, filtering: !query.isEmpty,
+                            open: { open($0, in: model) }
+                        )
+                        .disabled(opening != nil || searched != query)
+                    } else {
+                        resultsList(model)
                     }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .task(id: SearchID(current: ticket, text: query, ready: index != nil)) {
+                    await filter()
+                }
             } else if let failure {
                 if drafts.isEmpty {
                     RetryNotice(error: failure) { ticket = UUID() }
@@ -87,12 +106,22 @@ struct ProjectPicker: View {
                 ProgressView("Loading project files")
             }
         }
-        .navigationDestination(
+        .alert("Open file", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(verbatim: notice ?? "")
+        }
+    }
+
+    // Nested pickers, such as Open file from Changes, stay in the
+    // calling navigation stack. The workspace opens a persistent tab.
+    private var fileBrowser: some View {
+        picker.navigationDestination(
             isPresented: Binding(
                 get: { draft != nil },
                 set: { shown in
                     if !shown {
-                        if let draft, !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+                        if let draft, !draft.inTab, !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
                         draft = nil
                     }
                 })
@@ -116,11 +145,6 @@ struct ProjectPicker: View {
                 }
             }
         }
-        .alert("Open file", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(verbatim: notice ?? "")
-        }
     }
 
     private struct SearchID: Equatable {
@@ -129,10 +153,29 @@ struct ProjectPicker: View {
         let ready: Bool
     }
 
+    private func inspectorHeading(_ folder: String) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: ReviewSource.visible((folder as NSString).lastPathComponent))
+                .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                .padding(.leading, 12)
+            Spacer(minLength: 0)
+            if opening != nil {
+                ProgressView().controlSize(.small).frame(width: 44, height: 44)
+            } else {
+                DeskButton(title: "Refresh", symbol: "arrow.clockwise", id: "inspector-refresh") { ticket = UUID() }
+            }
+            DeskButton(title: "Browse folders", symbol: "folder", id: "inspector-browse") {
+                fleet.panel = .files(host.id, terminal.id)
+            }
+        }
+    }
+
     private var field: some View {
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("File name or path:line", text: $query).literalInput()
+                .frame(minHeight: 44).contentShape(.rect)
+                .onTapGesture { focused = true }
                 .accessibilityIdentifier("project-search")
                 .focused($focused).submitLabel(.go)
                 .onSubmit {
@@ -148,12 +191,19 @@ struct ProjectPicker: View {
                     query = ""
                     focused = true
                 }
-                .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(minWidth: 36, minHeight: 44)
+                .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(minWidth: 44, minHeight: 44)
             }
         }
-        .padding(.leading, 13).padding(.trailing, 5).frame(minHeight: 46)
-        .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 14))
-        .padding(.horizontal, 16).padding(.vertical, 6)
+        .font(inInspector ? .subheadline : .body)
+        .padding(.leading, inInspector ? 9 : 13).padding(.trailing, 5)
+        .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: inInspector ? 8 : 14))
+        .padding(.horizontal, inInspector ? 8 : 16).padding(.vertical, inInspector ? 3 : 6)
+        .onChange(of: focused) { _, active in
+            if active && inInspector {
+                terminal.endKeyPresses()
+                terminal.keyboard = false
+            }
+        }
     }
 
     @ViewBuilder private var draftRows: some View {
@@ -221,7 +271,7 @@ struct ProjectPicker: View {
         .refreshable { ticket = UUID() }
     }
 
-    private static func symbol(_ path: String) -> String {
+    fileprivate static func symbol(_ path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
         case "md", "txt", "rst": "doc.text"
         case "json", "yml", "yaml", "toml", "plist": "slider.horizontal.3"
@@ -284,7 +334,7 @@ struct ProjectPicker: View {
                 model = files
                 results = Array(files.paths.indices)
                 searched = ""
-                if query.isEmpty && drafts.isEmpty && !files.paths.isEmpty { focused = true }
+                if !inInspector && query.isEmpty && drafts.isEmpty && !files.paths.isEmpty { focused = true }
                 let recent = terminal.recentFiles.paths(in: files.key)
                 let search = try await ProjectSearch.build(files.paths, recent: recent)
                 guard ticket == token, !Task.isCancelled else { return }
@@ -319,26 +369,39 @@ struct ProjectPicker: View {
         try validate(files)
         if let item = terminal.projectDrafts.first(where: {
             $0.file.key == files.key && $0.file.path.utf8.elementsEqual(path.utf8)
-                && $0.matches(host, terminal) && $0.retained
+                && $0.matches(host, terminal) && ($0.retained || $0.inTab)
         }) {
             return item
         }
         guard let bridge = host.bridge else { throw ProjectFileIssue.offline }
+        let branch = terminal.workspaceBranch
         let file = try await bridge.openFile(path, in: files)
         try Task.checkCancellation()
         try validate(files)
-        return ProjectDraft(file, root: files.root)
+        guard branch == terminal.workspaceBranch else { throw ProjectFileIssue.changed }
+        let opened = ProjectDraft(file, root: files.root)
+        opened.branch = branch
+        return opened
     }
 
     private func present(_ value: ProjectDraft, line: Int?) {
-        focused = false
-        terminal.projectDrafts.removeAll { !$0.retained || $0 === value }
-        terminal.projectDrafts.insert(value, at: 0)
-        terminal.recentFiles.remember(value.file.path, in: value.file.key)
-        if let line {
-            value.selection = NSRange(location: SourceSelection.offset(line, in: value.text), length: 0)
+        if inInspector && (fleet.panel != nil || fleet.currentTerminal !== terminal) { return }
+        if standalone {
+            guard case .project(host.id, terminal.id) = fleet.panel, fleet.currentTerminal === terminal else { return }
         }
-        draft = value
+        focused = false
+        if !value.inTab {
+            terminal.projectDrafts.removeAll { (!$0.inTab && !$0.retained) || $0 === value }
+            terminal.projectDrafts.insert(value, at: 0)
+        }
+        terminal.recentFiles.remember(value.file.path, in: value.file.key)
+        if let line { value.go(to: line) }
+        if inInspector || standalone {
+            if standalone { fleet.panel = nil }
+            host.showDocument(value, in: terminal)
+        } else {
+            draft = value
+        }
     }
 
     private func open(_ i: Int, in files: ProjectFiles) {
@@ -356,5 +419,110 @@ struct ProjectPicker: View {
                 if token == ticket && !Task.isCancelled { notice = ProjectCopy.message(error) }
             }
         }
+    }
+}
+
+/// Show the visible part of the outline only. Search uses exactly the same
+/// paths, ranking and line-number handling as Open file.
+private struct InspectorFiles: View {
+    let paths: [String]
+    let matches: [Int]
+    let filtering: Bool
+    let open: (Int) -> Void
+
+    private struct Entry: Identifiable, Sendable {
+        let path: String
+        let depth: Int
+        let file: Int?
+        var id: Data { Data(path.utf8) }
+    }
+    @State private var expanded = Set<Data>()
+    @State private var rows = [Entry]()
+
+    var body: some View {
+        List {
+            if paths.isEmpty || (filtering && matches.isEmpty) {
+                Text(paths.isEmpty ? "No project files" : "No matching files")
+                    .foregroundStyle(.secondary).font(.subheadline)
+            } else if filtering {
+                ForEach(matches, id: \.self) { i in
+                    entry(Entry(path: paths[i], depth: 0, file: i))
+                }
+            } else {
+                ForEach(rows) { row in entry(row) }
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 40)
+        .task(id: expanded) {
+            let result = await Self.outline(paths, expanded: expanded)
+            if !Task.isCancelled { rows = result }
+        }
+    }
+
+    private func entry(_ row: Entry) -> some View {
+        let folder = row.file == nil
+        let showing = expanded.contains(row.id)
+        let label = ReviewSource.visible(filtering ? row.path : (row.path as NSString).lastPathComponent)
+        return Button {
+            if let index = row.file {
+                open(index)
+            } else if showing {
+                expanded.remove(row.id)
+            } else {
+                expanded.insert(row.id)
+            }
+        } label: {
+            HStack(spacing: 7) {
+                if folder {
+                    Image(systemName: showing ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary).frame(width: 10)
+                }
+                Image(systemName: folder ? "folder" : ProjectPicker.symbol(row.path))
+                    .font(.subheadline).foregroundStyle(.secondary).frame(width: 16)
+                Text(verbatim: label).font(.subheadline).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.leading, CGFloat(min(5, row.depth)) * 13)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(folder ? Text(showing ? "Expanded" : "Collapsed") : Text(verbatim: ""))
+        .accessibilityIdentifier((folder ? "inspector-folder-" : "inspector-file-") + row.path)
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        .listRowInsets(.init(top: 0, leading: 10, bottom: 0, trailing: 8))
+    }
+
+    @concurrent private static func outline(_ paths: [String], expanded: Set<Data>) async -> [Entry] {
+        var result = [Entry]()
+        var seen = Set<Data>()
+        // The Bridge sorts paths bytewise. Keep each folder's files
+        // until its subfolders are complete, without a second sort.
+        var pending = [[Entry]]()
+        func finish(below depth: Int) {
+            while pending.count > depth + 1 { result.append(contentsOf: pending.removeLast()) }
+        }
+        for (i, path) in paths.enumerated() {
+            if i.isMultiple(of: 128) && Task.isCancelled { return [] }
+            var start = path.startIndex
+            var depth = 0
+            while let slash = path[start...].firstIndex(of: "/") {
+                let folder = Entry(path: String(path[..<slash]), depth: depth, file: nil)
+                if seen.insert(folder.id).inserted {
+                    finish(below: depth)
+                    result.append(folder)
+                }
+                guard expanded.contains(folder.id) else { break }
+                depth += 1
+                start = path.index(after: slash)
+            }
+            if !path[start...].contains("/") {
+                finish(below: depth)
+                while pending.count <= depth { pending.append([]) }
+                pending[depth].append(Entry(path: path, depth: depth, file: i))
+            }
+        }
+        finish(below: -1)
+        return result
     }
 }

@@ -17,11 +17,14 @@ impl Geometry {
         let px = |n| size(self.scale, n);
         let p = self.panel;
         let width = (p.width - px(14.)).min(px(632.));
-        let height = (p.height - px(14.)).min(px(182.) + px(53.) * rows.clamp(3, 8) as i32);
+        // History arrives asynchronously, often during the first press on
+        // Branches. Anchor the controls and let only the list grow down.
+        let max_height = (p.height - px(14.)).min(px(182.) + px(53.) * 8);
+        let height = max_height.min(px(182.) + px(53.) * rows.clamp(3, 8) as i32);
         let compact = height < px(328.);
         let dialog = box_at(
             p.x + (p.width - width) / 2,
-            p.y + (p.height - height) / 2,
+            p.y + (p.height - max_height) / 2,
             width,
             height,
         );
@@ -322,5 +325,26 @@ impl Changes {
             c.p.text(hint, label, Style::Note, Align::Start, chrome.secondary);
         }
         cursor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::changes::Surface;
+
+    #[test]
+    fn loading_git_history_does_not_move_the_branch_tabs_or_filter_during_a_click() {
+        for (w, h, scale) in [(364, 513, 1.), (800, 744, 2.), (420, 220, 1.5)] {
+            let area = Surface { main: box_at(10, 10, w, h), inspector: None };
+            let g = Geometry::new(area, scale, false);
+            let loading = g.history(0);
+            for count in [1, 4, 32] {
+                let ready = g.history(count);
+                assert_eq!(loading.tabs, ready.tabs);
+                assert_eq!(loading.filter, ready.filter);
+                assert_eq!(loading.list.y, ready.list.y);
+            }
+        }
     }
 }

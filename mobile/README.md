@@ -54,6 +54,17 @@ acknowledgements, and lists the installed version. Set `MOONSHIP_LAUNCH=1`
 to open it after installation. An installed development build depends
 on a valid signing profile.
 
+## Check release notes
+
+Open **Settings → About Moonship → What’s New** from the welcome
+screen or a workspace. The version and build identify the installed
+app. Its notes and earlier changes are available offline. A dot beside
+**What’s New** disappears when you open the notes for this build.
+
+Before updating, tap **GitHub release notes** to open the latest
+desktop release and mobile source code on GitHub. The app never
+checks GitHub in the background for release notes.
+
 ## Connect a computer
 
 On a Mac with Moonship 0.8 or later, start with [Direct](#moonship-direct-on-a-mac).
@@ -264,6 +275,122 @@ depend on the captured surface, encoder, network and receiver. A
 **Browser** preview loads a web app locally, **Desktop tabs** works with
 existing Chromium pages and **Live screens** streams pixels from a window.
 
+## Return to a project
+
+On iPhone, go back from a terminal to see projects by computer.
+Tap **Add project** and enter an existing folder such as `~/Sketchbook`.
+With a terminal open you can also use **Browse folders**. A plain
+folder works without Git. A project with one workspace takes one row.
+Tap the row to return to the last terminal you used there. Tap the
+number and chevron to show or hide its terminals, helpers and browser
+tabs. Search also finds terminals in collapsed workspaces.
+
+Closing the last terminal leaves the workspace on that
+computer. Tap the row again to open a fresh shell. To remove a closed
+workspace from the list, tap **…** and confirm **Forget workspace**.
+Its files and branches stay on disk. Two projects called `api` appear
+as `client/api` and `server/api` when those are their parent folders.
+Computers with the same name show the login and address.
+
+When no terminals are open, tap **Projects** on the computer screen
+to reopen a saved workspace.
+
+Changing directories with `cd` leaves that terminal in its original
+workspace. **New terminal** and **Split** start in the workspace
+folder. File and review tools follow the terminal's current folder.
+
+While a terminal opens, the spinner replaces **+**. Wait for the new
+tab before typing. Early keys are discarded and the previous tab keeps
+its unsent agent reply. Select a tab to keep working there while the
+terminal opens in the background. If you see **Input wasn’t sent**,
+check the line and choose **Resume typing**.
+
+On a wide iPad, use the left rail to show or hide Projects. Each
+center tab keeps its split panes together. Open files, inspect staged
+and unstaged changes, find development servers or check forwarded
+ports in the right panel. The bottom bar identifies the active computer
+and workspace. On iPhone or in a narrow window, tap **Workspace tools**
+and choose **Servers** or **Ports** for that computer. **Ports** also
+lets you return to an open browser preview.
+
+With an older Moonship host the list groups live terminals by their
+first known folder. Update Moonship on that computer and reconnect to
+save projects.
+
+## Move work between stages
+
+Open **Board** from Workspace tools or tap the columns icon in
+Projects. Each card stands for a workspace on the named computer.
+Swipe between stages on iPhone or drag a card between columns on a wide
+iPad. Tap **…** on the card to choose a stage on either device.
+**List** shows all stages together. **All projects** narrows the board
+to one project.
+
+Tap the card to return to work. A move updates the workspace on that
+computer. It leaves the agent’s status and any linked GitHub issue
+unchanged.
+
+## Link a GitHub issue or pull request
+
+Open **GitHub tasks** and check the computer and workspace at the top.
+That computer needs GitHub CLI (`gh`) signed in to github.com and a
+Git checkout whose `origin` points to the repository. Opening Tasks
+reads up to 100 issues and 100 pull requests. The project list and
+board never fetch them in the background.
+
+On iPhone or in a narrow window, choose **All statuses** to filter the
+list. A wide iPad shows **Open**, **Drafts**, **Closed** and **Merged**
+side by side. Tap **List** to filter by status there. Switching views
+and searching reuse the same results. These GitHub cards stay in their
+columns until their status changes on GitHub.
+
+Choose a result and tap **Link to workspace**. The card stores one
+reference on the computer. Replace it or unlink it there. To remove a
+link without opening GitHub, choose **…** on the board card and tap
+**Unlink from workspace**. For an issue,
+**Close issue** and **Reopen issue** show the repository, number and
+computer before you confirm a shared change. A pull request opens on
+GitHub for further action. After an interruption, refresh the list and
+check the state before trying again.
+
+## Ask a named bot
+
+Open **Bots** and tap **New bot**. Check the computer, pick a workspace
+and choose an installed agent. Give the bot a name and standing
+instructions. Moonship saves them on that computer. Bots use **Ask**.
+A custom program receives the Ask request and runs with your account's
+permissions. Use only programs you trust.
+
+Tap **Run now** to send the standing instructions. Enter a message to
+continue the conversation. The terminal button takes you to this bot's
+exact session. The private history stays with the bot when you close
+that terminal.
+
+Unsent messages stay with that bot for this connection. If its
+instructions or conversation change while you’re writing, tap **Review
+changes**. **Use updated bot** keeps your draft. Tap **Send** when
+you’re ready. If history fails to load, tap **Refresh** before accepting
+changes or enabling a schedule. You can still pause with **Manual**.
+Disconnecting, removing the bot or changing its agent discards the draft.
+
+When a bot asks a question, type your reply or choose **Dismiss question**.
+To interrupt a run, choose **Stop run**. Confirming ends only the current
+turn and leaves its terminal, schedule and history available.
+
+New bots start on **Manual**. To opt in, choose **Hourly**, **Daily**
+or **Weekly** and confirm the program and workspace. The first run is
+one interval later. The computer must be awake with Moonship Core running.
+Core can keep running when you disconnect. After sleep or a restart, each
+bot can run one overdue Ask. It skips any other missed intervals and any
+that fall while it is working or waiting for a reply.
+
+Choose **Manual** to pause. Editing the bot
+also pauses the schedule. Changing agents keeps the old terminal open
+and starts a fresh conversation with the new agent.
+
+Removing a bot deletes its profile, schedule and private history.
+Existing terminals and their ordinary Ask conversations stay available.
+
 ## Start a task in a separate folder
 
 Open **Workspaces** from the terminal tools or press ⌥⌘J.
@@ -364,6 +491,9 @@ again. Moonship won't automatically repeat the launch.
   rows on screen. Rest your finger briefly before lifting to finish a
   precise move without a fling. Until a program shows which rows can
   scroll, the first movement depends on its reply.
+- In Antigravity's inline view, drag to read earlier output even when
+  the rating prompt is on screen. Dragging sends no input to the prompt.
+  Full-screen viewers still handle their own scrolling.
 - Scroll into history or choose **+ → Terminal history → Earliest output**
   (⌘↑). The timeline takes the place of the key bar so every line stays
   visible. Drag to an earlier point and release to fetch that screen. Use
@@ -371,9 +501,11 @@ again. Moonship won't automatically repeat the launch.
   display. Tap **Live** (⌘↓) to return. The menu can also copy a terminal
   ID or select the visible text. In shells that emit OSC 133 prompts,
   ⌥⇧⌘↑ and ⌥⇧⌘↓ visit previous or next observed prompts. The app tracks
-  up to 512 prompt rows. While reading history, resizing the window scales
-  the current grid and defers the host resize until you return to live
-  output. A real column change invalidates the old prompt coordinates.
+  up to 512 prompt rows. Hide the keyboard to see more lines of history.
+  At the same width, the terminal fills the extra space once scrolling
+  stops. If the width changes, it scales the current grid until you return
+  to live output. A change in column count invalidates the old prompt
+  coordinates.
 - Open **Floating terminal** (⇧⌘M) or choose **Keep in view** on a Sidebar
   row to follow a second terminal on the same computer. Drag its title
   to a corner. Tap the preview to exchange terminals. The preview sends
@@ -475,6 +607,11 @@ again. Moonship won't automatically repeat the launch.
   - **History** needs Moonship 0.9 or later on the computer. Choose a
     commit or compare the current branch with another branch. Local
     edits stay separate. Choose **Working tree** to return to them.
+  - With Moonship 0.15.0 or later on the computer, use **Commit staged**
+    to review the checkout, branch and all staged paths. Enter
+    your message and confirm on the review screen. The commit stays on
+    that computer. If the result is uncertain, check **History** before
+    trying again. See [Review and commit](../docs/projects.md#review-and-commit).
 - **Browser** previews a site through a local forward. Enter a
   port, paste a URL or choose a recent local address visible in the
   terminal. Suggestions contain only the scheme, localhost and port.
@@ -816,9 +953,42 @@ mobile/Scripts/integration.sh python3 -I mobile/Scripts/latency.py 80 --files
 mobile/Scripts/ui.sh "$SIMULATOR_UDID"
 ```
 
+To check a previous host release, set `MS_TEST_BIN` to the absolute
+path of that Moonship executable when running `ui.sh` or `integration.sh`.
+The disposable SSH server uses that build and keeps its projects, terminals
+and settings in the test directory.
+
+To exercise keyboard input during a slow opening, delay just the Open
+reply for seven seconds on the disposable SSH server. Other streams,
+including terminal input, the sidebar and the local Ask fixture, stay live.
+
+```sh
+MS_TEST_DELAY_OPEN=1 mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testSlowNewTerminalCannotSendEarlyInputToTheOldShell \
+  -only-testing:MoonshipUITests/Flows/testSlowNewTerminalLeavesTheAgentReplyUntouched \
+  -only-testing:MoonshipUITests/Flows/testSlowOpenHonorsAnExplicitKeyboardReselection
+```
+
+On a wide iPad, use the same setting with
+`-only-testing:MoonshipUITests/Flows/testSlowSavedProjectOpenHonorsATapOnThePreviousTab`
+to reopen a saved folder beside the current split.
+
+Set `MS_TEST_PROJECTS=1` for the GitHub tasks and Bots tests in
+`integration.sh` and `ui.sh`. These use the temporary computer's
+own GitHub CLI fixture and local Ask programs. The tests need no
+provider credentials. To verify the first launch after closing all
+terminals, run the empty computer test separately.
+
+```sh
+MS_TEST_PROJECTS=empty mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testReturnToProjectsOnAnEmptyComputer
+```
+
 On a dedicated iPhone Duo simulator, use `MS_TEST_POSTURES` to exercise
 display changes during the UI flows. Set `MS_HINGE_TOOL` to a local build
-of [devicehubctl](https://github.com/ChrisThoma/devicehubctl).
+of [devicehubctl](https://github.com/ChrisThoma/devicehubctl). The second
+run checks the active terminal and an unsent bot message after moving
+from the cover through book and flat positions and back to the cover.
 
 ```sh
 MS_HINGE_TOOL=/path/to/devicehubctl \
@@ -826,6 +996,12 @@ MS_HINGE_TOOL=/path/to/devicehubctl \
   mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
   -only-testing:MoonshipUITests/Flows/testOpenScreensRemoteDesktop \
   -only-testing:MoonshipUITests/Flows/testSidebarOpensSelectedTerminal
+
+MS_HINGE_TOOL=/path/to/devicehubctl MS_TEST_PROJECTS=1 \
+MS_TEST_POSTURES='Sidebar receiving terminal|Unsent bot draft' \
+mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testSidebarOpensSelectedTerminal \
+  -only-testing:MoonshipUITests/Flows/testUnsentMessagesStayWithTheirOwnBot
 ```
 
 Exercise project search, Direct, accessibility and a competing writer
@@ -840,6 +1016,18 @@ MS_TEST_PROJECT_FILES=1 MS_TEST_FIXED_POSTURE=cover \
   -only-testing:MoonshipUITests/Flows/testProjectFilesOverDirect \
   -only-testing:MoonshipUITests/Flows/testProjectFileConflictDoesNotOverwriteOrLoseEdits \
   -only-testing:MoonshipUITests/Flows/testWorkingSourceFromPatch
+```
+
+On a phone simulator, check that dragging through terminal history sends
+no input to a synthetic inline rating prompt. The keyboard tests also
+check the first visible row and the full terminal height after dismissal.
+
+```sh
+MS_TEST_LOAD=feedback mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testFeedbackBarLeavesInlineAgentHistoryScrollable
+mobile/Scripts/ui.sh "$SIMULATOR_UDID" \
+  -only-testing:MoonshipUITests/Flows/testDismissingKeyboardWhileReadingRestoresTerminalHeight \
+  -only-testing:MoonshipUITests/Flows/testKeyboardDismissalRestoresLiveOutputAcrossToolsAndProjects
 ```
 
 For arrow keys and wheel events while a question is open, use the

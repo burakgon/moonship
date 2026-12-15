@@ -5,6 +5,7 @@ struct ProjectEditor: View {
     let terminal: Terminal
     let host: Computer
     @Bindable var draft: ProjectDraft
+    var inTab = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -44,30 +45,27 @@ struct ProjectEditor: View {
                     remember: { draft.selection = $0 }, view: $editor, line: $line, column: $column
                 )
                 .id(draft.generation)
+                .onChange(of: draft.jump) {
+                    guard let editor, Range(draft.selection, in: editor.text) != nil else { return }
+                    editor.selectedRange = draft.selection
+                    editor.scrollRangeToVisible(draft.selection)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if draft.comparing != nil { decisions } else { tools }
         }
-        .navigationTitle((draft.file.path as NSString).lastPathComponent)
+        .navigationTitle(inTab ? "" : (draft.file.path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { menu }
-            ToolbarItem(placement: .primaryAction) {
-                if draft.busy {
-                    ProgressView().accessibilityLabel(draft.saving ? "Saving file" : "Checking file")
-                } else if draft.needsCheck && draft.comparing == nil {
-                    Button("Check file") { draft.check(host, terminal) }.disabled(!ready)
-                        .accessibilityIdentifier("project-check")
-                } else if draft.comparing == nil && draft.file.editable {
-                    Button("Save") { save() }.keyboardShortcut("s").disabled(!ready || !draft.changed)
-                        .accessibilityIdentifier("project-save")
-                }
+            if !inTab {
+                ToolbarItem(placement: .primaryAction) { menu }
+                ToolbarItem(placement: .primaryAction) { writeAction }
             }
         }
         .confirmationDialog("Discard changes to this file?", isPresented: $discarding) {
             Button("Discard draft", role: .destructive) {
-                terminal.projectDrafts.removeAll { $0 === draft }
-                dismiss()
+                host.closeDocument(draft, in: terminal, discard: true)
+                if !inTab { dismiss() }
             }
         } message: {
             Text(verbatim: draft.file.path)
@@ -85,17 +83,29 @@ struct ProjectEditor: View {
             if disk { editor?.resignFirstResponder() }
         }
         .onDisappear {
-            if !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+            if !draft.inTab && !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+        }
+    }
+
+    @ViewBuilder private var writeAction: some View {
+        if draft.busy {
+            ProgressView().accessibilityLabel(draft.saving ? "Saving file" : "Checking file")
+        } else if draft.needsCheck && draft.comparing == nil {
+            Button("Check file") { draft.check(host, terminal) }.disabled(!ready)
+                .accessibilityIdentifier("project-check")
+        } else if draft.comparing == nil && draft.file.editable {
+            Button("Save") { save() }.keyboardShortcut("s").disabled(!ready || !draft.changed)
+                .accessibilityIdentifier("project-save")
         }
     }
 
     private var location: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
-                Image(systemName: "folder")
+                Image(systemName: "folder").foregroundStyle(.secondary)
                 let parent = (draft.file.path as NSString).deletingLastPathComponent
                 Text(verbatim: ((draft.root as NSString).lastPathComponent) + (parent.isEmpty ? "" : " / " + parent))
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer(minLength: 2)
                 if draft.changed {
                     Label("Draft", systemImage: "pencil").foregroundStyle(theme.interfaceTint)
@@ -104,7 +114,13 @@ struct ProjectEditor: View {
                 } else if draft.file.crlf {
                     Text(verbatim: "CRLF")
                 }
-            }.font(.caption).foregroundStyle(.secondary).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                if inTab {
+                    menu.labelStyle(.iconOnly).menuIndicator(.hidden).buttonStyle(IconAction())
+                        .font(.body).foregroundStyle(theme.tint)
+                    writeAction.prominentAction().controlSize(.large)
+                        .font(.subheadline.weight(.semibold))
+                }
+            }.font(.caption).dynamicTypeSize(...DynamicTypeSize.xxLarge)
             if let status {
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: status).font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -118,7 +134,7 @@ struct ProjectEditor: View {
                 }
             }
         }
-        .padding(.horizontal, 15).padding(.vertical, 7)
+        .padding(.horizontal, 15).padding(.vertical, inTab ? 1 : 7)
         .background(.bar)
     }
 
@@ -254,7 +270,11 @@ struct ProjectEditor: View {
             _ = try draft.bridge(host, terminal)
             let quote = try selection().quote(draft.file.path, unsaved: draft.changed)
             try terminal.agent.appendReview(quote)
-            fleet.panel = .agents(host.id, terminal.id)
+            if inTab && terminal.supportsChat {
+                terminal.showChat(true)
+            } else {
+                fleet.panel = .agents(host.id, terminal.id)
+            }
         } catch { draft.message = ProjectCopy.message(error) }
     }
 }

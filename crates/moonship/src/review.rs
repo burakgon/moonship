@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
+pub mod ship;
+pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
@@ -72,7 +74,6 @@ fn git_with_limit(
 ) -> Result<Vec<u8>> {
     let mut cmd = Command::new("/usr/bin/git");
     cmd.current_dir(folder)
-        .process_group(0)
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -95,7 +96,24 @@ fn git_with_limit(
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1");
+    let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
+    let result = capture(&mut cmd, input, timeout, cap, args.contains(&"--no-index"), failure);
+    if result == Err(LARGE) && args.first() == Some(&"status") { Err(MANY) } else { result }
+}
+
+/// Bound both time and output for noninteractive Git and GitHub operations.
+/// Neither a hung child nor a diagnostic containing credentials reaches
+/// the caller. Git diff --no-index also uses exit code 1 for a difference.
+pub(crate) fn capture(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    cap: usize,
+    diff: bool,
+    failure: &'static str,
+) -> Result<Vec<u8>> {
     let mut child = cmd
+        .process_group(0)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -105,7 +123,6 @@ fn git_with_limit(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| FAILED)?;
-    let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
     let mut output = Vec::new();
     let mut bytes = input.unwrap_or_default();
     let mut receive = || -> Result<()> {
@@ -135,9 +152,7 @@ fn git_with_limit(
             match out.read(&mut block) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait().map_err(|_| failure)? {
-                        return if status.success()
-                            || (args.contains(&"--no-index") && status.code() == Some(1))
-                        {
+                        return if status.success() || (diff && status.code() == Some(1)) {
                             Ok(())
                         } else {
                             Err(failure)
@@ -146,11 +161,7 @@ fn git_with_limit(
                 }
                 Ok(n) => {
                     if output.len() + n > cap {
-                        return Err(if args.first() == Some(&"status") {
-                            MANY
-                        } else {
-                            LARGE
-                        });
+                        return Err(LARGE);
                     }
                     output.extend_from_slice(&block[..n]);
                     continue;
@@ -243,6 +254,23 @@ fn repository(folder: &Path) -> Result<String> {
     }
     Ok(root.to_owned())
 }
+
+/// Tasks bind to one explicit origin of this checkout. Do not expand
+/// include directives or use credentials to contact a remote.
+pub(crate) fn origin(folder: &Path) -> Option<String> {
+    if Path::new(&repository(folder).ok()?) != folder {
+        return None;
+    }
+    let data = git(
+        folder,
+        &["config", "--local", "--no-includes", "--null", "--get-all", "remote.origin.url"],
+        None,
+        FAILED,
+    ).ok()?;
+    let url = std::str::from_utf8(data.strip_suffix(b"\0")?).ok()?;
+    (url.len() <= 4096 && !url.chars().any(char::is_control)).then(|| url.into())
+}
+
 fn list(folder: &Path) -> Result<List> {
     let root = repository(folder)?;
     let data = git(

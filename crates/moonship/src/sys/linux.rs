@@ -10,7 +10,10 @@ use std::time::Instant;
 // individual GL areas can select one. Since 4.14 it prefers GLES on
 // Wayland. Our grid shader and the GL area use desktop GL 3.3.
 static GL_PREFERENCE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+static DESKTOP: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 pub fn prepare_desktop() {
+    let _ = DESKTOP.set(());
     let original = std::env::var_os("GDK_DEBUG");
     let mut flags = original.clone().unwrap_or_default();
     if flags
@@ -86,13 +89,20 @@ unsafe extern "C" {
     fn signalfd(fd: i32, mask: *const u32, flags: i32) -> i32;
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;
+    fn inotify_rm_watch(fd: i32, wd: i32) -> i32;
     fn sysconf(name: i32) -> i64;
+    fn getpgid(pid: Pid) -> Pid;
 }
 
 /// libcrypto's one-shot SHA-256 ABI is the same in OpenSSL 3 and 4.
 /// Resolve on demand to keep the desktop and plain CLI independent of
 /// the distribution's OpenSSL soname.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
+    // Background desktop reads can finish after libcrypto's exit handler
+    // has torn down its providers. GLib is already required by GTK.
+    if DESKTOP.get().is_some() {
+        return desktop::sha256(data);
+    }
     type Hash = unsafe extern "C" fn(*const u8, usize, *mut u8) -> *mut u8;
     static SHA256: std::sync::OnceLock<Hash> = std::sync::OnceLock::new();
     let hash = SHA256.get_or_init(|| {
@@ -120,6 +130,51 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     let result = unsafe { hash(data.as_ptr(), data.len(), digest.as_mut_ptr()) };
     assert!(!result.is_null(), "system SHA-256 failed");
     digest
+}
+
+#[test]
+fn desktop_digests_match_the_headless_cli() {
+    for data in [&b""[..], b"abc", &[0x5a; 4097]] {
+        assert_eq!(desktop::sha256(data), sha256(data));
+    }
+}
+
+#[test]
+fn desktop_hashes_remain_available_during_process_exit() {
+    const CHILD: &str = "MOONSHIP_TEST_LATE_DIGEST";
+    if std::env::var_os(CHILD).is_some() {
+        unsafe extern "C" {
+            fn atexit(callback: extern "C" fn()) -> i32;
+        }
+        extern "C" fn late_digest() {
+            // A background Explorer can still be reading when GTK exits.
+            if let Ok(hash) = std::panic::catch_unwind(|| sha256(b"abc")) {
+                eprintln!("late digest {hash:02x?}");
+            }
+        }
+        // SAFETY: the callback has static lifetime. Register it first so
+        // it runs after cleanup handlers installed by the first digest.
+        assert_eq!(unsafe { atexit(late_digest) }, 0);
+        prepare_desktop();
+        let _ = sha256(b"abc");
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "desktop_hashes_remain_available_during_process_exit",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("GDK_DEBUG", "gl-prefer-gl")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    let expected = sha256(b"abc");
+    assert!(
+        result.status.success() && log.contains(&format!("late digest {expected:02x?}")),
+        "{} {log}",
+        result.status
+    );
 }
 
 /// A follower wants the newest Facts, even when its consumer stalls.
@@ -168,6 +223,23 @@ pub fn folder(pid: Pid) -> Option<String> {
             }
             path
         })
+}
+
+/// Only an explicit Clear asks about the shell's direct children. Do
+/// not walk all of /proc. Skip the redraw if the list is unavailable or
+/// unusually large. Background jobs with their own group are harmless.
+pub fn shell_alone(shell: Pid) -> bool {
+    let Ok(file) = File::open(format!("/proc/{shell}/task/{shell}/children")) else { return false };
+    let mut children = String::new();
+    if file.take(512).read_to_string(&mut children).is_err() || children.len() == 512 {
+        return false;
+    }
+    children.split_ascii_whitespace().all(|pid| {
+        let Ok(pid) = pid.parse::<Pid>() else { return false };
+        // SAFETY: getpgid takes only a process ID.
+        let group = unsafe { getpgid(pid) };
+        group > 0 && group != shell
+    })
 }
 
 pub fn process(pid: Pid) -> Option<Process> {
@@ -229,6 +301,35 @@ struct Watches {
     timers: HashMap<usize, Instant>,
     resize: Option<File>,
     changes: Option<File>,
+    // More than one open file can refer to the same inotify watch.
+    vnodes: HashMap<RawFd, i32>,
+}
+
+impl Watches {
+    /// Preserve the affected descriptor for one watch. Queue overflow
+    /// or several watches in a batch give a general change notification.
+    fn changed_file(&mut self) -> Option<usize> {
+        let mut bytes = [0; 4096];
+        let count = self.changes.as_mut()?.read(&mut bytes).ok()?;
+        let mut found = None;
+        let mut events = &bytes[..count];
+        while let Some(event) = events.first_chunk::<16>() {
+            // struct inotify_event { int wd; uint32_t mask, cookie, len; ... }
+            let wd = i32::from_ne_bytes(*event.first_chunk()?);
+            let name = u32::from_ne_bytes(*event.last_chunk()?) as usize;
+            events = events.get(16 + name..)?;
+            if wd < 0 {
+                return Some(0);
+            }
+            // Ignore late notifications from a removed watch.
+            for (&fd, &watch) in &self.vnodes {
+                if wd == watch && found.replace(fd as usize).is_some_and(|old| old != fd as usize) {
+                    return Some(0);
+                }
+            }
+        }
+        found
+    }
 }
 
 #[derive(Debug)]
@@ -293,6 +394,18 @@ impl Kqueue {
                 self.set(ADD, signal.as_raw_fd(), INPUT, SIGNAL | ident as u64)?;
                 watches.resize = Some(signal.into());
             }
+            EVFILT_VNODE if flags & EV_DELETE != 0 => {
+                if let Some(wd) = watches.vnodes.remove(&fd) {
+                    if watches.vnodes.is_empty() {
+                        watches.changes = None;
+                    } else if !watches.vnodes.values().any(|&other| other == wd) {
+                        let changes = watches.changes.as_ref().unwrap().as_raw_fd();
+                        // SAFETY: both numbers came from this inotify
+                        // instance. An unlinked inode can already be gone.
+                        unsafe { inotify_rm_watch(changes, wd) };
+                    }
+                }
+            }
             EVFILT_VNODE => {
                 if watches.changes.is_none() {
                     // SAFETY: inotify_init1 returns a fresh descriptor.
@@ -304,7 +417,16 @@ impl Kqueue {
                 let changes = watches.changes.as_ref().unwrap().as_raw_fd();
                 // SAFETY: watch the opened inode, including replacement
                 // through its parent. Never wake for a plain read or open.
-                check(unsafe { inotify_add_watch(changes, path.as_ptr(), 0x0fce) })?;
+                let wd = match check(unsafe { inotify_add_watch(changes, path.as_ptr(), 0x0fce) }) {
+                    Ok(wd) => wd,
+                    Err(error) => {
+                        if watches.vnodes.is_empty() {
+                            watches.changes = None;
+                        }
+                        return Err(error);
+                    }
+                };
+                watches.vnodes.insert(fd, wd);
             }
             EVFILT_READ | EVFILT_WRITE => {
                 let bit = if filter == EVFILT_READ { INPUT } else { OUTPUT };
@@ -394,8 +516,9 @@ impl Kqueue {
                     emit(id, EVFILT_SIGNAL);
                 }
                 FILES => {
-                    let _ = watches.changes.as_mut().unwrap().read(&mut [0; 4096]);
-                    emit(id, EVFILT_VNODE);
+                    if let Some(file) = watches.changed_file() {
+                        emit(file, EVFILT_VNODE);
+                    }
                 }
                 _ => {
                     let Some((active, single)) = watches.io.get_mut(&fd) else {
@@ -502,6 +625,13 @@ fn restricted_kernel_watch_recognizes_an_exit_once_and_returns_to_idle() {
 }
 
 impl Termios {
+    pub(super) fn edits_line(&self) -> bool {
+        const ICANON: u32 = 0x2;
+        const ECHO: u32 = 0x8;
+        const ISIG: u32 = 0x1;
+        self.flags[3] & (ICANON | ECHO | ISIG) == ISIG // c_lflag
+    }
+
     pub(super) fn keep_editor_flags(&mut self, saved: &Self) {
         self.flags[1] = saved.flags[1]; // c_oflag
     }

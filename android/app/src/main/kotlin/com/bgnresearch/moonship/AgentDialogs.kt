@@ -65,12 +65,23 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
         }
         AgentDialog.More -> Sheet(t(R.string.options), close) {
             Group {
+                if (page.embedded) {
+                    Detail(t(R.string.agent_search), Modifier.testTag("agent-search"), icon = G.Search) {
+                        page.dialog = AgentDialog.Search
+                    }
+                    Rule()
+                }
                 if (!page.isNew && page.origin != null) {
-                    Detail(t(R.string.agent_new), icon = G.SquarePen, enabled = !draft.sending) { page.choose() }
+                    Detail(t(R.string.agent_new), icon = G.SquarePen, enabled = !draft.sending) {
+                        if (page.embedded) {
+                            close()
+                            fleet.openAgents(host)
+                        } else page.choose()
+                    }
                     Rule()
                 }
                 Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !draft.sending) { page.dialog = AgentDialog.Expand }
-                if (page.isNew && page.modern) {
+                if (page.isNew && page.modern && !page.openTab) {
                     Rule()
                     Toggle(t(R.string.prompt_layout), draft.tab, Modifier.testTag("agent-tab"),
                         icon = G.PanelsTopLeft, enabled = draft.editable) { draft.tab = it }
@@ -144,9 +155,10 @@ internal fun AgentDialogs(fleet: Fleet, page: AgentPage) {
             }
         }
         AgentDialog.Readdress -> {
-            val question = page.waiting
+            val question = remember(page, draft) { page.address }
             Confirm(t(R.string.agent_readdress_title), t(R.string.agent_readdress_text), t(R.string.continue_action), close) {
-                if (page.waiting == question) draft.readdress(question)
+                if (page.ready && page.address == question && (question != null || page.isNew)) draft.readdress(question)
+                else page.problem = R.string.agent_changed
                 close()
             }
         }
@@ -316,7 +328,7 @@ internal fun ExpandedMessage(page: AgentPage, back: () -> Unit) {
         OutlinedTextField(
             draft.input, Modifier.fillMaxWidth().weight(1f).padding(14.dp).testTag("agent-expanded"),
             inputTransformation = InputTransformation.maxLengthReject(AgentMessage.MAX_BYTES * 2),
-            readOnly = !draft.editable || draft.stale(page.waiting),
+            readOnly = !draft.editable || draft.stale(page.address),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
         )
     }

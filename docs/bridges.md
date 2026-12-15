@@ -57,9 +57,12 @@ Press Escape once to leave search and again to close Computers.
 ## Find a terminal
 
 Open **Window → Go to Terminal** with ⌘P on Mac or Ctrl+Shift+O on
-Linux. Start with the computer, agent, folder or terminal name. Add
-another word to narrow the list. Use the arrows to choose and Return
-to focus the terminal. Escape closes the list.
+Linux, or choose **Quick open** in the Sidebar. Start with the computer,
+agent, branch, folder or terminal name. Add another word to narrow the
+list. The results include saved workspaces on connected computers.
+Use the arrows to choose. Return focuses a live Terminal or opens a
+shell in a saved workspace marked **Open tab**. Typing and cancelling
+the search leave every computer alone.
 
 | Try | What it finds |
 | --- | --- |
@@ -77,8 +80,9 @@ offline connection. The list stays in place while you choose. If a
 computer disconnects, its rows become unavailable. Closing and
 reopening the list picks up newly connected computers and terminals.
 
-The **Attention** section shows up to three unread items on the
-active computer. Choose **View all** to filter the full list. Press
+Open **View → Show Terminal List**. When there are unread items on the
+active computer, **Attention** shows up to three of them.
+Choose **View all** to filter the full list. Press
 ⌘J on Mac or Ctrl+Shift+J on Linux to visit the next unread agent,
 even on a collapsed computer. An unanswered request or error gets
 priority over a completed task.

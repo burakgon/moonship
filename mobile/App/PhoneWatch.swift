@@ -200,7 +200,8 @@ final class WatchInbox {
             else { return .status(.changed) }
             let request: Request =
                 preview.action == .ask
-                ? .ask(parent: parent, agent: "@\(id)", model: "", task: false, text: body, key: key.uuidString)
+                ? .continueConversation(
+                    parent: parent, receipt: turn.id, task: false, text: body, key: key.uuidString)
                 : modern
                     ? .humanReply(parent, turn.id, body, key.uuidString) : .reply(parent, turn.id, body, key.uuidString)
             attempted = true
@@ -210,7 +211,7 @@ final class WatchInbox {
                 updated.task == (preview.action == .clarifyTask), updated.folder.utf8.elementsEqual(turn.folder.utf8),
                 updated.key == key.uuidString, updated.question.utf8.elementsEqual(body.utf8),
                 !updated.id.isEmpty, updated.id != turn.id, updated.number > turn.number,
-                !modern || preview.action == .ask || updated.isUser, matches()
+                updated.isUser || (!modern && preview.action != .ask), matches()
             else { return .status(.unknown) }
             host.profile.receipts[id] = updated.id
             host.changed?()

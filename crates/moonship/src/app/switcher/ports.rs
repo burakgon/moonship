@@ -50,7 +50,7 @@ impl Menu {
         self.items().find(|a| *a as u32 == id)
     }
 
-    fn labels(&self, item: PortAction) -> (&'static str, String) {
+    pub(in crate::app) fn labels(&self, item: PortAction) -> (&'static str, String) {
         use PortAction::*;
         let destination = || {
             self.port.as_ref().map_or_else(

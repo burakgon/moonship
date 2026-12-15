@@ -2,7 +2,55 @@
 //! A live terminal can refresh, resize or disconnect in the middle of a click.
 use super::*;
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Spot {
+    pub terminal: u32,
+    pub document: Option<u64>,
+}
+
 impl Viewer {
+    /// Record the result of a gesture, once both the terminal and the
+    /// document have settled. Parking an editor on mouse-down must not
+    /// insert a visit to the covered terminal behind it.
+    pub(super) fn remember_location(&mut self, view: View) {
+        let document = self.active_document();
+        let Some(bar) = &mut self.bar else { return };
+        if self.pressed.is_none() && self.pressed_tool.is_none()
+            && self.project_actions.pressed.is_none() && !self.pages.visible()
+            && self.switching.is_none()
+            && self.files.as_ref().is_none_or(|f| f.path().is_some())
+            && let Some(terminal) = bar.selection()
+        {
+            self.trail.visit(Spot {terminal, document});
+        }
+        let history = self.trail.directions();
+        if bar.history != history {
+            bar.history = history;
+            view.request_frame();
+        }
+    }
+
+    pub(super) fn restore_workspace(&mut self, view: View, id: u32) {
+        if let Some(key) = self.trail.recent(|s| s.terminal == id).and_then(|s| s.document) {
+            self.show_document(view,key);
+        }
+    }
+
+    pub(super) fn navigate(&mut self, view: View, by: isize) {
+        while let Some(spot) = self.trail.step(by) {
+            let Some(bar) = &self.bar else { return };
+            if !bar.has_terminal(spot.terminal) || !self.reachable(spot) {
+                continue;
+            }
+            self.park_editor();
+            self.look_at(view, spot.terminal);
+            if let Some(key) = spot.document {
+                self.show_document(view,key);
+            }
+            break;
+        }
+    }
+
     pub(super) fn main_workspace(&self) -> Rect {
         self.bar.as_ref().map(Bar::main_area).unwrap_or(Rect {
             x: 0,
@@ -12,8 +60,10 @@ impl Viewer {
         })
     }
 
-    fn has_dialog(&self) -> bool {
-        self.closing.is_some()
+    pub(super) fn has_dialog(&self) -> bool {
+        self.quit_prompt.is_some()
+            || self.notes.is_some()
+            || self.closing.is_some()
             || self.hooking.is_some()
             || self.renaming.is_some()
             || self.screen.is_some()
@@ -24,8 +74,13 @@ impl Viewer {
             || self.files.is_some()
     }
 
+    pub(super) fn blocking_dialog(&self) -> bool {
+        self.has_dialog() && self.files.as_ref().is_none_or(|file| !file.can_switch())
+            && self.changes.as_ref().is_none_or(|changes| !changes.can_switch())
+    }
+
     pub(super) fn navigating(&self, event: &Event) -> bool {
-        if self.has_dialog() || self.inbox.as_ref().is_some_and(|i| i.visible) {
+        if self.pages.visible() || self.has_dialog() || self.inbox.as_ref().is_some_and(|i| i.visible) {
             return true;
         }
         match event {
@@ -40,6 +95,7 @@ impl Viewer {
                                     | Button::Review(_)
                                     | Button::Workspaces(_)
                                     | Button::Commands
+                                    | Button::Update
                                     | Button::Computers
                                     | Button::Terminals
                             )
@@ -49,7 +105,14 @@ impl Viewer {
             Event::Command(n) => matches!(
                 Command::numbered(*n),
                 Some(
-                    Command::OpenFile
+                    Command::WhatsNew
+                        | Command::CheckForUpdates
+                        | Command::Projects
+                        | Command::TerminalList
+                        | Command::Board
+                        | Command::Tasks
+                        | Command::Bots
+                        | Command::OpenFile
                         | Command::AgentInbox
                         | Command::AgentTab
                         | Command::NewTask
@@ -79,7 +142,7 @@ impl Viewer {
     }
 
     pub(super) fn navigation_input(&mut self, view: View, event: &Event) -> bool {
-        if self.has_dialog()
+        if self.blocking_dialog()
             || matches!(
                 event,
                 Event::Focus(false) | Event::Resized { .. } | Event::Command(_)

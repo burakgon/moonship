@@ -132,6 +132,8 @@ interface TerminalCallbacks {
     fun onHistory(position: TerminalHistoryPosition?) {}
     /** Complete once, on the main thread. A null result ends the pending movement. */
     fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) { complete(null) }
+    /** A primary-screen prompt can accept mouse clicks while the transcript stays in scrollback. */
+    fun preferHistoryForFingerPan(): Boolean = false
     fun canSwipe(direction: TerminalDirection): Boolean = false
     /** Direction names the destination. END commits, CANCEL restores the original pane. */
     fun onSwipe(direction: TerminalDirection, fraction: Float, phase: TerminalGesture) {}

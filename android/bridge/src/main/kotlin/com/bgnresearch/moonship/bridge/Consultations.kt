@@ -2,7 +2,7 @@ package com.bgnresearch.moonship.bridge
 
 import java.util.UUID
 
-private val agentName = Regex("[a-z][a-z0-9_-]{0,47}")
+internal val agentName = Regex("[a-z][a-z0-9_-]{0,47}")
 private val keyName = Regex("[a-zA-Z0-9._-]{1,96}")
 
 fun installedAgents(text: String): List<String> = text.lineSequence().mapNotNull { row ->
@@ -54,12 +54,13 @@ data class AgentMessage(
     val target: Int? = null,
     val replyTo: String? = null,
     val tab: Boolean = false,
+    val after: String? = null,
 ) {
     val valid get() = parent > 0 && body.isNotBlank() && body.toByteArray().let { it.size <= MAX_BYTES && it.decodeToString() == body } &&
         !body.contains('\u0000') && validModel(model, 192) &&
-        (if (target == null) agentName.matches(program) && replyTo == null
-        else target > 0 && !tab && model.isEmpty() &&
-            (replyTo == null || keyName.matches(replyTo)))
+        agentName.matches(program) && (if (target == null) replyTo == null && after == null
+        else target > 0 && !tab && model.isEmpty() && (replyTo == null || after == null) &&
+            keyName.matches(replyTo ?: after.orEmpty()))
 
     fun attempt(previous: AgentAttempt?): AgentAttempt {
         verify(valid)
@@ -146,19 +147,22 @@ class Consultations(private val exchange: suspend (Request) -> Reply) {
      * lost receipt and can reuse it only on an explicit user retry. */
     suspend fun send(attempt: AgentAttempt, modern: Boolean, answering: Turn? = null): Turn {
         val m = attempt.message
-        verify(modern || !m.tab, Failure.Unsupported)
-        if (answering != null) verify(answering.waiting && answering.parent == m.parent &&
-            answering.terminal == m.target && answering.id == m.replyTo && answering.task == m.task &&
-            answering.agent == m.program, Failure.Conflict)
-        val command = if (m.replyTo != null) {
-            Request.reply(m.parent, m.replyTo, m.body, attempt.key, human = modern)
-        } else {
-            Request.ask(m.parent, m.target?.let { "@$it" } ?: m.program, m.model, m.task, m.body, attempt.key, tab = m.tab)
+        verify(modern || !m.tab && m.after == null, Failure.Unsupported)
+        if (answering != null) verify(answering.parent == m.parent && answering.terminal == m.target &&
+            answering.agent == m.program && if (answering.waiting) {
+                answering.id == m.replyTo && answering.task == m.task
+            } else {
+                answering.id == m.after
+            }, Failure.Conflict)
+        val command = when {
+            m.after != null -> Request.followUp(m.parent, m.after, m.task, m.body, attempt.key)
+            m.replyTo != null -> Request.reply(m.parent, m.replyTo, m.body, attempt.key, human = modern)
+            else -> Request.ask(m.parent, m.program, m.model, m.task, m.body, attempt.key, tab = m.tab)
         }
         val turn = turns(command).singleOrNull() ?: throw LinkException(Failure.Invalid)
         verify(turn.key == attempt.key && turn.parent == m.parent && turn.question == m.body &&
-            turn.task == m.task && (m.target == null && turn.agent == m.program || turn.terminal == m.target))
-        if (m.replyTo != null) verify(turn.id != m.replyTo && (!modern || turn.isUser))
+            turn.task == m.task && turn.agent == m.program && (m.target == null || turn.terminal == m.target))
+        if (m.target != null) verify(turn.id != (m.replyTo ?: m.after) && (!modern || turn.isUser))
         if (answering != null) verify(turn.number > answering.number && turn.depth == answering.depth &&
             turn.agent == answering.agent && turn.model == answering.model && turn.folder == answering.folder)
         return turn

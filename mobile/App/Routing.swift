@@ -320,6 +320,10 @@ struct ForwardsView: View {
 
     var body: some View {
         Form {
+            let previews = host.previewPorts
+            if !previews.isEmpty {
+                Section { PreviewPortRows(host: host, previews: previews) }
+            }
             if !host.forwards.isEmpty {
                 Section("Local ports") {
                     PortRows(host: host, ports: host.forwards)
@@ -440,9 +444,10 @@ struct ForwardedPorts: View {
     }
 }
 
-private struct PortRows: View {
+struct PortRows: View {
     let host: Computer
     let ports: [PortForward]
+    var narrow = false
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.theme) private var theme
 
@@ -481,7 +486,7 @@ private struct PortRows: View {
 
     private func row(_ forward: PortForward) -> some View {
         let address = "127.0.0.1:" + String(forward.localPort)
-        let stacked = type >= .xxLarge
+        let stacked = narrow || type >= .xxLarge
         let layout =
             stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 4))
         return layout {

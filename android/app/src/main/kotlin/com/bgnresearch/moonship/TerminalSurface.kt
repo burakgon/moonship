@@ -3,10 +3,10 @@ package com.bgnresearch.moonship
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,9 +25,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +90,12 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     }
     override fun onHistory(position: TerminalHistoryPosition?) = session.historyChanged(position)
     override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) = session.historyPage(top, complete)
+
+    override fun preferHistoryForFingerPan(): Boolean {
+        val facts = session.facts
+        val agent = facts.app.ifEmpty { facts.program.substringAfterLast('/') }
+        return agent.equals("antigravity", ignoreCase = true) || agent.equals("agy", ignoreCase = true)
+    }
 
     fun neighbor(side: TerminalDirection) = navigation?.neighbor(id, Side.entries[side.ordinal])
 
@@ -185,6 +193,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             if (waiting) view.awaitingScreen = true
             if (screen?.isClosed != true) view.screen = screen
             if (!waiting) view.awaitingScreen = false
+            session.restoreRow(view)
             view.inputEnabled = enabled
             view.lockedModifiers = session.locked
             view.modifiers = session.modifiers
@@ -268,14 +277,16 @@ internal fun TerminalCanvas(
         val viewport = if (overflow) Modifier.fillMaxSize().verticalScroll(scroll) else Modifier.fillMaxSize()
         Box(viewport) {
             Box(Modifier.fillMaxWidth().height(plan.contentHeight.dp)) {
-                for ((id, rect) in plan.cells) key(id) {
+                for ((id, rect) in plan.cells) {
                     val session = host.sessions[id] ?: continue
-                    val motion = remember(session, state) { Motion(session, state) }
-                    motion.navigation = navigation
-                    DisposableEffect(state, session) { onDispose { state.touch.panes.remove(id) } }
-                    val frame = Modifier.offset(rect.left.dp, rect.top.dp).size(rect.width.dp, rect.height.dp)
-                        .onGloballyPositioned { state.touch.panes[id] = it.boundsInWindow() }
-                    PaneSurface(state, session, motion, plan.cells.size > 1, frame)
+                    key(session) {
+                        val motion = remember(state) { Motion(session, state) }
+                        motion.navigation = navigation
+                        DisposableEffect(state) { onDispose { state.touch.panes.remove(id) } }
+                        val frame = Modifier.offset(rect.left.dp, rect.top.dp).size(rect.width.dp, rect.height.dp)
+                            .onGloballyPositioned { state.touch.panes[id] = it.boundsInWindow() }
+                        PaneSurface(state, session, motion, plan.cells.size > 1, frame)
+                    }
                 }
                 for (handle in plan.handles) key(handle) {
                     SplitHandle(host, handle)
@@ -365,16 +376,22 @@ private fun PaneSurface(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val options = t(R.string.pane_options, session.paneLabel)
+                    val info = session.facts
+                    val status = info.summary()
                     Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
                         .paneArea(workspace.drag, PaneArea.Title, host, session)
-                        .clickable { if (host.sessions[session.id] === session && !session.closing) host.select(session.id) },
+                        .semantics { stateDescription = status }
+                        .selectable(active, enabled = !session.closing, role = Role.Tab) {
+                            if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
+                        },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Glyph(G.GripVertical, tint = ink.quiet, size = 15.dp)
                         Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(session.facts.label, Modifier.weight(1f).padding(horizontal = 7.dp),
+                        Text(visibleText(session.tabTitle), Modifier.weight(1f).padding(horizontal = 7.dp),
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
                     }
                     androidx.compose.material3.IconButton(
                         onClick = { host.select(session.id); workspace.actions = Target(session) },
@@ -382,12 +399,13 @@ private fun PaneSurface(
                     ) { Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp) }
                 }
             }
-            LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp, vertical = 2.dp))
+            if (session.showChat) WorkspaceChat(workspace, session)
+            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp, vertical = 2.dp))
         }
-        if (session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
+        if (!session.showChat && session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
             CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = tint, strokeWidth = 2.dp)
         }
-        if (host.online && !session.ended && !session.closing && (session.recovering || session.error != null)) {
+        if (!session.showChat && host.online && !session.ended && !session.closing && (session.recovering || session.error != null)) {
             val banner = RoundedCornerShape(15.dp)
             Row(Modifier.align(Alignment.TopCenter).padding(top = if (multiple) 34.dp else 0.dp)
                 .padding(6.dp).border(1.dp, tint.copy(alpha = .5f), banner).clip(banner)

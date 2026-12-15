@@ -1098,7 +1098,6 @@ gboolean webKeyPressed(GtkEventControllerKey *controller, guint keyval, guint ke
     if (!pane->committed.empty())
       typeText(pane, pane->committed, code, keycode, modifiers);
     pane->committed.clear();
-    assistCapture();
     return TRUE;
   }
   gunichar typed = keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter
@@ -1113,7 +1112,6 @@ gboolean webKeyPressed(GtkEventControllerKey *controller, guint keyval, guint ke
     sendKey(page, KEYEVENT_CHAR, unit, keycode, modifiers, unit, unit);
   if (browserBridged() && held == GDK_CONTROL_MASK && (key == 'c' || key == 'x'))
     exportSelection(page);
-  assistCapture();
   return TRUE;
 }
 void webKeyReleased(GtkEventControllerKey *controller, guint keyval, guint keycode,
@@ -1141,7 +1139,6 @@ void imeCommit(GtkIMContext *, const char *str, gpointer data) {
   pane->composing = false;
   cef_range_t none = {UINT32_MAX, UINT32_MAX};
   page->host->ime_commit_text(page->host, Wide(str), &none, 0);
-  assistCapture();
 }
 void imePreedit(GtkIMContext *im, gpointer data) {
   Pane *pane = (Pane *)data;
@@ -1167,7 +1164,6 @@ void imePreedit(GtkIMContext *im, gpointer data) {
     page->host->ime_cancel_composition(page->host);
   }
   g_free(str);
-  assistCapture();
 }
 
 // ---- Pointer ------------------------------------------------------------
@@ -1215,7 +1211,6 @@ void webPress(Pane *pane, guint button, int count, double x, double y, GdkModifi
   page->host->send_mouse_click_event(
       page->host, &event, button == 1 ? MBT_LEFT : button == 2 ? MBT_MIDDLE : MBT_RIGHT, 0,
       CLAMP(count, 1, 3));
-  assistCapture();
 }
 void webRelease(Pane *pane, guint button, int count, double x, double y, GdkModifierType state) {
   P page = pane->page;
@@ -1229,7 +1224,6 @@ void webRelease(Pane *pane, guint button, int count, double x, double y, GdkModi
   page->host->send_mouse_click_event(
       page->host, &event, button == 1 ? MBT_LEFT : button == 2 ? MBT_MIDDLE : MBT_RIGHT, 1,
       CLAMP(count, 1, 3));
-  assistCapture();
 }
 void webPressed(GtkGestureClick *gesture, int count, double x, double y, gpointer data) {
   Pane *pane = (Pane *)data;
@@ -1286,7 +1280,6 @@ void wheel(Pane *pane, double dx, double dy, GdkModifierType state) {
   pane->restY -= y;
   cef_mouse_event_t event = mouse(pane, pane->pointerX, pane->pointerY, state);
   page->host->send_mouse_wheel_event(page->host, &event, x, y);
-  assistCapture();
 }
 gboolean webScroll(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
   Pane *pane = (Pane *)data;
@@ -1605,8 +1598,10 @@ void webMapped(GtkWidget *widget, gpointer data) {
     page->awake = shown;
     page->host->was_hidden(page->host, !shown);
   }
-  if (shown)
+  if (shown) {
     resizePage(page, page->width, page->height);
+    captureReattach(page);
+  }
 }
 
 Pane *makePane(unsigned anchor) {
@@ -2075,7 +2070,6 @@ void answerScript(Script *script, bool ok, const char *typed) {
   if (script->window)
     gtk_window_destroy(GTK_WINDOW(script->window));
   g_object_unref(script->cancel);
-  assistPump();
   soon([script] { delete script; });
 }
 void promptAnswered(GtkWidget *button, gpointer data) {
@@ -2222,7 +2216,6 @@ void showFileDialog(const P &, int mode, const std::string &title, const std::st
       freeStringList(list);
     }
     releaseCEF(callback);
-    assistPump();
   };
   if (mode == FILE_DIALOG_OPEN_MULTIPLE)
     gtk_file_dialog_open_multiple(dialog, browserWindow(), nullptr, done, callback);
@@ -2297,7 +2290,6 @@ bool testClick(const P &page, const std::string &identifier) {
     if (unit && !chord)
       sendKey(page, KEYEVENT_CHAR, unit, 0, modifiers, unit, unit);
     sendKey(page, KEYEVENT_KEYUP, code, 0, modifiers, 0, 0);
-    assistPump();
     return true;
   }
   if (starts("type-")) {
@@ -2306,7 +2298,6 @@ bool testClick(const P &page, const std::string &identifier) {
     std::string typed = identifier.substr(5);
     for (const char *p = typed.c_str(); *p; p = g_utf8_next_char(p))
       typeText(pane, std::string(p, g_utf8_next_char(p) - p), 0, 0, 0);
-    assistPump();
     return true;
   }
   if (identifier == "location")
@@ -2334,7 +2325,6 @@ bool testClick(const P &page, const std::string &identifier) {
         webPress(pane, button, 1, x, y, (GdkModifierType)0);
         webRelease(pane, button, 1, x, y, (GdkModifierType)0);
       }
-      assistPump();
     }
     g_strfreev(parts);
     return ok;

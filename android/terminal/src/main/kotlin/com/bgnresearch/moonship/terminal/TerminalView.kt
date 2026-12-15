@@ -293,10 +293,20 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
+    /** Hosts that debounce size changes must check again before applying one.
+     * A taller grid can keep a settled history row. Reflow cannot. */
+    fun canResize(columns: Int, rows: Int): Boolean {
+        if (!readingHistory) return true
+        val live = screen ?: return false
+        val size = terminalSize ?: return false
+        return pages.settled && historyPosition != null && !live.alternate &&
+            columns == size.columns && rows == size.rows && columns == live.columns && rows > live.rows
+    }
+
     internal fun reportSize() {
         val size = terminalSize ?: return
         if (detached || releasing || callbacks === Unbound || previewOnly ||
-            readingHistory || touch.navigating || lastSize == size) return
+            touch.navigating || lastSize == size || !canResize(size.columns, size.rows)) return
         lastSize = size
         callbacks.onSize(size)
     }

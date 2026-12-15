@@ -16,7 +16,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class ModelSummary(val title: String, val effort: String)
 
@@ -43,6 +45,8 @@ internal class AgentPage(
     initial: Turn? = null,
     forceNew: Boolean = false,
     val launch: AgentFolder? = null,
+    val embedded: Boolean = false,
+    val openTab: Boolean = false,
 ) : TaskPanel() {
     val book = host.agents
     val selectedText = origin?.view?.selectedText
@@ -92,6 +96,7 @@ internal class AgentPage(
     val parent get() = source?.let(host.sessions::get)
     val folder get() = (if (isNew) newParent else shown)?.facts?.folder.orEmpty()
     val waiting get() = history.lastOrNull { it.waiting }
+    val address get() = waiting ?: history.lastOrNull()
     val firstPaused get() = history.firstOrNull { it.state == Turn.State.Paused }
         ?.takeIf { waiting == null && history.none { it.pending } }
     val program get() = if (isNew) draft.program else history.firstOrNull()?.agent
@@ -101,10 +106,13 @@ internal class AgentPage(
     val missingModel get() = isNew && !fetching && draft.model.validate(options.models) != draft.model
     val modern get() = book.modern == true
     val rows get() = if (modern) book.previews else legacy
-    val available get() = live && book.fresh && loaded == stamp() && !loading && !busy
+    val currentEditor get() = !closing && (!embedded || !host.openingTerminal && origin != null &&
+        origin === shown && origin.active && origin.showChat)
+    val available get() = currentEditor && live && book.fresh && loaded == stamp() && !loading && !busy
     val ready get() = available && !draft.sending && parent?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true &&
         (isNew || shown?.let { !it.closing && !it.ended && it.facts.exitStatus == null } == true)
-    val canSend get() = !sourceChanged && ready && (draft.editable || draft.uncertain) && !draft.stale(waiting) &&
+    val canSend get() = !sourceChanged && ready && (isNew || address != null && (modern || waiting != null)) &&
+        (draft.editable || draft.uncertain) && !draft.stale(address) &&
         (!isNew || !options.signIn && !fetching && program in host.programs && !missingModel) &&
         draft.text.isNotBlank() && draft.size <= AgentMessage.MAX_BYTES && '\u0000' !in draft.text
 
@@ -171,6 +179,7 @@ internal class AgentPage(
                         if (destination != id || !live || host.connectionId != value.link) return@collectLatest
                         requested = null
                         history = result
+                        result.firstOrNull()?.let { shown?.rememberTitle(it) }
                         result.lastOrNull()?.let(book::remember)
                     }
                     if (isNew && startDraft.program.isBlank() && startDraft.editable) {
@@ -278,17 +287,21 @@ internal class AgentPage(
     }
 
     fun open(fleet: Fleet, session: Session?) {
-        if (session != null && live && host.sessions[session.id] === session) fleet.show(host, session.id)
+        if (session != null && live && host.sessions[session.id] === session) {
+            dialog = null
+            if (session === shown) session.presentChat(false)
+            fleet.show(host, session.id)
+        }
         else problem = R.string.agent_closed
     }
 
     fun append(text: String) {
         try {
-            draft.append(text, waiting)
+            draft.append(text, address)
             problem = null
             dialog = null
         } catch (_: LinkException) {
-            problem = if (draft.stale(waiting)) R.string.agent_changed else R.string.agent_too_long
+            problem = if (draft.stale(address)) R.string.agent_changed else R.string.agent_too_long
         }
     }
 
@@ -299,14 +312,14 @@ internal class AgentPage(
         val selected = if (isNew) model?.selection(program, draft.model.effort).orEmpty() else ""
         val message = AgentMessage(
             parent, program, draft.text, task = reply?.task ?: draft.task, model = selected, target = destination,
-            replyTo = reply?.id, tab = isNew && draft.tab,
+            replyTo = draft.replyTo, after = draft.after, tab = isNew && (draft.tab || openTab && modern),
         )
         val attempt = draft.attempt
         if (!message.valid || !modern && message.tab ||
             attempt != null && (message != attempt.message || draft.start != start)
         ) return null
-        return AgentDelivery(message, host.connectionId, reply?.folder?.ifEmpty { folder } ?: folder, start, draft,
-            this.parent ?: return null, shown, reply, modelSummary)
+        return AgentDelivery(message, host.connectionId, address?.folder?.ifEmpty { folder } ?: folder, start, draft,
+            this.parent ?: return null, shown, address, modelSummary)
     }
 
     fun submit(fleet: Fleet, requested: AgentDelivery) {
@@ -335,7 +348,8 @@ internal class AgentPage(
                     (receiver == null || host.sessions[message.target] !== receiver || receiver.closed()) ||
                     message.target == null && (original.facts.folder != requested.folder ||
                         launch != null && !launch.selected) ||
-                    protocol && answering != null && (!book.fresh || book.previews.none { it.waiting && it.sameReceipt(answering) })
+                    protocol && answering?.waiting == true &&
+                    (!book.fresh || book.previews.none { it.waiting && it.sameReceipt(answering) })
                 ) {
                     note.failed(attempt, refused = true)
                     if (!closing) problem = R.string.agent_changed else host.notice = R.string.agent_changed
@@ -351,6 +365,23 @@ internal class AgentPage(
                 } else {
                     val sent = book.api.send(attempt, protocol, answering)
                     book.remember(sent)
+                    // The sidebar can arrive after the receipt. Never select a
+                    // late tab if the composer or the connection has changed.
+                    if (openTab && message.tab && !closing && fleet.panel === this@AgentPage) {
+                        val shown = withTimeoutOrNull(5_000) {
+                            snapshotFlow {
+                                host.sessions[sent.terminal]?.takeIf { it.facts.conversation && !it.closing }
+                            }.first { it != null }
+                        }
+                        if (shown != null && !closing && fleet.panel === this@AgentPage && !fleet.locked &&
+                            host.connectionId == requested.link && host.sessions[sent.terminal] === shown &&
+                            launch?.selected == true && fleet.selected === host && isNew
+                        ) {
+                            note.complete(attempt)
+                            fleet.show(host, shown.id)
+                            return@launch
+                        }
+                    }
                     note.complete(attempt)
                     if (!closing && destination == message.target && host.connectionId == requested.link) {
                         if (isNew) {
@@ -365,9 +396,11 @@ internal class AgentPage(
                 note.failed(attempt, refused = false)
                 throw cancelled
             } catch (error: Exception) {
-                note.failed(attempt, refused = error is LinkException && error.failure == Failure.Remote)
+                note.failed(attempt, refused = error is LinkException &&
+                    (error.failure == Failure.Remote || error.failure == Failure.Unsupported))
                 val warning = error.agentMessage(delivery = note.uncertain)
-                if (!closing && fleet.panel === this@AgentPage) problem = warning else host.notice = warning
+                if (!closing && (fleet.panel === this@AgentPage || embedded && shown?.active == true)) problem = warning
+                else host.notice = warning
                 revision++
             }
         }

@@ -100,13 +100,15 @@ struct TerminalRow: View {
     var narrow = false
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(Fleet.self) private var fleet
     var body: some View {
         let f = host.facts[id] ?? Facts(id: id)
+        let title = fleet.mailbox.title(on: host, for: f)
         let helper = host.layout.parents[id] != nil
         HStack(spacing: narrow ? 7 : 11) {
             if type.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: f.displayName).font(.subheadline.weight(selected ? .semibold : .medium))
+                    Text(verbatim: title).font(.subheadline.weight(selected ? .semibold : .medium))
                         .lineLimit(3).truncationMode(.middle)
                     Text(verbatim: f.subtitle).font(.caption).foregroundStyle(
                         f.attentionStatus.isEmpty ? theme.muted : f.accent
@@ -136,7 +138,8 @@ struct TerminalRow: View {
                             in: .rect(cornerRadius: 10))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: f.displayName).font(.subheadline.weight(selected ? .semibold : .medium)).lineLimit(1)
+                    Text(verbatim: title).font(.subheadline.weight(selected ? .semibold : .medium))
+                        .lineLimit(f.conversation ? 2 : 1)
                     TerminalStatusLine(facts: f, lines: f.attentionStatus.isEmpty ? 1 : 2)
                         .font(.caption).foregroundStyle(f.attentionStatus.isEmpty ? theme.muted : f.accent)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -151,10 +154,31 @@ struct TerminalRow: View {
                 }
             }
         }
-        .padding(.horizontal, narrow ? 8 : 11).padding(.vertical, 9)
-        .background(selected ? theme.tint.opacity(0.13) : .clear, in: .rect(cornerRadius: 16))
-        .overlay { if selected { RoundedRectangle(cornerRadius: 16).stroke(theme.tint.opacity(0.14), lineWidth: 0.8) } }
+        .padding(.horizontal, narrow ? 8 : 11).padding(.vertical, narrow ? 5 : 8)
+        .frame(minHeight: 44)
+        .background(selected ? theme.tint.opacity(0.13) : .clear, in: .rect(cornerRadius: 9))
         .contentShape(.rect).accessibilityElement(children: .combine)
+    }
+}
+
+/// Observe selection here. The lazy project list retains rows as the
+/// center changes tabs, even when all terminal IDs stay the same.
+private struct SidebarTerminal: View {
+    let host: Computer
+    let id: TerminalID
+    let narrow: Bool
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let selected = fleet.current === host && host.selected == id && host.activeDocument == nil
+        Button {
+            fleet.select(host, id)
+        } label: {
+            TerminalRow(host: host, id: id, selected: selected, narrow: narrow)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("terminal-\(id)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -174,7 +198,7 @@ struct CloseTerminalButton: View {
             let expanded = type.isAccessibilitySize
             Image(systemName: "xmark").font(.system(size: expanded ? 17 : 12, weight: .semibold))
                 .foregroundStyle(theme.muted).frame(width: expanded ? 34 : 25, height: expanded ? 34 : 25)
-                .background(theme.muted.opacity(0.1), in: .circle)
+                .background(context == "row" ? .clear : theme.muted.opacity(0.1), in: .circle)
                 .frame(width: 44, height: 44).contentShape(.rect)
         }.buttonStyle(.plain)
             .disabled(!host.canInteract || host.terminals[id]?.isClosing != false)
@@ -226,12 +250,12 @@ private struct SidebarAttention: View {
                             Image(systemName: f.glyph).foregroundStyle(f.accent)
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: f.displayName).font(.subheadline.weight(.medium))
+                            Text(verbatim: fleet.mailbox.title(on: row.host, for: f)).font(.subheadline.weight(.medium))
                                 .lineLimit(type.isAccessibilitySize ? nil : 1)
                             let note =
                                 f.message.isEmpty || f.message == f.displayName
                                 ? f.statusLine(includeApp: false) : f.message
-                            let detail = [multiple ? row.host.profile.name : "", note]
+                            let detail = [multiple ? fleet.computerName(row.host) : "", note]
                                 .filter { !$0.isEmpty }.joined(separator: " · ")
                             Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(type.isAccessibilitySize ? nil : 2)
@@ -252,31 +276,65 @@ private struct SidebarAttention: View {
 
 struct TerminalList: View {
     var narrow = false
+    var desktop = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @State private var folded = Set<UUID>()
     @State private var hidden = Set<String>()
+    @State private var expandedProjects = Set<RowID>()
 
-    private struct RowID: Hashable {
-        let computer: UUID
-        let terminal: TerminalID
+    private enum RowID: Hashable {
+        case workspace(UUID, Data)
+        case terminal(UUID, TerminalID)
     }
 
     private var selection: RowID? {
-        guard let host = fleet.current, let id = host.selected, !folded.contains(host.id), visible(id, in: host)
-        else { return nil }
-        return RowID(computer: host.id, terminal: id)
+        guard let host = fleet.current, let id = host.selected, !folded.contains(host.id) else { return nil }
+        if let row = host.projects.row(for: id) {
+            let key = RowID.workspace(host.id, row.id)
+            if !expandedProjects.contains(key) { return key }
+        }
+        return visible(id, in: host) ? .terminal(host.id, id) : nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            if desktop {
+                HStack(spacing: 0) {
+                    Button {
+                        fleet.panel = .commands
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            Text("Search").lineLimit(type.isAccessibilitySize ? nil : 1)
+                            Spacer(minLength: 0)
+                            if type <= .large { Text(verbatim: "⇧⌘P").font(.caption).accessibilityHidden(true) }
+                        }
+                        .foregroundStyle(.secondary).font(.subheadline)
+                        .padding(.horizontal, 9).frame(minHeight: 32)
+                        .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+                        .padding(.horizontal, 8).frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("list-search")
+                    if let host = fleet.current, host.online && host.profile.mode == .moonship {
+                        DeskButton(title: "Add project", symbol: "folder.badge.plus", id: "project-add") {
+                            fleet.panel = .addProject(host.id)
+                        }
+                        .accessibilityValue(Text(verbatim: host.profile.name))
+                    }
+                }
+                Divider()
+            }
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         SidebarAttention(narrow: narrow)
                         ForEach(fleet.computers) { host in
-                            ComputerHeading(host: host, folded: folded.contains(host.id), narrow: narrow) {
+                            ComputerHeading(
+                                host: host, folded: folded.contains(host.id), narrow: narrow, desktop: desktop
+                            ) {
                                 if folded.remove(host.id) == nil { folded.insert(host.id) }
                             }
                             .dropDestination(for: PaneReference.self, isEnabled: host.canInteract) { values, session in
@@ -291,31 +349,40 @@ struct TerminalList: View {
                             .dropConfiguration { _ in .init(operation: .move) }
                             if !folded.contains(host.id) {
                                 let ids = host.layout.ordered
-                                ForEach(ids, id: \.self) { id in
-                                    if visible(id, in: host) {
-                                        row(id, host: host).id(RowID(computer: host.id, terminal: id))
-                                        if let browser = host.terminals[id]?.browser, let page = browser.current {
-                                            BrowserRow(page: page, host: host, terminal: id)
-                                                .padding(.leading, 16)
-                                                .contextMenu {
-                                                    ForEach(Browser.Dock.allCases, id: \.self) { side in
-                                                        Button(side.label, systemImage: side.symbol) {
-                                                            fleet.select(host, id)
-                                                            browser.dock = side
-                                                            browser.dockedTo = id
-                                                        }
-                                                    }
-                                                    if browser.dockedTo != nil {
-                                                        Button("Undock", systemImage: "rectangle") {
-                                                            browser.dockedTo = nil
-                                                        }
-                                                    }
-                                                    Button("Close tab", systemImage: "xmark", role: .destructive) {
-                                                        browser.close(page)
-                                                    }
+                                if host.profile.mode == .moonship, host.online {
+                                    ForEach(host.projects.groups) { group in
+                                        if group.workspaces.count > 1 {
+                                            HStack(spacing: 0) {
+                                                Text(verbatim: ReviewSource.visible(host.projects.projectName(group)))
+                                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 10)
+                                                    .accessibilityAddTraits(.isHeader)
+                                                Spacer(minLength: 0)
+                                                if let item = group.primary {
+                                                    NewWorkspaceButton(host: host, workspace: item)
                                                 }
+                                            }
+                                        }
+                                        ForEach(group.workspaces) { workspace in
+                                            let key = RowID.workspace(host.id, workspace.id)
+                                            let expanded = expandedProjects.contains(key)
+                                            ProjectHeading(
+                                                host: host, row: workspace, single: group.workspaces.count == 1,
+                                                expanded: expanded
+                                            ) {
+                                                if expanded {
+                                                    expandedProjects.remove(key)
+                                                } else {
+                                                    expandedProjects.insert(key)
+                                                }
+                                            }.id(key)
+                                            if expanded {
+                                                terminalRows(workspace.terminals, on: host)
+                                            }
                                         }
                                     }
+                                    terminalRows(host.projects.ungrouped, on: host)
+                                } else {
+                                    terminalRows(ids, on: host)
                                 }
                                 if ids.isEmpty && host.online {
                                     Button {
@@ -356,21 +423,61 @@ struct TerminalList: View {
             // transparent portions of a floating bar let a session look
             // tappable while the same touch would open Computers instead.
             Group {
-                if narrow {
+                if desktop {
+                    EmptyView()
+                } else if narrow {
                     actions.buttonStyle(.plain)
                         .padding(.horizontal, 6).padding(.vertical, 3).glassEffect().padding(.vertical, 8)
+                } else if fleet.current?.profile.mode == .moonship {
+                    Divider()
+                    HStack(spacing: 0) {
+                        ProjectButtons()
+                        Spacer(minLength: 0)
+                        ComputerButtons()
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 3)
                 } else {
                     actions.buttonStyle(.glass).padding(.horizontal, 14).padding(.vertical, 6)
                 }
             }
         }
         .background(theme.backdrop)
-        .navigationTitle("Moonship").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(fleet.current?.profile.mode == .moonship ? "Projects" : "Moonship")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !narrow { ToolbarItem(placement: .topBarLeading) { MoonMark().frame(width: 39) } }
             ToolbarItem(placement: narrow ? .topBarLeading : .topBarTrailing) {
                 Button("Find a command or terminal", systemImage: "magnifyingglass") { fleet.panel = .commands }
                     .accessibilityIdentifier("list-search")
+            }
+        }
+    }
+
+    private func terminalRows(_ ids: [TerminalID], on host: Computer) -> some View {
+        ForEach(ids, id: \.self) { id in
+            if visible(id, in: host) {
+                row(id, host: host).id(RowID.terminal(host.id, id))
+                if let browser = host.terminals[id]?.browser, let page = browser.current {
+                    BrowserRow(page: page, host: host, terminal: id)
+                        .padding(.leading, 16)
+                        .contextMenu {
+                            ForEach(Browser.Dock.allCases, id: \.self) { side in
+                                Button(side.label, systemImage: side.symbol) {
+                                    fleet.select(host, id)
+                                    browser.dock = side
+                                    browser.dockedTo = id
+                                }
+                            }
+                            if browser.dockedTo != nil {
+                                Button("Undock", systemImage: "rectangle") {
+                                    browser.dockedTo = nil
+                                }
+                            }
+                            Button("Close tab", systemImage: "xmark", role: .destructive) {
+                                browser.close(page)
+                            }
+                        }
+                }
             }
         }
     }
@@ -416,23 +523,16 @@ struct TerminalList: View {
     private func row(_ id: TerminalID, host: Computer) -> some View {
         let foldedKey = host.id.uuidString + "-\(id)"
         return HStack(spacing: 0) {
-            Button {
-                fleet.select(host, id)
-            } label: {
-                TerminalRow(host: host, id: id, selected: fleet.current === host && host.selected == id, narrow: narrow)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("terminal-\(id)")
-            .accessibilityAddTraits(fleet.current === host && host.selected == id ? .isSelected : [])
-            .contextMenu { TerminalMenu(host: host, id: id) }
-            .draggablePane(id, on: host)
-            .dropDestination(for: PaneReference.self, isEnabled: host.canInteract) { values, session in
-                guard session.localSession != nil, !fleet.locked, values.count == 1,
-                    let source = values.first, source.terminal != id, source.belongs(to: host)
-                else { return }
-                host.perform(.join(source.terminal, id, .right))
-            }
-            .dropConfiguration { _ in .init(operation: .move) }
+            SidebarTerminal(host: host, id: id, narrow: narrow)
+                .contextMenu { TerminalMenu(host: host, id: id) }
+                .draggablePane(id, on: host)
+                .dropDestination(for: PaneReference.self, isEnabled: host.canInteract) { values, session in
+                    guard session.localSession != nil, !fleet.locked, values.count == 1,
+                        let source = values.first, source.terminal != id, source.belongs(to: host)
+                    else { return }
+                    host.perform(.join(source.terminal, id, .right))
+                }
+                .dropConfiguration { _ in .init(operation: .move) }
             let controls =
                 narrow || type.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
@@ -455,6 +555,7 @@ struct ComputerHeading: View {
     let host: Computer
     let folded: Bool
     let narrow: Bool
+    let desktop: Bool
     let toggle: () -> Void
     @Environment(\.dynamicTypeSize) private var type
     @Environment(Fleet.self) private var fleet
@@ -464,16 +565,35 @@ struct ComputerHeading: View {
         HStack(spacing: 0) {
             Button(action: toggle) {
                 HStack(spacing: narrow ? 3 : 6) {
-                    Image(systemName: folded ? "chevron.right" : "chevron.down").font(.caption2.weight(.bold))
-                    Text(verbatim: host.profile.name).font(.subheadline.weight(.semibold))
-                        .lineLimit(type.isAccessibilitySize ? 3 : narrow ? 2 : 1).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.caption2.weight(.bold)).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: host.profile.name).font(.subheadline.weight(.semibold))
+                            .lineLimit(type.isAccessibilitySize ? 3 : narrow ? 2 : 1)
+                        if fleet.needsAccount(host) {
+                            Text(verbatim: host.profile.accountLabel)
+                                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                                .lineLimit(type.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                                .accessibilityLabel(Text(verbatim: host.profile.spokenAccount))
+                        }
+                    }
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     if host.online { StatusDot(color: host.statusColor).accessibilityLabel(host.statusLabel) }
-                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain)
+                .accessibilityValue(folded ? "Collapsed" : "Expanded")
             if host.online {
+                if !desktop && host.profile.mode == .moonship {
+                    Button {
+                        fleet.panel = .addProject(host.id)
+                    } label: {
+                        ToolIcon(name: "folder.badge.plus", label: "Add project")
+                    }
+                    .accessibilityIdentifier("project-add")
+                    .accessibilityValue(Text(verbatim: host.profile.name))
+                }
                 Button {
-                    host.openDefault(in: host.selectedTerminal?.facts.folder ?? "")
+                    fleet.newTerminal(on: host)
                 } label: {
                     ToolIcon(name: "plus", label: "New terminal")
                 }.accessibilityIdentifier("new-terminal")
@@ -482,6 +602,11 @@ struct ComputerHeading: View {
                 Button("View computer", systemImage: "display") { fleet.show(host) }
                 if host.online {
                     if host.profile.mode == .moonship {
+                        if desktop {
+                            Button("Add project", systemImage: "folder.badge.plus") {
+                                fleet.panel = .addProject(host.id)
+                            }
+                        }
                         Button("Run a program", systemImage: "play") { fleet.panel = .open(host.id) }
                     } else {
                         Button("Sessions and tabs", systemImage: "rectangle.stack") {
@@ -571,7 +696,8 @@ struct TerminalMenu: View {
                     Button(side.title, systemImage: side.symbol) {
                         if host.profile.mode == .moonship {
                             leaveTools()
-                            host.open(.beside(id, side, host.facts[id]?.folder ?? ""))
+                            guard let terminal = host.terminals[id] else { return }
+                            fleet.split(terminal, on: host, toward: side)
                         } else {
                             fleet.panel = .sessions(host.id, id, side)
                         }

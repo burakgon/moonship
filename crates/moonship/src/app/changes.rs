@@ -6,6 +6,8 @@ mod history;
 mod input;
 mod layout;
 mod notes;
+mod publication;
+mod rows;
 #[cfg(test)]
 mod tests;
 use super::{connection::Connection, search::fold, text_field::TextField};
@@ -17,6 +19,12 @@ use desktop::window::View;
 use diff::{Diff, Kind, Row};
 pub use notes::{Notebooks, Origin};
 use std::sync::{Arc, mpsc};
+
+#[derive(Clone, Copy)]
+pub struct Surface {
+    pub main: super::sidebar::Rect,
+    pub inspector: Option<super::sidebar::Rect>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -32,6 +40,9 @@ enum Action {
     PrevMatch,
     Clear,
     History,
+    Split,
+    Unified,
+    InlineNote(usize),
     Current,
     Branches,
     Commits,
@@ -54,6 +65,11 @@ enum Action {
     Next,
     Copy,
     Stage,
+    Commit,
+    Push,
+    Message,
+    Proceed,
+    Recheck,
     Cancel,
     Confirm,
     Draft,
@@ -64,6 +80,7 @@ enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Modal {
     None,
+    Publish,
     Confirm,
     Agent,
     Notes,
@@ -91,10 +108,14 @@ struct Pending {
 }
 
 pub struct Changes {
+    pub tab: u64,
+    pub tab_close: Option<super::sidebar::Rect>,
+    resume_at: Option<Bookmark>,
     pub id: u32,
     pub folder: String,
     pub connection: Connection,
     call: Call,
+    observed_branch: Option<String>,
     history: history::History,
     list: Option<List>,
     filtered: Vec<usize>,
@@ -103,6 +124,7 @@ pub struct Changes {
     pending: Option<Pending>,
     diff: Option<Arc<Diff>>,
     file: Option<File>,
+    requested_path:Option<String>,
     selected: Option<usize>,
     anchor: Option<usize>,
     dragging: bool,
@@ -110,10 +132,15 @@ pub struct Changes {
     review: notes::Review,
     from_notes: bool,
     rows: Vec<Row>,
+    display: rows::Display,
+    side_by_side: bool,
     columns: usize,
     scroll: f64,
     files_scroll: f64,
     modal: Modal,
+    publication: Option<Box<publication::Publication>>,
+    commit_draft: String,
+    pub changed: bool,
     agents: Vec<Provider>,
     agent: usize,
     hovering: Option<Action>,
@@ -124,6 +151,13 @@ pub struct Changes {
     notice: Option<String>,
 }
 
+struct Bookmark {
+    digest: [u8; 32],
+    line: usize,
+    selected: Option<usize>,
+    anchor: Option<usize>,
+}
+
 impl Changes {
     pub fn open(view: View, id: u32, folder: String, connection: Connection) -> Self {
         let mut ui = Self::new(id, folder, connection);
@@ -132,8 +166,12 @@ impl Changes {
     }
     fn new(id: u32, folder: String, connection: Connection) -> Self {
         Self {
+            tab: super::files::next_tab(),
+            tab_close: None,
+            resume_at: None,
             id,
             call: Call::list(id, &folder),
+            observed_branch: None,
             history: history::History::default(),
             folder,
             connection,
@@ -144,6 +182,7 @@ impl Changes {
             pending: None,
             diff: None,
             file: None,
+            requested_path:None,
             selected: None,
             anchor: None,
             dragging: false,
@@ -151,10 +190,15 @@ impl Changes {
             review: notes::Review::default(),
             from_notes: false,
             rows: vec![],
+            display: rows::Display::default(),
+            side_by_side: false,
             columns: 0,
             scroll: 0.,
             files_scroll: 0.,
             modal: Modal::None,
+            publication: None,
+            commit_draft: String::new(),
+            changed: false,
             agents: vec![],
             agent: 0,
             hovering: None,
@@ -166,8 +210,51 @@ impl Changes {
         }
     }
 
+    pub fn focus_path(&mut self, view:View, path:String) {
+        if self.call.historical(){ self.change_source(view,None); }
+        self.resume_at=None;
+        self.scope=None;
+        self.filter=TextField::default();
+        self.requested_path=Some(path);
+    }
+
     fn busy(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.call.applying())
+        self.pending.as_ref().is_some_and(|p| p.call.applying()) || self.writing()
+    }
+
+    pub fn can_switch(&self) -> bool {
+        !self.busy() && self.modal == Modal::None && !self.dragging && self.pressed.is_none()
+    }
+
+    /// Keep filters, the selected file and notes. Drop the file listing,
+    /// rendered diff, search results and workers when another tab is active.
+    /// Never restore a line selection over a different version of a patch.
+    pub fn shelve(&mut self) {
+        if let Some(d) = &self.diff {
+            self.resume_at = Some(Bookmark {
+                digest: d.patch.digest,
+                line: self.top_line(),
+                selected:self.selected,
+                anchor:self.anchor,
+            });
+        }
+        self.pending = None;
+        self.find.close();
+        self.list = None;
+        self.filtered = Vec::new();
+        self.clear_diff();
+        self.rows = Vec::new();
+        self.filter.clear_composing();
+        self.searching = false;
+        self.hovering = None;
+        self.notice = None;
+        self.history.shelve();
+        self.tab_close = None;
+    }
+
+    pub fn revisit(&mut self,view: View,branch:Option<&str>) {
+        self.observed_branch = branch.map(str::to_owned);
+        self.refresh(view);
     }
 
     fn request(&mut self, view: View, call: Call) {
@@ -207,6 +294,19 @@ impl Changes {
         view.request_frame()
     }
 
+    /// Refresh the working diff when a checkout switches branches. Leave
+    /// historical comparisons and pending notes alone. Close a staging
+    /// confirmation that no longer refers to the visible branch.
+    pub fn follow_branch(&mut self, view: View, branch: Option<&str>) {
+        let Some(branch) = branch else { return };
+        if self.observed_branch.as_deref() == Some(branch) || !matches!(self.modal, Modal::None | Modal::Confirm) {
+            return;
+        }
+        if self.observed_branch.replace(branch.into()).is_some() && !self.call.historical() {
+            self.refresh(view);
+        }
+    }
+
     fn refresh(&mut self, view: View) {
         if self.busy() {
             return;
@@ -229,11 +329,13 @@ impl Changes {
         self.dragging = false;
         self.anchor = None;
         self.rows.clear();
+        self.display=rows::Display::default();
         self.scroll = 0.;
         self.columns = 0;
     }
 
     pub fn wake(&mut self, view: View) {
+        self.poll_publication(view);
         self.poll_history(view);
         self.find_wake(view);
         let Some(p) = &self.pending else { return };
@@ -248,6 +350,13 @@ impl Changes {
         self.hovering = None;
         match result {
             Ok(Page::List(list)) => {
+                if let Some(path)=self.requested_path.take() {
+                    self.file=list.files.iter().find(|f|f.path==path).cloned();
+                    if self.file.is_none() {
+                        self.filter=TextField::new(path,false);
+                        self.notice=Some("This file has no current changes.".to_owned());
+                    }
+                }
                 self.list = Some(list);
                 self.refilter();
                 if self.filtered.is_empty() {
@@ -260,6 +369,14 @@ impl Changes {
             }
             Ok(Page::Patch(d)) => {
                 if self.file.as_ref() == Some(&d.patch.file) {
+                    if let Some(at) = &self.resume_at {
+                        if at.digest == d.patch.digest {
+                            self.anchor = at.anchor;
+                            self.selected = at.selected;
+                        } else {
+                            self.resume_at = None;
+                        }
+                    }
                     self.diff = Some(Arc::new(d));
                     if self.find.open {
                         self.scan(view);
@@ -269,6 +386,7 @@ impl Changes {
                 }
             }
             Ok(Page::Updated) => {
+                self.changed = true;
                 if let Some(f) = self.file.as_mut() {
                     f.staged = !f.staged;
                     self.notice = Some(format!(
@@ -356,20 +474,6 @@ impl Changes {
         self.clear_diff();
         self.request(view, call);
     }
-    fn prepare(&mut self, columns: usize) {
-        if self.columns == columns {
-            return;
-        }
-        let Some(d) = self.diff.as_ref() else { return };
-        let line = self
-            .rows
-            .get(self.scroll.floor() as usize)
-            .map_or(0, |row| row.line);
-        self.columns = columns;
-        self.rows = diff::wrap(&d.lines, columns);
-        self.scroll = self.rows.partition_point(|row| row.line < line) as f64;
-    }
-
     fn quote(&self) -> Result<String, &'static str> {
         self.snapshot().map(|n| n.quote)
     }
@@ -407,6 +511,10 @@ impl Changes {
             self.find.close()
         }
         match action {
+            Commit | Push if self.modal == Modal::None && !self.call.historical() => self.start_publication(view, action == Push),
+            Proceed if self.modal == Modal::Publish => self.send_publication(view, true),
+            Recheck if self.modal == Modal::Publish => self.send_publication(view, false),
+            Cancel if self.modal == Modal::Publish => self.cancel_publication(view),
             Close => return Outcome::Close,
             Files => {
                 self.detail = false;
@@ -477,17 +585,15 @@ impl Changes {
                 self.searching = false;
             }
             Save if self.modal == Modal::Edit => self.save_note(),
-            Edit(i) => self.edit(Some(i)),
+            Edit(i) | InlineNote(i) => self.edit(Some(i)),
+            Split | Unified => self.side_by_side = action == Split,
             Remove(i) if self.modal == Modal::Notes => self.remove_note(i),
             Undo => self.undo_remove(),
             Previous | Next => {
                 if let Some(d) = &self.diff
                     && !d.hunks.is_empty()
                 {
-                    let here = self
-                        .rows
-                        .get(self.scroll.floor() as usize)
-                        .map_or(0, |r| r.line);
+                    let here = self.top_line();
                     let index = self.selected.unwrap_or(here);
                     let h = if action == Next {
                         d.hunks
@@ -503,7 +609,7 @@ impl Changes {
                             .find(|&i| i < index)
                             .unwrap_or(*d.hunks.last().unwrap())
                     };
-                    self.scroll = self.rows.partition_point(|r| r.line < h) as f64;
+                    self.scroll = self.row_for_line(h) as f64;
                     self.select(h, false);
                     self.searching = false;
                 }

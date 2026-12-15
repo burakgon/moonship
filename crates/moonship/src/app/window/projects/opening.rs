@@ -1,0 +1,416 @@
+//! A launch reply names the terminal. The layout and screen arrive separately.
+//! Before all three agree, input may go to neither the previous terminal nor an
+//! intervening one. Never move it across a connection interruption.
+use super::*;
+use crate::app::{
+    card::{Paint, tint},
+    projects,
+};
+use pane::Input;
+
+const INPUT_WAIT: Duration = Duration::from_secs(3);
+const OPEN_WAIT: Duration = Duration::from_secs(15);
+
+// A split or helper can change the host's focus before its reply reaches
+// this window. When another launch supersedes it, keep only the receipt.
+// The earlier launch's input must never travel with the later one.
+enum EarlierFocus {
+    Waiting(mpsc::Receiver<Result<u32, String>>),
+    Selected(u32),
+}
+
+pub(in super::super) struct Opening {
+    route: Connection,
+    interruptions: u64,
+    label: String,
+    from: Option<u32>,
+    result: mpsc::Receiver<Result<u32, String>>,
+    target: Option<u32>,
+    selects_on_open: bool,
+    earlier: Vec<EarlierFocus>,
+    deadline: Instant,
+    held: Vec<Input>,
+    bytes: usize,
+}
+
+impl Opening {
+    fn superseded(mut self) -> Vec<EarlierFocus> {
+        // Bound a continuous run of shortcuts on a stalled connection.
+        // Unknown changes to focus still stop input delivery.
+        if self.earlier.len() == 32 {
+            self.earlier.remove(0);
+        }
+        if let Some(id) = self.target {
+            self.earlier.push(EarlierFocus::Selected(id));
+        } else if self.selects_on_open {
+            self.earlier.push(EarlierFocus::Waiting(self.result));
+        }
+        self.earlier
+    }
+
+    fn awaiting_focus(&mut self) -> bool {
+        let mut waiting = false;
+        self.earlier.retain_mut(|prior| {
+            if let EarlierFocus::Waiting(rx) = prior {
+                match rx.try_recv() {
+                    Ok(Ok(id)) => *prior = EarlierFocus::Selected(id),
+                    Err(mpsc::TryRecvError::Empty) => waiting = true,
+                    Err(mpsc::TryRecvError::Disconnected) | Ok(Err(_)) => return false,
+                }
+            }
+            true
+        });
+        waiting
+    }
+
+    fn expected(&self, focus: Option<u32>) -> bool {
+        focus == self.from
+            || self
+                .earlier
+                .iter()
+                .any(|f| matches!(f, EarlierFocus::Selected(id) if Some(*id) == focus))
+    }
+}
+
+impl Viewer {
+    pub(in super::super) fn opening(&self) -> bool {
+        // On a fresh profile the project list can arrive after the user
+        // entered Settings or opened a picker. Let the first shell finish
+        // behind that screen without taking its text, shortcuts or IME.
+        if self.blocking_dialog() || self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) {
+            return false;
+        }
+        self.project_actions.opening.is_some()
+            || self.project_actions.failure.is_some()
+            || self.fleet.connecting_to().is_some()
+    }
+
+    fn begin_opening(&mut self, view: View, label: String, selects_on_open: bool) -> mpsc::Sender<Result<u32, String>> {
+        let (tx, result) = mpsc::channel();
+        let interruptions = self.connection.interruptions();
+        let earlier = self
+            .project_actions
+            .opening
+            .take()
+            .or_else(|| self.project_actions.pressed_launch.take())
+            .filter(|job| {
+                self.connection.same(&job.route) && job.interruptions == interruptions && Instant::now() < job.deadline
+            })
+            .map(Opening::superseded)
+            .unwrap_or_default();
+        self.project_actions.opening = Some(Opening {
+            route: self.connection.clone(),
+            interruptions,
+            label,
+            from: self.bar.as_ref().and_then(Bar::focus),
+            result,
+            target: None,
+            selects_on_open,
+            earlier,
+            deadline: Instant::now() + OPEN_WAIT,
+            held: Vec::new(),
+            bytes: 0,
+        });
+        view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
+        view.request_frame();
+        tx
+    }
+
+    pub(in super::super) fn start_terminal(&mut self, view: View, request: Request, name: Option<&'static str>) {
+        let label = name.unwrap_or(match &request {
+            Request::Helper { .. } => "helper",
+            Request::Beside { .. } => "split",
+            _ => "terminal",
+        });
+        let selects = matches!(request, Request::Beside { .. } | Request::Helper { focus: true, .. });
+        let answer = self.begin_opening(view, label.into(), selects);
+        if self
+            .requests
+            .send((request, Some(Asker::Opened(answer, name))))
+            .is_err()
+        {
+            self.opening_failed(view, "Could not open terminal.");
+        }
+    }
+
+    pub(in super::super) fn open_workspace_tab(&mut self, view: View, id: String) {
+        let route = self.connection.clone();
+        let label = self
+            .bar
+            .as_ref()
+            .and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id))
+            .map(|ws| {
+                if ws.name.is_empty() || ws.name == ws.project {
+                    ws.project.clone()
+                } else {
+                    format!("{} · {}", ws.project, ws.name)
+                }
+            })
+            .unwrap_or_else(|| "terminal".into());
+        let tx = self.begin_opening(view, label, false);
+        let waker = view.waker();
+        if std::thread::Builder::new()
+            .name("open-project".into())
+            .spawn(move || {
+                let r = projects::request(&route, &["open", &id]).and_then(|body| {
+                    projects::read(&body)
+                        .and_then(|v| projects::number(&body, v.get("terminal")?))
+                        .ok_or_else(|| "Check this computer before opening another tab.".to_owned())
+                });
+                if tx.send(r).is_ok() {
+                    waker.wake();
+                }
+            })
+            .is_err()
+        {
+            self.opening_failed(view, "Could not open workspace.");
+        }
+    }
+
+    // Even the *next* Return may submit a draft that belongs to the old shell.
+    // Leave the guard in place until the user acknowledges or navigates.
+    pub(in super::super) fn opening_failed(&mut self, view: View, message: &str) {
+        self.project_actions.opening = None;
+        self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
+        view.request_frame();
+    }
+
+    pub(in super::super) fn opening_input(&mut self, view: View, event: &Event) -> bool {
+        let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
+        if press || matches!(event, Event::Focus(false) | Event::Close | Event::Command(_)) {
+            self.project_actions.pressed_launch = None;
+        }
+        if !self.opening() {
+            return false;
+        }
+        if self.project_actions.opening.is_some()
+            && matches!(event, Event::Command(n) if matches!(Command::numbered(*n),
+                Some(Command::NewTerminal | Command::NewPaneRight | Command::NewPaneBelow | Command::NewHelper)))
+        {
+            // Let begin_opening replace the pending launch, preserving
+            // any focus changes that are already in flight.
+            return false;
+        }
+        let escape = matches!(event, Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == ESCAPE);
+        let command = matches!(event, Event::Command(n) if !matches!(Command::numbered(*n),
+            Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::ToggleSidebar)));
+        if escape || command || press || matches!(event, Event::Close) {
+            let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
+            self.fleet.cancel_visit();
+            let pending = self.project_actions.opening.take();
+            if press
+                && !clicked_notice
+                && let Some(mut job) = pending
+            {
+                // A row can open its workspace on mouse-up. Cancel the input
+                // on press, but keep its receipt until this click finishes.
+                job.held.clear();
+                self.project_actions.pressed_launch = Some(job);
+            }
+            self.project_actions.failure = None;
+            view.request_frame();
+            return escape || clicked_notice;
+        }
+        if let Event::Key(key) = event
+            && key.kind == Some(KeyKind::Down)
+            && self.shortcut(view, key)
+        {
+            return true;
+        }
+        if self.fleet.connecting_to().is_some() || self.project_actions.failure.is_some() {
+            // There is no trusted input destination while dialing. Keep the
+            // requested visit, but never send these keys, even on success.
+            if self.project_actions.failure.is_none()
+                && (matches!(event, Event::Text(_) | Event::Paste(_) | Event::Drop { .. })
+                    || matches!(event, Event::Key(k) if k.kind == Some(KeyKind::Down)))
+            {
+                self.opening_failed(view, "Typed before connecting · nothing sent");
+            }
+            return matches!(
+                event,
+                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Drop { .. }
+            );
+        }
+        let Some(job) = &mut self.project_actions.opening else {
+            return false;
+        };
+        if matches!(event, Event::Focus(false) | Event::Visible(false)) && !job.held.is_empty() {
+            self.opening_failed(view, "Window left · input discarded");
+            return false;
+        }
+        let input = match event {
+            Event::Text(text) => Input::Keys(text.as_bytes().to_vec()),
+            Event::Paste(text) => Input::Paste(text.clone()),
+            Event::Key(key) => {
+                // Releasing the shortcut that created the tab isn't typing.
+                if job.held.is_empty() && key.kind != Some(KeyKind::Down) {
+                    return true;
+                }
+                Input::Physical(key.clone())
+            }
+            Event::Drop { .. } => {
+                self.opening_failed(view, "Wait for the terminal before dropping files.");
+                return true;
+            }
+            _ => return false,
+        };
+        if job.held.is_empty() {
+            job.deadline = job.deadline.min(Instant::now() + INPUT_WAIT);
+            view.waker().wake_after(INPUT_WAIT + Duration::from_millis(1));
+            view.request_frame();
+        }
+        job.bytes = job.bytes.saturating_add(input.size());
+        if job.held.len() >= 1024 || job.bytes > 8 << 20 {
+            self.opening_failed(view, "Input too large · nothing sent");
+        } else {
+            job.held.push(input);
+        }
+        true
+    }
+
+    pub(in super::super) fn settle_opening(&mut self, view: View) {
+        let Some(mut job) = self.project_actions.opening.take() else {
+            return;
+        };
+        if !self.connection.same(&job.route) {
+            view.request_frame();
+            return;
+        }
+        if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() {
+            self.opening_failed(view, "Disconnected · input discarded");
+            return;
+        }
+        if Instant::now() >= job.deadline {
+            self.opening_failed(view, "Timed out · check terminal before retrying");
+            return;
+        }
+        if job.awaiting_focus() {
+            self.project_actions.opening = Some(job);
+            return;
+        }
+        let focus = self.bar.as_ref().and_then(Bar::focus);
+        if job.target.is_none() {
+            match job.result.try_recv() {
+                Ok(Ok(id)) => {
+                    job.target = Some(id);
+                    // With no previous terminal the sidebar already displays
+                    // the first row, but the Core still needs an explicit focus.
+                    if (job.expected(focus) || job.from.is_none() && focus == Some(id))
+                        && self.requests.send((Request::Focus { id }, None)).is_err()
+                    {
+                        self.opening_failed(view, "Could not select new terminal.");
+                        return;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.project_actions.opening = Some(job);
+                    return;
+                }
+                Ok(Err(reason)) => return self.opening_failed(view, &reason),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return self.opening_failed(view, "Could not confirm terminal.");
+                }
+            }
+        }
+        if let Some(pane) = self
+            .panes
+            .get_mut(self.focused)
+            .filter(|p| Some(p.id) == job.target && lock(&p.live).accepting().is_some())
+        {
+            for input in job.held {
+                pane.queue(input);
+            }
+            view.request_frame();
+        } else if job.expected(focus) || focus == job.target {
+            self.project_actions.opening = Some(job);
+        } else {
+            self.opening_failed(view, "Focus changed · input discarded");
+        }
+    }
+
+    fn opening_area(&self) -> Rect {
+        let main = self.main_workspace();
+        let height = (self.glyphs.scale * 28.0).round() as i32;
+        self.bar
+            .as_ref()
+            .and_then(Bar::status_bar)
+            .map(|status| Rect {
+                x: main.x,
+                width: main.width,
+                ..status
+            })
+            .unwrap_or(Rect {
+                y: main.y + main.height - height,
+                height,
+                ..main
+            })
+    }
+
+    pub(in super::super) fn describe_opening(&self, rows: &mut String) {
+        if !self.opening() {
+            return;
+        }
+        let state = match &self.project_actions.opening {
+            _ if self.project_actions.failure.is_some() => "failed",
+            Some(job) if job.held.is_empty() => "waiting",
+            Some(_) => "holding",
+            None => "connecting",
+        };
+        rows.push_str(&format!("opening {state} {}\n", self.opening_area()));
+    }
+
+    pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {
+        if !self.opening() {
+            return;
+        }
+        let mut p = Paint {
+            marks,
+            scale: self.glyphs.scale,
+        };
+        let area = self.opening_area();
+        let chrome = self.theme.chrome;
+        let (message, key, color) = if let Some(reason) = &self.project_actions.failure {
+            (reason.clone(), "Esc  Return", chrome.status[4])
+        } else if let Some(job) = &self.project_actions.opening {
+            if job.held.is_empty() {
+                (format!("Opening {}…", job.label), "Esc  Return", chrome.secondary)
+            } else {
+                (
+                    format!("Input held for {}", job.label),
+                    "Esc  Discard",
+                    chrome.status[1],
+                )
+            }
+        } else {
+            let host = self.fleet.connecting_to().unwrap_or_default();
+            (
+                format!("Connecting to {host} · input paused"),
+                "Esc  Return",
+                chrome.secondary,
+            )
+        };
+        p.fill(area, 0., tint(chrome.card, 255));
+        p.fill(
+            Rect {
+                width: p.px(3.),
+                ..area
+            },
+            0.,
+            tint(color, 255),
+        );
+        let body = p.inset(area, 10., 0.);
+        let key = if body.width < p.px(256.) { "Esc" } else { key };
+        let gap = p.px(if key == "Esc" { 34. } else { 88. });
+        p.text(
+            Rect {
+                width: body.width - gap,
+                ..body
+            },
+            &message,
+            Style::Note,
+            Align::Start,
+            chrome.label,
+        );
+        p.text(body, key, Style::Note, Align::End, chrome.secondary);
+    }
+}

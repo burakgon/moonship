@@ -6,10 +6,13 @@ import android.content.Intent
 import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -24,15 +27,37 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SettingsScreen(fleet: Fleet) {
+    var notes by rememberSaveable { mutableStateOf(false) }
+    val state = rememberSaveableStateHolder()
+    if (notes) {
+        BackHandler { notes = false }
+        ReleaseNotes { notes = false }
+    } else state.SaveableStateProvider("settings") {
+        SettingsList(fleet) { notes = true }
+    }
+}
+
+@Composable
+private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
     val p = prefs
     val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     @Composable fun match(vararg keys: Int): Boolean {
         if (query.isBlank()) return true
         for (key in keys) if (t(key).contains(query.trim(), ignoreCase = true)) return true
         return false
     }
-    Page(t(R.string.settings), fleet::back) {
+    Page(t(R.string.settings), fleet::back, tools = {
+        if (p.unreadRelease) {
+            val shortcut = Modifier.testTag("release-unread")
+            if (largeText) Tool(G.Info, t(R.string.release_title), shortcut, active = true, onClick = openNotes)
+            else TextButton(onClick = openNotes, modifier = shortcut) {
+                Glyph(G.Info, size = 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(t(R.string.release_title), color = ink.tint)
+            }
+        }
+    }) {
         Field(query, t(R.string.search), icon = G.Search) { query = it }
         if (match(R.string.appearance, R.string.theme, R.string.theme_light, R.string.theme_oled, R.string.theme_dark)) {
             Section(t(R.string.appearance))
@@ -47,6 +72,13 @@ internal fun SettingsScreen(fleet: Fleet) {
                     Detail(t(key), icon = icon, hint = false,
                         end = { if (p.theme == name) Glyph(G.Check) }) { p.selectTheme(name) }
                 }
+            }
+        }
+        if (match(R.string.agents, R.string.agent_open_chat, R.string.agent_open_chat_hint)) {
+            Section(t(R.string.agents))
+            Group {
+                Toggle(t(R.string.agent_open_chat), p.openChat, Modifier.testTag("settings-open-chat"),
+                    subtitle = t(R.string.agent_open_chat_hint), icon = G.MessagesSquare) { p.toggle("openChat", it) }
             }
         }
         if (match(R.string.terminal, R.string.text_size, R.string.spacing, R.string.bright, R.string.blink, R.string.cursor)) {
@@ -126,11 +158,19 @@ internal fun SettingsScreen(fleet: Fleet) {
                 }
             }
         }
-        if (match(R.string.about, R.string.licenses, R.string.computers)) {
+        if (match(R.string.computers, R.string.manage_computers)) {
+            Group { Detail(t(R.string.manage_computers), icon = G.Laptop) { fleet.open(Panel.Computers) } }
+        }
+        val showNotes = match(R.string.about, R.string.release_title, R.string.release_github,
+            R.string.release_installed, R.string.release_offline_hint) || installedRelease.contains(query.trim(), ignoreCase = true)
+        val showLicenses = match(R.string.about, R.string.licenses)
+        if (showNotes || showLicenses) {
+            Section(t(R.string.about))
             Group {
-                Detail(t(R.string.manage_computers), icon = G.Laptop) { fleet.open(Panel.Computers) }
-                Rule()
-                Detail(t(R.string.licenses), subtitle = "Moonship " + BuildConfig.VERSION_NAME, icon = G.BookOpen) { fleet.open(Panel.Terms) }
+                if (showNotes) Detail(t(R.string.release_title), Modifier.testTag("settings-release"),
+                    subtitle = installedRelease, icon = G.Info, onClick = openNotes)
+                if (showNotes && showLicenses) Rule()
+                if (showLicenses) Detail(t(R.string.licenses), icon = G.BookOpen) { fleet.open(Panel.Terms) }
             }
         }
     }
@@ -156,7 +196,7 @@ internal fun Terms(fleet: Fleet) {
                 file.bufferedReader().use { it.readText() }
             }
         }
-        androidx.activity.compose.BackHandler { selected = null }
+        BackHandler { selected = null }
         Page(notices.first { it.second == name }.first, { selected = null }) {
             SelectionContainer { Text(text, fontSize = 13.sp, lineHeight = 18.sp) }
         }

@@ -44,6 +44,17 @@ pub fn directory(parent: &File, name: &str) -> io::Result<File> {
     open(parent, &component(name)?, FLAGS.1)
 }
 
+/// Reopen an absolute project folder without following a replacement
+/// link anywhere in the path, or blocking on a replacement pipe.
+pub fn folder(path: &std::path::Path) -> io::Result<File> {
+    let mut dir = File::open("/")?;
+    let parts = path.strip_prefix("/").map_err(|_| io::ErrorKind::InvalidInput)?;
+    for part in parts {
+        dir = directory(&dir, part.to_str().ok_or(io::ErrorKind::InvalidInput)?)?;
+    }
+    Ok(dir)
+}
+
 pub fn read(parent: &File, name: &str) -> io::Result<File> {
     open(parent, &component(name)?, 0)
 }

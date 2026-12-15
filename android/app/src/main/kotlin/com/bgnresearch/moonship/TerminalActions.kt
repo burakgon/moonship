@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
+import com.bgnresearch.moonship.bridge.Turn
 import java.net.URI
 import kotlinx.coroutines.launch
 
@@ -108,7 +109,55 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
         ) host.perform(request) else host.notice = R.string.target_changed
     }
     SessionTools(state.fleet, target, dismiss) {
-        Group {
+        val file = terminal.document
+        if (file != null) {
+            Group {
+                Detail(t(R.string.doc_open), Modifier.testTag("tools-open-file"), icon = G.TextSearch,
+                    enabled = terminal.canFindFiles && !file.saving) {
+                    dismiss()
+                    if (target.selected) state.fleet.open(ProjectFilesPage(terminal, workspace = state.fleet))
+                }
+                Rule()
+                Detail(visibleText(terminal.tabTitle), Modifier.testTag("tools-return-tab"),
+                    icon = if (terminal.showChat) G.MessagesSquare else G.SquareTerminal) {
+                    dismiss()
+                    if (target.selected) host.select(id)
+                }
+                Rule()
+                Detail(t(R.string.close_tab, visibleText(file.name)), Modifier.testTag("tools-close-file"),
+                    icon = G.X, enabled = !file.saving) {
+                    dismiss()
+                    if (target.selected && terminal.document === file) file.leaving = true
+                }
+            }
+            return@SessionTools
+        }
+        val chat = state.conversation?.takeIf { terminal.showChat && it.shown === terminal }
+        if (chat != null) Group {
+            Detail(t(R.string.agent_search), Modifier.testTag("tools-search-chat"), icon = G.Search) {
+                dismiss()
+                chat.dialog = AgentDialog.Search
+            }
+            Rule()
+            Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !chat.draft.sending) {
+                dismiss()
+                chat.dialog = AgentDialog.Expand
+            }
+            Rule()
+            Detail(t(R.string.terminal), Modifier.testTag("tools-show-terminal"), icon = G.SquareTerminal) {
+                dismiss()
+                if (target.selected) terminal.presentChat(false)
+            }
+            val current = chat.waiting ?: chat.history.lastOrNull { it.state == Turn.State.Running }
+            if (current != null) {
+                Rule()
+                Detail(t(R.string.stop), Modifier.testTag("tools-stop-chat"), icon = G.CircleStop, danger = true,
+                    subtitle = visibleText(current.question.summaryLine()), enabled = chat.ready) {
+                    dismiss()
+                    if (target.selected && current in chat.history) chat.plan(TurnAction.Stop, current)
+                }
+            }
+        } else if (!terminal.showChat) Group {
             Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
             Rule()
             Detail(t(R.string.terminal_find), icon = G.Search) { dismiss(); state.finding = target }
@@ -132,17 +181,21 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
         }
         Section(t(R.string.nav_window))
         Group {
-            Detail(t(R.string.new_terminal), subtitle = terminal.facts.folder, icon = G.Plus, enabled = target.valid) {
-                dismiss(); host.newTerminal(terminal.facts.folder)
+            Detail(t(R.string.new_terminal), subtitle = visibleText(terminal.workspaceFolder), icon = G.Plus,
+                enabled = target.valid && !host.projects.changing) {
+                dismiss()
+                if (target.valid) host.projects.newTerminal(state.fleet, terminal)
             }
             if (host.profile.isBridge) {
                 Rule()
                 Detail(t(R.string.split_right), icon = G.Columns2, enabled = canEdit) {
-                    perform(Request.beside(id, Side.Right, terminal.facts.folder))
+                    dismiss()
+                    host.projects.split(state.fleet, target, Side.Right)
                 }
                 Rule()
                 Detail(t(R.string.split_below), icon = G.Rows2, enabled = canEdit) {
-                    perform(Request.beside(id, Side.Down, terminal.facts.folder))
+                    dismiss()
+                    host.projects.split(state.fleet, target, Side.Down)
                 }
                 if (host.sessions.size > 1) {
                     Rule()
@@ -201,8 +254,8 @@ private fun ActionSheet(state: WorkspaceState, target: Target) {
                 }
             }
         }
-        Section(t(R.string.terminal_history))
-        Group {
+        if (!terminal.showChat) Section(t(R.string.terminal_history))
+        if (!terminal.showChat) Group {
             Detail(t(R.string.terminal_top), icon = G.ChevronsUp) { dismiss(); terminal.view?.scrollToTop() }
             Rule()
             Detail(t(R.string.terminal_prompt_prev), icon = G.ArrowUp) { dismiss(); terminal.view?.jumpPrompt(false) }

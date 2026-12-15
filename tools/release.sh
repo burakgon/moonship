@@ -5,7 +5,7 @@
 # them:
 #
 #   tools/release.sh 0.1.0              # into target/release-0.1.0
-#   PUBLISH=yes tools/release.sh 0.1.0 notes.md
+#   PUBLISH=yes tools/release.sh 0.1.0
 #
 # Needs that Developer ID in the keychain, and notarytool's credentials
 # kept as the profile moonship-notary (`xcrun notarytool store-credentials`).
@@ -27,8 +27,10 @@ fi
 out=$root/target/release-$version
 rm -rf "$out"
 mkdir -p "$out"
+python3 -I tools/release-notes.py "$version" >"$out/release-notes.md"
+notes=${notes:-$out/release-notes.md}
 
-cargo build --release -p moonship
+cargo build --locked --release -p moonship
 sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
 # The hardened runtime and a secure timestamp, as notarization requires.
@@ -84,7 +86,7 @@ xcrun stapler validate "$out/check/Moonship.app"
 rm -rf "$out/check"
 
 python3 -I tools/update-delta.py --feed "$version" "$trust"
-set -- "$out/Moonship.dmg" "$out/Moonship-$version.zip" "$compact" "$out/update.txt"
+set -- "$out/Moonship.dmg" "$out/Moonship-$version.zip" "$compact" "$out/update.txt" "$out/release-notes.md"
 for patch in "$out"/*.delta; do
     if [ -f "$patch" ]; then set -- "$@" "$patch"; fi
 done

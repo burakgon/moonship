@@ -1006,11 +1006,13 @@ static void present(Page *page) {
       [page focusLocation];
   }
   page.focusWhenShown = NO;
+  [page.capture reattach];
   if (page.markWhenShown) {
-    page.markWhenShown = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (page.nativeWindow.parentWindow)
+      if (page.markWhenShown && page.nativeWindow.parentWindow) {
+        page.markWhenShown = NO;
         [page perform:@"annotate"];
+      }
     });
   }
 }
@@ -1039,6 +1041,7 @@ static void hidePane(Page *page) {
   if (!page)
     return;
   page.focusWhenShown = NO;
+  page.markWhenShown = NO;
   detach(page);
   pane(page.anchor, PaneHide);
   focusTerminal();
@@ -1093,6 +1096,7 @@ static void observePage(Page *page) {
     return;
   Page *previous = current[@(self.anchor)];
   if (previous != self) {
+    previous.markWhenShown = NO;
     focus |= previous.nativeWindow.isKeyWindow;
     self.zoomed = previous.zoomed;
     self.standalone = previous.standalone;
@@ -1605,6 +1609,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     current = [NSMutableDictionary dictionary];
     testing = !strcmp(action, "bind-test");
     isolatedProfile = testing || !strcmp(action, "bind-window-test");
+    // Native hit tests briefly order the transparent parent on screen.
+    // Desktop clicks must pass through to the user's own windows.
+    if (testing)
+      terminal.window.ignoresMouseEvents = YES;
     pages = [NSMutableArray array];
     nextNumber = (int)arc4random_uniform(900000) + 100000;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -1812,7 +1820,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"anchor" : @(selected.anchor),
     @"picking" : @(selected.picking),
     @"recording" : @(selected.capture.recording),
+    @"capturing" : @(selected.capture.busy || selected.markWhenShown),
     @"draft" : @(selected.capture.draft),
+    @"reviewing" : @(selected.capture.reviewing),
     @"feedback" : @(selected.capture.feedback != nil),
     @"failure" : selected.capture.failure ?: @"",
     @"barHeight" : @(NSHeight(selected.strip.frame)),
@@ -1821,6 +1831,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"clicked" : @(clicked),
     @"firstMouse" : @([terminal acceptsFirstMouse:nil]),
     @"terminalResponder" : @(terminal.window.firstResponder == terminal),
+    @"ignoresDesktopMouse" : @(terminal.window.ignoresMouseEvents),
     @"started" : @(started),
     @"page" : @(selected.number),
     @"activity" : activityLabel(anchor, YES) ?: @"",

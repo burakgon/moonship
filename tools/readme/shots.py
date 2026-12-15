@@ -1,6 +1,6 @@
-"""The README's pictures of the App, in a home of its own: Agents in every
-Status, a Split of an Agent at work, a dev server and an Agent asking
-leave, the settings screen, the update’s pill and nested Helpers.
+"""Draw the README pictures in an isolated home. Show Projects beside a
+Split with an Agent at work, a dev server and a second Agent waiting for
+approval. Include the settings screen, the installed release notes and nested Helpers.
 Each is put in a window's frame by frame.swift.
 
 python3 -I tools/readme/shots.py target/release/moonship docs/images
@@ -19,36 +19,45 @@ import time
 
 BINARY, IMAGES = sys.argv[1], os.path.abspath(sys.argv[2])
 FRAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frame.swift")
-DIR = tempfile.mkdtemp(prefix="moonship-shots-")
+TEMP = tempfile.TemporaryDirectory(prefix="moonship-shots-")
+DIR = TEMP.name
 OUT = f"{DIR}/raw"
 os.makedirs(OUT)
 os.makedirs(f"{DIR}/home")
-# The App runs from a bundle of its own, so that it can tell of an update.
+# Use the same bundle shape as the release, isolated from the installed App.
 APP = f"{DIR}/Moonship.app"
 os.makedirs(f"{APP}/Contents/MacOS")
 shutil.copy(BINARY, f"{APP}/Contents/MacOS/moonship")
+version = subprocess.check_output([BINARY, "--version"], text=True).strip().split()[-1]
 with open(f"{APP}/Contents/Info.plist", "wb") as f:
     plistlib.dump({"CFBundleIdentifier": "com.bgnresearch.moonship", "CFBundleExecutable": "moonship",
-                   "CFBundleShortVersionString": "0.1.0", "CFBundlePackageType": "APPL"}, f)
+                   "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL"}, f)
 subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "com.bgnresearch.moonship", APP], check=True, capture_output=True)
 EXE = f"{APP}/Contents/MacOS/moonship"
-with open(f"{DIR}/update.txt", "w") as f:
-    f.write("version 0.2.0\nurl file:///nowhere/Moonship.zip\n")
-
 # Nothing of the agents set up on this Mac: the App looks for them where
 # these say.
 GONE = ("MOONSHIP_TERMINAL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME")
 ENV = {k: v for k, v in os.environ.items() if k not in GONE}
 ENV.update({"MOONSHIP_RUNTIME_DIR": f"{DIR}/run", "MOONSHIP_SETTINGS": f"{DIR}/config/settings",
-            "MOONSHIP_RESTORE": f"{DIR}/state/restore", "HOME": f"{DIR}/home", "SHELL": "/bin/sh",
-            "MOONSHIP_UPDATE_FEED": f"file://{DIR}/update.txt",
-            "MOONSHIP_UPDATE_TRUST": 'identifier "com.bgnresearch.moonship"'})
+            "MOONSHIP_RESTORE": f"{DIR}/state/restore", "HOME": f"{DIR}/home", "SHELL": "/bin/sh"})
 os.makedirs(f"{DIR}/config")
 with open(f"{DIR}/config/settings", "w") as f:
     f.write("updates = off\n")
 
 for folder in ("moonship", "site", "api"):
     os.makedirs(f"{DIR}/home/Developer/{folder}")
+
+
+# Give the explorer a small real catalog. All panes in the Split
+# belong to this folder. Other projects retain independent selections.
+repo = f"{DIR}/home/Developer/moonship"
+subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, env=ENV, check=True)
+for path in ("crates/app/src/renderer.rs", "crates/vt/src/lib.rs", "docs/adr/README.md",
+             "tools/test.sh", "Cargo.toml", "GLOSSARY.md", "LICENSE", "README.md"):
+    name = os.path.join(repo, path)
+    os.makedirs(os.path.dirname(name), exist_ok=True)
+    with open(name, "w") as f:
+        f.write("Moonship\n")
 
 
 def ms(*args, cwd=None):
@@ -107,7 +116,7 @@ server = ms("open", "--", "sh", "-c",
             f"  {G}➜{X}  Local:   {C}http://localhost:5173/{X}{N}  {G}➜{X}  Network: use --host to expose{N}{N}"
             f"{D}10:42:07{X} {C}[hmr]{X} update {D}/src/App.tsx{X}{N}"
             f"{D}10:42:31{X} {C}[hmr]{X} update {D}/src/components/Sidebar.tsx{X}{N}'; read x",
-            cwd=f"{DIR}/home/Developer/site")
+            cwd=repo)
 shell = ms("open", "--", "sh", "-c", "printf '\\033]0;zsh\\007'; read x", cwd=f"{DIR}/home/Developer/moonship")
 ms("join", server, claude, "right")
 ms("join", codex, server, "down")
@@ -143,7 +152,7 @@ try:
     while "pane" not in ask("describe"):
         assert time.time() < deadline, "the App showed no Pane"
         time.sleep(0.2)
-    assert ask("resize 1280 800") == "ok"
+    assert ask("resize 1530 800") == "ok"
     time.sleep(1.0)
     for theme in ("dark", "light", "oled"):
         assert ask(f"theme {theme}") == "ok"
@@ -152,20 +161,17 @@ try:
         assert ask("leave") == "ok"
         time.sleep(0.4)
         shot(f"{theme}-hero")
-    # Told of an update.
-    with open(f"{DIR}/config/settings", "w") as f:
-        f.write("updates = check\n")
-    time.sleep(0.8)
-    assert ask("check-updates") == "ok"
-    deadline = time.time() + 10
-    while ("update", "available") not in described():
-        assert time.time() < deadline, "no update was told"
-        time.sleep(0.2)
-    time.sleep(0.4)
+    # Show the actual installed history, with no check of the public feed.
+    assert ask("resize 880 730") == "ok"
+    assert ask("command 80") == "ok"
     for theme in ("dark", "light"):
         assert ask(f"theme {theme}") == "ok"
         time.sleep(0.6)
+        assert ("release", version) in described()
         shot(f"{theme}-update")
+    assert ask("command 7") == "ok"
+    assert ("notes", "installed") not in described()
+    assert ask("resize 1530 800") == "ok"
     # The settings screen, over the dark theme, with updates as they are by default.
     with open(f"{DIR}/config/settings", "w") as f:
         f.write("updates = download\n")
@@ -177,8 +183,7 @@ try:
     shot("dark-settings")
     print("describe:", ask("describe").replace("\\n", "\n"))
 
-    # A second opinion, with a test run of its own. A fresh window leaves
-    # the update demonstration behind.
+    # A second opinion, with a test run of its own, in a fresh window.
     app.stdin.close()
     app.wait(timeout=10)
     with open(f"{DIR}/config/settings", "w") as f:
@@ -203,7 +208,7 @@ try:
     ms("open", "--parent", opener, "--", "sh", "-c", r"printf '\033]0;Dev server\007'; read x")
     ms("focus", review)
     app = subprocess.Popen([EXE, "app", "--control"], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert ask("resize 1030 530") == "ok"
+    assert ask("resize 1260 570") == "ok"
     for theme in ("dark", "light"):
         assert ask(f"theme {theme}") == "ok"
         time.sleep(0.8)
@@ -216,15 +221,15 @@ finally:
         app.wait(timeout=10)
     subprocess.run([EXE, "shutdown"], env=ENV, capture_output=True, timeout=30)
 
-# Each in a window's frame: the whole window, and the Sidebar's head with
-# the update's pill.
+# Frame each captured window at its own aspect ratio.
 subprocess.run(["swiftc", "-O", FRAME, "-o", f"{DIR}/frame"], check=True)
-for raw, image, look, size in [("dark-hero", "hero-dark", "dark", []), ("light-hero", "hero-light", "light", []),
-                               ("dark-helpers", "helpers-dark", "dark", []), ("light-helpers", "helpers-light", "light", []),
-                               ("oled-hero", "oled", "dark", []), ("dark-settings", "settings", "dark", []),
-                               ("dark-update", "update-dark", "dark", ["0", "0", "258", "162"]),
-                               ("light-update", "update-light", "light", ["0", "0", "258", "162"])]:
-    width = "860" if size else "1600"
-    subprocess.run([f"{DIR}/frame", f"{OUT}/{raw}.png", f"{IMAGES}/{image}.png", look, width, *size], check=True)
+for raw, image, look in [
+    ("dark-hero", "hero-dark", "dark"), ("light-hero", "hero-light", "light"),
+    ("dark-helpers", "helpers-dark", "dark"), ("light-helpers", "helpers-light", "light"),
+    ("oled-hero", "oled", "dark"), ("dark-settings", "settings", "dark"),
+    ("dark-update", "update-dark", "dark"), ("light-update", "update-light", "light"),
+]:
+    width = "1320" if image.startswith("update-") else "1600"
+    subprocess.run([f"{DIR}/frame", f"{OUT}/{raw}.png", f"{IMAGES}/{image}.png", look, width], check=True)
     print(f"{IMAGES}/{image}.png", flush=True)
-shutil.rmtree(DIR)
+TEMP.cleanup()

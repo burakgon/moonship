@@ -9,16 +9,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub struct Call {
     terminal: u32,
     folder: Key,
+    saved: Option<Saved>,
     launch: Option<Launch>,
     browse: Option<Browse>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Saved {
+    id: String,
+    link: String,
+}
+
 impl Call {
     pub fn list(terminal: u32, folder: &str) -> Self {
         Self {
             terminal,
             folder: sys::sha256(folder.as_bytes()),
+            saved: None,
             launch: None,
             browse: None,
+        }
+    }
+    pub fn saved(id: &str, folder: &str, link: &str) -> Self {
+        Self {
+            saved: Some(Saved { id: id.into(), link: link.into() }),
+            ..Self::list(0, folder)
         }
     }
     pub fn browse(mut self, browse: Browse) -> Self {
@@ -36,6 +51,9 @@ impl Call {
     }
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.terminal).bytes(&self.folder);
+        if let Some(source) = &self.saved {
+            w.u32(4).str(&source.id).str(&source.link);
+        }
         if let Some(browse) = &self.browse {
             w.u32(3);
             browse.write(w);
@@ -56,11 +74,25 @@ impl Call {
     pub fn read(r: &mut Reader) -> Option<Self> {
         let terminal = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
-        let number = r.u32()?;
+        let mut number = r.u32()?;
+        let saved = if number == 4 {
+            let id = r.str()?;
+            let link = r.str()?;
+            number = r.u32()?;
+            if terminal != 0 || !crate::projects::valid_source(&id, &link)
+                || number > 2 || number == 1 && !link.is_empty()
+            {
+                return None;
+            }
+            Some(Saved { id, link })
+        } else {
+            None
+        };
         if number == 3 {
             return Some(Self {
                 terminal,
                 folder,
+                saved: None,
                 launch: None,
                 browse: Some(Browse::read(r)?),
             });
@@ -89,6 +121,7 @@ impl Call {
         Some(Self {
             terminal,
             folder,
+            saved,
             launch,
             browse: None,
         })
@@ -191,6 +224,9 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 InProject,
                 Broken,
                 Access,
+                Repository,
+                Save,
+                Capacity,
             ];
             let n = r.u32()?;
             Err(issues.into_iter().find(|i| *i as u32 == n)?)
@@ -318,8 +354,22 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     if jobs >= 4 {
         return Err(Issue::Busy);
     }
-    let folder = super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
-        .map_err(|_| Issue::Changed)?;
+    // Resolve a saved ID on this Core. Its directory outlives any shell,
+    // and a live shell can cd without changing its workspace.
+    let folder = if let Some(source) = &call.saved {
+        let folder = crate::projects::saved_folder(&mut core, &source.id).map_err(|_| Issue::Missing)?;
+        if sys::sha256(folder.as_bytes()) != call.folder || call.browse.is_some() {
+            return Err(Issue::Changed);
+        }
+        folder
+    } else if call.terminal == 0 && call.folder == sys::sha256(b"")
+        && call.browse.as_ref().is_some_and(|browse| !browse.here)
+    {
+        String::new()
+    } else {
+        super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
+            .map_err(|_| Issue::Changed)?
+    };
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -335,28 +385,37 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         return Ok(Answer::Folders(result));
     }
     let root = repository(Path::new(&folder)).map_err(|_| Issue::NotRepo)?;
+    if call.saved.is_some() && root != folder {
+        return Err(Issue::Changed);
+    }
+    if let Some(saved) = &call.saved && !saved.link.is_empty() {
+        crate::projects::check_link(&root, &saved.link).map_err(|_| Issue::Repository)?;
+    }
     let project = describe(&root, &home)?;
     let Some(plan) = call.launch else {
         return Ok(Answer::Project(project));
     };
-    let (mut argv, _, mut env) = cli::local_shell(&settings::current());
-    env.retain(|s| !s.starts_with("SSH_"));
-    if !plan.agent.is_empty() {
-        if !project.agents.contains(&plan.agent) {
-            return Err(Issue::Unavailable);
-        }
-        let path = directory::program(&plan.agent)
-            .filter(|p| p.is_absolute())
-            .ok_or(Issue::Unavailable)?;
-        argv = vec![path.to_str().ok_or(Issue::Unavailable)?.into()];
+    if !plan.agent.is_empty() && !project.agents.contains(&plan.agent) {
+        return Err(Issue::Unavailable);
     }
+    let (argv, env) = program(&plan.agent)?;
     match plan.target {
         Target::Existing(key) => {
             let c = checked(&root, &project, key)?;
             launch(&mut core, &c.path, argv, env).map(Answer::Opened)
         }
         Target::New { base, name } => {
+            if let Some(saved) = &call.saved {
+                let destination = format!("{}/{}", project.destination, name);
+                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.link)?;
+            }
             let created = create(&root, &project, &home, base, &name)?;
+            if let Some(saved) = call.saved {
+                let executable = if plan.agent.is_empty() { "" } else { &argv[0] };
+                return crate::projects::open_created(
+                    &mut core, &saved.id, created, &saved.link, &plan.agent, executable,
+                );
+            }
             match launch(&mut core, &created.path, argv, env) {
                 Ok(id) => Ok(Answer::Opened(id)),
                 Err(Issue::Launch) => Ok(Answer::Created(created)),

@@ -376,6 +376,11 @@ impl App {
         }
     }
     pub fn terminate(&self) {
+        // The first browser tab can enter Chromium's GLib loop inside
+        // ours. Ask it to return before leaving the outer GTK loop.
+        if let Some(s) = current() {
+            let _ = super::browser::call(s.overlay, "stop-loop");
+        }
         unsafe {
             g_main_loop_quit(self.0);
         }

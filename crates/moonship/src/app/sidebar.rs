@@ -2,10 +2,16 @@
 //! drawn down the left of the App's window; and which of them the Main
 //! area beside it shows.
 
+mod activity;
+pub(super) mod documents;
 mod compact;
 mod navigation;
 pub use navigation::Tool;
 mod helpers;
+mod projects;
+pub use projects::Target as ProjectTarget;
+mod tabs;
+mod status;
 pub(super) mod machines;
 
 use std::borrow::Cow;
@@ -64,8 +70,7 @@ pub enum Button {
     Fold(u32),
     Hide(u32),
     Detach(u32),
-    /// Installs an update, or fetches and installs it, or looks again for
-    /// one, using the pill in the header.
+    /// Review an update and its installation options.
     Update,
 }
 
@@ -76,7 +81,8 @@ impl Button {
             Button::Terminals => Icon::Prompt,
             Button::NewTerminal => Icon::Plus,
             Button::Computers => Icon::Computers,
-            Button::Commands | Button::Unread => Icon::Search,
+            Button::Commands => Icon::Palette,
+            Button::Unread => Icon::Search,
             Button::Update => Icon::Plus,
             Button::NewHelper(_) => Icon::NewHelper,
             Button::Browser(_) => Icon::Browser,
@@ -299,8 +305,6 @@ mod size {
     pub const ENTRY_X: f64 = 8.0;
     pub const ENTRY_DOT: f64 = 8.0;
     pub const PILL: f64 = 18.0;
-    /// The update's pill, on the head's line.
-    pub const UPDATE: f64 = 20.0;
     pub const PILL_X: f64 = 7.0;
     /// The Main area: its margin from the window's edges, and between two
     /// cards, its Terminals'; their corners; the header at the top of
@@ -450,6 +454,21 @@ pub enum Update {
 pub struct Bar {
     machines: machines::List,
     pub section: Option<Tool>,
+    pub inspector_hidden: bool,
+    pub inspector_width: f64,
+    pub projects: super::projects::Projects,
+    places: Vec<projects::Place>,
+    tabs: tabs::Strip,
+    documents: Vec<documents::Document>,
+    pub(super) inspector_section: Option<Tool>,
+    pub(super) console_chats: HashSet<u32>,
+    // Like the sidebar, reading positions belong to one live computer
+    // in one window. Never hold an inactive screen or subscription here.
+    reading: HashMap<u32, u64>,
+    pub(super) history: [bool; 2],
+    pub(super) chat_titles: HashMap<u32,String>,
+    pub(super) chat_questions: HashMap<u32,String>,
+    pub(super) chat_revision: Option<u64>,
     told: Shared,
     /// The Sidebar is put away: the Main area takes the window, under a
     /// strip the window's buttons sit in.
@@ -526,10 +545,8 @@ pub struct Bar {
     /// How wide each Status's name is written, in pixels: idle, working,
     /// blocked, done, error.
     words: [i32; 5],
-    /// Where an update stands, if it shows: a word for the tests, what the
-    /// pill says, whether a click does something, and how wide that is in
-    /// pixels, once measured.
-    update: Option<(&'static str, String, bool, i32)>,
+    /// A notice uses the slot that normally shows the installed release.
+    update: Option<(&'static str, String, bool)>,
 }
 
 impl Bar {
@@ -537,6 +554,19 @@ impl Bar {
         Bar {
             machines: machines::List::default(),
             section: None,
+            inspector_hidden: false,
+            inspector_width: 248.,
+            projects: Default::default(),
+            places: Vec::new(),
+            tabs: Default::default(),
+            documents: Vec::new(),
+            console_chats: HashSet::new(),
+            reading: HashMap::new(),
+            history: [false; 2],
+            inspector_section: None,
+            chat_titles: HashMap::new(),
+            chat_questions: HashMap::new(),
+            chat_revision: None,
             told,
             hidden: false,
             full_screen: false,
@@ -582,36 +612,27 @@ impl Bar {
         }
     }
 
+    pub fn read_notes(&mut self) {
+        if std::mem::take(&mut self.machines.unread) {
+            super::releases::mark_read();
+        }
+    }
+
     /// Shows where an update stands, or nothing: whether that changes
     /// what shows.
     pub fn show_update(&mut self, shown: Option<(&'static str, String, bool)>) -> bool {
-        let now = self.update.as_ref().map(|(word, text, active, _)| (*word, text.clone(), *active));
-        if now == shown {
-            return false;
-        }
-        self.update = shown.map(|(word, text, active)| (word, text, active, 0));
+        if self.update == shown { return false; }
+        self.update = shown;
         true
     }
 
-    /// The update's pill, left of +, if it shows: never over the window's
-    /// own buttons, its words cut short in a Sidebar too narrow for them.
-    fn update_pill(&self) -> Option<Rect> {
-        let px = |points: f64| (points * self.scale).round() as i32;
-        let (_, _, _, width) = self.update.as_ref().filter(|_| !self.shelved())?;
-        let end = self.button(Button::Commands).x - px(6.0);
-        let start = px(if self.full_screen { size::PAD } else { size::LIGHTS });
-        let (height, width) = (px(size::UPDATE), (width + 2 * px(size::PILL_X + 3.0)).min(end - start).max(0));
-        Some(Rect { x: end - width, y: px(self.button_line()) - height / 2, width, height })
+    fn version_slot(&self) -> Option<Rect> {
+        (!self.shelved()).then_some(self.machines.version)
     }
 
     /// Measures each Terminal's name and what its row calls its folder, as
     /// they change, and the Statuses' names, once.
     pub fn measure(&mut self, glyphs: &mut Glyphs) {
-        if let Some((_, text, _, width)) = &mut self.update
-            && *width == 0
-        {
-            *width = (glyphs.width(text, Style::Note) * self.scale).ceil() as i32;
-        }
         if self.measured {
             return;
         }
@@ -658,7 +679,9 @@ impl Bar {
     fn header_workspace(&self, shown: &Shown, end: i32) -> Option<(Button, Rect)> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let header = shown.header;
-        if self.conversation(shown.id) || header.height < px(22.) { return None; }
+        if self.tab_header(shown) || self.tabs.local || self.conversation(shown.id) || header.height < px(22.) {
+            return None;
+        }
         let text = self.header_text_x(header);
         let gap = px(size::FOLDER_GAP);
         let name = self.names.get(&shown.id)?.2;
@@ -747,7 +770,7 @@ impl Bar {
     fn head_buttons(&self) -> impl Iterator<Item = Button> {
         BUTTONS
             .into_iter()
-            .filter(|b| !self.shelved() && (*b == Button::Commands || self.update.is_none()) && (*b != Button::Computers || self.width >= 174.0))
+            .filter(|b| !self.shelved() && (*b != Button::Computers || self.width >= 174.0))
     }
 
     fn button(&self, button: Button) -> Rect {
@@ -829,16 +852,26 @@ impl Bar {
     /// The button at a pixel of the window, of those shown: at the head,
     /// in a card's header, or in the row under the pointer.
     pub fn button_at(&self, x: f64, y: f64) -> Option<Button> {
+        if let Some(button) = self.status_button(x, y) {
+            return Some(button);
+        }
+        if let Some((tool, _)) = self.empty_projects().into_iter().flatten().find(|(_, r)| r.contains(x, y)) {
+            return Some(Button::Tool(tool));
+        }
         if self.compact() && let Some((button, _)) = self.compact_actions().find(|(_, rect)| rect.contains(x, y)) {
             return Some(button);
         }
-        let head = self.head_buttons().map(|button| (button, self.button(button)));
-        let row = self.pointed_row().map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
-        let update = self.update_pill().filter(|_| self.update.as_ref().is_some_and(|(_, _, active, _)| *active)).map(|pill| (Button::Update, pill));
+        let mut head = self.head_buttons().map(|button| (button, self.button(button)));
+        let row = self.pointed_row().filter(|_| !self.project_mode()).map(|line| (Button::RowClose(line.id), self.row_close(line.id, line.rect)));
+        if self.version_slot().is_some_and(|r| r.contains(x,y)) {
+            return Some(Button::Update);
+        }
+        if !self.shelved() && let Some((button, _)) = self.navigation().find(|(_, r)| r.contains(x, y)) {
+            return Some(button);
+        }
         if self.owns(x) {
-            if let Some((button,_)) = self.navigation().find(|(_, r)| r.contains(x,y)) { return Some(button); }
             if self.in_head(y) {
-                return head.chain(update).find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
+                return head.find(|(_, rect)| rect.contains(x, y)).map(|(button, _)| button);
             }
             if y >= f64::from(self.list_bottom()) { return None; }
             if self.unread_button().is_some_and(|r| r.contains(x, y)) {
@@ -848,7 +881,11 @@ impl Bar {
                 return Some(button);
             }
             let line = self.lines.iter().find(|line| y >= f64::from(line.rect.y) && y < f64::from(line.rect.y + line.rect.height))?;
+            if self.project_mode() { return None; }
             return self.fold_rect(line).filter(|rect| rect.contains(x, y)).map(|_| Button::Fold(line.id));
+        }
+        if self.tabs.bounds.is_some_and(|r| r.contains(x, y)) {
+            return self.tabs.actions.iter().find_map(|(button, r)| r.contains(x, y).then_some(*button));
         }
         let shown = self.shown.iter().rev().find(|shown| shown.part.contains(x, y))?;
         if !shown.header.contains(x, y) && !self.conversation(shown.id) {
@@ -872,7 +909,9 @@ impl Bar {
     /// and the row under it, and the button it is over.
     pub fn point_at(&mut self, at: Option<(f64, f64)>) -> bool {
         let grip = |point: Option<(f64,f64)>| point.and_then(|(x,y)| self.browsers.slots.iter().find(|s| s.divider.contains(x,y)).map(|s| s.id));
-        let moved = grip(self.pointer) != grip(at);
+        let place = |p:Option<(f64,f64)>| p.and_then(|(x,y)| self.project_hover(x,y));
+        let tab = |p:Option<(f64,f64)>| p.and_then(|(x,y)| self.tab_at(x,y));
+        let moved = grip(self.pointer) != grip(at) || place(self.pointer) != place(at) || tab(self.pointer) != tab(at);
         let over = self.pointer.and_then(|(x, y)| self.machine_at(x, y));
         let before = self.pointed();
         self.pointer = at;
@@ -1002,6 +1041,9 @@ impl Bar {
     fn card_buttons(&self, shown: &Shown) -> Vec<(Button, Rect)> {
         let px = |points: f64| (points * self.scale).round() as i32;
         let (header, side) = (shown.header, px(size::CARD_BUTTON));
+        if self.tab_header(shown) {
+            return self.tabs.actions.clone();
+        }
         if header.height < side {
             return Vec::new();
         }
@@ -1011,6 +1053,15 @@ impl Bar {
         let id = shown.id;
         let actions: &[Button] = if self.parent(id).is_some() {
             &[Button::Hide(id), Button::Browser(id), Button::Detach(id), Button::NewHelper(id), Button::Review(id)]
+        } else if self.tabs.local && !self.conversation(id) {
+            &[
+                Button::Close(id),
+                Button::Below(id),
+                Button::Right(id),
+                Button::NewTerminal,
+                Button::Browser(id),
+                Button::NewHelper(id),
+            ]
         } else {
             &[Button::Close(id), Button::Browser(id), Button::Below(id), Button::Right(id), Button::NewHelper(id), Button::Review(id)]
         };
@@ -1033,9 +1084,9 @@ impl Bar {
             end -= width;
         }
         let width = px(142.0);
-        if self.facts.get(&id).is_some_and(|f| f.conversation) && end - width >= text_x + px(90.0) + reserve {
+        if self.conversation(id) && self.console_chats.contains(&id) && end - width >= text_x + px(90.0) + reserve {
             buttons.push((Button::Mode(id), Rect { x: end - width - px(4.0), y: header.y + (header.height - side) / 2, width, height: side }));
-        } else if end - px(92.0) >= text_x + px(136.0) + reserve {
+        } else if !self.tabs.local && end - px(92.0) >= text_x + px(136.0) + reserve {
             buttons.push((Button::Agents(id), Rect { x: end - px(92.0), y: header.y + (header.height - side) / 2, width: px(88.0), height: side }));
         }
         buttons
@@ -1132,7 +1183,7 @@ impl Bar {
     pub fn end_drag(&mut self) -> (Vec<Request>, Option<u32>) {
         let Some(drag) = self.drag.take() else { return (Vec::new(), None) };
         let id = drag.id;
-        if self.owns(drag.at.0) && !matches!(drag.drop, Some(Drop::Pane { .. })) {
+        if !self.project_mode() && self.owns(drag.at.0) && !matches!(drag.drop, Some(Drop::Pane { .. })) {
             self.drawn.insert(id, (drag.at.0 - drag.grab.0, drag.at.1 - drag.grab.1));
         }
         let anchor = self.browsers.anchor(id);
@@ -1241,6 +1292,19 @@ impl Bar {
 
     /// Where a Terminal dragged goes, let go of at a pixel of the window.
     fn drop_at(&self, drag: &Drag, (x, y): (f64, f64)) -> Option<Drop> {
+        if self.project_mode() {
+            // A workspace row represents a location, never a move or
+            // split target. Dropping on a header only reorders tabs.
+            if self.owns(x) {
+                return None;
+            }
+            if self.tabs.bounds.is_some_and(|head| head.contains(x, y)) {
+                return self.tab_slot(drag, (x, y)).map(|(at, _)| Drop::Row { at });
+            }
+            return self
+                .drop_on_pane(drag.id, (x, y))
+                .filter(|d| matches!(*d,Drop::Pane{target,..} if self.same_workspace(drag.id,target)));
+        }
         if !self.owns(x) {
             return self.drop_on_pane(drag.id, (x, y));
         }
@@ -1274,8 +1338,21 @@ impl Bar {
                 .sidebar
                 .focus
                 .is_some_and(|id| self.sidebar.contains(id));
+        let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        self.reading.retain(|id, _| self.sidebar.contains(*id));
         self.browsers.retain(|id| self.sidebar.contains(id));
+        if projects_changed
+            || self.facts.len() != told.facts.len()
+            || self.facts.keys().any(|id| !told.facts.contains_key(id))
+            || self.projects.bots.iter().any(|bot| {
+                bot.terminal != 0
+                    && self.facts.get(&bot.terminal).map(|f| &f.status)
+                        != told.facts.get(&bot.terminal).map(|f| &f.status)
+            })
+        {
+            self.projects.refresh();
+        }
         self.facts.clone_from(&told.facts);
         self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
@@ -1341,7 +1418,9 @@ impl Bar {
         } else {
             (self.side(), px(size::MARGIN))
         };
-        Rect { x, y, width: (self.size.0 as i32 - x - px(size::MARGIN)).max(1), height: (self.size.1 as i32 - y - px(size::MARGIN)).max(1) }
+        let end = self.inspector().map_or(self.size.0 as i32, |r| r.x);
+        let bottom = self.status_bar().map_or(self.size.1 as i32 - px(size::MARGIN), |r| r.y);
+        Rect { x, y, width: (end - x - px(size::MARGIN)).max(1), height: (bottom - y).max(1) }
     }
 
     /// The Helpers Terminal `id` opened, that are still open.
@@ -1353,6 +1432,13 @@ impl Bar {
     /// it, if it told one.
     pub fn works_in(&self, id: u32) -> Option<&str> {
         self.facts.get(&id).map(|facts| facts.folder.as_str()).filter(|folder| !folder.is_empty())
+    }
+
+    pub fn abbreviate(&self, path: &str) -> String {
+        std::path::Path::new(path).strip_prefix(&self.home).ok().filter(|_| !self.home.is_empty()).map_or_else(
+            || path.to_owned(),
+            |tail| if tail.as_os_str().is_empty() { "~".into() } else { format!("~/{}", tail.display()) },
+        )
     }
 
     pub fn folder_label(&self, id: u32) -> String {
@@ -1453,6 +1539,16 @@ impl Bar {
         let groups = self.groups();
         let at = groups.iter().position(|(_, ids)| key.is_some_and(|k| ids.contains(&k))).map_or(groups.len(), |i| i + 1);
         self.browsers.detach(id, at);
+    }
+
+    pub(super) fn park_reading(&mut self, id: u32, top: Option<u64>) {
+        if let Some(top) = top && self.sidebar.contains(id) {
+            self.reading.insert(id, top);
+        }
+    }
+
+    pub(super) fn take_reading(&mut self, id: u32) -> Option<u64> {
+        self.reading.remove(&id)
     }
 
     pub fn ids(&self) -> Vec<u32> {
@@ -1683,8 +1779,14 @@ impl Bar {
     /// Lays out the Main area: the focused row, its Panes divided as its
     /// shares say, or the zoomed Pane alone.
     fn lay_out_main(&mut self) {
-        let px = |points: f64| (points * self.scale).round() as i32;
-        let area = self.main_area();
+        let scale = self.scale;
+        let px = |points: f64| (points * scale).round() as i32;
+        let mut area = self.main_area();
+        if let Some(file) = self.file_dock() {
+            area.width=file.x-area.x-px(size::GUTTER).max(1);
+        }
+        self.arrange_tabs(&mut area);
+        self.dock_file_tabs();
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
         let selected = self.focus();
         let focus = selected.map(|id| self.sidebar.helpers.root(id));
@@ -1734,11 +1836,24 @@ impl Bar {
             })
             .collect();
         self.dividers = dividers;
+        self.per_pane_tabs();
     }
 
     /// Lays the rows out for a window `size` pixels, `scale` pixels to a
     /// point.
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64) {
+        // Keep the current job in view as the window shrinks. Scrolling
+        // away from it deliberately should not snap the list back.
+        if self.reveal.is_none()
+            && self.drag.is_none()
+            && (self.size.1 != size.1 || self.scale != scale)
+            && let Some(id) = self.focus()
+            && self.lines.iter().any(|line| {
+                line.id == id && line.rect.y < self.list_bottom() && line.rect.y + line.rect.height > self.list_top()
+            })
+        {
+            self.reveal = Some(id);
+        }
         // At another scale, what was measured in pixels is measured anew.
         if scale != self.scale {
             self.folders.clear();
@@ -1747,6 +1862,10 @@ impl Bar {
             self.words = [0; 5];
         }
         (self.size, self.scale) = (size, scale);
+        self.places.clear();
+        if let Some(id) = self.focus() {
+            self.projects.remember(id);
+        }
         // Put away, the Sidebar lays out no row, which no click finds then.
         if self.shelved() {
             (self.strip, self.entries, self.lines, self.slots, self.rule, self.room) = (None, Vec::new(), Vec::new(), Vec::new(), None, None);
@@ -1755,11 +1874,26 @@ impl Bar {
         }
         let px = |points: f64| (points * scale).round() as i32;
         let (mut lines, mut slots, mut rule, mut room) = (Vec::new(), Vec::new(), None, None);
-        let left = px(size::PAD);
-        let width = self.side() - 2 * left;
+        let left = self.rail_width() + px(size::PAD);
+        let width = self.side() - px(size::PAD) - left;
         let side = self.side();
         let mut y = self.machines.begin(side, size.1 as i32, scale);
         let folded = self.machines.folded();
+        if self.project_mode() {
+            self.strip = None;
+            self.entries.clear();
+            self.rule = None;
+            self.room = None;
+            self.slots.clear();
+            self.lines.clear();
+            if !folded {
+                y = self.project_list(Rect { x: left, y, width, height: 0 });
+            }
+            let bottom = self.machines.end(y, side, scale);
+            self.position_list(bottom);
+            self.lay_out_main();
+            return;
+        }
         // Leave room for the actual terminals, even with a full backlog.
         let (mut strip, mut entries) = (None, Vec::new());
         let waiting = if folded || self.section == Some(Tool::Agents) { Vec::new() } else { self.attention() };
@@ -1894,14 +2028,7 @@ impl Bar {
     /// A Terminal's icon, and its color: a working Agent's arc turning,
     /// another Agent's star, any other program's prompt.
     fn icon(&self, id: u32, theme: &Theme) -> (Icon, Rgb) {
-        if self.browsers.anchor(id).is_some() {
-            return (Icon::Browser, theme.chrome.status[1]);
-        }
-        match self.status(id) {
-            Some(status) if self.working(id) => (Icon::Spinner(self.spin), theme.chrome.status[status]),
-            Some(_) => (Icon::Agent, theme.chrome.secondary),
-            None => (Icon::Prompt, theme.chrome.secondary),
-        }
+        activity::status_icon(self.status(id), self.guessed(id), self.browsers.anchor(id).is_some(), self.spin, theme)
     }
 
     /// What a Terminal's row shows, drawn at `rect` over `under`: over the
@@ -1953,7 +2080,13 @@ impl Bar {
         if self.agent(id).is_some() {
             marks.push(filled(tile, size::TILE_RADIUS, chrome.tile));
         }
-        let (icon, [r, g, b]) = self.icon(id, theme);
+        // This row already has a colored status badge. Keep the glyph
+        // neutral so the dotted outline remains distinct from a report.
+        let (icon, [r, g, b]) = if self.status(id).is_some() && !self.working(id) && self.browsers.anchor(id).is_none() {
+            (Icon::Agent, chrome.secondary)
+        } else {
+            self.icon(id, theme)
+        };
         let (width, height) = icons::size(icon);
         marks.push(Mark::Icon { icon, x: tile.x + (tile.width - px(width)) / 2, y: tile.y + (tile.height - px(height)) / 2, color: [r, g, b, 255] });
         // The Agent's Status, unless its arc shows it: a dot on the
@@ -2093,6 +2226,9 @@ impl Bar {
         card_face(shown.part, self.scale, theme, marks);
         self.draw_footer(shown, theme, marks);
         let header = shown.header;
+        if self.tab_header(shown) {
+            return;
+        }
         if !self.conversation(shown.id) && header.height >= px(size::HEADER) {
             let rule = Rect {x:header.x+px(12.),y:header.y+header.height,width:header.width-px(24.),height:px(0.5).max(1)};
             marks.push(super::card::filled(rule,0.,self.scale,chrome.rule));
@@ -2129,12 +2265,19 @@ impl Bar {
         if self.in_head(y) || y >= f64::from(self.list_bottom()) {
             return None;
         }
+        if self.project_mode() {
+            return self.project_terminal_at(x, y);
+        }
         self.lines.iter().find(|line| line.rect.contains(x, y)).map(|line| line.id)
     }
 
     /// Whether a pixel of the window is the Sidebar's.
     pub fn owns(&self, x: f64) -> bool {
         !self.shelved() && x < f64::from(self.side())
+    }
+
+    pub(super) fn native_chat(&self, id: u32) -> bool {
+        self.conversation(id) && !self.console_chats.contains(&id)
     }
 
     pub fn conversation(&self, id: u32) -> bool {
@@ -2157,6 +2300,7 @@ impl Bar {
     /// program set, else the program's name.
     pub fn untitled(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
+            Some(facts) if facts.conversation && let Some(title) = self.chat_titles.get(&id) => Cow::Borrowed(title),
             Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
@@ -2217,9 +2361,17 @@ impl Bar {
             i += rows.len();
             let (first, last) = (rows[0], rows[rows.len() - 1]);
             let reach = px(size::GROUP);
-            let group = Rect { x: px(size::PAD), y: first.y - reach, width: self.side() - 2 * px(size::PAD), height: last.y + last.height - first.y + 2 * reach };
+            let group = Rect {
+                x: self.rail_width() + px(size::PAD),
+                y: first.y - reach,
+                width: self.side() - self.rail_width() - 2 * px(size::PAD),
+                height: last.y + last.height - first.y + 2 * reach,
+            };
             marks.push(rect(group, size::GROUP_RADIUS, chrome.group));
         }
+        if self.project_mode() {
+            self.project_marks(theme, &mut marks);
+        } else {
         let grouped = blend(chrome.window, chrome.group);
         self.tree_marks(theme, &mut marks);
         for line in &self.lines {
@@ -2227,6 +2379,7 @@ impl Bar {
             if at.y < self.size.1 as i32 && at.y + at.height > self.list_top() {
                 self.row(line.id, at, if line.split.is_some() { grouped } else { chrome.window }, theme, &mut marks);
             }
+        }
         }
         if !self.shelved() {
             self.machine_marks(theme, &mut marks);
@@ -2238,9 +2391,9 @@ impl Bar {
         if !self.shelved() {
             self.navigation_marks(theme, &mut marks);
         }
-        if cfg!(target_os = "linux") && !self.shelved() && self.update.is_none() {
-            marks.push(Mark::Label { text: Cow::Borrowed("Terminals"), style: Style::Heading,
-                x: px(16.), y: px(self.button_line() + 4.5), width: (self.side() - px(90.)).max(0) as u16, align: Align::Start, color: chrome.label });
+        if cfg!(target_os = "linux") && !self.shelved() {
+            marks.push(Mark::Label { text: Cow::Borrowed("Moonship"), style: Style::Heading,
+                x: px(16.), y: px(self.button_line() + 4.5), width: (self.side() - px(135.)).max(0) as u16, align: Align::Start, color: chrome.label });
         }
         for (button, at) in self.compact_actions() {
             self.button_mark(button, at, theme, &mut marks);
@@ -2248,23 +2401,22 @@ impl Bar {
         for button in self.head_buttons() {
             self.button_mark(button, self.button(button), theme, &mut marks);
         }
-        // An update's pill, in the working Status's color, as Status pills
-        // are drawn: deeper under the pointer, when a click does something.
-        if let (Some(pill), Some((_, text, active, _))) = (self.update_pill(), &self.update) {
-            let [r, g, b] = chrome.status[1];
-            let over = *active && self.pointer.is_some_and(|(x, y)| pill.contains(x, y));
-            marks.push(rect(pill, size::UPDATE / 2.0, [r, g, b, if over { 0x55 } else { 0x2e }]));
-            let color = if *active { [r, g, b] } else { chrome.secondary };
-            // Its words in the room inside its padding, and the pixel each
-            // side antialiasing draws beyond.
-            let pad = px(size::PILL_X + 3.0) - 1;
-            marks.push(Mark::Label { text: Cow::Borrowed(text), style: Style::Note, x: pill.x + pad, y: pill.y + px(size::UPDATE / 2.0 + 4.0), width: (pill.width - 2 * pad).max(0) as u16, align: Align::Center, color });
-        }
         for shown in &self.shown {
             if self.parent(shown.id).is_none() {
                 self.card(shown, theme, &mut marks);
             }
         }
+        self.tab_marks(theme, &mut marks);
+        if let Some(panel) = self.file_dock() {
+            card_face(panel, self.scale, theme, &mut marks);
+            if let Some(grip)=self.file_divider() {
+                let over=self.pointer.is_some_and(|(x,y)|grip.contains(x,y));
+                let [r,g,b]=if over {theme.accent()} else {chrome.secondary};
+                let handle=Rect{x:grip.x+(grip.width-px(3.))/2,y:grip.y+(grip.height-px(34.))/2,width:px(3.),height:px(34.)};
+                marks.push(rect(handle,1.5,[r,g,b,if over {255} else {120}]));
+            }
+        }
+        self.draw_documents(&mut super::card::Paint{marks:&mut marks,scale:self.scale},theme);
         for divider in &self.dividers {
             let d = divider.rect;
             let pointed = self.pointer.is_some_and(|(x,y)| d.contains(x,y));
@@ -2323,6 +2475,11 @@ impl Bar {
                 let [r, g, b] = theme.cursor;
                 marks.push(Mark::Rect { x: zone.x, y: zone.y, width: zone.width.max(0) as u16, height: zone.height.max(0) as u16, radius: px(8.0) as u16, color: [r, g, b, 0x33] });
             }
+            if let Some((_,line)) = self.tab_slot(&drag,drag.at) {
+                let [r,g,b]=theme.cursor;
+                marks.push(Mark::Rect {x:line.x,y:line.y,width:line.width as u16,height:line.height as u16,radius:0,color:[r,g,b,255]});
+                return marks;
+            }
             // The row taken up, under the pointer, casting a shadow.
             let rect = Rect { x: (drag.at.0 - drag.grab.0).round() as i32, y: (drag.at.1 - drag.grab.1).round() as i32, width: drag.size.0, height: drag.size.1 };
             let (width, height, radius) = (rect.width.max(0) as u16, rect.height.max(0) as u16, px(size::ROW_RADIUS) as u16);
@@ -2348,7 +2505,17 @@ impl Bar {
             text += &format!("button unread {button}\n");
         }
         if !self.shelved() {
+            if let Some(rail) = self.rail() {
+                text += &format!("rail left {rail}\n");
+            }
+            if let Some(panel) = self.inspector() {
+                text += &format!("inspector right {panel}\n");
+            }
+            if let Some(status) = self.status_bar() {
+                text += &format!("status-bar window {status}\n");
+            }
             self.machines.describe(&mut text);
+            self.describe_projects(&mut text);
             for (button, rect) in self.navigation() {
                 text += &format!("button {} {rect}\n", button.name());
             }
@@ -2360,9 +2527,13 @@ impl Bar {
         for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
         }
-        // `update <stage> ...`: the update's pill, by where the update stands.
-        if let (Some(pill), Some((word, ..))) = (self.update_pill(), &self.update) {
-            text += &format!("update {word} {pill}\n");
+        if let Some(slot) = self.version_slot() {
+            if let Some((stage, ..)) = &self.update {
+                text += &format!("update {stage} {slot}\n");
+            } else {
+                let state = if self.machines.unread { "unread" } else { "read" };
+                text += &format!("whats-new {state} {slot} {}\n", env!("CARGO_PKG_VERSION"));
+            }
         }
         // `edge sidebar ...`: the Sidebar's edge, dragged to make it wider
         // or narrower.
@@ -2378,6 +2549,10 @@ impl Bar {
             } else {
                 text += &format!("row {} {}\n", line.id, line.rect);
             }
+        }
+        self.describe_tabs(&mut text);
+        if let Some(context) = self.status_line() {
+            context.describe(&mut text);
         }
         if let Some(id) = self.browsers.active {
             text += &format!("browser-focus {id}\n");
@@ -2434,7 +2609,10 @@ impl Bar {
         }
         // Where a Terminal being dragged would go: `drop <position> ...`.
         match self.drag.and_then(|drag| drag.drop) {
-            Some(Drop::Row { at }) => text += &format!("drop {at} {}\n", self.room.unwrap_or_default()),
+            Some(Drop::Row { at }) => {
+                let line = self.drag.and_then(|drag| self.tab_slot(&drag, drag.at)).map(|(_, r)| r);
+                text += &format!("drop {at} {}\n", line.or(self.room).unwrap_or_default());
+            }
             // Beside a Pane: `drop <id>.<side> ...`.
             Some(Drop::Pane { target, side, zone }) => text += &format!("drop {target}.{} {zone}\n", side_name(side)),
             None => {}
@@ -2554,7 +2732,7 @@ mod tests {
     #[test]
     fn search_finds_the_named_terminal_without_reading_the_common_parent_folder() {
         use crate::app::connection::Connection;
-        use crate::app::switcher::{Switcher, Terminal};
+        use crate::app::switcher::{Destination, Jump, Switcher};
 
         let mut bar = Bar::new(Shared::default());
         bar.sidebar.rows = vec![Node::Terminal(70), Node::Terminal(7)];
@@ -2579,7 +2757,7 @@ mod tests {
         let mut card = Switcher::terminals(
             bar.ids()
                 .iter()
-                .map(|&id| Terminal::new(&route, &bar, id))
+                .map(|&id| Jump::new(&route, &bar, id))
                 .collect(),
         );
         let original = card.targets();
@@ -2603,7 +2781,10 @@ mod tests {
             let hits: Vec<_> = card
                 .targets()
                 .iter()
-                .map(|&i| card.target(i).unwrap().id)
+                .map(|&i| match card.target(i).unwrap().destination {
+                    Destination::Terminal(id) => id,
+                    Destination::Workspace(_) | Destination::Document { .. } => panic!("only terminals here"),
+                })
                 .collect();
             assert_eq!(hits, ids, "{query}");
         }
@@ -2935,7 +3116,7 @@ mod tests {
         bar.hide(false);
         // A card too low for them has none.
         for (high, shown) in [(26, 6), (25, 0)] {
-            bar.lay_out((260 + 400 + 8, 8 + high + 8), 1.0);
+            bar.lay_out((260 + 400 + 8, 8 + high + 24), 1.0);
             bar.look_at(1);
             assert_eq!(buttons(&bar).len(), shown, "{high} high");
         }
@@ -3014,6 +3195,47 @@ mod tests {
     }
 
     #[test]
+    fn a_project_row_keeps_the_part_that_tells_two_long_checkouts_apart() {
+        let mut bar = Bar::new(Shared::default());
+        let roots = [
+            "moonship-mobile-experiment-release-candidate-ios/Client",
+            "moonship-mobile-experiment-release-candidate-android/Client",
+            "Studio/src/api",
+            "Work/src/api",
+            "Orbit",
+            "AQuiteLongProjectIncludingName",
+            "AQuiteLongProjectIncludingName2",
+            "aaa-bbb-very-long-prefix-開発",
+            "aaa-bbb-very-long-prefix-設計",
+        ];
+        let mut layout = crate::layout::Layout::default();
+        for id in 1..=roots.len() as u32 {
+            layout.add(id);
+        }
+        bar.sidebar = layout.sidebar();
+        bar.projects.preview(roots.iter().zip(1..).map(|(root, id)| (id, id, format!("/Code/{root}"))));
+        let theme = Theme::named("dark").unwrap();
+        for scale in [1., 2.] {
+            bar.lay_out(((820. * scale) as usize, (620. * scale) as usize), scale);
+            let mut marks = Vec::new();
+            bar.project_marks(&theme, &mut marks);
+            let text: Vec<_> = marks.iter().filter_map(|mark| match mark {
+                Mark::Label { text, .. } => Some(text.as_ref()),
+                _ => None,
+            }).collect();
+            for tail in ["ios/Client", "android/Client", "Name", "Name2", "開発", "設計"] {
+                assert!(text.iter().any(|s| s.ends_with(tail) && s.chars().count() <= 20), "{text:?}");
+            }
+            for root in &roots[2..5] {
+                assert!(text.contains(root), "{text:?}");
+            }
+            for (ws, name) in bar.projects.workspaces.iter().zip(roots) {
+                assert_eq!(ws.project, name);
+            }
+        }
+    }
+
+    #[test]
     fn a_folder_is_written_whole_where_it_fits_cut_short_where_there_is_room_and_left_out_where_there_is_not() {
         let mut bar = Bar::new(Shared::default());
         bar.lay_out((2200, 1400), 2.0);
@@ -3040,7 +3262,7 @@ mod tests {
         assert!(bar.set_width(300.4));
         bar.lay_out((2400, 1400), 2.0);
         assert_eq!((bar.width(), bar.main_area().x), (300.0, 600));
-        assert_eq!((bar.lines[0].rect.x, bar.lines[0].rect.width), (20, 560));
+        assert_eq!((bar.lines[0].rect.x, bar.lines[0].rect.width), (100, 480));
         let plus = bar.machines.plus().unwrap();
         assert_eq!(plus.x + plus.width, 580);
         assert!(bar.owns(599.0) && !bar.owns(600.0));
@@ -3081,62 +3303,56 @@ mod tests {
     }
 
     #[test]
-    fn the_update_pill_is_cut_short_rather_than_reach_the_windows_own_buttons() {
+    fn an_update_keeps_navigation_and_add_computer_in_place() {
         let mut bar = Bar::new(Shared::default());
-        bar.sidebar.rows.push(Node::Terminal(1));
-        bar.show_update(Some(("available", "Update to 0.10.12".into(), true)));
-        bar.lay_out((1200, 700), 1.0);
-        let mut glyphs = glyphs(1.0);
-        bar.measure(&mut glyphs);
-        let whole = (glyphs.width("Update to 0.10.12", Style::Note)).ceil() as i32 + 20;
         let theme = Theme::named("dark").unwrap();
-        let label = |bar: &Bar| {
-            bar.marks(&theme).into_iter().find_map(|mark| match mark {
-                Mark::Label { text, x, width, .. } if text == "Update to 0.10.12" => Some((x, i32::from(width))),
-                _ => None,
-            })
-        };
-        // In a Sidebar as it starts, the pill is as wide as its words.
-        let pill = bar.update_pill().unwrap();
-        assert_eq!((pill.width, pill.x + pill.width), (whole, 218));
-        assert_eq!(label(&bar), Some((pill.x + 9, whole - 18)));
-        // At its least, it starts where the window's buttons end, and its
-        // words are cut to the room inside it.
-        bar.set_width(220.0);
-        bar.lay_out((1200, 700), 1.0);
-        let pill = bar.update_pill().unwrap();
-        assert_eq!((pill.x, pill.x + pill.width), (78, 178));
-        assert_eq!(label(&bar), Some((87, 100 - 18)));
-        assert_eq!(bar.button_at(80.0, 16.0), Some(Button::Update));
-        assert_eq!(bar.button_at(77.0, 16.0), None);
-        // In full screen, with no buttons of the window's, it is whole.
-        bar.set_full_screen(true);
-        bar.lay_out((1200, 700), 1.0);
-        assert_eq!(bar.update_pill().unwrap().width, whole);
+        for scale in [1.0, 1.5, 2.0] {
+            for width in [220., 260., 355.] {
+                bar.show_update(None);
+                bar.set_width(width);
+                bar.lay_out((2400, 1400), scale);
+                let slot = bar.version_slot().unwrap();
+                let header: Vec<_> = bar.head_buttons().collect();
+                let nav: Vec<_> = bar.navigation().collect();
+                bar.show_update(Some(("available", "Update 0.10.12".into(), true)));
+                assert_eq!(bar.version_slot(), Some(slot));
+                assert_eq!(bar.head_buttons().collect::<Vec<_>>(), header);
+                assert_eq!(bar.navigation().collect::<Vec<_>>(), nav);
+                let (x,y) = (slot.x as f64, (slot.y + slot.height / 2) as f64);
+                assert_eq!(bar.button_at(x,y),Some(Button::Update));
+                assert_eq!(bar.machine_at(x,y),None);
+                assert_eq!(bar.machine_at(x - 1.,y),Some(machines::Action::Add));
+                for mark in bar.marks(&theme) {
+                    if let Mark::Label {text,x,width,..} = mark && text.starts_with("Update") {
+                        assert!(x >= slot.x && x + i32::from(width) <= slot.x + slot.width);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn full_screen_aligns_head_buttons_and_update_pill_and_drops_hidden_sidebar_strip() {
+    fn full_screen_aligns_head_buttons_and_keeps_updates_at_the_foot() {
         let mut bar = Bar::new(Shared::default());
         bar.sidebar.rows.push(Node::Terminal(1));
         bar.show_update(Some(("ready", "Update".into(), true)));
         bar.lay_out((1200, 700), 1.0);
         bar.measure(&mut glyphs(1.0));
         let win_commands = bar.button(Button::Commands);
-        let win_pill = bar.update_pill().unwrap();
+        let offer = bar.version_slot().unwrap();
         assert_eq!(win_commands.y + win_commands.height / 2, 16);
-        assert_eq!(win_pill.y + win_pill.height / 2, 16);
+        assert_eq!(offer.y + offer.height, 700);
         assert!(bar.moves_window(100.0, 16.0));
         assert!(bar.set_full_screen(true));
         bar.lay_out((1200, 700), 1.0);
         let full_commands = bar.button(Button::Commands);
-        let full_pill = bar.update_pill().unwrap();
+        assert_eq!(bar.version_slot(), Some(offer));
         assert_eq!(full_commands.y + full_commands.height / 2, 25);
-        assert_eq!(full_pill.y + full_pill.height / 2, 25);
         assert!(!bar.moves_window(100.0, 16.0));
         bar.hide(true);
         bar.lay_out((1200, 700), 1.0);
         assert_eq!(bar.main_area().y, 8);
+        assert!(bar.version_slot().is_none());
         assert!(bar.set_full_screen(false));
         bar.lay_out((1200, 700), 1.0);
         assert_eq!(bar.main_area().y, 32);

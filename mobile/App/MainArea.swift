@@ -5,6 +5,7 @@ struct MainArea: View {
     @Environment(\.dynamicTypeSize) private var type
     @Bindable var host: Computer
     let titleAtLeadingEdge: Bool
+    var desktop = false
     private var zoom: TerminalZoom { host.overview }
     private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil && !zoom.open }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,10 +15,17 @@ struct MainArea: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !desktop && !immersive && !zoom.open && host.selectedTerminal != nil {
+                WorkspaceTabs(host: host, compact: true)
+                Divider()
+            }
             if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
                 ConnectionBar(host: host)
             }
-            if let node = host.group, let terminal = host.selectedTerminal {
+            if let document = host.activeDocument, let terminal = host.selectedTerminal {
+                ProjectEditor(terminal: terminal, host: host, draft: document, inTab: true)
+                    .id(document.id)
+            } else if let node = host.group, let terminal = host.selectedTerminal {
                 if terminal.isFinding { FindBar(terminal: terminal).id(terminal.id) }
                 TerminalStage(host: host, zoom: zoom) {
                     VStack(spacing: 0) {
@@ -44,7 +52,7 @@ struct MainArea: View {
                                 .buttonStyle(IconAction())
                             }.padding(12).background(.bar)
                         }
-                        if terminal.keepsControls && !terminal.isFinding
+                        if terminal.keepsControls && !terminal.isFinding && !terminal.showingChat
                             && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
                                 || terminal.showingHistory || terminal.needsScreenRefresh)
                         {
@@ -86,7 +94,7 @@ struct MainArea: View {
                     if host.online {
                         Button("New terminal", systemImage: "plus") {
                             zoom.interrupt(host: host)
-                            host.openDefault(in: host.selectedTerminal?.facts.folder ?? "")
+                            fleet.newTerminal(on: host)
                         }.accessibilityIdentifier("zoom-new")
                     }
                     Button("Done", systemImage: "checkmark") {
@@ -98,57 +106,48 @@ struct MainArea: View {
                     ToolbarItem(placement: .topBarLeading) { PaneFullScreenButton(terminal: t, host: host) }
                 }
                 ToolbarItem(placement: .principal) {
+                    let heading = host.projects.heading(for: t.id)
+                    let computer = fleet.computerName(host)
                     Button {
                         fleet.panel = .overview
                     } label: {
-                        HStack(spacing: 4) {
-                            if type.isAccessibilitySize {
+                        if type.isAccessibilitySize {
+                            HStack(spacing: 4) {
                                 StatusDot(color: host.online ? host.statusColor : StatusInk.waiting.color)
                                 Image(systemName: "rectangle.stack").font(.title3)
                                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            } else {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(verbatim: t.facts.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                                    HStack(spacing: 4) {
-                                        Circle().fill(host.online ? host.statusColor : StatusInk.waiting.color)
-                                            .frame(width: 6, height: 6)
-                                        Text(verbatim: host.profile.name)
-                                            .font(.caption2).lineLimit(1).truncationMode(.middle)
-                                            .foregroundStyle(theme.muted)
-                                    }
-                                }.frame(maxWidth: 196, alignment: .leading)
-                                    .frame(width: titleAtLeadingEdge ? 148 : nil, alignment: .leading)
-                                Image(systemName: "chevron.down").font(.caption2.weight(.medium)).foregroundStyle(
-                                    theme.muted)
-                            }
-                        }.foregroundStyle(.primary).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                            }.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                        } else {
+                            workspaceHeading(heading, fallback: t.facts.displayName, computer: computer)
+                        }
                     }.buttonStyle(.plain).padding(.trailing, titleAtLeadingEdge ? 268 : 0).accessibilityIdentifier(
                         "terminal-overview"
                     )
-                    .accessibilityLabel(
-                        Text(verbatim: [t.facts.displayName, host.profile.name].joined(separator: ", "))
-                    )
+                    .accessibilityLabel(Text(verbatim: t.facts.displayName + ", " + computer))
+                    .accessibilityValue(Text(verbatim: heading?.title ?? ""))
                     .accessibilityHint("Terminals")
                     .accessibilityShowsLargeContentViewer {
-                        Label(t.facts.displayName + " · " + host.profile.name, systemImage: "rectangle.stack")
+                        Label(
+                            (heading?.title ?? t.facts.displayName) + " · " + computer,
+                            systemImage: "rectangle.stack"
+                        )
                     }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if host.profile.mode == .moonship {
+                    if t.supportsChat {
+                        ConversationSwitch(terminal: t)
+                    } else if host.profile.mode == .moonship {
                         Button("Agents", systemImage: "bubble.left.and.bubble.right") {
                             fleet.panel = .agents(host.id, t.id)
                         }.accessibilityIdentifier("agents")
                     }
-                    if host.online {
-                        Button("Close terminal", systemImage: "xmark.rectangle") {
+                    if !t.raw {
+                        Button("Open file", systemImage: "folder") {
                             t.keyboard = false
-                            fleet.panel = .close(host.id, t.id)
+                            fleet.panel = .project(host.id, t.id)
                         }
-                        .disabled(!host.canInteract || t.isClosing)
-                        .accessibilityIdentifier("active-close-terminal")
-                        .accessibilityValue(Text(verbatim: t.facts.displayName))
+                        .disabled(!host.canInteract)
+                        .accessibilityIdentifier("workspace-files")
                     }
                     Button("Terminal options", systemImage: "ellipsis") {
                         t.keyboard = false
@@ -165,6 +164,33 @@ struct MainArea: View {
         .onChange(of: host.selected) { _, _ in host.reconcile() }
         .onAppear { host.reconcile() }
     }
+
+    private func workspaceHeading(_ heading: Projects.Heading?, fallback: String, computer: String) -> some View {
+        let location = HStack(spacing: 4) {
+            Circle().fill(host.online ? host.statusColor : StatusInk.waiting.color).frame(width: 5, height: 5)
+            Text(verbatim: computer).font(.caption2).foregroundStyle(theme.muted)
+        }
+        // Give the branch its own line. The computer name can be longer
+        // than the entire space between Back and the toolbar actions.
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(verbatim: heading?.project ?? fallback).font(.subheadline.weight(.semibold))
+                if let heading, !heading.detail.isEmpty { location }
+            }
+            HStack(spacing: 3) {
+                if let heading, !heading.detail.isEmpty {
+                    Image(systemName: heading.symbol).imageScale(.small)
+                    Text(verbatim: heading.detail)
+                } else {
+                    location
+                }
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).imageScale(.small)
+            }.font(.caption2).foregroundStyle(theme.muted)
+        }
+        .foregroundStyle(.primary).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.85)
+        .frame(minWidth: 44, maxWidth: titleAtLeadingEdge ? 148 : 196, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
+    }
 }
 
 /// One workspace sheet stays on screen when an action opens another tool.
@@ -175,24 +201,24 @@ struct WorkspaceTools: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .subheadline) private var target: CGFloat = 76
+    @ScaledMetric(relativeTo: .subheadline) private var target: CGFloat = 66
 
     private var labelRows: Bool { type.isAccessibilitySize }
     private func tile(_ title: LocalizedStringKey, _ icon: String, accent: Color? = nil) -> some View {
         let layout =
             labelRows
             ? AnyLayout(HStackLayout(spacing: 14))
-            : AnyLayout(VStackLayout(spacing: 7))
+            : AnyLayout(VStackLayout(spacing: 6))
         return layout {
             if type < .accessibility3 {
                 Image(systemName: icon)
-                    .font(.title3.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .font(.body.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(accent ?? theme.tint)
                     .symbolRenderingMode(.monochrome)
                     .accessibilityHidden(true)
             }
             Text(title)
-                .font(labelRows ? .body : .subheadline.weight(.medium))
+                .font(labelRows ? .body : .footnote.weight(.medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(labelRows ? .leading : .center)
@@ -202,8 +228,7 @@ struct WorkspaceTools: View {
             maxWidth: .infinity, minHeight: labelRows ? 58 : target, maxHeight: .infinity,
             alignment: labelRows ? .leading : .center
         )
-        .background(Color.primary.opacity(theme.isDark ? 0.065 : 0.045), in: .rect(cornerRadius: 18))
-        .contentShape(.rect(cornerRadius: 18))
+        .contentShape(.rect)
     }
 
     private func launch(
@@ -223,8 +248,8 @@ struct WorkspaceTools: View {
             }
             .padding(.horizontal, wide ? 15 : 7).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: labelRows ? .leading : .center)
-            .background(theme.tint.opacity(0.12), in: .rect(cornerRadius: 17))
-            .contentShape(.rect(cornerRadius: 17))
+            .background(theme.tint.opacity(0.10), in: .rect(cornerRadius: 10))
+            .contentShape(.rect)
         }.accessibilityLabel(title)
     }
 
@@ -256,10 +281,31 @@ struct WorkspaceTools: View {
         .accessibilityIdentifier("terminal-actions")
     }
 
-    @ViewBuilder private var items: some View {
+    @ViewBuilder private var projectTools: some View {
+        if !terminal.raw {
+            Button {
+                fleet.panel = .board(host.id)
+            } label: {
+                tile("Board", "rectangle.split.3x1")
+            }
+            .accessibilityLabel("Workspace board")
+            .accessibilityIdentifier("workspace-board")
+            Button {
+                fleet.panel = .githubTasks(host.id)
+            } label: {
+                tile("GitHub tasks", "checklist")
+            }
+            .accessibilityIdentifier("workspace-tasks")
+            Button {
+                fleet.panel = .bots(host.id)
+            } label: {
+                tile("Bots", "cpu")
+            }
+            .accessibilityIdentifier("workspace-bots")
+        }
         Button {
             fleet.panel = nil
-            host.openDefault(in: terminal.facts.folder)
+            fleet.newTerminal(on: host, from: terminal)
         } label: {
             tile("New terminal", "plus.rectangle")
         }
@@ -271,6 +317,9 @@ struct WorkspaceTools: View {
             tile("Floating terminal", "pip")
         }
         .accessibilityIdentifier("floating-picker")
+    }
+
+    @ViewBuilder private var fileTools: some View {
         if !terminal.raw {
             Button {
                 fleet.panel = .project(host.id, terminal.id)
@@ -293,6 +342,24 @@ struct WorkspaceTools: View {
         } label: {
             tile("Browser", "globe")
         }
+        Button {
+            fleet.panel = .servers([host.id])
+        } label: {
+            tile("Servers", "server.rack")
+        }
+        .accessibilityLabel("Development servers")
+        .accessibilityIdentifier("workspace-servers")
+        .disabled(!host.canInspectServices)
+        Button {
+            fleet.panel = .forwards(host.id)
+        } label: {
+            tile("Ports", "point.3.connected.trianglepath.dotted")
+        }
+        .accessibilityLabel("Port forwarding")
+        .accessibilityIdentifier("workspace-ports")
+    }
+
+    @ViewBuilder private var computerTools: some View {
         Button {
             fleet.panel = .desktop(host.id)
         } label: {
@@ -333,6 +400,7 @@ struct WorkspaceTools: View {
         } label: {
             tile("Computers", "laptopcomputer")
         }
+        .accessibilityIdentifier("workspace-computers")
         Button {
             fleet.panel = .settings
         } label: {
@@ -341,12 +409,51 @@ struct WorkspaceTools: View {
         .accessibilityIdentifier("terminal-settings")
     }
 
+    // Keep related actions together as the sheet changes from a single
+    // VoiceOver group of rows to a grid or a landscape strip.
+    private func toolGroup(_ id: String, columns: Int, @ViewBuilder content: () -> some View) -> some View {
+        Group(subviews: content()) { actions in
+            Grid(horizontalSpacing: 0, verticalSpacing: 3) {
+                ForEach(0..<((actions.count + columns - 1) / columns), id: \.self) { row in
+                    if row > 0 {
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                    }
+                    GridRow {
+                        ForEach(actions.dropFirst(row * columns).prefix(columns)) { action in
+                            action
+                        }
+                    }
+                }
+            }
+        }
+        .background(Color.primary.opacity(theme.isDark ? 0.045 : 0.035), in: .rect(cornerRadius: 13))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+
     var body: some View {
         GeometryReader { space in
             let wide = space.size.height < 380 && space.size.width >= 640 && type <= .large
             let count = labelRows ? 1 : type > .xLarge ? 2 : wide ? 6 : 3
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 10) {
+                    if !wide {
+                        let context =
+                            labelRows
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                            : AnyLayout(HStackLayout())
+                        context {
+                            Label(fleet.computerName(host), systemImage: "laptopcomputer")
+                            if !labelRows { Spacer(minLength: 0) }
+                            if let row = host.projects.row(for: terminal.id) {
+                                Label(ReviewSource.visible(host.projects.projectName(row)), systemImage: "folder")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .lineLimit(labelRows ? nil : 1).truncationMode(.middle)
+                        .padding(.horizontal, 4)
+                    }
                     let top =
                         labelRows || type > .xLarge || space.size.width < 334
                         ? AnyLayout(VStackLayout(spacing: 9))
@@ -363,23 +470,15 @@ struct WorkspaceTools: View {
                             }.accessibilityIdentifier("workspace-list")
                         }
                     }
-                    // All actions remain in the order VoiceOver encounters, including
-                    // the last row when Dynamic Type switches the grid to a list.
-                    Group(subviews: items) { actions in
-                        Grid(horizontalSpacing: 9, verticalSpacing: 9) {
-                            ForEach(0..<((actions.count + count - 1) / count), id: \.self) { row in
-                                GridRow {
-                                    ForEach(actions.dropFirst(row * count).prefix(count)) { action in
-                                        action
-                                    }
-                                }
-                            }
-                        }
+                    VStack(spacing: wide ? 8 : 14) {
+                        toolGroup("workspace-project-tools", columns: count) { projectTools }
+                        toolGroup("workspace-file-tools", columns: count) { fileTools }
+                        toolGroup("workspace-computer-tools", columns: count) { computerTools }
                     }
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14).padding(.vertical, 12)
-                .frame(maxWidth: wide ? 890 : 590, minHeight: space.size.height)
+                .frame(maxWidth: wide ? 890 : 590, minHeight: space.size.height, alignment: .top)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -424,7 +523,9 @@ private struct InputBar: View {
 
     @ViewBuilder
     private var waiting: some View {
-        if host.online && !terminal.raw && !host.checking {
+        if terminal.pendingOpen != nil {
+            Text("Opening workspace").font(.subheadline.weight(.medium))
+        } else if host.online && !terminal.raw && !host.checking {
             Button {
                 terminal.refreshScreen()
             } label: {
@@ -543,6 +644,25 @@ struct ComputerState: View {
                         Verification(host: host, key: key)
                     case .dialing: ProgressView()
                     case .online:
+                        if host.profile.mode == .moonship && (!fleet.expanded || fleet.visibility == .detailOnly),
+                            let catalog = host.projects.catalog
+                        {
+                            if catalog.workspaces.isEmpty {
+                                Button("Add project", systemImage: "folder.badge.plus") {
+                                    fleet.panel = .addProject(host.id)
+                                }
+                            } else {
+                                Button("Projects", systemImage: "folder") {
+                                    if fleet.expanded {
+                                        fleet.visibility = .all
+                                    } else {
+                                        fleet.compactColumn = .sidebar
+                                    }
+                                }
+                                .accessibilityIdentifier("empty-projects")
+                                .accessibilityValue(Text(verbatim: host.profile.name))
+                            }
+                        }
                         Button("New terminal", systemImage: "plus") { host.openDefault() }
                             .prominentAction()
                             .accessibilityIdentifier("first-terminal")
@@ -756,49 +876,12 @@ struct PaneView: View {
                     }
                 }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).background(.bar)
             }
-            ZStack(alignment: .bottom) {
-                TerminalCanvas(
-                    terminal: terminal, active: active, type: preferences.type,
-                    openURL: { url in
-                        webLink = WebInvitation(url, host: host, terminal: terminal)
-                    }, activate: { host.select(terminal.id) }, overview: { fleet.panel = .overview },
-                    paste: { text in
-                        if text.contains(where: \.isNewline) { pasted = text } else { terminal.paste(text) }
-                    }
-                )
-                .accessibilityIdentifier("terminal-canvas-\(terminal.id)")
-                .onGeometryChange(for: Measured.self) {
-                    Measured(identity: ObjectIdentifier(terminal), frame: $0.frame(in: .global))
-                } action: {
-                    terminal.paneFrame = $0.frame
-                }
-                if terminal.selection != nil {
-                    HStack(spacing: 16) {
-                        Button("Copy", systemImage: "doc.on.doc") {
-                            if let (a, b) = terminal.selection {
-                                UIPasteboard.general.string = terminal.visible?.copy(a, b)
-                            }
-                            terminal.selection = nil
-                        }
-                        if let (a, b) = terminal.selection, let text = terminal.visible?.copy(a, b), !text.isEmpty {
-                            ShareLink(item: text)
-                        }
-                        Button("Cancel", systemImage: "xmark") { terminal.selection = nil }.labelStyle(.iconOnly)
-                    }
-                    .font(.subheadline).padding(14).glassEffect().padding(.bottom, 8)
-                } else if terminal.historyPosition != nil,
-                    !active || !terminal.canType || terminal.inputRejected || terminal.isFinding
-                {
-                    HStack {
-                        Spacer()
-                        Button("Live output", systemImage: "arrow.down.to.line") {
-                            terminal.bottom()
-                        }
-                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                    }.padding(8)
-                }
+            if terminal.showingChat {
+                AgentsView(host: host, terminal: terminal, mode: .tab)
+                    .id(ObjectIdentifier(terminal))
+            } else {
+                grid
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.sheet)
         .modifier(PaneDestination(terminal: terminal, host: host))
@@ -831,6 +914,52 @@ struct PaneView: View {
         } message: { _ in
             Text("A shell may execute pasted lines immediately.")
         }
+    }
+
+    private var grid: some View {
+        ZStack(alignment: .bottom) {
+            TerminalCanvas(
+                terminal: terminal, active: active, type: preferences.type,
+                openURL: { url in
+                    webLink = WebInvitation(url, host: host, terminal: terminal)
+                }, activate: { host.select(terminal.id) }, overview: { fleet.panel = .overview },
+                paste: { text in
+                    if text.contains(where: \.isNewline) { pasted = text } else { terminal.paste(text) }
+                }
+            )
+            .accessibilityIdentifier("terminal-canvas-\(terminal.id)")
+            .onGeometryChange(for: Measured.self) {
+                Measured(identity: ObjectIdentifier(terminal), frame: $0.frame(in: .global))
+            } action: {
+                terminal.paneFrame = $0.frame
+            }
+            if terminal.selection != nil {
+                HStack(spacing: 16) {
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        if let (a, b) = terminal.selection {
+                            UIPasteboard.general.string = terminal.visible?.copy(a, b)
+                        }
+                        terminal.selection = nil
+                    }
+                    if let (a, b) = terminal.selection, let text = terminal.visible?.copy(a, b), !text.isEmpty {
+                        ShareLink(item: text)
+                    }
+                    Button("Cancel", systemImage: "xmark") { terminal.selection = nil }.labelStyle(.iconOnly)
+                }
+                .font(.subheadline).padding(14).glassEffect().padding(.bottom, 8)
+            } else if terminal.historyPosition != nil,
+                !active || !terminal.canType || terminal.inputRejected || terminal.isFinding
+            {
+                HStack {
+                    Spacer()
+                    Button("Live output", systemImage: "arrow.down.to.line") {
+                        terminal.bottom()
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
+                }.padding(8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

@@ -288,6 +288,64 @@ final class WindowTests: XCTestCase {
         XCTAssertTrue(focus(false).isEmpty)
     }
 
+    func testKeyboardDismissalWaitsForTheHistoryDragToFinish() async throws {
+        let host = Computer(Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        let screen = Screen(45, 12)
+        screen.keepHistory()
+        screen.feed(Data((0..<120).map { "line \($0)\r\n" }.joined().utf8))
+        terminal.live = screen
+        terminal.ready = true
+        terminal.scroll(lines: -48)
+        XCTAssertTrue(terminal.beginPan())
+        _ = terminal.pages.move(-3, on: terminal)
+        let top = terminal.pages.top
+        terminal.fit(.init(columns: 45, rows: 27, cellWidth: 12, cellHeight: 24, colors: []))
+        try await Task.sleep(for: .milliseconds(110))
+        XCTAssertTrue(terminal.pages.active)
+        XCTAssertEqual(screen.rows, 12)
+        terminal.finishPan()
+        for _ in 0..<30 where screen.rows != 27 { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(terminal.historyTop, top)
+        XCTAssertEqual(terminal.visible?.rows, 27)
+        XCTAssertTrue(terminal.visible?.text.hasPrefix("line \(top)\n") == true)
+    }
+
+    func testReopeningTheKeyboardOrFoldingCancelsPendingHistoryExpansion() async throws {
+        let host = Computer(Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
+        host.state = .online
+        let tall = GridSize(columns: 45, rows: 27, cellWidth: 12, cellHeight: 24, colors: [])
+        for columns: UInt16 in [45, 72] {
+            let terminal = Terminal(id: 1, host: host)
+            let screen = Screen(45, 12)
+            screen.keepHistory()
+            screen.feed(Data((0..<120).map { "line \($0)\r\n" }.joined().utf8))
+            terminal.live = screen
+            terminal.ready = true
+            terminal.scroll(lines: -48)
+            let top = try XCTUnwrap(terminal.historyTop)
+            let newer = GridSize(columns: columns, rows: 12, cellWidth: 12, cellHeight: 24, colors: [])
+            terminal.fit(tall)
+            terminal.fit(newer)
+            try await Task.sleep(for: .milliseconds(110))
+            XCTAssertEqual(terminal.grid, newer)
+            XCTAssertEqual(screen.columns, 45)
+            XCTAssertEqual(screen.rows, 12, "The newer layout has \(columns) columns")
+            XCTAssertEqual(terminal.historyTop, top)
+
+            // The next dismissal must work even while the program keeps printing.
+            terminal.fit(tall)
+            for _ in 0..<30 where screen.rows != 27 {
+                terminal.ingest(.output(Data("more output\r\n".utf8)))
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            XCTAssertEqual(terminal.visible?.rows, 27)
+            XCTAssertEqual(terminal.historyTop, top)
+            XCTAssertTrue(terminal.visible?.text.hasPrefix("line \(top)\n") == true)
+        }
+    }
+
     func testChangingWindowKeepsTheSelectionAndBothDrafts() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let fleet = Fleet()

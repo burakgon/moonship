@@ -38,15 +38,29 @@ import com.bgnresearch.moonship.bridge.waiting
 import kotlinx.coroutines.launch
 
 @Composable
+internal fun WorkspaceChat(workspace: WorkspaceState, session: Session) {
+    val host = session.host
+    val page = remember(session) { AgentPage(host, session, embedded = true) }
+    DisposableEffect(page) { onDispose { page.close() } }
+    DisposableEffect(page, session.active) {
+        if (session.active) workspace.conversation = page
+        onDispose { if (workspace.conversation === page) workspace.conversation = null }
+    }
+    Box(Modifier.fillMaxSize().testTag("workspace-chat-${session.id}")) {
+        AgentScreen(workspace.fleet, page)
+    }
+}
+
+@Composable
 internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
     LaunchedEffect(page) { page.observe() }
     LaunchedEffect(page) { page.observeModels() }
     val back = { page.back(fleet) }
-    BackHandler(onBack = back)
+    BackHandler(!page.embedded || page.dialog != null || page.quote != null, onBack = back)
     val quote = page.quote
     val draft = page.draft
-    val waiting = page.waiting
-    if (draft.text.isBlank()) SideEffect { draft.arm(waiting) }
+    val address = page.address
+    if (draft.text.isBlank()) SideEffect { draft.arm(address) }
     val writer = draft.recovery
     val generation = writer?.center?.generation
     if (writer != null && generation != null) {
@@ -57,10 +71,10 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
     }
     when {
         quote != null -> QuoteAnswer(quote.answer, draft.text, back) { value ->
-            if (!draft.editable || draft.stale(page.waiting) ||
+            if (!draft.editable || draft.stale(page.address) ||
                 page.history.none { it.id == quote.id && it.answer == quote.answer }
             ) page.problem = R.string.agent_changed
-            else draft.change(value, page.waiting)
+            else draft.change(value, page.address)
             page.quote = null
         }
         page.dialog == AgentDialog.Search -> {
@@ -71,6 +85,7 @@ internal fun AgentScreen(fleet: Fleet, page: AgentPage) {
         }
         page.dialog == AgentDialog.Models -> AgentModels(fleet, page, back)
         page.dialog == AgentDialog.Expand -> ExpandedMessage(page, back)
+        page.embedded -> ReadAloud(page.destination) { AgentConversation(fleet, page, back, true) }
         else -> TwoPanes(
             showDetail = !page.inbox,
             // Use the window size before IME insets. Changing the pane structure
@@ -199,6 +214,7 @@ private fun AgentStatus(page: AgentPage) {
         page.sourceChanged -> t(R.string.prompt_reselect)
         page.problem != null -> page.problem?.let { t(it) }
         page.draft.uncertain -> t(R.string.agent_uncertain)
+        page.book.modern == false && !page.isNew && page.waiting == null -> t(R.string.failure_unsupported)
         page.isNew && page.options.signIn -> t(R.string.agent_sign_in)
         else -> null
     }
@@ -234,7 +250,7 @@ private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, w
         val typing = keyboard &&
             maxHeight < if (largeText) 236.dp else 194.dp
         Column(Modifier.fillMaxSize()) {
-            if (!typing) AgentTitle(page, back, wide)
+            if (!typing && !page.embedded) AgentTitle(page, back, wide)
             BoxWithConstraints(Modifier.weight(1f)) {
                 val short = maxHeight < 340.dp
                 Column(Modifier.fillMaxSize()) {
@@ -258,7 +274,12 @@ private fun AgentConversation(fleet: Fleet, page: AgentPage, back: () -> Unit, w
                             }
                         } else key(page.destination) { ConversationHistory(page, short) }
                     }
-                    if (page.isNew || page.shown != null || draft.text.isNotBlank()) {
+                    if (page.embedded && page.shown?.active != true) {
+                        val session = page.shown
+                        Detail(t(R.string.agent_reply), icon = G.MessagesSquare) {
+                            if (session != null && page.host.sessions[session.id] === session) page.host.select(session.id)
+                        }
+                    } else if (page.isNew || page.shown != null || draft.text.isNotBlank()) {
                         MessageEditor(page, short, typing, ::send)
                     } else CopyText(t(R.string.agent_closed), Modifier.padding(16.dp))
                 }
@@ -299,21 +320,53 @@ private fun ConversationHistory(page: AgentPage, compact: Boolean) {
     val state = rememberLazyListState()
     val rows = page.history
     val scope = rememberCoroutineScope()
-    var followed by remember { mutableStateOf(true) }
+    val owner = page.origin?.takeIf { page.embedded && it === page.shown }
+    var saved by remember(owner) { mutableStateOf(owner?.readingTurn) }
+    var followed by remember(owner) { mutableStateOf(saved == null) }
+    DisposableEffect(owner, state) {
+        onDispose {
+            if (owner != null && saved == null) {
+                // The compact header and the number of loaded answers can
+                // change between visits. Anchor to a receipt, never an index.
+                val first = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key is String }
+                owner.readingTurn = if (!followed && first != null)
+                    Session.ReadingTurn(first.key as String, (-first.offset).coerceAtLeast(0)) else null
+            }
+        }
+    }
     val jump = page.jumping
     LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress to state.canScrollForward }.collect { (scrolling, more) ->
+        snapshotFlow {
+            val layout = state.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.takeIf { it.index == layout.totalItemsCount - 1 }
+            Triple(state.isScrollInProgress, state.canScrollForward, last?.size)
+        }.collect { (scrolling, more, measured) ->
+            if (saved != null || state.layoutInfo.visibleItemsInfo.isEmpty()) return@collect
             if (scrolling || !more) followed = !more
+            else if (followed && measured != null) {
+                // Markdown is parsed off the main thread. The newest row may
+                // grow after the first scroll. Keep its start visible until
+                // the reader moves away, including when the keyboard opens.
+                state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            }
         }
     }
     LaunchedEffect(rows.lastOrNull(), jump, page.loading, compact) {
         if (rows.isEmpty() || page.loading) return@LaunchedEffect
-        val index = rows.indexOfFirst { it.id == jump }
+        val position = saved
+        saved = null
+        val index = rows.indexOfFirst { it.id == (jump ?: position?.receipt) }
         if (index >= 0) {
-            state.scrollToItem(index + if (compact) 1 else 0)
+            val offset = if (jump == null) position?.offset ?: 0 else 0
+            state.requestScrollToItem(index + if (compact) 1 else 0, offset)
             page.jumping = null
-            followed = index == rows.lastIndex
-        } else if (followed) state.scrollToItem(rows.lastIndex + if (compact) 1 else 0)
+            followed = jump != null && index == rows.lastIndex
+        } else if (followed || position != null) {
+            followed = true
+            // Snap on the measure that contains the answer. A synchronous
+            // scroll here can still see a much shorter pending turn.
+            state.requestScrollToItem(rows.lastIndex + if (compact) 1 else 0)
+        }
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -375,7 +428,7 @@ private fun TurnView(page: AgentPage, turn: Turn) {
                 }
                 Speak(turn.id, turn.answer, turn.number)
                 Tool(G.MessageSquarePlus, t(R.string.agent_quote), Modifier.testTag("agent-quote-${turn.number}"),
-                    enabled = page.draft.editable && !page.draft.stale(page.waiting)) { page.quote = turn }
+                    enabled = page.draft.editable && !page.draft.stale(page.address)) { page.quote = turn }
             }
             if (turn == page.firstPaused) TextButton(
                 { page.plan(TurnAction.Resume, turn) }, Modifier.testTag("agent-resume-${turn.number}"), enabled = page.ready,

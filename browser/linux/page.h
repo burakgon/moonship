@@ -195,8 +195,6 @@ void selectPage(const P &page);
 void pane(unsigned anchor, PaneAction action);
 void refreshTabs(unsigned anchor);
 void updateBrowserActivity(unsigned anchor);
-void assistPump();
-void assistCapture();
 bool browserTesting();
 bool browserIsolated();
 bool browserStarted();
@@ -210,7 +208,7 @@ bool webDocument(const std::string &url);
 void hidePane(const P &page);
 void focusTerminal();
 void switchPage(int delta);
-void after(unsigned milliseconds, std::function<void()> work);
+unsigned after(unsigned milliseconds, std::function<void()> work);
 void soon(std::function<void()> work);
 // Runs the work off the main thread, then the result on it.
 void offMain(std::function<std::function<void()>()> work);
@@ -293,6 +291,7 @@ void drawIcon(cairo_t *cr, const std::string &name, double x, double y, double s
 bool captureBusy(const P &page);
 bool captureRecording(const P &page);
 bool captureDraft(const P &page);
+bool captureReviewing(const P &page);
 bool captureShared(const P &page);
 long captureSeconds(const P &page);
 unsigned captureRecorder(const P &page);
@@ -301,6 +300,8 @@ void capturePerform(const P &page, const std::string &op);
 void captureAgent(const P &page, const std::vector<std::string> &args, unsigned caller,
                   Response reply);
 void captureHide(const P &page);
+void captureDismiss(const P &page);
+void captureReattach(const P &page);
 void captureRevoke(const P &page);
 void capturePainted(const P &page);
 bool captureTest(const P &page, const std::string &action);

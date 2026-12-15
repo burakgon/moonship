@@ -180,7 +180,8 @@ func testProject(t *testing.T, ctx context.Context) string {
 	run("config", "user.email", "test@example.invalid")
 	run("config", "commit.gpgSign", "false")
 	save("orbit.kt", "fun orbit(distance: Int) = distance\n")
-	if _, err := os.Stat("/control/test-views"); err == nil {
+	_, projectsErr := os.Stat("/control/test-projects")
+	if _, err := os.Stat("/control/test-views"); err == nil || projectsErr == nil {
 		for _, name := range []string{"Sources/Views", "Tests", "Docs"} {
 			if err := os.MkdirAll(folder+"/"+name, 0700); err != nil {
 				t.Fatal(err)
@@ -199,6 +200,9 @@ func testProject(t *testing.T, ctx context.Context) string {
 	run("add", "orbit.kt")
 	run("commit", "-qm", "First orbit")
 	run("branch", "stable")
+	if projectsErr == nil {
+		run("remote", "add", "origin", "https://github.com/team/Orbit.git")
+	}
 	save("orbit.kt", "const val MIN = 3\n\nfun orbit(distance: Int) = distance.coerceAtLeast(MIN)\n")
 	run("add", "orbit.kt")
 	run("commit", "-qm", "Keep a safe distance")

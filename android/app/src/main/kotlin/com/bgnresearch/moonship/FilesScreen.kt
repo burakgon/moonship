@@ -44,7 +44,7 @@ import java.util.Date
 internal fun byteSize(size: Long?): String = if (size == null) t(R.string.file_size_unknown)
     else Formatter.formatShortFileSize(LocalContext.current, size)
 
-private val RemoteFile.icon: G get() = when {
+internal val RemoteFile.icon: G get() = when {
     directory -> G.Folder
     link -> G.Link
     name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "avif") -> G.Image

@@ -50,7 +50,7 @@
     <string name="agent_draft">Taslak</string>
     <string name="agent_search">Mesajlarda ara</string>
     <string name="agent_history_index">Mesajlar</string>
-    <string name="agent_reply_stale">Siz yazarken soru değişti. Taslağınız korundu.</string>
+    <string name="agent_reply_stale">Siz yazarken konuşma değişti. Taslağınız korundu.</string>
     <string name="agent_readdress">Taslağı incele</string>
     <string name="agent_readdress_title">Bu taslak burada kullanılsın mı?</string>
     <string name="agent_readdress_text">Önce son mesajları kontrol edin. Gönder’i seçene kadar taslağınız gönderilmez.</string>
@@ -82,6 +82,9 @@
     <string name="agent_attach_clip">Panodaki metni ekle</string>
     <string name="agent_jump_recent">Son mesaja git</string>
     <string name="agent_thread">Yazışma</string>
+    <string name="agent_open_chat">Yazışmaları sohbet görünümünde aç</string>
+    <string name="agent_open_chat_hint">Bu cihazdaki sorular ve görevler için geçerlidir. Görünümü değiştirmek için sekmeye basılı tutun. Etkileşimli programlar her zaman terminalde açılır.</string>
+    <string name="agent_chat_reset">Cihazın varsayılanını kullan</string>
     <string name="agent_model_missing">Modeller okunamadı. Varsayılanı kullanabilir veya yeniden deneyebilirsiniz.</string>
     <string name="agent_filter">Ajan veya mesaj</string>
     <string name="agent_dismiss">Hatırlatmayı kapat</string>

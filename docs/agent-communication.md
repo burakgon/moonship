@@ -134,6 +134,8 @@ Her program için boş çıktı, başarısız çıkış, çok uzun yanıt ve kon
 
 Liste, terminalin çalıştığı bilgisayardan gelir. Taslak bu sorguya eklenmez. Liste yüklenirken yazabilirsiniz. Göndermek için yükleme tamamlandıktan sonra Return tuşuna basın. Bir oturum açma uyarısı görürseniz belirtilen bilgisayarda oturum açıp **Retry** düğmesine basın. Eski bir sunucu liste veremiyorsa **CLI default** programın kendi ayarını kullanır.
 
+Masaüstünde ilk Codex görüşmesi **CLI default** ile açılır. Böylece Codex o bilgisayardaki kendi model ve efor ayarlarını kullanır. Yerel modeliniz listede görünmese de bu seçenekle çalışabilirsiniz. Başka bir model seçtikten sonra kendi ayarlarınıza dönmek için listeden **CLI default** seçip mesajı gönderin.
+
 Son gönderimdeki model ve efor, aynı bilgisayara bağlantı sürdüğü ve seçenek hâlâ sunulduğu sürece hatırlanır. Yeni görüşmeler **Ask** ile başlar. Yerleşik programlarda **Ask** dosyaları okuyup öneri sunar, **Task** o tur için değişiklik yapmaya izin verir. Terminal ekranı otomatik eklenmez. Gereken hata çıktısını mesaja yapıştırın. Özel programlar kendi izinleriyle çalışır.
 
 Komut satırında ilk mesajda `--model` kullanılabilir. Aynı `@numara` model ve klasörü korur. Örnekler kurulu ve erişim verilmiş hesap gerektirir. Listede görünmesi modelin o anda kullanılabilir kotası olduğunu garanti etmez.

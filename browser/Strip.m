@@ -516,8 +516,6 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
         ? NSMakePoint(x, NSHeight(w.contentView.bounds) - toolbar.height - y)
         : [root convertPoint:NSMakePoint(x / w.backingScaleFactor, y / w.backingScaleFactor)
                       toView:nil];
-    BOOL ignored = w.ignoresMouseEvents;
-    w.ignoresMouseEvents = NO;
     for (NSNumber *kind in @[ @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {
       NSEvent *event = [NSEvent mouseEventWithType:kind.integerValue
                                           location:point
@@ -530,7 +528,6 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
                                           pressure:1];
       [NSApp sendEvent:event];
     }
-    w.ignoresMouseEvents = ignored;
     return YES;
   }
   if ([identifier hasPrefix:@"drag-"]) {
@@ -621,7 +618,6 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
       return NO;
     NSPoint p = NSMakePoint(menu ? NSWidth(w.contentView.bounds) - 23 : offset.doubleValue,
                             NSHeight(w.contentView.bounds) - toolbar.height / 2.0);
-    w.ignoresMouseEvents = NO;
     for (NSNumber *kind in
          @[ @(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {
       [NSApp sendEvent:[NSEvent mouseEventWithType:kind.integerValue
@@ -634,7 +630,6 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
                                         clickCount:1
                                           pressure:1]];
     }
-    w.ignoresMouseEvents = YES;
     return YES;
   }
   for (NSView *button in self.strip.subviews) {

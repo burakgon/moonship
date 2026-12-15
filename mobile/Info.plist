@@ -16,6 +16,10 @@
     <key>UTTypeIdentifier</key><string>com.bgnresearch.moonship.pane</string>
     <key>UTTypeDescription</key><string>Moonship pane</string>
     <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>com.bgnresearch.moonship.workspace</string>
+    <key>UTTypeDescription</key><string>Moonship workspace</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
   </dict></array>
   <key>UILaunchScreen</key>
   <dict><key>UIColorName</key><string>LaunchBackground</string></dict>

@@ -225,6 +225,29 @@ struct AgentInboxTests {
         }
         #expect(fixture.requests.count == 1)
     }
+    @Test func aFollowUpBelongsToTheTurnThatWasReadAndRequiresExplicitReviewAfterAnotherAnswer() throws {
+        let draft = AgentDraft()
+        draft.target = 2
+        draft.text = "Review this"
+        draft.bindQuestion(nil, following: "turn-1")
+        let message = AgentDraft.Message(
+            parent: 1, program: "@2", model: "", body: draft.text, edits: true, reply: nil, following: "turn-1")
+        let request = draft.request(for: message, human: true)
+        guard case .continueConversation(1, "turn-1", true, "Review this", let key) = request else {
+            Issue.record("A follow-up must carry the last receipt and human authority")
+            return
+        }
+        #expect(!key.isEmpty && draft.last?.key == key)
+        #expect(try request.encode() == draft.request(for: message, human: true).encode())
+        #expect(!draft.hasMoved(from: nil, following: "turn-1"))
+        #expect(draft.hasMoved(from: "turn-1"))
+        #expect(draft.hasMoved(from: nil, following: "turn-2"))
+        draft.editing = true
+        draft.moveHere(nil, following: "turn-2")
+        #expect(!draft.editing && draft.last == nil && draft.text == "Review this")
+        #expect(!draft.hasMoved(from: nil, following: "turn-2"))
+    }
+
     @Test func aNewTaskCannotTakeOverAnAdviceDraft() throws {
         let d = AgentDraft()
         d.provider = "pi"

@@ -24,6 +24,7 @@ mod link;
 mod mcp;
 mod models;
 mod palette;
+mod projects;
 mod questions;
 mod restore;
 mod resume;
@@ -95,6 +96,7 @@ fn main() -> ExitCode {
         ["consult-helper"] => consult::helper(),
         ["capabilities" | "tools", args @ ..] => capabilities::run(args),
         ["mcp", args @ ..] => mcp::run(args),
+        ["projects", args @ ..] => projects::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["agents"] => directory::show(false),
@@ -240,6 +242,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship agent NAME [--browser] [--review] [--questions] [-- ARG...]
                                          use the tools in an interactive agent
        moonship mcp [--stdio] [--browser] [--review]    agent tools over stdio
+       moonship projects list            saved workspaces on this computer as JSON
+       moonship projects help            workspaces, board, GitHub and Ask bots
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

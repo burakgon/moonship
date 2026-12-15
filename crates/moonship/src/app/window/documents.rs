@@ -1,0 +1,618 @@
+//! A window owns its editor buffers. A parked buffer keeps its original
+//! terminal, revision and computer. A matching path on a different route
+//! must never revive that draft or accept its Save.
+use super::*;
+use crate::app::files::{Files, Outcome};
+use crate::app::sidebar::documents::{Action, Document};
+
+const MENU: isize = 1 << 20;
+
+#[derive(Default)]
+pub(super) struct Editors {
+    parked: VecDeque<Box<Files>>,
+    reviews: VecDeque<Changes>,
+    pressed: Option<Action>,
+    menu: Vec<u64>,
+    resize: Option<(f64, i32)>,
+}
+impl Editors {
+    pub fn unsaved(&self) -> bool {
+        self.parked.iter().any(|f| f.unsaved())
+    }
+}
+
+fn entry(file: &Files, active: bool) -> Option<Document> {
+    Some(Document {
+        key: file.tab,
+        review: false,
+        path: file.path()?.to_owned(),
+        edited: file.unsaved(),
+        active,
+        split: file.split,
+    })
+}
+
+fn review_tab(changes: &Changes, active: bool) -> Document {
+    Document {
+        key: changes.tab,
+        path: "Changes".into(),
+        review: true,
+        edited: false,
+        active,
+        split: None,
+    }
+}
+
+impl Viewer {
+    pub(super) fn active_document(&self) -> Option<u64> {
+        self.changes
+            .as_ref()
+            .map(|c| c.tab)
+            .or_else(|| self.files.as_ref().filter(|f| !f.terminal_focus).map(|f| f.tab))
+    }
+
+    pub(super) fn resume_review(&mut self, view: View, folder: &str) -> bool {
+        let Some(bar) = &self.bar else { return false };
+        let Some(i) = self.editors.reviews.iter().position(|c| {
+            c.connection.same(&self.connection)
+                && c.folder == folder
+                && bar.works_in(c.id) == Some(folder)
+                && bar.has_terminal(c.id)
+        }) else {
+            return false;
+        };
+        let mut review = self.editors.reviews.remove(i).unwrap();
+        review.revisit(view, bar.projects.branch(review.id));
+        self.park_editor();
+        self.changes = Some(review);
+        view.request_frame();
+        true
+    }
+
+    pub(super) fn reachable(&self, spot: Spot) -> bool {
+        let Some(doc) = spot.document else { return true };
+        self.bar.as_ref().is_some_and(|bar| self.document_at(&self.connection, bar, spot.terminal, doc).is_some())
+    }
+
+    pub(super) fn document_at(&self, route: &Connection, bar: &Bar, id: u32, key: u64) -> Option<Document> {
+        let folder = bar.works_in(id)?;
+        if let Some(review) = self
+            .changes
+            .iter()
+            .chain(&self.editors.reviews)
+            .find(|c| c.tab == key && c.connection.same(route) && c.folder == folder)
+        {
+            return Some(review_tab(review, false));
+        }
+        self.files
+            .iter()
+            .chain(&self.editors.parked)
+            .find(|f| f.tab == key && f.connection.same(route) && f.folder == folder)
+            .and_then(|f| entry(f, false))
+    }
+
+    pub(super) fn sync_document_tabs(&mut self, view: View) {
+        let Some(bar) = &mut self.bar else { return };
+        self.editors
+            .reviews
+            .retain(|c| !c.connection.retired() && (!c.connection.same(&self.connection) || bar.has_terminal(c.id)));
+        let entries = if self.editors.parked.is_empty()
+            && self.files.is_none()
+            && self.changes.is_none()
+            && self.editors.reviews.is_empty()
+        {
+            Vec::new()
+        } else {
+            let folder = bar.focus().and_then(|id| bar.works_in(id));
+            let mut entries = self
+                .editors
+                .parked
+                .iter()
+                .filter(|f| f.connection.same(&self.connection) && Some(f.folder.as_str()) == folder)
+                .filter_map(|f| entry(f, false))
+                .collect::<Vec<_>>();
+            entries.extend(self.files.as_ref().and_then(|f| entry(f, true)));
+            entries.extend(
+                self.editors
+                    .reviews
+                    .iter()
+                    .filter(|c| {
+                        c.connection.same(&self.connection)
+                            && Some(c.folder.as_str()) == folder
+                            && bar.works_in(c.id) == folder
+                    })
+                    .map(|c| review_tab(c, false)),
+            );
+            entries.extend(self.changes.as_ref().map(|c| review_tab(c, true)));
+            entries.sort_by_key(|d| d.key);
+            entries
+        };
+        if bar.set_documents(entries) {
+            let open = self
+                .files
+                .iter()
+                .chain(&self.editors.parked)
+                .filter(|f| f.connection.same(&self.connection))
+                .map(|f| f.tab)
+                .chain(self.changes.iter().chain(&self.editors.reviews).map(|c| c.tab))
+                .collect::<std::collections::HashSet<_>>();
+            self.trail.retain(|s| s.document.is_none_or(|key| open.contains(&key)));
+            self.place();
+            view.request_frame();
+        }
+        if let Some(c) = &mut self.changes {
+            c.tab_close = self.bar.as_ref().and_then(|b| b.close_document(c.tab));
+        }
+        if let Some(file) = &mut self.files {
+            file.tab_close = self.bar.as_ref().and_then(|bar| bar.close_document(file.tab));
+            if self.bar.as_ref().and_then(Bar::file_dock).is_none() {
+                file.terminal_focus = false;
+            }
+        }
+    }
+
+    fn park_review(&mut self) {
+        if self.changes.as_ref().is_some_and(Changes::can_switch)
+            && let Some(mut review) = self.changes.take()
+        {
+            review.shelve();
+            self.editors.reviews.push_back(review);
+        }
+    }
+
+    pub(super) fn park_editor(&mut self) {
+        self.park_review();
+        if let Some(mut file) = self.files.take() {
+            file.shelve();
+            self.editors.parked.push_back(file);
+        }
+        self.pressed = None;
+    }
+
+    pub(super) fn document_opened(&mut self, view: View, previous: Option<Box<Files>>, line: usize) {
+        self.park_review();
+        if let Some(old) = previous {
+            self.editors.parked.push_back(old);
+        }
+        let Some(current) = &self.files else { return };
+        // Quick Open and a diff link can name a file that is already open.
+        // Keep the buffer's original disk revision for conflict detection.
+        if let Some(index) = self.editors.parked.iter().position(|f| {
+            f.connection.same(&current.connection) && f.folder == current.folder && f.path() == current.path()
+        }) {
+            let mut next = self.editors.parked.remove(index).unwrap();
+            next.attached = self.file_attached(&next);
+            if line > 1 {
+                next.goto(line);
+            }
+            if next.attached {
+                next.recheck(view);
+            }
+            self.files = Some(next);
+        }
+    }
+
+    pub(super) fn return_to_file(&mut self, view: View, id: u32, path: &str, line: usize) -> bool {
+        let Some(folder) = self.bar.as_ref().and_then(|b| b.works_in(id)) else {
+            return false;
+        };
+        let Some(key) = self
+            .editors
+            .parked
+            .iter()
+            .find(|f| f.connection.same(&self.connection) && f.folder == folder && f.path() == Some(path))
+            .map(|f| f.tab)
+        else {
+            return false;
+        };
+        // A picker opened from a shell has no document of its own. Never
+        // park it as a tab or let it block switching to a real buffer.
+        if self.files.as_ref().is_some_and(|f| f.path().is_none() && !f.unsaved()) {
+            self.files = None;
+        }
+        self.show_document(view, key);
+        if line > 1
+            && let Some(f) = &mut self.files
+            && f.tab == key
+        {
+            f.goto(line);
+        }
+        true
+    }
+
+    pub(super) fn show_document(&mut self, view: View, key: u64) {
+        if self.changes.as_ref().is_some_and(|c| c.tab == key || !c.can_switch()) {
+            return;
+        }
+        if let Some(f) = &mut self.files {
+            f.terminal_focus = false;
+        }
+        if self.files.as_ref().is_some_and(|f| f.tab == key || !f.can_switch()) {
+            return;
+        }
+        if let Some(c) = self.editors.reviews.iter().find(|c| c.tab == key) {
+            if c.connection.same(&self.connection)
+                && self
+                    .bar
+                    .as_ref()
+                    .is_some_and(|b| b.focus().and_then(|id| b.works_in(id)) == Some(&c.folder))
+            {
+                let folder = c.folder.clone();
+                self.resume_review(view, &folder);
+            }
+            return;
+        }
+        let Some(index) = self.editors.parked.iter().position(|f| f.tab == key) else {
+            return;
+        };
+        let Some(bar) = self.bar.as_ref() else {
+            return;
+        };
+        let file = &self.editors.parked[index];
+        if !file.connection.same(&self.connection)
+            || bar.focus().and_then(|t| bar.works_in(t)) != Some(file.folder.as_str())
+        {
+            return;
+        }
+        let mut next = self.editors.parked.remove(index).unwrap();
+        self.park_editor();
+        next.attached = self.file_attached(&next);
+        if next.attached {
+            next.recheck(view);
+        }
+        self.files = Some(next);
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    fn file_attached(&self, f: &Files) -> bool {
+        self.connection.same(&f.connection)
+            && !f.connection.retired()
+            && !f.connection.stale()
+            && self
+                .bar
+                .as_ref()
+                .is_some_and(|b| b.has_terminal(f.id) && b.works_in(f.id) == Some(f.folder.as_str()))
+    }
+
+    fn document_action(&mut self, view: View, a: Action) {
+        match a {
+            Action::Split(key) => {
+                if let Some(f) = &mut self.files
+                    && f.tab == key
+                {
+                    f.split = if self.bar.as_ref().and_then(Bar::file_dock).is_some() {
+                        None
+                    } else {
+                        Some(5000)
+                    };
+                    f.terminal_focus = false;
+                }
+            }
+            Action::Select(key) => self.show_document(view, key),
+            Action::Close(key) => {
+                if self.changes.as_ref().is_some_and(|c| c.tab == key && c.can_switch()) {
+                    self.put_away_changes();
+                }
+                if let Some(f) = &mut self.files
+                    && f.tab == key
+                    && matches!(f.close_tab(view), Outcome::Close)
+                {
+                    self.files = None;
+                }
+            }
+            Action::More => {
+                let Some(bar) = &self.bar else { return };
+                self.editors.menu.clear();
+                let mut items = Vec::new();
+                for doc in bar.open_documents() {
+                    let i = self.editors.menu.len() as isize;
+                    self.editors.menu.push(doc.key);
+                    let prefix = if doc.edited {
+                        "●  "
+                    } else if doc.active {
+                        "✓  "
+                    } else {
+                        ""
+                    };
+                    items.push(MenuItem::Choice(format!("{prefix}{}", doc.path), MENU + i));
+                }
+                if self.control {
+                    self.context = Some(items)
+                } else {
+                    view.pop_up_menu(items);
+                }
+            }
+        }
+        view.request_frame();
+    }
+
+    fn step_document(&mut self, view: View, delta: isize) -> bool {
+        let Some(bar) = &self.bar else { return false };
+        let documents = bar.open_documents();
+        if documents.is_empty() {
+            return false;
+        }
+        let ids = bar.tab_order();
+        let from = if self.active_document().is_some() {
+            documents.iter().position(|d| d.active).map(|i| ids.len() + i)
+        } else {
+            ids.iter().position(|&id| Some(id) == bar.selection())
+        };
+        let Some(from) = from else { return false };
+        let i = (from as isize + delta).rem_euclid((ids.len() + documents.len()) as isize) as usize;
+        if let Some(&id) = ids.get(i) {
+            if bar.file_dock().is_some()
+                && let Some(f) = &mut self.files
+            {
+                f.terminal_focus = true;
+            } else {
+                self.park_editor();
+            }
+            self.look_at(view, id);
+        } else {
+            self.show_document(view, documents[i - ids.len()].key);
+        }
+        view.request_frame();
+        true
+    }
+
+    pub(super) fn document_input(&mut self, view: View, event: &Event) -> bool {
+        // The normal save/discard dialog also protects edits left on a
+        // different computer. Process one file per explicit response.
+        if matches!(event, Event::Close)
+            || matches!(event,Event::Command(n) if Command::numbered(*n)==Some(Command::Quit))
+        {
+            if !self.files.as_ref().is_some_and(|f| f.unsaved())
+                && let Some(i) = self.editors.parked.iter().position(|f| f.unsaved())
+            {
+                let mut next = self.editors.parked.remove(i).unwrap();
+                // Cancel must also leave the clean tab that was in front
+                // of this draft open, including its scroll and undo state.
+                if self.files.as_ref().is_some_and(|f| f.path().is_some()) {
+                    self.park_editor();
+                }
+                next.attached = self.file_attached(&next);
+                self.files = Some(next);
+            }
+            return false;
+        }
+        let Some(bar) = self.bar.as_ref() else { return false };
+        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) {
+            self.editors.pressed = None;
+            self.editors.resize = None;
+        }
+        if self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) || self.blocking_dialog() {
+            self.editors.pressed = None;
+            return false;
+        }
+        let command = match event {
+            Event::Command(n) => Command::numbered(*n),
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
+                use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+                match (k.code, k.modifiers & (COMMAND | CONTROL | SHIFT | OPTION)) {
+                    (TAB, CONTROL) => Some(Command::NextTerminal),
+                    (TAB, m) if m == CONTROL | SHIFT => Some(Command::PreviousTerminal),
+                    (RIGHT_BRACKET, m) if m == COMMAND | SHIFT => Some(Command::NextTerminal),
+                    (LEFT_BRACKET, m) if m == COMMAND | SHIFT => Some(Command::PreviousTerminal),
+                    (RIGHT_BRACKET, m) if m == COMMAND | OPTION => Some(Command::NavigateForward),
+                    (LEFT_BRACKET, m) if m == COMMAND | OPTION => Some(Command::NavigateBack),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if matches!(command, Some(Command::NextTerminal | Command::PreviousTerminal)) {
+            return self.step_document(view, if command == Some(Command::NextTerminal) { 1 } else { -1 });
+        }
+        if (self.files.is_some() || self.changes.is_some())
+            && matches!(command, Some(Command::NavigateBack | Command::NavigateForward))
+        {
+            self.navigate(view, if command == Some(Command::NavigateBack) { -1 } else { 1 });
+            return true;
+        }
+        if let Some(tab) = self.active_document()
+            && matches!(command, Some(Command::GoToTerminal | Command::Commands))
+        {
+            let Some(mut picker) = (if command==Some(Command::Commands) {
+                Some(Switcher::commands())
+            } else {self.terminal_switcher()}) else {return true};
+            picker.return_to = Some(tab);
+            self.park_editor();
+            self.switching = Some(picker);
+            view.request_frame();
+            return true;
+        }
+        if (self.files.is_some() || self.changes.is_some() && command != Some(Command::Review))
+            && matches!(
+                command,
+                Some(
+                    Command::Board
+                        | Command::Tasks
+                        | Command::Bots
+                        | Command::Projects
+                        | Command::NewTask
+                        | Command::NewTerminal
+                        | Command::TerminalList
+                        | Command::NewPaneRight
+                        | Command::NewPaneBelow
+                        | Command::GoToTerminal
+                        | Command::Workspaces
+                        | Command::AgentInbox
+                        | Command::OpenFolder
+                        | Command::Review
+                        | Command::Settings
+                        | Command::Computers
+                        | Command::Commands
+                        | Command::AgentTab
+                )
+            )
+        {
+            self.park_editor();
+            view.request_frame();
+            return false;
+        }
+        if let Event::Command(n) = event
+            && (MENU..ROW_TAG).contains(n)
+        {
+            if let Some(&key) = self.editors.menu.get((n - MENU) as usize) {
+                self.show_document(view, key);
+            }
+            self.editors.menu.clear();
+            self.context = None;
+            return true;
+        }
+        let Event::Mouse(m) = event else { return false };
+        if self.files.is_some() || self.changes.is_some() {
+            use sidebar::ProjectTarget::{Fold, ToggleTabs};
+            if self.project_actions.pressed.is_some()
+                || m.kind == MouseKind::Down && matches!(bar.project_target(m.x, m.y), Some(Fold(_) | ToggleTabs(_)))
+            {
+                return self.project_input(view, event);
+            }
+            if matches!(
+                bar.button_at(m.x, m.y),
+                Some(Button::Tool(sidebar::Tool::Back | sidebar::Tool::Forward | sidebar::Tool::Search))
+            ) {
+                return false;
+            }
+        }
+        if let Some((from, width)) = self.editors.resize {
+            if m.kind == MouseKind::Up {
+                self.editors.resize = None;
+            }
+            if let Some(file) = &mut self.files
+                && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
+            {
+                let full = f64::from(bar.main_area().width).max(1.);
+                file.split = Some(
+                    ((f64::from(width) + (from - m.x)) * 10000. / full)
+                        .round()
+                        .clamp(1000., 9000.) as u16,
+                );
+            }
+            return true;
+        }
+        if self.pressed.is_none()
+            && bar.file_divider().is_some_and(|r| r.contains(m.x, m.y))
+            && let Some(dock) = bar.file_dock()
+        {
+            if m.kind == MouseKind::Down && m.button == 0 {
+                if m.clicks == 2 {
+                    if let Some(file) = &mut self.files {
+                        file.split = Some(5000);
+                    }
+                } else {
+                    self.editors.resize = Some((m.x, dock.width));
+                }
+            }
+            if let Some(b) = &mut self.bar {
+                b.point_at(Some((m.x, m.y)));
+            }
+            native::set_pointer(Pointer::ResizeAcross);
+            view.request_frame();
+            return true;
+        }
+        let hit = bar.document_at(m.x, m.y);
+        if m.kind == MouseKind::Up
+            && let Some(action) = self.editors.pressed.take()
+        {
+            if m.button == 0 && hit == Some(action) {
+                self.document_action(view, action);
+            }
+            return true;
+        }
+        if matches!(self.pressed, Some(Pressed::Button(Button::NewTerminal)))
+            && (self.files.is_some() || self.changes.is_some())
+            && m.kind == MouseKind::Up
+        {
+            self.pressed = None;
+            if bar.button_at(m.x, m.y) == Some(Button::NewTerminal) {
+                self.launch_tab(view);
+            }
+            return true;
+        }
+        if self.pressed.is_some() || self.pressed_tool.is_some() {
+            return false;
+        }
+        if let Some(f) = &mut self.files
+            && let Some(dock) = bar.file_dock()
+            && m.kind == MouseKind::Down
+            && m.button == 0
+            && bar.main_area().contains(m.x, m.y)
+        {
+            if m.x < f64::from(dock.x) && bar.button_at(m.x, m.y).is_none() {
+                f.terminal_focus = true;
+                view.request_frame();
+                return false;
+            }
+            f.terminal_focus = false;
+            view.request_frame();
+        }
+        if hit.is_some() {
+            match m.kind {
+                MouseKind::Down if m.button == 0 => self.editors.pressed = hit,
+                MouseKind::Moved => {
+                    view.tool_tip(bar.document_tip(m.x, m.y));
+                    native::set_pointer(Pointer::Link);
+                    if let Some(b) = &mut self.bar {
+                        b.point_at(Some((m.x, m.y)));
+                    }
+                    view.request_frame();
+                }
+                _ => {}
+            }
+            return true;
+        }
+        if (self.files.is_some() || self.changes.is_some())
+            && m.button == 0
+            && m.kind == MouseKind::Down
+            && bar.button_at(m.x, m.y) == Some(Button::NewTerminal)
+        {
+            self.pressed = Some(Pressed::Button(Button::NewTerminal));
+            return true;
+        }
+        if (self.files.is_some() || self.changes.is_some())
+            && m.kind == MouseKind::Down
+            && m.button == 0
+            && (bar.tab_at(m.x, m.y).is_some() || bar.owns(m.x) || bar.button_at(m.x, m.y).is_some())
+        {
+            self.park_editor();
+            view.request_frame();
+        }
+        false
+    }
+
+    pub(super) fn for_terminal(&self, event: &Event) -> bool {
+        let Some(f) = self.files.as_ref().filter(|f| f.alongside_tree()) else {
+            return false;
+        };
+        let Some(bar) = &self.bar else { return false };
+        let Some(dock) = bar.file_dock() else { return false };
+        match event {
+            Event::Mouse(m) => self.pressed.is_some() || m.x < f64::from(dock.x) && bar.main_area().contains(m.x, m.y),
+            Event::Scroll(s) => s.x < f64::from(dock.x) && bar.main_area().contains(s.x, s.y),
+            Event::Key(_)
+            | Event::Text(_)
+            | Event::Paste(_)
+            | Event::Drop { .. }
+            | Event::Marked { .. }
+            | Event::Copy => f.terminal_focus,
+            Event::Command(n) if f.terminal_focus => matches!(
+                Command::numbered(*n),
+                Some(
+                    Command::Find
+                        | Command::FindPrevious
+                        | Command::FindNext
+                        | Command::SelectAll
+                        | Command::PageUp
+                        | Command::PageDown
+                        | Command::ScrollToTop
+                        | Command::ScrollToBottom
+                        | Command::ClearScrollback
+                )
+            ),
+            _ => false,
+        }
+    }
+}

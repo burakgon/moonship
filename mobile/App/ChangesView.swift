@@ -1,9 +1,21 @@
 import MoonshipBridge
 import SwiftUI
 
+struct InspectorPatch: CustomStringConvertible {
+    let id = UUID()
+    let connection: UUID
+    let repo: Repository
+    let file: Change
+    let staged: Bool
+    let folder: String
+    var description: String { id.uuidString }
+}
+
 struct ChangesView: View {
     let host: Computer
     let terminal: Terminal
+    var inInspector = false
+    @Environment(Fleet.self) private var fleet
     @State private var repo: Repository?
     @State private var query = ""
     @State private var failure: String?
@@ -11,6 +23,9 @@ struct ChangesView: View {
     @State private var folder = ""
     @State private var comparing: ReviewRevision?
     @State private var history = false
+    @State private var approval: CommitTarget?
+    @State private var committed: String?
+    @State private var checkHistory = false
 
     var body: some View {
         Group {
@@ -21,6 +36,8 @@ struct ChangesView: View {
                         Button("Working tree", systemImage: "arrow.uturn.backward") { select(nil) }.padding()
                     }
                 }
+            } else if inInspector, let repo {
+                inspector(repo)
             } else if let repo {
                 let files =
                     query.isEmpty
@@ -47,8 +64,11 @@ struct ChangesView: View {
                                 if repo.readOnly {
                                     Button("Working tree", systemImage: "arrow.uturn.backward") { select(nil) }
                                         .accessibilityIdentifier("review-working")
+                                } else {
+                                    commitButton(repo)
                                 }
-                            }.buttonStyle(.borderless).frame(minHeight: 36)
+                            }.buttonStyle(.borderless).frame(minHeight: 44)
+                            result
                         }
                     }
                     if repo.changes.isEmpty {
@@ -74,6 +94,18 @@ struct ChangesView: View {
         .sheet(isPresented: $history) {
             ChangeHistory(host: host, terminal: terminal, folder: folder, selected: comparing, choose: select)
         }
+        .sheet(item: $approval) {
+            refresh()
+            if checkHistory {
+                checkHistory = false
+                history = true
+            }
+        } content: { target in
+            CommitView(host: host, terminal: terminal, target: target) { summary in
+                committed = summary
+                checkHistory = summary == nil
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 ReviewNotesLink(host: host, terminal: terminal, folder: folder)
@@ -84,7 +116,86 @@ struct ChangesView: View {
         }
         .onAppear { if folder.isEmpty { folder = terminal.facts.folder } }
         .onChange(of: host.online) { _, active in if active { refresh() } }
+        .onChange(of: inInspector ? terminal.workspaceBranch : nil) { previous, branch in
+            if previous != nil && branch != nil { refresh() }
+        }
+        .onChange(of: fleet.panel?.id) { _, active in
+            if inInspector && active == nil { refresh() }
+        }
         .task(id: revision) { await reload() }
+    }
+
+    @ViewBuilder private var result: some View {
+        if let committed {
+            Text(verbatim: committed).font(.subheadline.weight(.medium))
+                .foregroundStyle(StatusInk.finished.color).accessibilityIdentifier("commit-success")
+        }
+    }
+
+    @ViewBuilder private func commitButton(_ repo: Repository) -> some View {
+        if host.profile.mode == .moonship && comparing == nil && !repo.readOnly && repo.changes.contains(where: \.staged) {
+            Button("Commit staged", systemImage: "checkmark.circle") {
+                committed = nil
+                approval = CommitTarget(connection: host.connectionID, folder: folder, branch: terminal.workspaceBranch)
+            }
+            .disabled(!host.canInteract || folder.isEmpty || !folder.utf8.elementsEqual(terminal.facts.folder.utf8))
+            .accessibilityIdentifier("commit-open")
+        }
+    }
+
+    private func inspector(_ repo: Repository) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(verbatim: ReviewSource.visible(repo.branch))
+                    .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 12)
+                Spacer(minLength: 0)
+                DeskButton(title: "Refresh", symbol: "arrow.clockwise", id: "inspector-refresh", action: refresh)
+                DeskButton(title: "Changes", symbol: "arrow.up.forward.square", id: "inspector-review") {
+                    fleet.panel = .changes(host.id, terminal.id)
+                }
+            }
+            List {
+                result
+                commitButton(repo)
+                if repo.changes.isEmpty {
+                    Label("No changes", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                }
+                ForEach([false, true], id: \.self) { staged in
+                    let files = repo.changes.filter { staged ? $0.staged : $0.modified }
+                    if !files.isEmpty {
+                        Section(staged ? "Staged" : "Working tree") {
+                            ForEach(files) { file in
+                                Button {
+                                    let target = InspectorPatch(
+                                        connection: host.connectionID, repo: repo, file: file,
+                                        staged: staged, folder: folder)
+                                    fleet.panel = .patch(host.id, terminal.id, target)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        let code = (staged ? file.status.first : file.status.last) ?? "?"
+                                        Text(verbatim: String(code)).font(.caption.monospaced().bold())
+                                            .foregroundStyle(
+                                                code == "D" ? StatusInk.error.color : StatusInk.working.color)
+                                        Text(verbatim: ReviewSource.visible(file.path))
+                                            .lineLimit(2).truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                    }.frame(minHeight: 44).contentShape(.rect)
+                                }
+                                .accessibilityIdentifier(
+                                    (staged ? "inspector-staged-" : "inspector-working-") + file.path
+                                )
+                                .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                                .listRowInsets(.init(top: 0, leading: 10, bottom: 0, trailing: 8))
+                            }
+                        }
+                    }
+                }
+            }
+            .font(.subheadline).listStyle(.plain).scrollContentBackground(.hidden)
+            .listSectionSpacing(.compact)
+            .refreshable { await reload() }
+        }
     }
 
     @ViewBuilder private func section(_ repo: Repository, files: [Change], staged: Bool) -> some View {
@@ -141,6 +252,7 @@ struct ChangesView: View {
         }
     }
     private func select(_ revision: ReviewRevision?) {
+        committed = nil
         repo = nil
         failure = nil
         comparing = revision
@@ -174,7 +286,7 @@ struct ChangesView: View {
     }
 }
 
-private struct PatchView: View {
+struct PatchView: View {
     let host: Computer
     let terminal: Terminal
     let repo: Repository
@@ -249,9 +361,11 @@ private struct PatchView: View {
             if !terminal.raw && !repo.readOnly && version == nil {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
-                        ProjectPicker(host: host, terminal: terminal,
-                            initial: ProjectTarget(path: file.path, root: repo.root, folder: folder,
-                                                   line: selected.flatMap { patch?.lines[$0].after } ?? 1))
+                        ProjectPicker(
+                            host: host, terminal: terminal,
+                            initial: ProjectTarget(
+                                path: file.path, root: repo.root, folder: folder,
+                                line: selected.flatMap { patch?.lines[$0].after } ?? 1))
                     } label: {
                         Label("Open working file", systemImage: "doc.text")
                     }.disabled(busy).accessibilityIdentifier("patch-open-file")

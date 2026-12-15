@@ -54,17 +54,31 @@ pub fn monospaced_families() -> Result<Vec<String>, String> {
 impl Font {
     /// The system's monospaced font, SF Mono.
     pub fn monospaced(size: f64) -> Result<Font, String> {
-        os()?;
-        let class = crate::objc::class(c"NSFont").ok_or("no NSFont")?;
-        autoreleasepool(|| {
-            // SAFETY: NSFont answers this class method; 0 is the regular
-            // weight.
-            let font = unsafe { cf::monospaced_system_font(class, size, 0.0) };
-            // SAFETY: an autoreleased font, retained before the pool drains;
-            // an NSFont is a CTFont.
+        let os = os()?;
+        // NSFont can return nil when one window releases the last reference
+        // just as another asks for the same face. Keep a single regular
+        // face alive and let Core Text size it for each window.
+        struct Mono(Cf);
+        // SAFETY: the only object stored here is a retained CTFont. Core
+        // Text explicitly supports sharing these between threads.
+        unsafe impl Send for Mono {}
+        unsafe impl Sync for Mono {}
+        static FACE: std::sync::OnceLock<Result<Mono, String>> = std::sync::OnceLock::new();
+        let face = FACE.get_or_init(|| autoreleasepool(|| {
+            let class = crate::objc::class(c"NSFont").ok_or("no NSFont")?;
+            // SAFETY: NSFont answers this class method; 0 is regular.
+            let font = unsafe { cf::monospaced_system_font(class, 13.0, 0.0) };
+            // SAFETY: an NSFont is a CTFont. Retain it before draining the pool.
             let font = unsafe { Cf::retain(font.cast_const().cast()) }.ok_or("no monospaced system font")?;
-            Ok(Font { font, size })
-        })
+            Ok(Mono(font))
+        })).as_ref().map_err(Clone::clone)?;
+        // SAFETY: a live CTFont, preserving its transform and attributes.
+        // A Create function returns an owned reference.
+        let font = unsafe {
+            Cf::take((os.ct.CTFontCreateCopyWithAttributes)(face.0.as_ptr(), size, std::ptr::null(), std::ptr::null()))
+        }
+        .ok_or("could not size the monospaced system font")?;
+        Ok(Font { font, size })
     }
 
     /// The system's font, SF Pro, of a weight from -1 to 1: 0 is regular,
@@ -205,9 +219,7 @@ impl Font {
         }
     }
 
-    /// `text` shaped as one line in this font, in the color of whatever it
-    /// is drawn into.
-    pub fn line(&self, text: &str) -> Option<Line> {
+    fn attributed(&self, text: &str) -> Option<Cf> {
         let os = os_unchecked();
         let string = cf::string(text).ok()?;
         let whole = CFRange { location: 0, length: text.encode_utf16().count() as isize };
@@ -219,8 +231,70 @@ impl Font {
             (os.cf.CFAttributedStringReplaceString)(a, CFRange { location: 0, length: 0 }, string.as_ptr());
             (os.cf.CFAttributedStringSetAttribute)(a, whole, os.ct.kCTFontAttributeName, self.font.as_ptr());
             (os.cf.CFAttributedStringSetAttribute)(a, whole, os.ct.kCTForegroundColorFromContextAttributeName, os.cf.kCFBooleanTrue);
-            Cf::take((os.ct.CTLineCreateWithAttributedString)(a)).map(|line| Line { line })
+            Some(attributed)
         }
+    }
+
+    /// Text shaped as one line in this font, in the color of whatever it
+    /// is drawn into.
+    pub fn line(&self, text: &str) -> Option<Line> {
+        let attributed = self.attributed(text)?;
+        // SAFETY: the attributed string is live for the call. Take ownership of the new line.
+        let line = unsafe { Cf::take((os_unchecked().ct.CTLineCreateWithAttributedString)(attributed.as_ptr()))? };
+        Some(Line { line })
+    }
+
+    /// Byte offsets immediately after each wrapped line of a paragraph.
+    /// CoreText looks ahead through the remaining string at every break.
+    /// Bound that work on long answers. Retry the final, possibly incomplete
+    /// line with its continuation so a buffer edge never becomes a break.
+    pub fn line_ends(&self, text: &str, width: f64) -> Option<Vec<usize>> {
+        const WINDOW: usize = 2048;
+        let mut ends = Vec::new();
+        let (mut start, mut window) = (0usize, WINDOW);
+        while start < text.len() {
+            let limit = text.floor_char_boundary(start.saturating_add(window));
+            self.suggest_lines(&text[start..limit], start, width, &mut ends)?;
+            if limit == text.len() {
+                break;
+            }
+            ends.pop();
+            let next = ends.last().copied().unwrap_or(0);
+            if next == start {
+                window = window.saturating_mul(2);
+            } else {
+                start = next;
+                window = WINDOW;
+            }
+        }
+        Some(ends)
+    }
+
+    fn suggest_lines(&self, text: &str, base: usize, width: f64, ends: &mut Vec<usize>) -> Option<()> {
+        let attributed = self.attributed(text)?;
+        let ct = &os_unchecked().ct;
+        // SAFETY: the attributed string remains live while the typesetter is in use.
+        let setter = unsafe { Cf::take((ct.CTTypesetterCreateWithAttributedString)(attributed.as_ptr()))? };
+        let mut chars = text.chars();
+        let (mut utf16, mut byte) = (0, 0);
+        while byte < text.len() {
+            // SAFETY: utf16 is a character boundary inside this typesetter's string.
+            let count = unsafe { (ct.CTTypesetterSuggestLineBreak)(setter.as_ptr(), utf16, width) };
+            if count <= 0 {
+                return None;
+            }
+            let next = utf16 + count;
+            while utf16 < next {
+                let c = chars.next()?;
+                utf16 += c.len_utf16() as isize;
+                byte += c.len_utf8();
+            }
+            if utf16 != next {
+                return None;
+            }
+            ends.push(base + byte);
+        }
+        Some(())
     }
 }
 
@@ -365,4 +439,33 @@ fn canvas(width: usize, height: usize, scale: f64, color: bool, draw: impl FnOnc
 /// The frameworks, loaded already: a `Font` exists only once they are.
 fn os_unchecked() -> &'static crate::frameworks::Os {
     crate::frameworks::loaded()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Font;
+    use std::sync::Barrier;
+
+    #[test]
+    fn simultaneous_windows_can_reopen_the_system_monospace_font() {
+        drop(Font::monospaced(13.).unwrap());
+        let start = Barrier::new(8);
+        std::thread::scope(|scope| {
+            let requests: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut unavailable = 0;
+                        for round in 0..40 {
+                            start.wait();
+                            let size = if round < 20 { 13.0 } else { 15.5 };
+                            unavailable += usize::from(Font::monospaced(size).is_err());
+                        }
+                        unavailable
+                    })
+                })
+                .collect();
+            let unavailable = requests.into_iter().map(|r| r.join().unwrap()).sum::<usize>();
+            assert_eq!(unavailable, 0);
+        });
+    }
 }

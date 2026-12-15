@@ -14,9 +14,10 @@ pub const PIECE: usize = 1 << 20;
 
 /// The version of this link a Keeper speaks, which it tells every Core it
 /// starts in `VERSION_VAR`: from 1 it takes screens in pieces, from 2 the
-/// size of a Terminal's cells in pixels with a resize. A Core that hands
-/// off follows a Keeper that has, which speaks its own.
-pub const VERSION: u32 = 2;
+/// size of a Terminal's cells in pixels with a resize, from 3 a request
+/// to redraw a shell prompt. A Core that hands off follows a Keeper that
+/// has, which speaks its own.
+pub const VERSION: u32 = 3;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
 /// A Terminal with this much output since its last checkpoint is not read
@@ -30,6 +31,8 @@ pub enum ToKeeper {
     /// program's path and built its environment.
     Open { id: u32, program: String, argv: Vec<String>, env: Vec<String>, cwd: String, cols: u16, rows: u16 },
     Input { id: u32, bytes: Vec<u8> },
+    /// Redraw only if the foreground shell is editing its own input.
+    Redraw { id: u32 },
     /// The Core's screen as of output offset `upto`: the Keeper keeps it and
     /// may forget the raw output before `upto`.
     Checkpoint { id: u32, upto: u64, screen: Vec<u8> },
@@ -124,6 +127,7 @@ impl ToKeeper {
             ToKeeper::Close { id } => w.tag(9).u32(*id),
             ToKeeper::Layout { bytes } => w.tag(10).bytes(bytes),
             ToKeeper::Piece { id, bytes } => w.tag(11).u32(*id).bytes(bytes),
+            ToKeeper::Redraw { id } => w.tag(12).u32(*id),
         };
         w.finish()
     }
@@ -151,6 +155,7 @@ impl ToKeeper {
             9 => ToKeeper::Close { id: r.u32()? },
             10 => ToKeeper::Layout { bytes: r.bytes()?.to_vec() },
             11 => ToKeeper::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            12 => ToKeeper::Redraw { id: r.u32()? },
             _ => return None,
         };
         r.end(m)

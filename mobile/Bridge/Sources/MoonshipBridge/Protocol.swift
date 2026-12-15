@@ -53,6 +53,7 @@ public struct Sidebar: Sendable, Equatable {
     public var parents: [TerminalID: TerminalID] = [:]
     public var focus: TerminalID?
     public var inboxRevision: UInt64 = 0
+    public var projectsRevision: UInt64 = 0
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -175,7 +176,9 @@ public enum Request: Sendable {
     case models(String)
     case review(GitReview)
     case workspace(WorkspaceRequest)
+    case projects(ProjectRequest)
     case document(ProjectFileRequest)
+    case commit(CommitRequest)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
@@ -183,6 +186,7 @@ public enum Request: Sendable {
     case agentOverview
     case agentTurn(String)
     case humanReply(TerminalID, String, String, String)
+    case continueConversation(parent: TerminalID, receipt: String, task: Bool, text: String, key: String)
     case dismissQuestions(TerminalID, UInt64)
     case inbox(TerminalID)
     case reply(TerminalID, String, String, String)
@@ -294,6 +298,13 @@ public enum Request: Sendable {
             w.string(receipt)
             w.string(text)
             w.string(key)
+        case .continueConversation(let parent, let receipt, let task, let text, let key):
+            guard parent != 0, !receipt.isEmpty, !key.isEmpty else { throw BridgeFailure.malformed }
+            w.tag(40, 20, parent)
+            w.string(receipt)
+            w.flag(task)
+            w.string(text)
+            w.string(key)
         case .resume(let parent, let receipt):
             w.tag(40, 8, parent)
             w.string(receipt)
@@ -309,8 +320,14 @@ public enum Request: Sendable {
             call.encode(into: &w)
         case .document(let call):
             try call.encode(into: &w)
+        case .commit(let call):
+            call.encode(into: &w)
         case .workspace(let call):
             try call.encode(into: &w)
+        case .projects(let call):
+            w.tag(56, UInt32(call.args.count))
+            for value in call.args { w.string(value) }
+            guard w.data.count <= 32 << 10 else { throw BridgeFailure.overflow }
         case .models(let agent):
             w.tag(41)
             w.string(agent)
@@ -339,7 +356,9 @@ public enum Reply: Sendable, Equatable {
     case turns([Turn])
     case review(Data)
     case workspace(Data)
+    case projects(Data)
     case document(Data)
+    case commit(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)
@@ -523,6 +542,7 @@ struct Reader {
         let focus = try u32()
         layout.focus = focus > 0 ? focus - 1 : nil
         if available > 0 { layout.inboxRevision = try u64() }
+        if available > 0 { layout.projectsRevision = try u64() }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
     }

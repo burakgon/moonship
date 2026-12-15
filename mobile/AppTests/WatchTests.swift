@@ -98,7 +98,7 @@ struct WatchTests {
             if case .history = request { return scenario.current }
             scenario.writes.append(request)
             switch request {
-            case .reply(_, _, let text, let key), .ask(_, _, _, _, let text, let key):
+            case .reply(_, _, let text, let key), .continueConversation(_, _, _, let text, let key):
                 return try self.history(.answered, answer: "Mavi", response: (text, key))
             default: return completed
             }
@@ -144,7 +144,7 @@ struct WatchTests {
         #expect(next.action == .ask && next.phase == .done)
         reply = .init(action: .respond, target: token, revision: next.revision, body: "Review", key: UUID())
         #expect(await inbox.handle(reply, active: { fleet }).status == .sent)
-        guard case .ask(1, "@2", "", false, "Review", _) = scenario.writes.last else {
+        guard case .continueConversation(1, "turn-1", false, "Review", _) = scenario.writes.last else {
             Issue.record("Unexpected task permission")
             return
         }

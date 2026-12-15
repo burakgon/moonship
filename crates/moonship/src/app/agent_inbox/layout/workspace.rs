@@ -194,7 +194,9 @@ impl Canvas<'_> {
             && self.ui.launcher.is_none()
             && r.width >= px(481.)
         {
-            action(self, Refresh, 72., "Refresh", false);
+            right -= h;
+            self.icon(Refresh, rect(right, y, h, h), Icon::Refresh);
+            right -= px(8.);
         }
         let title = if self.ui.composing.is_some() {
             "New task"

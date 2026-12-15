@@ -17,16 +17,29 @@ pub enum Icon {
     Prompt,
     /// An Agent: a star of four points.
     Agent,
+    Question,
+    Complete,
+    Problem,
     /// Opens a Pane beside another, to its right or below it: a window
     /// divided across or down.
     Computers,
     Workspace,
+    Compose,
+    Pin,
+    Palette,
+    Projects,
+    Board,
+    Tasks,
+    Bot,
+    Inspector,
     Ports,
     Phone,
     Settings,
     Monitor,
     Branch,
     Folder,
+    File,
+    Refresh,
     Server,
     Pencil,
     Copy,
@@ -40,6 +53,7 @@ pub enum Icon {
     /// Branch with a plus, arrow out of a card, and disclosure chevrons.
     NewHelper,
     Detach,
+    Left,
     Right,
     Down,
     /// Closes a Terminal: a cross.
@@ -129,20 +143,23 @@ fn segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn size(icon: Icon) -> (f64, f64) {
     match icon {
         Icon::Computers
-        | Icon::Folder | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
-        | Icon::Workspace | Icon::Ports | Icon::Phone | Icon::Settings
+        | Icon::File | Icon::Refresh | Icon::Folder | Icon::Branch | Icon::Monitor | Icon::Server | Icon::Pencil | Icon::Trash | Icon::Copy
+        | Icon::Pin | Icon::Compose | Icon::Palette | Icon::Projects
+        | Icon::Workspace | Icon::Board | Icon::Tasks | Icon::Bot | Icon::Inspector | Icon::Ports | Icon::Phone | Icon::Settings
         | Icon::Power | Icon::More
         | Icon::Search
         | Icon::Browser
         | Icon::Plus
         | Icon::Prompt
         | Icon::Agent
+        | Icon::Question | Icon::Complete | Icon::Problem
         | Icon::Spinner(_)
         | Icon::PaneRight
         | Icon::PaneBelow
         | Icon::Close
         | Icon::NewHelper
         | Icon::Detach
+        | Icon::Left
         | Icon::Right
         | Icon::Down => (14.0, 14.0),
     }
@@ -152,6 +169,115 @@ pub fn size(icon: Icon) -> (f64, f64) {
 fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
     let line = |from, to, width| Part { form: Form::Line { from, to, width }, ink: 1.0 };
     let parts = match icon {
+        Icon::Inspector => {
+            let outline =
+                [(2., 2.), (12., 2.), (13., 3.), (13., 11.), (12., 12.), (2., 12.), (1., 11.), (1., 3.), (2., 2.)];
+            let mut strokes: Vec<_> = outline.windows(2).map(|p| line(p[0], p[1], 1.2)).collect();
+            strokes.push(line((8.9, 2.5), (8.9, 11.5), 1.2));
+            strokes
+        }
+        Icon::Bot => {
+            let outline = [
+                (3., 4.),
+                (11., 4.),
+                (12.5, 5.5),
+                (12.5, 10.5),
+                (11., 12.),
+                (3., 12.),
+                (1.5, 10.5),
+                (1.5, 5.5),
+                (3., 4.),
+            ];
+            let mut strokes: Vec<_> = outline.windows(2).map(|p| line(p[0], p[1], 1.25)).collect();
+            strokes.extend([
+                line((7., 1.4), (7., 4.), 1.2),
+                line((4.8, 7.4), (4.8, 8.5), 1.55),
+                line((9.2, 7.4), (9.2, 8.5), 1.55),
+            ]);
+            strokes
+        }
+        Icon::Tasks => {
+            let mut strokes = vec![];
+            for y in [3.7, 10.1] {
+                strokes.extend([
+                    line((1., y), (2.5, y + 1.5), 1.35),
+                    line((2.5, y + 1.5), (5., y - 1.6), 1.35),
+                    line((7.2, y), (13., y), 1.3),
+                ]);
+            }
+            strokes
+        }
+        Icon::Board => {
+            let mut strokes = vec![];
+            for (x, end) in [(1., 10.), (5.8, 7.8), (10.6, 12.)] {
+                let outline = [(x, 2.), (x + 2.4, 2.), (x + 2.4, end), (x, end), (x, 2.)];
+                strokes.extend(outline.windows(2).map(|p| line(p[0], p[1], 1.15)));
+            }
+            strokes
+        }
+        Icon::Pin => {
+            let points = [
+                (2.1, 6.8),
+                (3.3, 5.6),
+                (5., 5.65),
+                (8.25, 2.4),
+                (8.1, 1.25),
+                (9.1, 1.),
+                (13., 4.9),
+                (12.75, 5.9),
+                (11.6, 5.75),
+                (8.35, 9.),
+                (8.4, 10.7),
+                (7.2, 11.9),
+                (2.1, 6.8),
+            ];
+            let mut strokes: Vec<_> = points.windows(2).map(|p| line(p[0], p[1], 1.12)).collect();
+            strokes.push(line((4.55, 9.45), (1.25, 12.75), 1.25));
+            strokes
+        }
+        Icon::Compose => {
+            let box_edge = [
+                (7., 2.25),
+                (2.7, 2.25),
+                (1.3, 3.65),
+                (1.3, 11.35),
+                (2.7, 12.75),
+                (10.4, 12.75),
+                (11.8, 11.35),
+                (11.8, 7.),
+            ];
+            let pencil = [(5., 9.), (5.45, 6.95), (11.18, 1.22), (12.78, 2.82), (7.05, 8.55), (5., 9.)];
+            box_edge.windows(2).chain(pencil.windows(2)).map(|p| line(p[0], p[1], 1.2)).collect()
+        }
+        Icon::Palette => {
+            let edge =
+                [(2., 2.), (12., 2.), (13., 3.), (13., 11.), (12., 12.), (2., 12.), (1., 11.), (1., 3.), (2., 2.)];
+            let mut strokes: Vec<_> = edge.windows(2).map(|p| line(p[0], p[1], 1.15)).collect();
+            strokes.extend([
+                line((3.8, 5.), (6., 7.), 1.2),
+                line((6., 7.), (3.8, 9.), 1.2),
+                line((7.6, 9.), (10.1, 9.), 1.2),
+            ]);
+            strokes
+        }
+        Icon::Projects => {
+            let upper =
+                [(9.8, 4.45), (9.8, 2.6), (8.6, 1.4), (2.2, 1.4), (1., 2.6), (1., 9.), (2.2, 10.2), (3.9, 10.2)];
+            let lower = [
+                (4., 5.65),
+                (5.2, 4.45),
+                (7.5, 4.45),
+                (9., 6.),
+                (12., 6.),
+                (13., 7.),
+                (13., 11.45),
+                (11.9, 12.55),
+                (5.1, 12.55),
+                (4., 11.45),
+                (4., 5.65),
+            ];
+            upper.windows(2).chain(lower.windows(2)).map(|p| line(p[0], p[1], 1.2)).collect()
+        }
         Icon::Workspace => {
             let outline = [(7., 1.4), (13., 4.8), (7., 8.), (1., 4.8), (7., 1.4)];
             let base = [(1., 8.7), (7., 12.1), (13., 8.7)];
@@ -176,6 +302,19 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             }
             a
         }
+        Icon::File => {
+            let outline = [(3., 1.3), (8., 1.3), (11.3, 4.6), (11.3, 12.7), (3., 12.7), (3., 1.3)];
+            let fold = [(8., 1.3), (8., 4.6), (11.3, 4.6)];
+            outline.windows(2).chain(fold.windows(2)).map(|p| line(p[0], p[1], 1.1)).collect()
+        }
+        Icon::Refresh => vec![
+            Part {
+                form: Form::Arc { center: (7., 7.), radius: 4.9, from: 0.25, to: TAU - 0.54, width: 1.25 },
+                ink: 1.,
+            },
+            line((11.7, 1.5), (11.7, 4.9), 1.2),
+            line((11.7, 4.9), (8.3, 4.9), 1.2),
+        ],
         Icon::Folder => {
             let points = [(1.1, 3.1), (1.9, 2.3), (5.5, 2.3), (7.1, 4.0), (12., 4.0), (12.9, 4.9), (12.9, 10.9), (12.1, 11.7), (1.9, 11.7), (1.1, 10.9), (1.1, 3.1)];
             points.windows(2).map(|p| line(p[0], p[1], 1.25)).collect()
@@ -261,6 +400,28 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             globe.extend((0..32).map(|i| line(point(i), point(i+1), 1.0)));
             globe
         }
+        Icon::Question | Icon::Complete | Icon::Problem => {
+            let mut shapes = vec![Part {
+                form: Form::Arc { center: (7., 7.), radius: 5.85, from: 0., to: TAU, width: 1.22 },
+                ink: 1.,
+            }];
+            if icon == Icon::Complete {
+                shapes.push(line((4., 7.1), (6.15, 9.15), 1.35));
+                shapes.push(line((6.15, 9.15), (10.15, 5.), 1.35));
+            } else {
+                shapes.push(line((7., 10.1), (7., 10.1), 1.55));
+                if icon == Icon::Problem {
+                    shapes.push(line((7., 4.), (7., 7.8), 1.45));
+                } else {
+                    shapes.push(Part {
+                        form: Form::Arc { center: (7., 5.65), radius: 1.72, from: 3.39, to: 7.33, width: 1.34 },
+                        ink: 1.,
+                    });
+                    shapes.push(line((7.85, 7.13), (7., 7.97), 1.34));
+                }
+            }
+            shapes
+        }
         Icon::Spinner(step) => {
             let (center, radius, width) = ((7.0, 7.0), 5.2, 1.8);
             let head = -TAU / 4.0 + TAU * f64::from(step % TURN) / f64::from(TURN);
@@ -320,6 +481,7 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             line((11.8, 2.2), (11.8, 7.5), 1.4),
         ],
         Icon::Down => vec![line((3.0, 5.2), (7.0, 9.2), 1.5), line((7.0, 9.2), (11.0, 5.2), 1.5)],
+        Icon::Left => vec![line((8.8, 3.0), (4.8, 7.0), 1.5), line((4.8, 7.0), (8.8, 11.0), 1.5)],
         Icon::Right => vec![line((5.2, 3.0), (9.2, 7.0), 1.5), line((9.2, 7.0), (5.2, 11.0), 1.5)],
         Icon::Close => vec![line((3.2, 3.2), (10.8, 10.8), 1.3), line((10.8, 3.2), (3.2, 10.8), 1.3)],
     };

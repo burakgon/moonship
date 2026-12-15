@@ -172,8 +172,11 @@ impl Connection {
         }
     }
     pub fn remember_model(&self, agent: &str, selection: String) {
-        if !selection.is_empty() {
-            self.0.selections.lock().unwrap().insert(agent.into(), selection);
+        let mut selections = self.0.selections.lock().unwrap();
+        if selection.is_empty() {
+            selections.remove(agent);
+        } else {
+            selections.insert(agent.into(), selection);
         }
     }
     pub fn last_model(&self, agent: &str) -> Option<String> {

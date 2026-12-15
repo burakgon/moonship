@@ -3,6 +3,7 @@ import Foundation
 public enum WorkspaceIssue: UInt32, Error, LocalizedError, Sendable {
     case notRepo, noAccess, changed, missing, noHistory, conflict, invalid, unavailable, launch, check
     case busy, old, offline, tooMany, inProject, broken, access
+    case repositoryChanged, unsaved, full
 
     public var errorDescription: String? {
         switch self {
@@ -23,6 +24,9 @@ public enum WorkspaceIssue: UInt32, Error, LocalizedError, Sendable {
         case .inProject: String(localized: "The destination is inside this project. Choose a different project.")
         case .broken: String(localized: "Couldn’t read this project. Check Git and folder access.")
         case .access: String(localized: "Couldn’t read this folder. Choose another or check its permissions.")
+        case .repositoryChanged: String(localized: "The GitHub repository changed. Refresh Tasks and try again.")
+        case .unsaved: String(localized: "The folder was created but couldn’t be saved. Check Workspaces before retrying.")
+        case .full: String(localized: "Projects is full. Forget a closed workspace first.")
         }
     }
 }
@@ -33,6 +37,7 @@ public struct WorkspaceRequest: Sendable {
     let terminal: TerminalID
     let greeting: Greeting
     let hash: Data
+    let saved: (id: ProjectID, issue: String)?
 
     enum Selection: Sendable {
         case list
@@ -44,7 +49,14 @@ public struct WorkspaceRequest: Sendable {
     init(_ id: TerminalID, folder: String, greeting: Greeting) throws {
         guard id != 0, folder.hasPrefix("/"), !folder.utf8.contains(0) else { throw WorkspaceIssue.changed }
         terminal = id
+        saved = nil
         hash = GitReview.hash(Data(folder.utf8))
+        self.greeting = greeting
+    }
+    init(_ workspace: ProjectWorkspace, issue: String, greeting: Greeting) {
+        terminal = 0
+        saved = (workspace.id, issue)
+        hash = GitReview.hash(Data(workspace.folder.utf8))
         self.greeting = greeting
     }
     var opening: Bool {
@@ -56,9 +68,15 @@ public struct WorkspaceRequest: Sendable {
     func encode(into w: inout Writer) throws {
         w.tag(46, terminal)
         w.blob(hash)
+        if let saved {
+            w.u32(4)
+            w.string(saved.id.value)
+            w.string(saved.issue)
+        }
         switch selection {
         case .list: w.u32(0)
         case .existing(let key, let agent):
+            guard saved?.issue.isEmpty != false else { throw WorkspaceIssue.changed }
             guard key.count == 32 else { throw BridgeFailure.malformed }
             w.u32(1)
             w.blob(key)
@@ -309,6 +327,7 @@ extension WorkspaceRequest {
 
 extension Bridge {
     private func workspaceReply(_ call: WorkspaceRequest) async throws -> Data {
+        if let saved = call.saved, saved.id.connection != projectConnection { throw WorkspaceIssue.changed }
         guard greeting == call.greeting else { throw BridgeFailure.changedKeeper }
         guard ready else { throw WorkspaceIssue.offline }
         do {
@@ -317,12 +336,27 @@ extension Bridge {
         } catch {
             if call.opening { throw WorkspaceIssue.check }
             if case BridgeFailure.ended = error { throw WorkspaceIssue.old }
+            if case BridgeFailure.remote("malformed request") = error { throw WorkspaceIssue.old }
             throw error
         }
     }
     public func workspaces(terminal: TerminalID, in folder: String) async throws -> WorkspaceProject {
         guard let greeting else { throw BridgeFailure.disconnected }
         let call = try WorkspaceRequest(terminal, folder: folder, greeting: greeting)
+        return try await call.project(workspaceReply(call))
+    }
+    /// Listing branches never launches a terminal. Both confirmation and
+    /// creation stay on the connection that supplied the workspace and task.
+    public func workspaces(in workspace: ProjectWorkspace, linking task: (GitHubTask, ProjectTasks)? = nil)
+        async throws -> WorkspaceProject
+    {
+        guard let greeting else { throw BridgeFailure.disconnected }
+        var issue = ""
+        if let (task, tasks) = task {
+            guard tasks.workspace == workspace.id, tasks.items.contains(task) else { throw WorkspaceIssue.changed }
+            issue = tasks.reference(task)
+        }
+        let call = WorkspaceRequest(workspace, issue: issue, greeting: greeting)
         return try await call.project(workspaceReply(call))
     }
     public func workspaceFolders(terminal: TerminalID, in folder: String, at location: WorkspaceLocation) async throws

@@ -1,4 +1,8 @@
-"""Real GTK, Chromium and terminal input in a fresh virtual X server."""
+"""Real GTK, Chromium and terminal input in a fresh virtual X server.
+
+Set MOONSHIP_TEST_BROWSER_IDLE=1 to check for a spinning GTK loop after
+closing the last tab. Run this optional check with a CPU available.
+"""
 import http.server
 import json
 import os
@@ -15,6 +19,14 @@ import time
 
 fixture = runpy.run_path(str(Path(__file__).with_name("test-chromium.py")))
 retry = fixture["retry"]
+
+
+class SlowPage(fixture["Server"]):
+    def do_GET(self):
+        # The first response arrives after the browser's startup work.
+        if self.path == "/input":
+            time.sleep(1.5)
+        super().do_GET()
 
 
 def children(pid):
@@ -64,6 +76,24 @@ def check_sandbox(pid):
     print(f"Checked {renderers} sandboxed renderer(s) and no App TCP listener")
 
 
+def check_idle(pid):
+    # Measure only the GTK thread. Leave its display and control input alone.
+    thread = Path(f"/proc/{pid}/task/{pid}/stat")
+
+    def ticks():
+        # Fields 14 and 15 follow the parenthesized task name in field 2.
+        return sum(map(int, thread.read_text().rsplit(")", 1)[1].split()[11:13]))
+
+    time.sleep(2)
+    start = time.monotonic()
+    before = ticks()
+    time.sleep(4)
+    used = (ticks() - before) / os.sysconf("SC_CLK_TCK")
+    elapsed = time.monotonic() - start
+    print(f"Idle GTK thread used {used:.2f}s CPU in {elapsed:.2f}s")
+    assert used < elapsed / 2, "GTK main loop spinning after the last tab closed"
+
+
 def exercise(cli, home, server, listener):
     env = dict(os.environ, HOME=str(home), MOONSHIP_RUNTIME_DIR=str(home / "run"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_SETTINGS=str(home / "settings"),
@@ -92,8 +122,8 @@ def exercise(cli, home, server, listener):
         assert reply.startswith("ok"), reply[:128]
         return reply.replace("\\n", "\n")
 
-    def rect(kind):
-        row = re.search(r"^" + kind + " " + tid + r" (\d+) (\d+) (\d+) (\d+)", ask("describe"), re.M)
+    def rect(kind, key=None):
+        row = re.search(r"^" + kind + " " + (key or tid) + r" (\d+) (\d+) (\d+) (\d+)", ask("describe"), re.M)
         return tuple(map(int, row.groups())) if row else None
 
     def web(*args):
@@ -110,7 +140,10 @@ def exercise(cli, home, server, listener):
 
     app = None
     try:
-        tid = out(cli, "open", "--", sys.executable, "-I", fixture["__file__"], "client", cli, path, url)
+        quiet = os.environ.get("MOONSHIP_TEST_BROWSER_IDLE") == "1"
+        # The agent's working indicator deliberately animates the Terminal.
+        tid = out(cli, "open", "--", sys.executable, "-I", fixture["__file__"], "client",
+                  cli, path, url, "quiet" if quiet else "agent")
         conn, _ = listener.accept()
         with conn, conn.makefile("rb") as reader:
             conn.settimeout(15)
@@ -119,38 +152,65 @@ def exercise(cli, home, server, listener):
                            stdin=sp.PIPE, stdout=sp.PIPE, text=True)
             win = retry(window)
             xdo("windowfocus", "--sync", win)
-            retry(lambda: rect("pane"))
             assert "libcef.so" not in Path(f"/proc/{app.pid}/maps").read_text()
-            page = str(web("open", url))
-            web("wait", page, "#target")
+
+            # GTK can resize the grid while mapping the window. Resolve the
+            # link in its current position, then observe the visible title
+            # before any browser command can bring a stalled page to life.
+            def link():
+                pane = rect("pane")
+                if pane:
+                    x, y = pane[0] + 9, pane[1] + 14
+                    ask(f"mouse move 0 {x} {y} 1 command")
+                    if ask("link").strip() == "ok " + url:
+                        return x, y
+
+            x, y = retry(link)
+            ask(f"click {x} {y} 0 command")
+            retry(lambda: "Mouse input" in ask("describe"))
             retry(lambda: rect("browser-pane"))
             time.sleep(1.5)
             check_sandbox(app.pid)
             if len(sys.argv) == 3:
                 out("magick", "import", "-window", win, str(Path(sys.argv[2]).absolute()))
-            # GTK's client-side title bar is outside Moonship's content.
-            # Use the lower edge so different title heights work.
+            # GTK draws a frame and a title bar outside the content. The
+            # status bar spans its full width even with the inspector open.
             x, y, w, h = rect("browser-pane")
             tx, ty, tw, th = rect("pane")
+            _, bar_y, content_width, bar_height = rect("status-bar", "window")
             geometry = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
             height = int(geometry["HEIGHT"])
-            border = max(0, (int(geometry["WIDTH"]) - x - w) // 2)
+            border = max(0, (int(geometry["WIDTH"]) - content_width) // 2)
+            top = height - border - bar_y - bar_height
             print("GTK window", geometry["WIDTH"], height, "browser", (x, y, w, h), "terminal", (tx, ty, tw, th))
 
             def click(x, y):
-                xdo("mousemove", "--window", win, x, y, "click", "1")
+                xdo("mousemove", "--window", win, x + border, y + top, "click", "1")
 
             for _ in range(4):
-                click(x + border + 70, height - border - 82)
+                click(x + 70, y + h - 82)
                 xdo("key", "z")
                 click(tx + tw // 2, ty + th // 2)
                 xdo("key", "v")
                 time.sleep(.1)
+            pages = web("list")
+            assert len(pages) == 1 and pages[0]["title"] == "Mouse input" and pages[0]["visible"], pages
+            page = str(pages[0]["page"])
             result = web("eval", page, "[...hits,misclicks,escapes,target.value]")
             assert result == [4, 4, 4, 0, 0, "zzzz"], result
             retry(lambda: out(cli, "read", tid).splitlines()[-1:] == ["vvvv"])
             web("close", page)
             print("Verified four GTK to Chromium input round trips")
+            retry(lambda: not rect("browser-pane"))
+            if quiet:
+                check_idle(app.pid)
+            reopened = str(web("open", url))
+            assert reopened != page
+            retry(lambda: "Mouse input" in ask("describe"))
+            web("wait", reopened, "#target")
+            print("quit", file=app.stdin, flush=True)
+            assert app.wait(timeout=12) == 0
+            print("Reopened after the last tab and quit with a loaded page")
     finally:
         if app and app.poll() is None:
             app.stdin.close()
@@ -169,7 +229,7 @@ if __name__ == "__main__":
         os.environ["MOONSHIP_WEB_XVFB"] = "1"
         os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1440x900x24", "dbus-run-session", "--", sys.executable, "-I", *sys.argv])
     with tempfile.TemporaryDirectory(prefix="msweb-", dir="/tmp") as tmp, \
-            http.server.ThreadingHTTPServer(("127.0.0.1", 0), fixture["Server"]) as server, \
+            http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowPage) as server, \
             socket.socket(socket.AF_UNIX) as listener:
         server.received = []
         threading.Thread(target=server.serve_forever, daemon=True).start()

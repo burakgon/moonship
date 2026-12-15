@@ -143,6 +143,10 @@ class MainActivity : ComponentActivity() {
 internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val host = fleet.selected
     val page = fleet.panel
+    if (host != null && host.profile.isBridge && host.interactive && !fleet.locked) {
+        val sidebar = host.sidebar
+        LaunchedEffect(host, host.bridge, sidebar.projectsRevision, sidebar.ordered) { host.projects.refresh() }
+    }
     val messages = remember(page, host, fleet.locked) { SnackbarHostState() }
     var showing by remember(messages) { mutableStateOf<String?>(null) }
     val notice = fleet.notice ?: host?.notice
@@ -189,6 +193,12 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is Panel.Manage -> Manage(fleet, page.host)
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
                             is Panel.Terminals -> Terminals(fleet, page)
+                            is Panel.Projects -> ProjectPicker(fleet, page)
+                            is GitHubPage -> GitHubScreen(fleet, page)
+                            is BotsPage -> BotsScreen(fleet, page)
+                            is BotEditor -> BotEditorScreen(fleet, page)
+                            is BotConversation -> BotConversationScreen(fleet, page)
+                            is AddProject -> AddProjectScreen(fleet, page)
                             is MovePanel -> MovePanelScreen(fleet, page)
                             is OpenProgram -> ProgramScreen(fleet, page)
                             is Address -> AddressForm(fleet, page)
@@ -201,6 +211,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is WorkspacePage -> WorkspacesScreen(fleet, page)
                             is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
                             is ReviewPage -> ReviewScreen(fleet, page)
+                            is CommitPage -> CommitScreen(fleet, page)
                             is AgentCenter -> AgentCenterScreen(fleet, page)
                             is AgentPage -> AgentScreen(fleet, page)
                             is AgentTabPage -> AgentTabScreen(fleet, page)
@@ -220,7 +231,8 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
             }
         }
         if (!fleet.locked && !undoVisible) {
-            val aboveTools = page is FileBrowser || page is ProjectFilesPage || page is ReviewPage || page is WorkspacePage || (page == null && host != null)
+            val aboveTools = page is FileBrowser || page is ProjectFilesPage || page is ReviewPage ||
+                page is CommitPage || page is WorkspacePage || (page == null && host != null)
             SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
         }
     }

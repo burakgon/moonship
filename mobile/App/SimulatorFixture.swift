@@ -26,7 +26,8 @@
                 throw BridgeFailure.malformed
             }
             let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
-            let host = add(Profile(id: id, name: f.name, endpoint: endpoint, mode: f.mode ?? .moonship))
+            let name = ProcessInfo.processInfo.environment["MS_TEST_COMPUTER_NAME"] ?? f.name
+            let host = add(Profile(id: id, name: name, endpoint: endpoint, mode: f.mode ?? .moonship))
             if ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_ALTERNATE"] == "1" {
                 host.profile.alternate = "::1"
             }

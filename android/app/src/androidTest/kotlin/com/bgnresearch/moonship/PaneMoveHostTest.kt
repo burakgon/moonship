@@ -182,8 +182,10 @@ internal class PaneMoveHostTest : EmulatorClient() {
         loginDirect()
         openTerminal()
         val first = ui.runOnUiThread { session }
-        submit("cd /tmp")
-        waitFor("terminal folder entered") { first.facts.folder == "/tmp" }
+        waitFor("launch folder") { first.facts.folder.startsWith('/') }
+        val workspace = ui.runOnUiThread { first.facts.folder }
+        submit("mkdir -p pane-check && cd pane-check")
+        waitFor("terminal folder entered") { first.facts.folder == "$workspace/pane-check" }
         fun menu(label: Int) {
             ui.onNodeWithTag("workspace-tools").performClick()
             ui.onNodeWithText(context.getString(label)).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -203,7 +205,7 @@ internal class PaneMoveHostTest : EmulatorClient() {
         waitFor("unpinned current row") { first.id !in host.sidebar.pins }
         menu(R.string.split_right)
         waitFor("adjacent live pane in original folder") {
-            session !== first && session.ready && session.facts.folder == "/tmp" &&
+            session !== first && session.ready && session.facts.folder == workspace &&
                 first.view != null && session.view != null && row(first).ids == listOf(first.id, session.id)
         }
         val second = ui.runOnUiThread { session }
@@ -220,6 +222,7 @@ internal class PaneMoveHostTest : EmulatorClient() {
         waitFor("left pane narrowed with accessibility") { widths().first() < widths().last() }
         menu(R.string.balance_panes)
         waitFor("equalized columns") { widths().first() == widths().last() && session === second }
-        assertEquals("/tmp", ui.runOnUiThread { first.facts.folder })
+        assertEquals("$workspace/pane-check", ui.runOnUiThread { first.facts.folder })
+        assertEquals(workspace, ui.runOnUiThread { first.workspaceFolder })
     }
 }

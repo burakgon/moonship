@@ -479,12 +479,9 @@ struct PreferencesView: View {
                     Button("Commands", systemImage: "command") { fleet.panel = .commands }
                 }
                 Section("About Moonship") {
-                    NavigationLink("Diagnostics") { DiagnosticsView() }.id(SettingsSection.about)
+                    ReleaseNotesLink().id(SettingsSection.about)
+                    NavigationLink("Diagnostics") { DiagnosticsView() }
                     NavigationLink("Acknowledgements") { Acknowledgements() }
-                    let info = Bundle.main.infoDictionary ?? [:]
-                    let version = info["CFBundleShortVersionString"] as? String ?? ""
-                    let build = info["CFBundleVersion"] as? String ?? ""
-                    LabeledContent("Moonship", value: "\(version) (\(build))")
                 }
             }
             .sheetTitle("Settings")

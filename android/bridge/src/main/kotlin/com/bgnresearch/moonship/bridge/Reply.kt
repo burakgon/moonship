@@ -115,6 +115,7 @@ private fun Reader.sidebar(): Sidebar {
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = if (remaining > 0) long() else 0,
+        projectsRevision = if (remaining >= 8) long() else 0,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar

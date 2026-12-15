@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.ui.text.TextRange
 import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.LinkException
@@ -10,6 +11,35 @@ import org.junit.Test
 class AgentModelTest {
     private val prompt = Turn("r1", 5, 1, 1, false, true, true, false, 3, "orbit", "", true,
         "Review", "k1", Turn.State.NeedsInput, "Which device?")
+
+    @Test fun aProjectMentionOnlyReplacesTheCurrentTokenInTheReviewedDraft() {
+        val draft = AgentDraft()
+        for (normal in listOf("email@example.com", "user@@channel", "name@here", "@a ", "@file\n")) {
+            draft.change(normal)
+            assertNull(draft.mention())
+        }
+        draft.clear()
+        val value = "Review @view before merging"
+        draft.change(value, prompt)
+        draft.input.edit { selection = TextRange(12) }
+        val token = checkNotNull(draft.mention())
+        assertEquals("view", token.query)
+        val path = "/home/deniz/Views/Elif's notes.kt"
+        assertEquals(R.string.target_changed, draft.insert(token, path, prompt.copy(id = "r2")))
+        assertEquals(R.string.target_changed, draft.insert(token, "$path\nnew", prompt))
+        assertEquals(R.string.target_changed, draft.insert(token, "Views/Other.kt", prompt))
+        assertEquals(value, draft.text)
+        draft.input.edit { selection = TextRange(7) }
+        assertEquals(R.string.target_changed, draft.insert(token, path, prompt))
+        draft.input.edit { selection = TextRange(12) }
+        assertNull(draft.insert(token, path, prompt))
+        val quoted = FileReference(path).quoted
+        assertEquals("Review $quoted before merging", draft.text)
+        assertEquals(TextRange(7 + quoted.length), draft.input.selection)
+        assertEquals(listOf(path), draft.references.items.map { it.path })
+        assertEquals(prompt.id, draft.replyTo)
+        assertFalse(draft.task)
+    }
 
     @Test fun questionDraftScopeSeparatesAccountsHostsAndKeepersEvenWhenIdsRepeat() {
         val key = MailKey("profile", "account", "keeper", prompt.terminal, prompt.id)

@@ -4,10 +4,17 @@
 
 use super::{Align, Rect, Style, Theme, card, score};
 use crate::app::{connection::Connection, icons::Icon, search::fold, sidebar::Bar};
+use crate::app::{projects::Workspace, sidebar::documents::Document};
 
-pub struct Terminal {
+pub enum Destination {
+    Terminal(u32),
+    Workspace(String),
+    Document { terminal: u32, key: u64 },
+}
+
+pub struct Jump {
     pub route: Connection,
-    pub id: u32,
+    pub destination: Destination,
     title: String,
     folder: String,
     app: String,
@@ -16,6 +23,7 @@ pub struct Terminal {
     status_label: &'static str,
     icon: Icon,
     unread: bool,
+    resume: Option<[String; 2]>,
 }
 
 struct Index {
@@ -69,10 +77,7 @@ fn computer(route: &Connection) -> &str {
 fn status_words(status: &str) -> (&'static str, &'static str) {
     match status {
         "working" => ("Working", "working running çalışıyor"),
-        "blocked" => (
-            "Waiting for you",
-            "blocked waiting attention yanıtını bekliyor",
-        ),
+        "blocked" => ("Waiting for you", "blocked waiting attention yanıtını bekliyor"),
         "error" => ("Error", "error failed attention hata başarısız"),
         "done" => ("Done", "done finished completed bitti tamamlandı"),
         "idle" => ("Idle", "idle boşta"),
@@ -81,7 +86,7 @@ fn status_words(status: &str) -> (&'static str, &'static str) {
     }
 }
 
-impl Terminal {
+impl Jump {
     pub fn new(route: &Connection, bar: &Bar, id: u32) -> Self {
         let facts = bar.terminal_facts(id);
         let mut context = format!("{} {} #{id}", route.name(), computer(route));
@@ -123,22 +128,72 @@ impl Terminal {
         if unread {
             context += " unread okunmamış";
         }
+        if let Some(question) = bar.chat_question(id) {
+            context.push(' ');
+            context.push_str(question);
+        }
         if bar.pinned(id) {
             context += " pinned sabitlenmiş";
         }
-        let title = bar.name(id).into_owned();
-        let folder = bar.folder_label(id);
+        if let Some(ws) = bar.projects.workspace(id) {
+            for value in [&ws.project, &ws.branch, &ws.issue] {
+                context.push(' ');
+                context.push_str(value);
+            }
+        }
+        let mut title = bar.name(id).into_owned();
+        let mut folder = bar.folder_label(id);
         let path = bar.works_in(id).unwrap_or_default();
         let index = Index::new(&title, &folder, path, app, &context);
+        if let Some(ws) = bar.projects.workspace(id) {
+            let generic = facts.is_some_and(|f| {
+                f.name.is_empty() && !f.conversation && app.is_empty() && (title == f.program || f.title.is_empty())
+            });
+            if generic {
+                let program = title;
+                title = ws.project.clone();
+                if folder == title {
+                    folder.clear()
+                }
+                if !program.is_empty() {
+                    if !folder.is_empty() {
+                        folder.push_str("  ·  ")
+                    }
+                    folder.push_str(&program);
+                }
+            } else if !ws.project.is_empty() && folder != ws.project && title != ws.project {
+                folder = format!("{}  ·  {folder}", ws.project);
+            }
+            if !ws.branch.is_empty() && ws.branch != folder && ws.branch != title {
+                folder.push_str("  ·  ");
+                folder.push_str(&ws.branch);
+            }
+        }
+        if let Some(question) = bar.chat_question(id)
+            && question != title
+        {
+            if !folder.is_empty() {
+                folder.push_str("  ·  ");
+            }
+            folder.push_str(question);
+        }
         Self {
             route: route.clone(),
-            id,
+            destination: Destination::Terminal(id),
             title,
             folder,
             app: app.to_owned(),
             index,
             status: status.to_owned(),
             status_label: match kind {
+                _ if facts.is_some_and(|f| f.inferred && f.questions == 0) => match status {
+                    "blocked" => "Likely waiting",
+                    "working" => "Likely running",
+                    "done" => "Likely done",
+                    "idle" => "Likely idle",
+                    "error" => "Likely failed",
+                    _ => status_words(status).0,
+                },
                 "question" => "Needs a reply",
                 "permission" => "Needs approval",
                 "auth" => "Sign in required",
@@ -146,19 +201,108 @@ impl Terminal {
             },
             icon,
             unread,
+            resume: None,
+        }
+    }
+
+    pub fn last_used(mut self, ws: &Workspace) -> Self {
+        self.resume = Some([fold(&ws.project), fold(&ws.branch)]);
+        self
+    }
+
+    pub fn document(route: &Connection, terminal: u32, ws: &Workspace, doc: Document) -> Self {
+        let name = doc.path.rsplit('/').next().unwrap_or(&doc.path);
+        let mut folder = ws.project.clone();
+        if !ws.branch.is_empty() {
+            folder.push_str("  ·  ");
+            folder.push_str(&ws.branch);
+        }
+        if let Some((parent, _)) = doc.path.rsplit_once('/') {
+            folder.push_str("  ·  ");
+            folder.push_str(parent);
+        }
+        let context = format!("{} {} {} {}", route.name(), computer(route), ws.project, ws.branch);
+        Self {
+            route: route.clone(),
+            destination: Destination::Document { terminal, key: doc.key },
+            index: Index::new(name, &ws.project, &doc.path, "", &context),
+            title: name.to_owned(),
+            folder,
+            app: String::new(),
+            status: String::new(),
+            status_label: if doc.edited { "Unsaved" } else { "Resume" },
+            icon: if doc.review { Icon::Branch } else { Icon::File },
+            unread: false,
+            resume: None,
+        }
+        .last_used(ws)
+    }
+
+    pub fn saved(route: &Connection, bar: &Bar, ws: &Workspace) -> Self {
+        let title = if ws.branch.is_empty() {
+            ws.project.clone()
+        } else {
+            format!("{} · {}", ws.project, ws.name)
+        };
+        let context = format!(
+            "{} {} {} saved project workspace proje",
+            route.name(),
+            computer(route),
+            ws.issue
+        );
+        let folder = bar.abbreviate(&ws.folder);
+        Self {
+            route: route.clone(),
+            destination: Destination::Workspace(ws.id.clone()),
+            index: Index::new(&title, &ws.name, &ws.folder, "", &context),
+            title,
+            folder,
+            app: String::new(),
+            status: String::new(),
+            status_label: "Open tab",
+            icon: Icon::Folder,
+            unread: false,
+            resume: None,
+        }
+    }
+
+    pub fn available(&self, bar: &Bar) -> bool {
+        match &self.destination {
+            Destination::Terminal(id) | Destination::Document { terminal: id, .. } => bar.has_terminal(*id),
+            Destination::Workspace(id) => bar.projects.ready && bar.projects.workspaces.iter().any(|ws| ws.id == *id),
         }
     }
 
     pub fn label(&self, active: &Connection) -> String {
+        let key = match &self.destination {
+            Destination::Terminal(id) => id.to_string(),
+            Destination::Workspace(id) => format!("workspace-{id}"),
+            Destination::Document { key, .. } => format!("document-{key}"),
+        };
         if self.route.same(active) {
-            self.id.to_string()
+            key
         } else {
-            format!("{}.{}", self.route.name(), self.id)
+            format!("{}.{key}", self.route.name())
         }
+    }
+
+    pub fn context(&self) -> String {
+        format!("{}  ·  {}", self.title, self.folder).replace(char::is_control, " ")
     }
 
     pub fn rank(items: &[Self], query: &str) -> Vec<u32> {
         let normalized = fold(query);
+        let phrase = normalized.trim();
+        // With no filter preserve the sidebar order and the selected row.
+        // A recent document is an additional result only while searching.
+        if phrase.is_empty() {
+            return items
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| !matches!(entry.destination, Destination::Document { .. }))
+                .map(|(i, _)| i as u32)
+                .collect();
+        }
         let mut required = None;
         let mut words = Vec::new();
         for word in normalized.split_whitespace() {
@@ -177,42 +321,37 @@ impl Terminal {
                 words.push(word);
             }
         }
-        if words.is_empty() && required.is_none() {
-            return (0..items.len() as u32).collect();
-        }
         let mut found: Vec<_> = items
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
-                if required.is_some_and(|id| id != entry.id) {
+                if required.is_some_and(|id| !matches!(entry.destination, Destination::Terminal(key) if id == key)) {
                     return None;
                 }
-                let total: usize = words
-                    .iter()
-                    .map(|word| entry.index.score(word))
-                    .sum::<Option<_>>()?;
-                Some((i as u32, total))
+                let total: usize = words.iter().map(|word| entry.index.score(word)).sum::<Option<_>>()?;
+                // A project can exist on more than one computer. Keep their
+                // sidebar order even if one resumes a document and one a shell.
+                let resume = required.is_none()
+                    && entry.resume.as_ref().is_some_and(|names| {
+                        let qualified = phrase
+                            .split_once(' ')
+                            .filter(|(route, _)| *route == fold(entry.route.name()));
+                        names.iter().any(|name| {
+                            !name.is_empty()
+                                && (name == phrase || qualified.is_some_and(|(_, target)| name == target.trim_start()))
+                        })
+                    });
+                Some((i as u32, if resume { 0 } else { 1 + total }))
             })
             .collect();
         found.sort_by_key(|&(_, value)| value);
         found.into_iter().map(|(i, _)| i).collect()
     }
 
-    pub fn draw(
-        &self,
-        rect: Rect,
-        chosen: bool,
-        available: bool,
-        theme: &Theme,
-        p: &mut card::Paint<'_, '_>,
-    ) {
+    pub fn draw(&self, rect: Rect, chosen: bool, available: bool, theme: &Theme, p: &mut card::Paint<'_, '_>) {
         let c = &theme.chrome;
         if chosen {
-            p.fill(
-                rect,
-                9.,
-                card::tint(c.status[1], if available { 33 } else { 17 }),
-            );
+            p.fill(rect, 9., card::tint(c.status[1], if available { 33 } else { 17 }));
         }
         let tint = if available {
             theme.status_label(&self.status)
@@ -232,11 +371,7 @@ impl Terminal {
                 width: d,
                 height: d,
             };
-            p.fill(
-                icon,
-                8.,
-                card::tint(tint, if self.unread { 44 } else { 24 }),
-            );
+            p.fill(icon, 8., card::tint(tint, if self.unread { 44 } else { 24 }));
             p.icon(icon, self.icon, tint);
             x += d + p.px(9.);
         }
@@ -247,14 +382,11 @@ impl Terminal {
             height: p.px(18.),
             width: (end - x).max(0),
         };
-        let status = if available {
-            self.status_label
-        } else {
-            "Unavailable"
-        };
+        let status = if available { self.status_label } else { "Unavailable" };
         let show_status = !status.is_empty() && title.width >= p.px(200.);
         let flag = p.px(match status {
-            "Needs a reply" | "Unavailable" => 88.,
+            "Needs a reply" | "Unavailable" | "Likely waiting" | "Likely running" => 92.,
+            "Waiting for you" | "Likely done" | "Likely failed" => 90.,
             "Needs approval" | "Sign in required" => 101.,
             _ => 64.,
         });
@@ -264,10 +396,7 @@ impl Terminal {
             title.width
         };
         p.text(
-            Rect {
-                width: room,
-                ..title
-            },
+            Rect { width: room, ..title },
             &self.title,
             Style::Title,
             Align::Start,
@@ -286,7 +415,10 @@ impl Terminal {
                 tint,
             );
         }
-        let mut parts = vec![computer(&self.route).to_owned(), format!("#{}", self.id)];
+        let mut parts = vec![computer(&self.route).to_owned()];
+        if let Destination::Terminal(id) = self.destination {
+            parts.push(format!("#{id}"));
+        }
         if !show_status && !available {
             parts.insert(0, "Unavailable".to_owned());
         } else if !show_status && !status.is_empty() {

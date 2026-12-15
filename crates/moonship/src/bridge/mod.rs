@@ -44,6 +44,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
     if !matches!(
         cmd,
         "agents"
+            | "projects"
             | "capabilities" | "tools"
             | "ask"
             | "assign"

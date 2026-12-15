@@ -5,6 +5,7 @@
 
 mod agent_tab;
 mod conversations;
+mod projects;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
 use crate::layout::{self, Layout, Resume};
@@ -236,6 +237,7 @@ struct Core {
     handoff: Option<Option<RawFd>>,
     stopping: bool,
     layout: Layout,
+    projects: crate::projects::Catalog,
     /// Whether the Keeper keeps layouts and closes Terminals: one older
     /// than both does neither, until it hands off.
     keeper_current: bool,
@@ -332,11 +334,21 @@ impl Core {
         self.layout = Layout::decode(bytes).unwrap_or_default();
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.layout.reconcile(&ids);
+        // Upgrading from before Projects, the first known folder is the
+        // best available launch location. Parents always precede Helpers.
+        for &id in &ids {
+            if !self.layout.workspaces.get(&id).is_some_and(|w| self.projects.contains(w))
+                && let Some(folder) = self.layout.folder(id).map(String::from)
+            {
+                self.remember_workspace(id, self.layout.opener(id), &folder);
+            }
+        }
         let interrupted: Vec<_> = self.layout.consultations.all().iter()
             .filter(|t| t.open() && !self.live(t.terminal)).map(|t| t.terminal).collect();
         for id in interrupted {
             self.layout.consultations.ended(id, false);
         }
+        self.projects.reattach(&self.layout, |id| self.terminals.get(&id).is_some_and(|t| !t.ended && t.exit_status.is_none()));
         for &id in &ids {
             self.watch_front(id);
         }
@@ -495,7 +507,12 @@ impl Core {
                 .min_by(|a, b| a.0.cmp(&b.0))
                 .map(|(_, program, place)| (program, place));
             let (program, folder) = resumed.unwrap_or_else(|| (argv.to_vec(), folder));
-            if let Ok(id) = self.open(&program, &folder, &env, None) {
+            // Older layouts have no workspace IDs. Parents are restored
+            // first, so a Helper can inherit its opener's new association.
+            let parent = saved.opener(old).and_then(|p| opened.get(&p));
+            let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
+                .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
+            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref()) {
                 opened.insert(old, id);
                 ids.push(id);
             }
@@ -523,6 +540,7 @@ impl Core {
             handoff: None,
             stopping: false,
             layout: Layout::default(),
+            projects: crate::projects::Catalog::load(),
             keeper_current: true,
             keeper_link: link::VERSION,
             followers: HashMap::new(),
@@ -577,13 +595,15 @@ impl Core {
             if self.restore_changed {
                 self.keep_restorable();
             }
+            let bot_timeout = self.bot_timeout();
             let inbox_timeout = self.deliver_inboxes();
             self.publish();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
             }
-            let timeout =
-                (!self.finds.is_empty() || !self.refit.is_empty()).then_some(Duration::ZERO).or(inbox_timeout);
+            let timeout = (!self.finds.is_empty() || !self.refit.is_empty())
+                .then_some(Duration::ZERO)
+                .or_else(|| [bot_timeout, inbox_timeout].into_iter().flatten().min());
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -604,6 +624,7 @@ impl Core {
             (sys::EVFILT_READ, Some(Source::Keeper)) => self.read_keeper(),
             (sys::EVFILT_WRITE, Some(Source::Client)) => self.flush(fd),
             (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
+            (sys::EVFILT_VNODE, _) => self.projects.head_event(&self.kq, fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten.
             (sys::EVFILT_PROC, _) => {
@@ -765,10 +786,17 @@ impl Core {
                 let (Some(side), Some(t)) = (layout::side_from_code(side), self.terminals.get(&id)) else {
                     return Reply::Failed { reason: format!("no terminal {id}, or no such side") };
                 };
-                // Where its shell works now, as the kernel tells it: not once
-                // it has exited, when its number may be another's.
-                let folder = (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
-                match self.open(&argv, &folder, &env, None) {
+                // Splits stay with the original Workspace even when the
+                // shell has changed directory. If no record is available,
+                // the Terminal still supplies its live folder while the
+                // pid is valid. A moved saved folder remains an error.
+                let workspace = self.layout.workspaces.get(&id).filter(|w| self.projects.contains(w)).cloned();
+                let folder = match workspace.as_deref().map(|id| self.projects.folder(id)) {
+                    Some(Ok(folder)) => folder,
+                    Some(Err(reason)) => return Reply::Failed { reason },
+                    None => (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd),
+                };
+                match self.open_in(&argv, &folder, &env, None, workspace.as_deref()) {
                     Ok(new) => {
                         let placed = self.layout.join(new, id, side).and_then(|()| self.layout.focus(new));
                         self.keep_layout_now();
@@ -784,10 +812,10 @@ impl Core {
                 // The alternate screen's program keeps it as it drew it.
                 Some(t) if t.screen.modes().alt_screen => Reply::Done,
                 Some(t) => {
-                    // The rows above the cursor are blank; a shell at its
-                    // prompt is told to draw its screen anew, the prompt whole
-                    // however many rows it takes, as Ghostty does.
-                    let at_prompt = !t.ended && !foreground(t.pid).1;
+                    // A shell may be using the kernel's line discipline,
+                    // where Ctrl-L would become part of the user's command.
+                    // Only the Keeper can inspect the PTY before a redraw.
+                    let redraw = (self.keeper_link >= 3 && !t.ended && t.exit_status.is_none()).then_some(t.pid);
                     t.screen.clear_history(true);
                     t.checkpointed = t.received;
                     let (upto, screen) = (t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
@@ -798,8 +826,10 @@ impl Core {
                     for fd in viewers {
                         self.send_screen(fd, id);
                     }
-                    if at_prompt {
-                        self.send_keeper(&ToKeeper::Input { id, bytes: vec![0x0c] });
+                    // Shells without job control can leave another reader
+                    // in their own foreground group.
+                    if let Some(pid) = redraw && !foreground(pid).1 && sys::shell_alone(pid) {
+                        self.send_keeper(&ToKeeper::Redraw { id });
                     }
                     Reply::Done
                 }
@@ -814,7 +844,7 @@ impl Core {
                     None => Reply::Failed { reason: "no live Terminal owns that process".into() },
                 }
             }
-            Request::Layout => Reply::Sidebar(self.layout.sidebar()),
+            Request::Layout => Reply::Sidebar(self.layout.sidebar().with_projects(self.projects.revision())),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
                 self.change_layout(|layout| layout.join(id, target, side?))
@@ -1022,7 +1052,9 @@ impl Core {
                 self.stopping = true;
                 Reply::Done
             }
+            Request::Record(_) => Reply::Failed { reason: "commits are served by the host".into() },
             Request::Document(_) => Reply::Failed { reason: "project files are served by the host".into() },
+            Request::Projects(call) => self.project_request(client, call),
             Request::Workspace(_) => Reply::Failed { reason: "workspaces are served by the host".into() },
             Request::Review(_) => Reply::Failed { reason: "review is served by the host".into() },
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
@@ -1191,7 +1223,8 @@ impl Core {
     /// told, as it is now: one that falls behind hears the latest once it
     /// has caught up, never every change it missed.
     fn publish(&mut self) {
-        let layout_changed = std::mem::take(&mut self.layout_changed);
+        self.projects.follow_branches(&self.kq, &self.layout.workspaces, !self.followers.is_empty());
+        let layout_changed = std::mem::take(&mut self.layout_changed) | self.projects.take_changed();
         let changed = std::mem::take(&mut self.changed);
         let fds: Vec<RawFd> = self.followers.keys().copied().collect();
         for fd in fds {
@@ -1203,7 +1236,7 @@ impl Core {
             }
             let mut frames = Vec::new();
             if std::mem::take(&mut follower.sidebar_due) {
-                let frame = Reply::Sidebar(self.layout.sidebar()).encode();
+                let frame = Reply::Sidebar(self.layout.sidebar().with_projects(self.projects.revision())).encode();
                 if follower.sidebar.as_ref() != Some(&frame) {
                     frames.extend_from_slice(&frame);
                     follower.sidebar = Some(frame);
@@ -1376,6 +1409,9 @@ impl Core {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
                 self.layout.consultations.ended(id, false);
+                // A descendant can keep the PTY open after its Helper has
+                // exited. No draft can still target that conversation.
+                self.projects.ended(id, &self.layout.consultations);
                 self.memory_changed = true;
                 t.screen.program_exited();
                 for fd in std::mem::take(&mut t.waiters) {
@@ -1691,6 +1727,7 @@ impl Core {
         for fd in t.waiters {
             self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
         }
+        if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         self.layout.remove(id);
         // Followers forget it.
         self.changed.insert(id);
@@ -1702,6 +1739,7 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.layout.consultations.ended(id, false);
+        self.projects.ended(id, &self.layout.consultations);
         if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
@@ -1737,6 +1775,10 @@ impl Core {
     }
 
     fn open(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>) -> io::Result<u32> {
+        self.open_in(argv, cwd, env, parent, None)
+    }
+
+    fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>) -> io::Result<u32> {
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -1782,6 +1824,12 @@ impl Core {
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         self.layout.set_folder(id, cwd.to_owned());
+        if let Some(workspace) = workspace {
+            self.layout.workspaces.insert(id, workspace.into());
+        } else {
+            self.remember_workspace(id, parent, cwd);
+        }
+        if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         if let Some(token) = token {
             self.layout.set_token(id, token);
         }
@@ -2103,7 +2151,9 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
-    let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some();
+    // This flag directs clients to Inbox controls requiring an opener.
+    // Standalone Ask terminals have their own controls in Bots.
+    let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some_and(|turn| turn.question.parent != 0);
     wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
 }
 

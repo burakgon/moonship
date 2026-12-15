@@ -25,7 +25,7 @@ choose a browser or copy the local URL. **Browser → Forwarded Ports…**
 lists the previews in this window. Both commands work in the Linux
 client without Chromium using the default browser or clipboard.
 
-The release was tested on CachyOS x86-64. Other distributions may have
+The desktop runs on X11 and Wayland. Distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox
 protections enabled. Automatic updates use curl, OpenSSL 3 or later, GNU
 tar, xz and sha256sum. The desktop libraries are loaded on demand.
@@ -33,7 +33,7 @@ tar, xz and sha256sum. The desktop libraries are loaded on demand.
 ## Install the release
 
 Download the Linux archive and both manifest files from the
-[release](https://github.com/burakgon/moonship/releases/tag/v0.11.0).
+[release](https://github.com/burakgon/moonship/releases/tag/v0.15.5).
 These commands fetch and check them in a private temporary directory.
 Check the public key digest against a trusted checkout of
 [linux-release.pem](../tools/linux-release.pem) before your first install.
@@ -45,7 +45,7 @@ Check the public key digest against a trusted checkout of
   trap 'rm -rf "$d"' EXIT
   cd "$d"
   repo=https://github.com/burakgon/moonship
-  version=0.11.0
+  version=0.15.5
   base=$repo/releases/download/v$version
   get() { curl --proto '=https' --proto-redir '=https' -fLsS "$1" -o "$2"; }
   get "https://raw.githubusercontent.com/burakgon/moonship/v$version/tools/linux-release.pem" public.pem
@@ -79,6 +79,14 @@ on the right. Press F10 for the menu, including in full screen. Open
 at the bottom of the Sidebar. The **+** beside a computer opens a
 Terminal on that computer.
 
+Open a folder from **Projects**. One row holds the tabs for a workspace,
+even when the program changes directory. **Terminal List** shows individual
+Terminals. Use **Quick open** to find either a live Terminal or a saved
+workspace. The right panel shows files while you work. Drag its left edge
+to resize it. In a narrow window use the top controls or F10 to reach the
+tools. The [Projects guide](projects.md) covers the Workspace board, GitHub
+Tasks and Bots on local and connected computers.
+
 On Wayland, moving a window between displays updates the terminal grid
 and text at the scale reported by the compositor. Fractional scales such
 as 145% and 175% work without changing the terminal font setting.
@@ -87,7 +95,7 @@ as 145% and 175% work without changing the terminal font setting.
 | --- | --- |
 | New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |
 | Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
-| Find, search commands, go to Terminal | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
+| Find, search commands, Quick open | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
 | New task, open Agents | Ctrl+Shift+N, Ctrl+Alt+Shift+I |
 | Open file, open folder | Ctrl+Shift+L, Ctrl+Alt+Shift+O |
 | Workspaces, review changes | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+G |
@@ -102,6 +110,12 @@ Pane on this computer. Ctrl+Shift+click opens it in the default browser.
 Right-click shows the context menu. The settings file is `~/.config/moonship/settings`
 or `$XDG_CONFIG_HOME/moonship/settings`. Use
 [Computers](bridges.md) to connect a second installation.
+
+Open **F10 → What’s New** for the installed [release notes](../CHANGELOG.md).
+**Check for Updates** opens a preview on signed installations. Review the
+version and save your work before choosing **Install now**. The default
+automatic mode also installs a downloaded update on quit. Choose **Ask**
+in Settings to check without downloading.
 
 Run `moonship update --check` to check the feed and `moonship update` to
 install a newer signed release. Use `updates = off` in settings to stop
@@ -132,8 +146,12 @@ MOONSHIP_TEST_BROWSER_WINDOWS=1 xvfb-run -a dbus-run-session -- python3 -I tools
 ```
 
 The X11 tests use Xvfb, xdotool and setxkbmap. The desktop test also needs xclip.
-The Wayland smoke test starts a private virtual KWin session. Use a disposable
-display for the extension windows. The web input test checks the renderers'
-seccomp filters, PID namespaces and the App's listening sockets. The
+The Wayland smoke test starts a private virtual KWin session. Install the Qt
+Wayland plugin for the version of Qt used by `kscreen-doctor` to test
+fractional scaling. Use a disposable display for the extension windows.
+The web input test opens a delayed page, moves focus between the Terminal
+and browser, closes the last tab, opens another and quits with a page
+loaded. It checks the renderers' seccomp filters, PID namespaces and the
+App's listening sockets. The
 installation test uses a fresh HOME and desktop-file-validate. [ADR-0009](adr/0009-linux-desktop.md) describes
 the release signatures and the platform boundary.

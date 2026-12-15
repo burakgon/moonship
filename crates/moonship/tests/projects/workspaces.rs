@@ -1,0 +1,451 @@
+use super::*;
+
+#[test]
+fn a_detached_checkout_can_start_a_workspace_but_a_plain_folder_cannot() {
+    let host = Host::new();
+    let repo = host.repo();
+    git(&repo, &["switch", "--detach", "HEAD"]);
+    let checkout = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    assert!(checkout.contains(r#""git":true"#) && field(&checkout, "branch").is_empty(), "{checkout}");
+    let direct = host.ok(&["projects", "bases", field(&checkout, "id")]);
+    assert!(!field(&direct, "key").is_empty(), "{direct}");
+    let notes = host.0.join("Notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::create_dir(notes.join(".git")).unwrap();
+    let all = host.ok(&["projects", "add", notes.to_str().unwrap()]);
+    assert_eq!(all.matches(r#""git":false"#).count(), 1, "{all}");
+    let plain = field(all.split_once(field(&checkout, "id")).unwrap().1, "id");
+    let reason = host.fails(&["projects", "create", plain, "New notes"]);
+    assert!(reason.contains("Git checkout"), "{reason}");
+    assert_eq!(host.ok(&["layout"]), "");
+    assert!(!host.0.join("Moonship Workspaces").exists());
+}
+
+#[test]
+fn a_missing_saved_workspace_does_not_let_create_reuse_its_location_or_leave_an_orphan_branch() {
+    let host = Host::new();
+    let (repo, source) = host.with_github();
+    let preview = host.ok(&["projects", "bases", &source]);
+    let destination = PathBuf::from(field(&preview, "destination")).join("cleanup");
+    std::fs::create_dir_all(&destination).unwrap();
+    host.ok(&["projects", "add", destination.to_str().unwrap()]);
+    std::fs::rename(&destination, host.0.join("Archived")).unwrap();
+    let saved = host.ok(&["projects", "list"]);
+    let reason = host.fails(&["projects", "create", &source, "Cleanup", "--link", "team/Orbit#5"]);
+    assert!(!destination.exists(), "{reason}");
+    assert!(reason.contains("another name"), "{reason}");
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+    assert_eq!(host.ok(&["layout"]), "");
+    assert!(!repo.join(".git/refs/heads/ms/cleanup").exists());
+}
+
+#[test]
+fn previewing_a_closed_workspace_reads_git_bases_on_its_own_computer_without_opening_a_tab() {
+    let host = Host::new();
+    let repo = host.repo();
+    git(&repo, &["branch", "release"]);
+    host.install("bin/codex", "#!/bin/sh\nexit 31\n");
+    let saved = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let source = field(&saved, "id");
+    let choices = host.ok(&["projects", "bases", source]);
+    assert_eq!(field(&choices, "name"), "Orbit");
+    assert!(choices.contains(r#""name":"main""#), "{choices}");
+    assert!(choices.contains(r#""name":"release""#));
+    assert!(choices.contains(r#""agents":["codex"]"#));
+    let key = field(&choices, "key");
+    assert!(key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit()));
+    let client = Host::new();
+    client.bridge_to(&host);
+    assert_eq!(client.ok(&["--on", "studio", "projects", "bases", source]), choices);
+    assert!(!client.ok(&["layout"]).contains("tab "));
+    assert!(!host.ok(&["layout"]).contains("tab "));
+    assert!(!host.0.join("Moonship Workspaces").exists());
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+}
+
+#[test]
+fn create_checks_each_explicit_choice_before_git_makes_a_branch_or_worktree() {
+    let host = Host::new();
+    let (repo, source) = host.with_github();
+    let preview = host.ok(&["projects", "bases", &source]);
+    let stale = field(&preview, "key");
+    git(&repo, &["commit", "-qm", "Move the branch", "--allow-empty"]);
+    let saved = host.ok(&["projects", "list"]);
+    for (flags, reason) in [
+        (&["--base", stale][..], "changed"),
+        (&["--agent", "missing"], "agent"),
+        (&["--link", "team/Other#8"], "repository"),
+        (&["--link", "team/Orbit#08"], "repository"),
+        (&["--link", "team/Orbit#5", "--link", "team/Orbit#8"], "projects create"),
+        (&["--base", "abc"], "starting point"),
+    ] {
+        let mut args = vec!["projects", "create", &source, "Release notes"];
+        args.extend_from_slice(flags);
+        let error = host.fails(&args);
+        assert!(error.contains(reason), "{args:?} {error}");
+        assert_eq!(host.ok(&["projects", "list"]), saved);
+        assert_eq!(host.ok(&["layout"]), "");
+        assert!(!host.0.join("Moonship Workspaces").exists());
+        assert!(!repo.join(".git/refs/heads/ms/release-notes").exists());
+    }
+}
+
+#[test]
+fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_keeps_the_original_link() {
+    let (here, there) = (Host::new(), Host::new());
+    let (source, id) = there.with_github();
+    git(&source, &["switch", "-qc", "release"]);
+    std::fs::write(source.join("notes"), "committed").unwrap();
+    git(&source, &["add", "notes"]);
+    git(&source, &["commit", "-qm", "Release notes"]);
+    git(&source, &["switch", "-q", "main"]);
+    std::fs::write(source.join("draft"), "private").unwrap();
+    there.ok(&["projects", "link", &id, "team/Orbit#5"]);
+    there.install("bin/gh", "#!/bin/sh\ntouch \"$HOME/network\"\nexit 1\n");
+    there.install("bin/codex", "#!/bin/sh\npwd >\"$HOME/program\"\nexec /bin/cat\n");
+    here.bridge_to(&there);
+    let choices = here.ok(&["--on", "studio", "projects", "bases", &id]);
+    let base = choices.split_once(r#""name":"release""#).unwrap().0.rsplit_once(r#""key":""#).unwrap().1;
+    let key = base.split_once('"').unwrap().0;
+    let result = here.ok(&["--on", "studio", "projects", "create", &id, "Release notes", "--base", key,
+        "--agent", "codex", "--link", "team/Orbit#8"]);
+    assert_eq!(integer(&result, "terminal"), 1);
+    let created = PathBuf::from(field(&choices, "destination")).join("release-notes");
+    until(|| std::fs::read_to_string(there.0.join("program")).is_ok_and(|dir| dir.trim() == created.to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(created.join("notes")).unwrap(), "committed");
+    assert!(!created.join("draft").exists());
+    assert_eq!(std::fs::read_to_string(source.join("draft")).unwrap(), "private");
+    let projects = there.ok(&["projects", "list"]);
+    assert!(projects.contains(r#""branch":"main","stage":"doing","terminals":[],"issue":"team/Orbit#5""#), "{projects}");
+    assert!(projects.contains(r#""branch":"ms/release-notes","stage":"doing","terminals":[1],"issue":"team/Orbit#8""#));
+    assert!(!there.0.join("network").exists());
+    assert!(!here.0.join("Moonship Workspaces").exists());
+    assert!(!here.ok(&["layout"]).contains("tab "));
+}
+
+#[test]
+fn a_new_computer_starts_with_no_projects_or_bots() {
+    let host = Host::new();
+    assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#);
+    assert!(!host.ok(&["layout"]).contains("tab "));
+}
+
+#[test]
+fn adding_a_plain_folder_remembers_one_workspace_across_restarts_without_launching_a_program() {
+    let host = Host::new();
+    let folder = host.0.join("İş planı");
+    std::fs::create_dir(&folder).unwrap();
+    let alias = host.0.join("alias");
+    std::os::unix::fs::symlink(&folder, &alias).unwrap();
+    let added = host.ok(&["projects", "add", alias.to_str().unwrap()]);
+    let id = field(&added, "id");
+    assert!(!id.is_empty());
+    assert_eq!(
+        added,
+        format!(
+            r#"{{"version":1,"workspaces":[{{"id":"{id}","project":"İş planı","root":"{0}","name":"İş planı","folder":"{0}","git":false,"branch":"","stage":"doing","terminals":[],"issue":""}}],"bots":[],"agents":[]}}"#,
+            folder.display()
+        )
+    );
+    assert!(!host.ok(&["layout"]).contains("tab "));
+    host.ok(&["shutdown"]);
+    assert_eq!(host.ok(&["projects", "list"]), added);
+    assert_eq!(host.ok(&["projects", "add", folder.to_str().unwrap()]), added);
+}
+
+#[test]
+fn opening_a_saved_workspace_creates_a_shell_there_and_closing_keeps_the_card() {
+    let host = Host::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir(&folder).unwrap();
+    let added = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&added, "id");
+    assert_eq!(host.ok(&["projects", "open", id]), r#"{"version":1,"terminal":1}"#);
+    host.ok(&["write", "1", "pwd\r"]);
+    until(|| host.ok(&["read", "1"]).contains(folder.to_str().unwrap()));
+    assert_eq!(host.ok(&["projects", "list"]), added.replace("terminals\":[]", "terminals\":[1]"));
+    host.ok(&["close", "1"]);
+    assert_eq!(host.ok(&["projects", "list"]), added);
+}
+
+#[test]
+fn closing_a_focused_tab_prefers_the_nearest_tab_in_its_workspace() {
+    let host = Host::new();
+    for name in ["Orbit", "Atlas", "Notes"] {
+        std::fs::create_dir(host.0.join(name)).unwrap();
+    }
+    for name in ["Orbit", "Orbit", "Atlas", "Orbit", "Notes"] {
+        let shell = host.command(&["open", "--", "cat"]).current_dir(host.0.join(name)).output().unwrap();
+        assert!(shell.status.success());
+    }
+    host.ok(&["focus", "2"]);
+    host.ok(&["close", "2"]);
+    assert!(host.ok(&["layout"]).ends_with("focus 1"));
+    // The only remaining Orbit tab is across an unrelated workspace.
+    host.ok(&["close", "1"]);
+    assert!(host.ok(&["layout"]).ends_with("focus 4"));
+    // Without another Orbit tab the next row keeps its usual priority.
+    host.ok(&["close", "4"]);
+    assert!(host.ok(&["layout"]).ends_with("focus 5"));
+}
+
+#[test]
+fn a_terminal_keeps_its_launch_workspace_after_cd_and_handoff_and_its_helpers_follow_it() {
+    let host = Host::new();
+    let root = host.0.join("First");
+    let next = host.0.join("Second");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    let launched = host.command(&["open", "--", "sh"]).current_dir(&root).output().unwrap();
+    assert!(launched.status.success());
+    host.ok(&["write", "1", "cd ../Second; pwd\r"]);
+    until(|| host.ok(&["read", "1"]).contains(next.to_str().unwrap()));
+    let helper = host.command(&["open", "--parent", "1", "--", "sh"]).current_dir(&next).output().unwrap();
+    assert!(helper.status.success());
+    let original = host.ok(&["projects", "list"]);
+    assert_eq!(field(&original, "folder"), root.to_str().unwrap());
+    assert!(!original.contains("Second"), "{original}");
+    assert!(original.contains(r#""terminals":[1,2]"#), "{original}");
+    host.ok(&["handoff"]);
+    assert_eq!(host.ok(&["projects", "list"]), original);
+    host.ok(&["close", "1"]);
+    assert_eq!(host.ok(&["projects", "list"]), original.replace("[1,2]", "[2]"));
+    host.ok(&["close", "2"]);
+    assert_eq!(host.ok(&["projects", "list"]), original.replace("[1,2]", "[]"));
+}
+
+#[test]
+fn a_board_move_changes_only_the_workspace_stage_and_survives_a_restart() {
+    let host = Host::new();
+    let card = host.ok(&["projects", "add", host.0.to_str().unwrap()]);
+    let id = field(&card, "id");
+    for stage in ["todo", "doing", "review", "done"] {
+        let moved = host.ok(&["projects", "move", id, stage]);
+        assert_eq!(moved, card.replace(r#""doing""#, &format!(r#""{stage}""#)));
+    }
+    assert!(!host.run(&["projects", "move", id, "closed"]).status.success());
+    host.ok(&["shutdown"]);
+    assert_eq!(host.ok(&["projects", "list"]), card.replace("doing", "done"));
+}
+
+#[test]
+fn forgetting_a_closed_card_retires_its_id_and_keeps_every_file() {
+    let host = Host::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("story.txt"), "keep me").unwrap();
+    let first = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&first, "id");
+    host.ok(&["projects", "open", id]);
+    assert!(!host.run(&["projects", "forget", id]).status.success());
+    host.ok(&["close", "1"]);
+    assert_eq!(host.ok(&["projects", "forget", id]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#);
+    host.ok(&["shutdown"]);
+    let next = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    assert_ne!(field(&next, "id"), id);
+    assert!(!host.run(&["projects", "open", id]).status.success());
+    assert_eq!(std::fs::read_to_string(folder.join("story.txt")).unwrap(), "keep me");
+}
+
+#[test]
+fn nested_launches_group_at_the_checkout_and_linked_worktrees_share_a_project() {
+    let host = Host::new();
+    let main = host.repo();
+    let other = host.0.join("Parallel");
+    git(&main, &["worktree", "add", "-b", "tasks/verify", other.to_str().unwrap()]);
+    let child = other.join("src");
+    std::fs::create_dir(&child).unwrap();
+    host.ok(&["projects", "add", main.to_str().unwrap()]);
+    let launched = host.command(&["open", "--", "sh"]).current_dir(&child).output().unwrap();
+    assert!(launched.status.success());
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(list.matches(r#""project":"Orbit""#).count(), 2, "{list}");
+    assert_eq!(list.matches(&format!(r#""root":"{}""#, main.display())).count(), 2, "{list}");
+    assert!(list.contains(r#""branch":"main""#), "{list}");
+    assert!(
+        list.contains(&format!(
+            r#""name":"tasks/verify","folder":"{}","git":true,"branch":"tasks/verify","stage":"doing","terminals":[1]"#,
+            other.display()
+        )),
+        "{list}"
+    );
+    assert_eq!(host.ok(&["projects", "add", other.to_str().unwrap()]), list);
+    git(&other, &["switch", "-c", "renamed"]);
+    assert_eq!(host.ok(&["projects", "list"]), list.replace("tasks/verify", "renamed"));
+}
+
+#[test]
+fn restore_reopens_the_last_directory_without_reassigning_the_workspace() {
+    let host = Host::new();
+    let root = host.0.join("First");
+    let next = host.0.join("Second");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    let added = host.ok(&["projects", "add", root.to_str().unwrap()]);
+    host.ok(&["projects", "open", field(&added, "id")]);
+    host.ok(&["write", "1", "cd ../Second; pwd\r"]);
+    until(|| host.ok(&["read", "1"]).contains(next.to_str().unwrap()));
+    host.ok(&["shutdown"]);
+    assert_eq!(host.ok(&["restore"]), "1");
+    host.ok(&["write", "1", "pwd\r"]);
+    until(|| host.ok(&["read", "1"]).contains(next.to_str().unwrap()));
+    assert_eq!(host.ok(&["projects", "list"]), added.replace("terminals\":[]", "terminals\":[1]"));
+}
+
+#[test]
+fn restoring_terminals_saved_before_projects_keeps_helpers_with_their_opener() {
+    let host = Host::new();
+    // Making Projects unavailable leaves Restore with a legacy layout
+    // that has folders and Helper relationships but no workspace IDs.
+    let blocked = host.0.join("state/restore.projects");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let orbit = host.0.join("Orbit");
+    let atlas = host.0.join("Atlas");
+    std::fs::create_dir(&orbit).unwrap();
+    std::fs::create_dir(&atlas).unwrap();
+    assert!(host.command(&["open", "--", "cat"]).current_dir(&orbit).output().unwrap().status.success());
+    assert!(
+        host.command(&["open", "--parent", "1", "--", "cat"]).current_dir(&atlas).output().unwrap().status.success()
+    );
+    host.ok(&["shutdown"]);
+    std::fs::remove_dir(blocked).unwrap();
+    host.ok(&["restore"]);
+    let rows = host.ok(&["projects", "list"]);
+    assert_eq!(rows.matches(r#""folder":"#).count(), 1, "{rows}");
+    assert_eq!(field(&rows, "folder"), orbit.to_str().unwrap());
+    assert!(rows.contains(r#""terminals":[1,2]"#));
+    host.ok(&["write", "2", "pwd\r"]);
+    until(|| host.ok(&["read", "2"]).contains(atlas.to_str().unwrap()));
+}
+
+#[test]
+fn projects_help_lists_actions_and_side_effects_without_connecting() {
+    let host = Host::new();
+    let help = host.ok(&["projects", "help"]);
+    for word in [
+        "projects",
+        "list",
+        "add",
+        "forget",
+        "open",
+        "move",
+        "link",
+        "github",
+        "github-state",
+        "confirm",
+        "bot-add",
+        "bot-edit",
+        "bot-run",
+        "bot-stop",
+        "bot-history",
+        "bot-remove",
+        "bot-schedule",
+        "Ask",
+    ] {
+        assert!(help.contains(word), "missing {word} in {help}");
+    }
+    assert_eq!(host.ok(&["projects", "--help"]), help);
+    assert!(!host.0.join("r/core.sock").exists());
+}
+
+#[test]
+fn the_local_cli_can_add_the_current_folder_without_forwarding_it_to_a_bridge() {
+    let (there, here) = (Host::new(), Host::new());
+    let folder = here.0.join("Useful notes");
+    std::fs::create_dir(&folder).unwrap();
+    here.bridge_to(&there);
+    let result = here.ok(&["projects", "add", "Useful notes"]);
+    assert_eq!(field(&result, "folder"), folder.to_str().unwrap());
+    let from_child = here.command(&["projects", "add", "."]).current_dir(&folder).output().unwrap();
+    assert!(from_child.status.success());
+    assert_eq!(String::from_utf8(from_child.stdout).unwrap().trim_end(), result);
+    here.fails(&["--on", "studio", "projects", "add", "."]);
+    assert!(!there.ok(&["projects", "list"]).contains(here.0.to_str().unwrap()));
+}
+
+#[test]
+fn replacing_a_workspace_by_a_link_does_not_retarget_saved_actions_or_titles() {
+    let host = Host::new();
+    let (folder, id) = host.with_github();
+    let saved = host.ok(&["projects", "move", &id, "done"]);
+    let archived = host.0.join("Archived");
+    std::fs::rename(&folder, &archived).unwrap();
+    let other = host.repo();
+    git(&other, &["switch", "-c", "do-not-follow"]);
+    let moved = host.0.join("Other");
+    std::fs::rename(other, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &folder).unwrap();
+    let unavailable = host.ok(&["projects", "list"]);
+    assert!(!unavailable.contains("do-not-follow"), "{unavailable}");
+    assert_eq!(field(&unavailable, "id"), id);
+    host.fails(&["projects", "open", &id]);
+    host.fails(&["projects", "github", &id]);
+    assert_eq!(host.ok(&["layout"]), "");
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(archived, folder).unwrap();
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+}
+
+#[test]
+fn plain_nested_folders_stay_independent_of_unrelated_git_markers() {
+    let host = Host::new();
+    let parent = host.0.join("Notes");
+    let child = parent.join("Inbox");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(parent.join(".git"), "ordinary text").unwrap();
+    let card = host.ok(&["projects", "add", child.to_str().unwrap()]);
+    assert_eq!(field(&card, "folder"), child.to_str().unwrap());
+    std::fs::remove_file(parent.join(".git")).unwrap();
+    std::fs::create_dir(parent.join(".git")).unwrap();
+    assert_eq!(host.ok(&["projects", "add", child.to_str().unwrap()]), card);
+    git(&parent, &["init", "--quiet", "-b", "main"]);
+    assert_eq!(host.ok(&["projects", "list"]), card);
+    host.ok(&["projects", "open", field(&card, "id")]);
+    assert_eq!(host.ok(&["projects", "list"]), card.replace("terminals\":[]", "terminals\":[1]"));
+}
+
+#[test]
+fn insecure_project_state_is_refused_without_rewriting_it_or_blocking_shells() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let saved = host.ok(&["projects", "add", host.0.to_str().unwrap()]);
+    host.ok(&["shutdown"]);
+    let path = host.0.join("state/restore.projects");
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(host.fails(&["projects", "list"]).contains("Cannot read Projects"));
+    host.ok(&["open", "--", "sh"]);
+    host.ok(&["write", "1", "echo still-''running\r"]);
+    until(|| host.ok(&["read", "1"]).contains("still-running"));
+    host.ok(&["shutdown"]);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+}
+
+#[test]
+fn ambiguous_saved_workspace_identities_never_receive_board_updates() {
+    let host = Host::new();
+    for name in ["First", "Other"] {
+        std::fs::create_dir(host.0.join(name)).unwrap();
+        host.ok(&["projects", "add", name]);
+    }
+    let saved = host.ok(&["projects", "list"]);
+    let first = field(&saved, "id");
+    let other = field(saved.split_once(first).unwrap().1, "id");
+    host.ok(&["shutdown"]);
+    let path = host.0.join("state/restore.projects");
+    let original = std::fs::read(&path).unwrap();
+    for (from, to) in [(other, first), ("Other", "First")] {
+        let mut damaged = original.clone();
+        let at = damaged.windows(from.len()).position(|chunk| chunk == from.as_bytes()).unwrap();
+        damaged[at..at + from.len()].copy_from_slice(to.as_bytes());
+        std::fs::write(&path, &damaged).unwrap();
+        assert!(host.fails(&["projects", "move", first, "review"]).contains("Cannot read Projects"));
+        host.ok(&["shutdown"]);
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+    }
+    std::fs::write(&path, original).unwrap();
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+}

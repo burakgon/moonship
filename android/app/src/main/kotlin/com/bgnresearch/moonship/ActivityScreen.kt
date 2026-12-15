@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,7 +11,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +47,9 @@ internal data class ActivityEntry(
     val link: Long = host.connectionId, val session: Session? = host.sessions[facts.id],
 ) {
     val key get() = "${host.id}-$link-${facts.id}"
+    val title get() = session?.tabTitle ?: turn?.question?.summaryLine() ?: facts.label
+    val context get() = listOfNotNull(host.profile.name, host.projects.listing.workspace(facts.id)?.title())
+        .joinToString(" · ")
     val current get() = host.connectionId == link && host.sessions[facts.id] === session &&
         (group == ActivityGroup.Offline) == !host.interactive &&
         (session == null || session.facts.let { it.status == facts.status && it.exitStatus == facts.exitStatus &&
@@ -69,12 +75,12 @@ internal fun Fleet.openActivity(item: ActivityEntry) {
         notice = R.string.agent_changed
         return
     }
-    if (item.turn != null && host.interactive) {
+    if (item.turn != null && host.interactive && item.session?.facts?.conversation != true) {
         open(AgentPage(host, host.sessions[item.turn.parent], fromInbox = true, initial = item.turn))
     } else if (item.session != null) {
         val keyboard = selected?.selectedSession?.keyboard == true
         show(host, item.facts.id)
-        if (keyboard && host.interactive) item.session.keyboard = true
+        if (keyboard && host.interactive && !item.session.showChat) item.session.keyboard = true
     } else open(Panel.Manage(host))
 }
 
@@ -104,6 +110,60 @@ internal fun ActivityTool(fleet: Fleet, onlyWaiting: Boolean = false) {
 }
 
 @Composable
+internal fun ProjectActivity(fleet: Fleet, host: Computer) {
+    val count by remember(host) { derivedStateOf {
+        host.sessions.values.groupingBy { activityGroup(it.facts, host.interactive, it.latestTurn) }.eachCount()
+    } }
+    val waiting = count[ActivityGroup.Waiting] ?: 0
+    val working = count[ActivityGroup.Working] ?: 0
+    if (waiting + working == 0) return
+    Row(Modifier.fillMaxWidth().testTag("project-activity")
+        .clickable(role = Role.Button, onClickLabel = t(R.string.activity)) { fleet.open(Panel.Activity) }
+        .heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            @Composable fun Status(icon: G, group: ActivityGroup, total: Int, tone: Color) {
+                if (total > 0) Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Glyph(icon, tint = tone, size = 16.dp)
+                    Text(t(group.title), fontSize = 13.sp, color = ink.muted)
+                    Text(total.toString(), fontSize = 13.sp, color = tone, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Status(G.CircleQuestionMark, ActivityGroup.Waiting, waiting, ink.warning)
+            Status(G.CircleDot, ActivityGroup.Working, working, ink.tint)
+        }
+        Glyph(G.ChevronRight, tint = ink.muted, size = 16.dp)
+    }
+    HorizontalDivider(color = ink.hairline)
+}
+
+@Composable
+private fun ActivityRow(entry: ActivityEntry, open: () -> Unit) {
+    val turn = entry.turn
+    val facts = entry.facts
+    val preview = turn?.answer?.ifBlank { turn.question }?.summaryLine() ?: facts.message.summaryLine()
+    val detail = entry.session?.activitySummary() ?: turn?.let { it.agent.agentTitle() + " · " + t(it.statusLabel) }
+        ?: facts.summary()
+    Row(Modifier.fillMaxWidth().testTag("activity-${facts.id}").clickable(role = Role.Button, onClick = open)
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (entry.group == ActivityGroup.Offline) Glyph(facts.icon, tint = ink.quiet, size = 18.dp)
+        else if (entry.session != null) SessionMark(entry.session)
+        else Glyph(facts.icon, tint = facts.accent(), size = 18.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(visibleText(entry.title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(visibleText(entry.context), color = ink.muted, fontSize = 13.sp)
+            Text(visibleText("#${facts.id} · $detail"), color = ink.muted, fontSize = 13.sp)
+            if (preview.isNotBlank() && preview != entry.title) Text(visibleText(preview),
+                fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                color = if (turn?.waiting == true) ink.warning else ink.text)
+        }
+        Glyph(G.ChevronRight, tint = ink.quiet, size = 16.dp)
+    }
+}
+
+@Composable
 internal fun ActivityScreen(fleet: Fleet) {
     var filter by remember { mutableStateOf<ActivityGroup?>(null) }
     var query by remember { mutableStateOf("") }
@@ -113,7 +173,7 @@ internal fun ActivityScreen(fleet: Fleet) {
     val selected = rows.filter {
         val term = query.trim()
         (filter == null || it.group == filter) &&
-            (it.facts.searchable().contains(term, true) || it.host.profile.name.contains(term, true) ||
+            (it.facts.searchable().contains(term, true) || it.context.contains(term, true) || it.title.contains(term, true) ||
                 it.turn?.let { turn -> turn.question.contains(term, true) || turn.answer.contains(term, true) } == true)
     }
     for (host in fleet.saved) key(host.id) {
@@ -162,21 +222,8 @@ internal fun ActivityScreen(fleet: Fleet) {
                     item { Section(t(group.title)) }
                     items(items, key = { it.key }) { entry ->
                         val facts = entry.facts
-                        val subject = entry.turn
                         Group {
-                            val detail = listOf(entry.host.profile.name, "#${facts.id}", facts.summary()).joinToString(" · ")
-                            Detail(facts.label, Modifier.testTag("activity-${facts.id}"), detail, facts.icon,
-                                tone = if (group == ActivityGroup.Offline) ink.quiet else facts.accent()) {
-                                fleet.openActivity(entry)
-                            }
-                            if (subject != null) {
-                                val title = if (subject.waiting) subject.answer else subject.question
-                                Text(title, Modifier.padding(start = 54.dp, end = 14.dp, bottom = 14.dp),
-                                    color = ink.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            } else if (facts.message.isNotBlank()) {
-                                Text(facts.message, Modifier.padding(start = 54.dp, end = 14.dp, bottom = 14.dp),
-                                    color = ink.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
+                            ActivityRow(entry) { fleet.openActivity(entry) }
                             if (facts.openAsyncQuestions > 0) {
                                 Rule(16.dp)
                                 Row(Modifier.fillMaxWidth().background(ink.warning.copy(alpha = 0.07f)).padding(14.dp, 4.dp),

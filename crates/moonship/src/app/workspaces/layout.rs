@@ -89,7 +89,7 @@ fn shorten(path: &str, p: &Project) -> String {
     visible(&path)
 }
 /// Favor the actual task name over repeated parent directories.
-fn compact_path(path: &str, width: i32, scale: f64) -> String {
+pub(in crate::app) fn compact_path(path: &str, width: i32, scale: f64) -> String {
     if width <= 0 {
         return String::new();
     }
@@ -382,6 +382,8 @@ impl Workspaces {
         };
         let host = if self.connection.remote() {
             visible(self.connection.name())
+        } else if cfg!(target_os = "macos") {
+            "This Mac".into()
         } else {
             "This computer".into()
         };
@@ -391,6 +393,12 @@ impl Workspaces {
             && let Some(item) = p.checkouts.get(i)
         {
             format!("{}   ·   {host}", branch(item))
+        } else if let Some(source) = &self.source {
+            if let Some(task) = &source.task {
+                format!("{}   ·   {host}", task.link)
+            } else {
+                format!("{}   ·   {host}", visible(&source.label))
+            }
         } else if let Some(p) = project {
             format!("{}   ·   {host}", visible(&p.name))
         } else {
@@ -436,13 +444,9 @@ impl Workspaces {
             let home = rect(x, nav_y, nx, h);
             let here = rect(x + nx + px(6.), nav_y, nx, h);
             t.button(Home, home, "Home", false, !locked);
-            t.button(
-                Here,
-                here,
-                if narrow { "Current" } else { "This terminal" },
-                false,
-                !locked,
-            );
+            if self.id != 0 {
+                t.button(Here, here, if narrow { "Current" } else { "This terminal" }, false, !locked);
+            }
             if up {
                 t.button(
                     Up,
@@ -575,7 +579,7 @@ impl Workspaces {
             };
             t.p.text(area, msg, Style::Entry, Align::Center, c.secondary);
             if self.pending.is_none() {
-                if self.problem == Some(Issue::NotRepo) {
+                if self.source.is_none() && self.problem == Some(Issue::NotRepo) {
                     t.button(Browse, right(150.), "Choose folder…", true, true)
                 } else {
                     t.button(Refresh, right(106.), "Refresh", true, true)
@@ -617,7 +621,7 @@ impl Workspaces {
                     format!("New branch  ·  ms/{name}")
                 };
                 let top = title.y + th + px(if short { 22. } else { 35. });
-                let pd = project.bases.get(self.base);
+                let pd = self.starting_point(project);
                 t.p.text(
                     row(title.y + th, top - title.y - th),
                     &desc,
@@ -629,15 +633,21 @@ impl Workspaces {
                     row(top, rh),
                     Base,
                     "Start from",
-                    &pd.map(|b| visible(&b.name)).unwrap_or_default(),
+                    &pd.map(|b| {
+                        if b.name == "HEAD" || !narrow {
+                            format!("{}   ·   {}", visible(&b.name), b.short)
+                        } else {
+                            visible(&b.name)
+                        }
+                    }).unwrap_or_else(|| "Choose a branch".into()),
                     Icon::Branch,
                 );
                 t.choice(
                     row(top + rh + px(5.), rh),
                     Program,
                     "Open with",
-                    program(project, self.program),
-                    if self.program == 0 {
+                    self.program_index(project).map_or("Choose a program", |i| program(project, i)),
+                    if self.program.is_none() {
                         Icon::Prompt
                     } else {
                         Icon::Agent
@@ -651,14 +661,16 @@ impl Workspaces {
                         self.valid_name().err()
                     }
                 });
-                let help = issue.map_or(
-                    if narrow {
-                        "Local edits stay here."
-                    } else {
-                        "Starts from committed files. Your local edits stay here."
-                    },
-                    Issue::message,
-                );
+                let task = self.source.as_ref().and_then(|s| s.task.as_ref());
+                let help = match (issue, task) {
+                    (Some(Issue::Changed), _) if pd.is_none() => "This branch is no longer available. Choose another.",
+                    (Some(issue), _) => issue.message(),
+                    (_, Some(t)) if t.pr && narrow => "Local link only. The PR head won’t be fetched.",
+                    (_, Some(t)) if t.pr => "Links locally and starts from the selected base without fetching the PR.",
+                    (_, Some(_)) => "Links to this issue locally. GitHub stays unchanged.",
+                    _ if narrow => "Local edits stay here.",
+                    _ => "Starts from committed files. Your local edits stay here.",
+                };
                 if bottom - after >= px(20.) {
                     let place = bottom - after >= px(57.) && !name.is_empty() && issue.is_none();
                     t.p.text(
@@ -695,11 +707,17 @@ impl Workspaces {
                         );
                     }
                 }
-                t.button(Back, left(84.), "Back", false, true);
+                t.button(Back, left(84.), if self.source.is_some() { "Cancel" } else { "Back" }, false, true);
                 t.button(
                     Create,
-                    right(164.),
-                    "Create & open",
+                    right(if narrow { 164. } else { 212. }),
+                    if narrow {
+                        "Create workspace"
+                    } else if cfg!(target_os = "macos") {
+                        "Create workspace    ⌘↵"
+                    } else {
+                        "Create workspace    Ctrl+Enter"
+                    },
                     true,
                     self.valid_name().is_ok(),
                 );
@@ -948,7 +966,7 @@ impl Rows<'_, '_> {
                         visible(&b.name),
                         format!("{}  ·  {}", b.detail, b.short),
                         Icon::Branch,
-                        if j == self.ui.base {
+                        if self.ui.base.as_ref().map_or(j == 0, |(name, detail)| name == &b.name && detail == &b.detail) {
                             "Selected".into()
                         } else {
                             String::new()
@@ -967,7 +985,7 @@ impl Rows<'_, '_> {
                     };
                     let status = if start {
                         "New"
-                    } else if j == self.ui.program {
+                    } else if self.ui.program_index(p) == Some(j) {
                         "Selected"
                     } else {
                         ""

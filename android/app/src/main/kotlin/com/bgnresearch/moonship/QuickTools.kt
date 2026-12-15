@@ -32,6 +32,12 @@ internal fun SessionTools(
 ) {
     val host = target.host
     val session = target.session
+    val document = session.document
+    val current = when {
+        document != null -> R.string.files
+        session.showChat -> R.string.agent_thread
+        else -> R.string.terminal
+    }
     val tabs = if (host.profile.isBridge) ToolsTab.entries else listOf(ToolsTab.Terminal, ToolsTab.Computer)
     var active by remember(target) { mutableStateOf(ToolsTab.Terminal) }
     ModalBottomSheet(
@@ -40,7 +46,7 @@ internal fun SessionTools(
         ), containerColor = ink.base, contentColor = ink.text,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(session.facts.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+            Text(visibleText(document?.name ?: session.tabTitle), Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
                 fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Tool(G.X, t(R.string.close), onClick = dismiss)
         }
@@ -49,7 +55,7 @@ internal fun SessionTools(
                 val selected = tab == active
                 Box(Modifier.weight(1f).testTag("tools-" + tab.name.lowercase()).heightIn(min = 48.dp)
                     .selectable(selected, role = Role.Tab) { active = tab }, contentAlignment = Alignment.Center) {
-                    Text(t(tab.title), fontSize = 14.sp, lineHeight = 19.sp,
+                    Text(t(if (tab == ToolsTab.Terminal) current else tab.title), fontSize = 14.sp, lineHeight = 19.sp,
                         modifier = Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,

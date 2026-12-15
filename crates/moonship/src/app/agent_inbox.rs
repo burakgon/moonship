@@ -2,6 +2,7 @@
 //! share a view. Only the latter accept a typed reply. Opening or previewing
 //! a result never collects it on behalf of the original agent.
 mod input;
+pub(crate) mod chat;
 mod launcher;
 mod layout;
 mod task;
@@ -134,7 +135,7 @@ impl Activity {
             Turn(State::Cancelled) => "Cancelled",
             InProgress | Turn(State::Running) => "Working",
             Finished | Turn(State::Answered) => "Done",
-            Attention => "Check",
+            Attention => "Waiting",
             Idle => "Ready",
             Saved => "Draft",
         }
@@ -174,6 +175,7 @@ struct Entry {
     summary: String,
     folder: String,
     activity: Activity,
+    inferred: bool,
     alive: bool,
     questions: u32,
     revision: u64,
@@ -190,7 +192,9 @@ impl Entry {
         parts.join("  ·  ")
     }
     fn label(&self) -> String {
-        if self.activity == Activity::Form && self.questions > 1 {
+        if self.inferred {
+            format!("Likely {}", self.activity.label().to_ascii_lowercase())
+        } else if self.activity == Activity::Form && self.questions > 1 {
             format!("{} questions", self.questions)
         } else if self.activity == Activity::Turn(State::Answered)
             && self.turn.as_ref().is_some_and(|t| t.unread)
@@ -286,6 +290,7 @@ impl Host {
                 summary,
                 folder,
                 activity,
+                inferred: false,
                 alive: self.live.contains(&turn.terminal),
                 questions: 0,
                 revision: 0,
@@ -348,6 +353,7 @@ impl Host {
                     summary,
                     folder: bar.folder_label(id),
                     activity,
+                    inferred: f.inferred,
                     alive: true,
                     questions: f.questions,
                     revision: f.question_revision,
@@ -926,7 +932,7 @@ impl Inbox {
         };
         let route = &self.hosts[key.host].route;
         self.notice = None;
-        self.sending = Some((key, Pending::start(view, route, Job::Change(request))));
+        self.sending = Some((key, Pending::start(view, route, Job::Change(Box::new(request)))));
     }
     fn act(&mut self, view: View, a: Action) -> Outcome {
         use Action::*;

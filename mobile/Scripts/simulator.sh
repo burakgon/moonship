@@ -19,8 +19,14 @@ export HOME="$MS_TEST_DIR" SHELL=/bin/sh XDG_CONFIG_HOME="$MS_TEST_DIR/.config"
 fixture() {
     (cd "$MS_TEST_DIR" && "$MS_TEST_BIN" "$@")
 }
-mkdir -p "$MS_TEST_DIR/Projects" "$MS_TEST_DIR/.local/bin"
-ln -s "$MS_TEST_BIN" "$MS_TEST_DIR/.local/bin/moonship"
+mkdir -p "$MS_TEST_DIR/Projects" "$MS_TEST_DIR/Sketchbook" "$MS_TEST_DIR/.local/bin"
+if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 ]]; then
+    [[ "$MS_TEST_DIR" == "$original_home"/.moonship-check.* && "$MOONSHIP_RUNTIME_DIR" == "$MS_TEST_DIR/run" ]] || exit 2
+    ln -s "$MS_TEST_BIN" "$MS_TEST_DIR/.local/bin/actual"
+    install -m 700 mobile/Scripts/slow-open.py "$MS_TEST_DIR/.local/bin/moonship"
+else
+    ln -s "$MS_TEST_BIN" "$MS_TEST_DIR/.local/bin/moonship"
+fi
 # Only the interactive-tab test uses fake built-in providers. Keep them
 # ahead of the developer's PATH on both sides of the local SSH fixture.
 if [[ "${MS_TEST_AGENT_TABS:-}" == 1 ]]; then
@@ -45,6 +51,28 @@ CLIENT
 fi
 cd "$MS_TEST_DIR/Projects"
 git init -q
+if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
+    mkdir -p "$MS_TEST_DIR/client/api" "$MS_TEST_DIR/server/api"
+    export PATH="$MS_TEST_DIR/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    [[ "$(command -v gh)" == "$MS_TEST_DIR/.local/bin/gh" ]] || exit 2
+    git config --local user.name Test
+    git config --local user.email fixture@example.invalid
+    git remote add origin https://github.com/team/Orbit.git
+    (
+        git init -q -b main "$MS_TEST_DIR/Constellation"
+        cd "$MS_TEST_DIR/Constellation"
+        printf '# Constellation\n' >README.md
+        git add README.md
+        git -c user.name=Test -c user.email=fixture@example.invalid commit -qm 'Start a separate project'
+        git branch stable
+    )
+    (
+        git init -q -b review/navigation "$MS_TEST_DIR/Orbit"
+        cd "$MS_TEST_DIR/Orbit"
+        git -c user.name=Test -c user.email=fixture@example.invalid commit -q --allow-empty -m 'Start Orbit'
+        git worktree add -q -b feature/mobile/preserve-navigation-after-changing-workspaces "$MS_TEST_DIR/Orbit-linked"
+    )
+fi
 # A root commit and a baseline let the review screen open a real read-only
 # comparison while the original staged and unstaged file stays available.
 printf '# Orbit\n' >Guide.md
@@ -52,7 +80,19 @@ git add Guide.md
 git -c user.name=Test -c user.email=fixture@example.invalid commit -qm 'Start Orbit'
 git branch baseline
 printf 'Review together before merging into the shared working branch.\n' >>Guide.md
+if [[ "${MS_TEST_PROJECT_FILES:-}" == 1 ]]; then
+    printf 'Present only on the main branch.\n' >Current.md
+    git add Current.md
+fi
 git -c user.name=Test -c user.email=fixture@example.invalid commit -qam 'Review workflows'
+if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
+    if [[ "${MS_TEST_COMMIT:-}" == rejected ]]; then
+        printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-commit
+    else
+        printf '#!/bin/sh\nexit 0\n' >.git/hooks/pre-commit
+    fi
+    chmod 700 .git/hooks/pre-commit
+fi
 printf 'let title = "Moonship"\n' >Window.swift
 git add Window.swift
 printf 'let title = "Moonship Duo"\n' >Window.swift
@@ -87,6 +127,12 @@ if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
     done
 fi
 fixture focus "$first"
+if [[ "${MS_TEST_PROJECTS:-}" == empty ]]; then
+    fixture projects add "$MS_TEST_DIR/Sketchbook" >/dev/null
+    fixture close "$third"
+    fixture close "$second"
+    fixture close "$first"
+fi
 cd - >/dev/null
 export HOME="$original_home" PATH="$original_path"
 unset XDG_CONFIG_HOME

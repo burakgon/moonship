@@ -4,6 +4,7 @@
         <item quantity="other">%1$d terminal</item>
     </plurals>
     <string name="terminal_paused">Son ekran · Salt okunur</string>
+    <string name="terminal_opening">Terminal açılıyor… Giriş duraklatıldı.</string>
     <string name="terminal_unconfirmed">Bazı tuşlar ulaşmamış olabilir. Devam etmeden önce komutu kontrol edin. Hiçbir tuş yeniden gönderilmez.</string>
     <string name="terminal_missed">Bir tuş gönderilemediği için giriş durdu. Devam etmeden önce komutu kontrol edin.</string>
     <string name="terminal_continue">Yazmaya devam et</string>

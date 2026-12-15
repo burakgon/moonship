@@ -115,6 +115,9 @@ final class ProjectDraft: Identifiable {
     var text: String
     var previous: String?
     @ObservationIgnored var selection = NSRange(location: 0, length: 0)
+    private(set) var jump = 0
+    var inTab = false
+    var branch: Data?
     var changed: Bool {
         text.utf8.count != file.text.utf8.count || !text.utf8.elementsEqual(file.text.utf8)
     }
@@ -127,8 +130,16 @@ final class ProjectDraft: Identifiable {
         text = file.text
     }
 
+    // A second search can target the editor already on screen. Move
+    // its caret without replacing the UITextView and its undo stack.
+    func go(to line: Int) {
+        selection = NSRange(location: SourceSelection.offset(line, in: text), length: 0)
+        jump &+= 1
+    }
+
     func matches(_ host: Computer, _ terminal: Terminal) -> Bool {
         host.terminals[terminal.id] === terminal
+            && (branch == nil || branch == terminal.workspaceBranch)
             && file.matches(host.bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder)
     }
 

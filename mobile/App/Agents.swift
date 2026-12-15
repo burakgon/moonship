@@ -52,6 +52,7 @@ final class AgentDraft {
         let reply: String?
         // Optional so drafts encrypted by earlier versions still decode.
         var separate: Bool?
+        var following: String?
     }
     struct Attempt: Codable, Sendable, Equatable {
         let message: Message
@@ -62,6 +63,23 @@ final class AgentDraft {
     var files = [AttachmentReference]() { didSet { owner?.scheduleDraft(.agent) } }
     var body: String {
         ([text] + files.map(\.quoted)).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    var fileQuery: String? {
+        let start = text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
+        let token = text[start...]
+        guard token.first == "@", !token.dropFirst().contains("@") else { return nil }
+        return String(token.dropFirst())
+    }
+
+    func mention(_ file: AttachmentReference, replacing query: String) {
+        guard let current = fileQuery, current.utf8.elementsEqual(query.utf8) else { return }
+        if let index = files.firstIndex(where: { $0.id == file.id }) {
+            files[index] = file
+        } else {
+            files.append(file)
+        }
+        text.removeLast(query.count + 1)
     }
 
     func appendScreen(_ output: String) {
@@ -92,26 +110,31 @@ final class AgentDraft {
     }
     var sending = false
     private(set) var last: Attempt?
-    // Nil is also a destination. A new message must never be silently
-    // reinterpreted as the answer to a task that can edit the project.
+    // Following a turn and answering a clarification on the very same
+    // turn have different permissions. Preserve both identity and intent.
     private struct Recipient: Equatable {
         let terminal: TerminalID?
         let program: String
         let question: String?
+        let following: String?
     }
     private var destination: Recipient?
-    private func recipient(_ receipt: String?) -> Recipient {
-        Recipient(terminal: target, program: target == nil ? provider : "", question: receipt)
+    private func recipient(_ receipt: String?, following: String? = nil) -> Recipient {
+        Recipient(terminal: target, program: target == nil ? provider : "", question: receipt, following: following)
     }
-    func bindQuestion(_ receipt: String?) {
-        if body.isEmpty { destination = nil } else if destination == nil { destination = recipient(receipt) }
+    func bindQuestion(_ receipt: String?, following: String? = nil) {
+        if body.isEmpty {
+            destination = nil
+        } else if destination == nil {
+            destination = recipient(receipt, following: following)
+        }
     }
-    func hasMoved(from receipt: String?) -> Bool {
+    func hasMoved(from receipt: String?, following: String? = nil) -> Bool {
         guard !body.isEmpty, let destination else { return false }
-        return destination != recipient(receipt)
+        return destination != recipient(receipt, following: following)
     }
-    func moveHere(_ receipt: String?) {
-        destination = recipient(receipt)
+    func moveHere(_ receipt: String?, following: String? = nil) {
+        destination = recipient(receipt, following: following)
         editing = false
         last = nil
     }
@@ -124,7 +147,8 @@ final class AgentDraft {
         if let message = last?.message {
             let prior = message.program.hasPrefix("@") ? TerminalID(message.program.dropFirst()) : nil
             destination = Recipient(
-                terminal: prior, program: prior == nil ? message.program : "", question: message.reply)
+                terminal: prior, program: prior == nil ? message.program : "", question: message.reply,
+                following: message.following)
         } else {
             destination = recipient(nil)
         }
@@ -141,6 +165,10 @@ final class AgentDraft {
         if let reply = message.reply {
             if human { return .humanReply(message.parent, reply, message.body, key) }
             return .reply(message.parent, reply, message.body, key)
+        }
+        if let receipt = message.following {
+            return .continueConversation(
+                parent: message.parent, receipt: receipt, task: message.edits, text: message.body, key: key)
         }
         if message.separate == true {
             return .askTab(
@@ -162,9 +190,30 @@ final class AgentDraft {
     }
 }
 
+struct ConversationSwitch: View {
+    let terminal: Terminal
+
+    var body: some View {
+        let showsChat = terminal.showingChat
+        Button(
+            showsChat ? "Show terminal" : "Show conversation",
+            systemImage: showsChat ? "terminal" : "bubble.left.and.bubble.right"
+        ) {
+            terminal.showChat(!showsChat)
+        }
+        .labelStyle(.iconOnly)
+        .accessibilityIdentifier(showsChat ? "show-agent-terminal" : "show-agent-chat")
+        .accessibilityValue(Text(verbatim: terminal.facts.displayName))
+    }
+}
+
 struct AgentsView: View {
+    enum Mode { case picker, tab, newTab }
     let host: Computer
     let terminal: Terminal
+    let mode: Mode
+    private var inline: Bool { mode == .tab }
+    private var starting: Bool { mode == .newTab }
     @Bindable var draft: AgentDraft
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.dismiss) private var dismiss
@@ -172,6 +221,8 @@ struct AgentsView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.theme) private var theme
     @State private var history: [Turn] = []
+    @State private var loaded: ConversationChange?
+    @State private var reviewing: DraftReview?
     @State private var inbox: [Turn] = []
     @State private var linked: [Turn] = []
     @State private var openingParent: TerminalID?
@@ -193,14 +244,16 @@ struct AgentsView: View {
     @State private var webLink: WebInvitation?
     @State private var jump: String?
     @State private var awayFromEnd = false
+    @State private var scrolling = false
     @State private var uploading = false
     @State private var speech = AVSpeechSynthesizer()
     @FocusState private var composing: Bool
 
-    init(host: Computer, terminal: Terminal) {
+    init(host: Computer, terminal: Terminal, mode: Mode = .picker) {
         self.host = host
         self.terminal = terminal
-        draft = terminal.agent
+        self.mode = mode
+        draft = mode == .newTab ? terminal.newConversation : terminal.agent
     }
 
     private var parent: TerminalID {
@@ -214,7 +267,14 @@ struct AgentsView: View {
         }
     }
     private var receipt: String? { draft.target.flatMap { host.profile.receipts[$0] } }
+    private struct DraftReview: Identifiable {
+        let id = UUID()
+        let computer: InboxTarget
+        let turn: Turn
+        let body: String
+    }
     private struct ConversationChange: Equatable {
+        let computer: InboxTarget
         let receipt: String?
         let status: String?
         let marks: UInt64?
@@ -223,24 +283,54 @@ struct AgentsView: View {
     private var conversationChange: ConversationChange {
         let facts = draft.target.flatMap { host.facts[$0] }
         return ConversationChange(
+            computer: InboxTarget(host),
             receipt: receipt, status: facts?.attentionStatus, marks: facts?.marks, revision: host.layout.inboxRevision)
     }
     private var waiting: Turn? { history.last { $0.state == .needsInput } }
+    private var following: String? { waiting == nil && draft.target != nil ? history.last?.id : nil }
+    private var readyHistory: Bool {
+        guard let target = draft.target, !updating, phase == .active, host.canInteract, loaded == conversationChange,
+            !history.isEmpty, receipt == history.last?.id
+        else { return false }
+        return history.allSatisfy { $0.terminal == target && $0.parent == parent }
+    }
     private var selection: ModelChoice? { choices.first { $0.id == draft.model } }
+    private var leavingTab: Bool {
+        inline && (terminal.pendingOpen != nil || fleet.currentTerminal !== terminal || !terminal.showingChat)
+    }
+    // A committed keystroke can arrive before SwiftUI disables the old
+    // field, or after its replacement has already taken focus.
+    private var messageText: Binding<String> {
+        Binding(get: { draft.text }, set: { if !leavingTab { draft.text = $0 } })
+    }
     private var available: Bool {
         (draft.target != nil || !requireLogin && (draft.model.isEmpty || selection != nil))
+            && !leavingTab && (!inline || draft.target == terminal.id && !updating)
+            && (!starting || (draft.target == nil && fleet.currentTerminal === terminal && !terminal.isClosing))
             && !(draft.provider.isEmpty && draft.target == nil) && host.canInteract && !draft.sending && !uploading
             && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.body.utf8.count <= 16384
             && host.facts[parent]?.exitStatus == nil && host.terminals[parent] != nil
             && (!terminal.facts.conversation || host.layout.parents[terminal.id] != nil || openingParent != nil)
-            && (draft.target == nil
-                || (!history.isEmpty && history.allSatisfy { $0.terminal == draft.target && $0.parent == parent }))
-            && !draft.hasMoved(from: waiting?.id)
+            && (draft.target == nil || readyHistory)
+            && referencesValid && !draft.hasMoved(from: waiting?.id, following: following)
     }
     private var provider: String { draft.target.map { "@\($0)" } ?? draft.provider }
 
-    var body: some View {
+    private var destination: String {
+        let folder = host.facts[parent]?.folder ?? ""
+        let leaf = ReviewSource.visible((folder as NSString).lastPathComponent)
+        return [fleet.computerName(host), leaf].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
+            if starting {
+                Text(verbatim: destination)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).padding(.top, 8)
+                    .accessibilityIdentifier("conversation-destination")
+            }
             chooser
             Divider()
             if showingInbox {
@@ -250,39 +340,94 @@ struct AgentsView: View {
                 editor.layoutPriority(1)
             }
         }
-        .sheetTitle("Agents")
+        .sheetTitle(starting ? "New conversation" : "Agents")
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                AgentTabLink(host: host, terminal: terminal)
-                NavigationLink {
-                    AgentInboxView(pushed: true)
-                } label: {
-                    Label("Agent Inbox", systemImage: inbox.isEmpty ? "tray" : "tray.full.fill")
-                }.accessibilityValue(Text(inbox.count.formatted())).accessibilityIdentifier("agent-inbox")
-                Button("New conversation", systemImage: "square.and.pencil") { choose(nil) }
-                    .disabled(draft.sending)
+            if !starting {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    AgentTabLink(host: host, terminal: terminal)
+                    NavigationLink {
+                        AgentInboxView(pushed: true)
+                    } label: {
+                        Label("Agent Inbox", systemImage: inbox.isEmpty ? "tray" : "tray.full.fill")
+                    }.accessibilityValue(Text(inbox.count.formatted())).accessibilityIdentifier("agent-inbox")
+                    Button("New conversation", systemImage: "square.and.pencil") { choose(nil) }
+                        .disabled(draft.sending)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if inline {
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        let latest = history.last
+                        Image(systemName: terminal.facts.glyph).foregroundStyle(terminal.facts.accent)
+                        Text(verbatim: latest?.agent ?? terminal.facts.app).fontWeight(.semibold)
+                        if let latest {
+                            if !latest.model.isEmpty {
+                                Text(verbatim: latest.model).foregroundStyle(theme.muted)
+                            }
+                            Text(latest.label).foregroundStyle(terminal.facts.accent)
+                        }
+                        Spacer(minLength: 0)
+                        if !history.isEmpty && !updating && !readyHistory {
+                            Button("Refresh", systemImage: "arrow.clockwise") { revision = UUID() }
+                                .labelStyle(.iconOnly).buttonStyle(IconAction())
+                        }
+                        searchButton
+                    }
+                    .font(.subheadline).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 16).padding(.trailing, 6).frame(minHeight: 44)
+                    Divider()
+                    if history.isEmpty {
+                        Spacer()
+                        if updating {
+                            ProgressView()
+                        } else {
+                            Button("Refresh", systemImage: "arrow.clockwise") { revision = UUID() }
+                        }
+                        Spacer()
+                    } else {
+                        messages
+                    }
+                    editor.layoutPriority(1).disabled(history.isEmpty || leavingTab)
+                }
+                .buttonStyle(.automatic)
+            } else {
+                panel
             }
         }
         .task(id: revision) {
+            if inline { draft.target = terminal.id }
             if !draft.initialized {
                 draft.initialized = true
-                if terminal.facts.conversation { draft.target = terminal.id }
+                if !starting && terminal.facts.conversation { draft.target = terminal.id }
                 if draft.provider.isEmpty { draft.provider = host.providers.first ?? "" }
             }
-            await observe()
+            // A separate chat tab has no layout parent. A new chat from
+            // that tab must still start at its authenticated opener.
+            if starting && terminal.facts.conversation {
+                openingParent = fleet.mailbox.latest(on: host, for: terminal.id)?.parent
+            }
+            if !starting || (terminal.facts.conversation && openingParent == nil) { await observe() }
         }
-        .task(id: modelRevision) { await models() }
+        .task(id: modelRevision) { if !inline { await models() } }
         // A reply can arrive from another window, the desktop or a
         // paired watch after polling stopped on a clarification.
         .onChange(of: conversationChange) { _, _ in
             if !draft.sending, phase == .active, host.canInteract { revision = UUID() }
         }
-        .onChange(of: draft.body) { _, _ in draft.bindQuestion(waiting?.id) }
+        .onChange(of: draft.body) { _, _ in draft.bindQuestion(waiting?.id, following: following) }
         .onChange(of: draft.provider) { _, _ in modelRevision = UUID() }
         .webDestinations($webLink)
+        .sheet(item: $reviewing) { review in
+            NavigationStack { reviewDraft(review) }
+        }
         .sheet(isPresented: $expanded) {
             NavigationStack {
-                TextEditor(text: $draft.text)
+                TextEditor(text: messageText)
                     .literalInput().font(.body)
                     .accessibilityIdentifier("expanded-agent-message")
                     .padding(.horizontal, 12).scrollDismissesKeyboard(.interactively)
@@ -374,6 +519,18 @@ struct AgentsView: View {
         }
     }
 
+    @ViewBuilder private var searchButton: some View {
+        if !history.isEmpty && !showingInbox {
+            Button("Search messages", systemImage: "text.magnifyingglass") {
+                composing = false
+                showIndex = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .labelStyle(.iconOnly).buttonStyle(IconAction())
+            .accessibilityIdentifier("search-conversation")
+        }
+    }
+
     private var chooser: some View {
         HStack(spacing: 12) {
             Menu {
@@ -389,7 +546,7 @@ struct AgentsView: View {
                         }
                     }
                 }
-                if !inbox.isEmpty || host.layout.inboxRevision == 0 {
+                if !starting && (!inbox.isEmpty || host.layout.inboxRevision == 0) {
                     Button("This terminal’s inbox", systemImage: "tray") {
                         showingInbox.toggle()
                         revision = UUID()
@@ -398,7 +555,7 @@ struct AgentsView: View {
                 Button("Saved chats", systemImage: "clock.arrow.circlepath") { fleet.panel = .savedChats(host.id) }
                 Button("Agent usage", systemImage: "chart.bar.xaxis") { fleet.panel = .usage(host.id) }
                 Button("Set up agents", systemImage: "puzzlepiece.extension") { fleet.panel = .agentSetup(host.id) }
-                if !children.isEmpty {
+                if !starting && !children.isEmpty {
                     Section("Continue") {
                         ForEach(children, id: \.self) { id in
                             Button(host.facts[id]?.displayName ?? "@\(id)") { choose(id) }
@@ -417,20 +574,16 @@ struct AgentsView: View {
                     }
                     Image(systemName: "chevron.down").font(.caption2)
                 }.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-            }.disabled(draft.sending)
+            }.disabled(draft.sending).accessibilityIdentifier("agent-provider")
             Spacer(minLength: 0)
-            if !history.isEmpty && !showingInbox {
-                Button("Search messages", systemImage: "text.magnifyingglass") {
-                    composing = false
-                    showIndex = true
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                .labelStyle(.iconOnly).buttonStyle(IconAction())
-                .accessibilityIdentifier("search-conversation")
-            }
+            searchButton
             if let id = draft.target {
                 Button("Terminal", systemImage: "terminal") {
-                    host.select(id)
+                    if let selected = host.terminals[id], selected.supportsChat {
+                        selected.showChat(false)
+                    } else {
+                        host.select(id)
+                    }
                     dismiss()
                 }
                 .disabled(host.terminals[id] == nil)
@@ -454,83 +607,127 @@ struct AgentsView: View {
         .font(.subheadline.weight(.medium)).padding(.horizontal, 18).frame(minHeight: 48)
     }
 
+    private func turnControls(_ turn: Turn) -> some View {
+        HStack(spacing: 9) {
+            if turn.pending {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: turn.state == .needsInput ? "questionmark.bubble" : "sparkle")
+            }
+            if !inline { Text(verbatim: turn.agent).fontWeight(.semibold) }
+            Text(turn.label).foregroundStyle(.secondary)
+            Spacer()
+            if turn.state == .paused {
+                Button("Resume") { control(.resume(parent, turn.id)) }.disabled(draft.sending)
+            }
+            if turn.state == .paused || turn.state == .queued {
+                Button("Recall and edit", systemImage: "arrow.uturn.backward.circle") {
+                    recalling = turn
+                }
+                .labelStyle(.iconOnly).buttonStyle(IconAction())
+                .disabled(
+                    !host.canInteract || draft.sending || uploading
+                        || draft.recalled[turn.terminal] != nil)
+            }
+            if turn.pending || turn.state == .needsInput || turn.state == .paused {
+                Button("Stop", systemImage: "stop.circle") { stopping = turn }
+                    .labelStyle(.iconOnly).buttonStyle(IconAction()).disabled(turn.state == .stopping || draft.sending)
+            }
+        }.font(.subheadline)
+    }
+
+    @ViewBuilder private func answerActions(_ turn: Turn, latest: Bool) -> some View {
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = turn.answer }
+        Button("Quote answer", systemImage: "text.quote") {
+            composing = false
+            quote = ResponseQuote(id: turn.id, answer: turn.answer)
+        }
+        .disabled(draft.sending || uploading)
+        .accessibilityIdentifier(latest ? "quote-answer" : "quote-earlier-answer")
+        Button("Read aloud", systemImage: "speaker.wave.2") { speak(turn.answer) }
+        ShareLink(item: turn.answer)
+    }
+
+    private func message(_ turn: Turn, latest: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer(minLength: 20)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if turn.task {
+                        Image(systemName: "pencil").font(.caption.weight(.medium)).accessibilityLabel("Task")
+                    }
+                    Text(verbatim: turn.question).textSelection(.enabled)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(theme.tint.opacity(0.15), in: .rect(cornerRadius: 18))
+            }
+            if !inline || turn.state != .answered || turn.answer.isEmpty { turnControls(turn) }
+            if turn.shortened {
+                Text("Earlier messages were shortened.").font(.caption).foregroundStyle(.secondary)
+            }
+            if !turn.answer.isEmpty {
+                let answer = AgentAnswer(text: turn.answer) {
+                    webLink = WebInvitation($0, host: host, terminal: terminal)
+                }
+                if latest {
+                    VStack(alignment: .leading, spacing: 4) {
+                        answer
+                        HStack(spacing: 2) { answerActions(turn, latest: true) }
+                            .labelStyle(.iconOnly).buttonStyle(IconAction()).foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 4) {
+                        answer.contextMenu { answerActions(turn, latest: false) }
+                        Menu {
+                            answerActions(turn, latest: false)
+                        } label: {
+                            Image(systemName: "ellipsis").foregroundStyle(theme.muted)
+                                .frame(width: 44, height: 44).contentShape(.rect)
+                        }
+                        .menuIndicator(.hidden)
+                        .alignmentGuide(.top) { $0.height / 2 - 11 }
+                        .accessibilityIdentifier("earlier-answer-actions")
+                        .accessibilityLabel("Answer options")
+                        .accessibilityAction(named: "Copy") { UIPasteboard.general.string = turn.answer }
+                    }
+                }
+            }
+        }
+    }
+
     private var messages: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if history.isEmpty && !updating {
-                        intro
-                    }
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if history.isEmpty && !updating { intro }
                     ForEach(history) { turn in
-                        VStack(alignment: .leading, spacing: 16) {
-                            HStack {
-                                Spacer(minLength: 20)
-                                Text(verbatim: turn.question).textSelection(.enabled)
-                                    .padding(.horizontal, 16).padding(.vertical, 12)
-                                    .background(theme.tint.opacity(0.15), in: .rect(cornerRadius: 20))
-                            }
-                            HStack(spacing: 9) {
-                                if turn.pending {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: turn.state == .needsInput ? "questionmark.bubble" : "sparkle")
-                                }
-                                Text(verbatim: turn.agent).fontWeight(.semibold)
-                                Text(turn.label).foregroundStyle(.secondary)
-                                if turn.task { Image(systemName: "pencil").accessibilityLabel("Task") }
-                                Spacer()
-                                if turn.state == .paused {
-                                    Button("Resume") { control(.resume(parent, turn.id)) }.disabled(draft.sending)
-                                }
-                                if turn.state == .paused || turn.state == .queued {
-                                    Button("Recall and edit", systemImage: "arrow.uturn.backward.circle") {
-                                        recalling = turn
-                                    }
-                                    .labelStyle(.iconOnly).buttonStyle(IconAction())
-                                    .disabled(
-                                        !host.canInteract || draft.sending || uploading
-                                            || draft.recalled[turn.terminal] != nil)
-                                }
-                                if turn.pending || turn.state == .needsInput || turn.state == .paused {
-                                    Button("Stop", systemImage: "stop.circle") { stopping = turn }
-                                        .labelStyle(.iconOnly).disabled(turn.state == .stopping || draft.sending)
-                                }
-                            }.font(.subheadline)
-                            if turn.shortened {
-                                Text("Earlier messages were shortened.").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if !turn.answer.isEmpty {
-                                AgentAnswer(text: turn.answer) { url in
-                                    webLink = WebInvitation(url, host: host, terminal: terminal)
-                                }
-                                HStack(spacing: 4) {
-                                    Button("Quote answer", systemImage: "text.quote") {
-                                        composing = false
-                                        quote = ResponseQuote(id: turn.id, answer: turn.answer)
-                                    }
-                                    .disabled(draft.sending || uploading)
-                                    .accessibilityIdentifier("quote-answer")
-                                    Button("Copy", systemImage: "doc.on.doc") {
-                                        UIPasteboard.general.string = turn.answer
-                                    }
-                                    Button("Read aloud", systemImage: "speaker.wave.2") { speak(turn.answer) }
-                                    ShareLink(item: turn.answer)
-                                }.labelStyle(.iconOnly).buttonStyle(IconAction()).foregroundStyle(.secondary)
-                            }
-                        }.id(turn.id)
+                        message(turn, latest: turn.id == history.last?.id).id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY > 125
-            } action: { _, away in
-                awayFromEnd = away
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting || phase == .animating {
+                    scrolling = true
+                } else if phase == .idle, scrolling {
+                    scrolling = false
+                    let geometry = context.geometry
+                    awayFromEnd = geometry.contentSize.height - geometry.visibleRect.maxY > 60
+                }
+            }
+            // The pending and answered versions of a turn share an ID.
+            // Follow its changing height (also keyboard, tables and wraps),
+            // unless the reader scrolled back or chose a search result.
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height - geometry.visibleRect.height)
+            } action: { _, distance in
+                if distance > 0 && !scrolling && !awayFromEnd { scroll.scrollTo("end", anchor: .bottom) }
             }
             .overlay(alignment: .bottomTrailing) {
-                if awayFromEnd && !history.isEmpty && !composing {
+                if awayFromEnd && !history.isEmpty {
                     Button("Latest message", systemImage: "arrow.down") {
+                        awayFromEnd = false
                         scroll.scrollTo("end", anchor: .bottom)
                     }
                     .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
@@ -538,10 +735,11 @@ struct AgentsView: View {
                 }
             }
             .onChange(of: history.last?.id, initial: true) { previous, _ in
-                if previous == nil || !awayFromEnd { scroll.scrollTo("end", anchor: .bottom) }
+                if previous == nil || (!awayFromEnd && !scrolling) { scroll.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: jump) { _, id in
                 guard let id else { return }
+                awayFromEnd = id != history.last?.id
                 scroll.scrollTo(id, anchor: .top)
                 jump = nil
             }
@@ -606,8 +804,67 @@ struct AgentsView: View {
         .overlay { if inbox.isEmpty && !updating { ContentUnavailableView("Inbox is empty", systemImage: "tray") } }
     }
 
+    private func canUse(_ review: DraftReview) -> Bool {
+        readyHistory && review.computer.resolve(fleet) === host && review.turn == (waiting ?? history.last)
+            && !draft.sending && !uploading && draft.body.utf8.elementsEqual(review.body.utf8)
+    }
+
+    private func reviewDraft(_ review: DraftReview) -> some View {
+        let turn = review.turn
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(verbatim: [fleet.computerName(host), turn.agent, turn.model].filter { !$0.isEmpty }
+                        .joined(separator: " · ")).font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                    Text(verbatim: turn.question).fontWeight(.medium)
+                    if !turn.answer.isEmpty { Text(verbatim: turn.answer).textSelection(.enabled) }
+                    Divider()
+                    Label("Draft", systemImage: "pencil").font(.headline)
+                    Text(verbatim: review.body).textSelection(.enabled)
+                    if turn.state == .needsInput && turn.task {
+                        Text("May edit files").foregroundStyle(StatusInk.waiting.color)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            if !canUse(review) && !updating {
+                Text("The conversation changed. Review the latest message before sending.")
+                    .font(.footnote).foregroundStyle(StatusInk.waiting.color).padding(.horizontal)
+            }
+            Button {
+                // Another client can answer again while this sheet is open.
+                guard canUse(review) else { return }
+                let reply = turn.state == .needsInput
+                draft.moveHere(reply ? turn.id : nil, following: reply ? nil : turn.id)
+                reviewing = nil
+            } label: {
+                Text("Use draft here").frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .prominentAction().disabled(!canUse(review)).padding()
+        }
+        .sheetTitle("Review draft")
+    }
+
+    private var fileSource: Terminal? {
+        if let target = draft.target {
+            guard let expected = history.last?.folder else { return nil }
+            return [target, parent].compactMap { host.terminals[$0] }.first {
+                $0.facts.folder.utf8.elementsEqual(expected.utf8)
+            }
+        }
+        return host.terminals[parent]
+    }
+
+    private var referencesValid: Bool {
+        draft.files.allSatisfy { file in
+            guard let source = file.source else { return true }
+            guard let live = fileSource else { return false }
+            return source == ProjectSource(host, live)
+        }
+    }
+
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
             if let id = draft.target, let message = draft.recalled[id] {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -627,7 +884,7 @@ struct AgentsView: View {
                     }
                 }
             }
-            if draft.hasMoved(from: waiting?.id) {
+            if draft.hasMoved(from: waiting?.id, following: following) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(
                         waiting?.task == true
@@ -636,101 +893,129 @@ struct AgentsView: View {
                     )
                     .font(.footnote).foregroundStyle(StatusInk.waiting.color)
                     HStack {
-                        Button("Use draft here") {
-                            draft.moveHere(waiting?.id)
-                        }.frame(minHeight: 44).disabled(draft.target != nil && (history.isEmpty || updating))
+                        if draft.target != nil {
+                            Button {
+                                guard readyHistory, let turn = waiting ?? history.last else { return }
+                                composing = false
+                                reviewing = DraftReview(computer: InboxTarget(host), turn: turn, body: draft.body)
+                            } label: {
+                                Text("Review draft").frame(minHeight: 44).contentShape(.rect)
+                            }
+                            .disabled(!readyHistory || uploading)
+                        } else {
+                            Button("Use draft here") { draft.moveHere(nil) }.frame(minHeight: 44)
+                        }
                         Spacer()
                         Button("Copy draft", systemImage: "doc.on.doc") { UIPasteboard.general.string = draft.body }
                             .labelStyle(.iconOnly).buttonStyle(IconAction())
                     }
                 }
-            } else if let waiting {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        if !composing || !size.isAccessibilitySize {
-                            Label("Answer the agent’s question", systemImage: "questionmark.bubble").font(.subheadline)
-                        }
-                        if waiting.task {
-                            Text("May edit files").font(.caption).foregroundStyle(StatusInk.waiting.color)
-                        }
-                    }
-                    Spacer()
-                    DraftRecovery(terminal: terminal, editor: .agent, focus: $composing)
-                        .disabled(uploading)
-                    VoiceButton(draft: $draft.text) {
-                        speech.stopSpeaking(at: .immediate)
-                        composing = false
-                    }
-                }
-            } else {
-                HStack {
-                    Picker("Mode", selection: $draft.editing) {
-                        Text("Ask").tag(false)
-                        Text("Task").tag(true)
-                    }.pickerStyle(.segmented).frame(maxWidth: 180)
-                    if draft.target == nil {
-                        Toggle(isOn: $draft.separate) {
-                            Label("New tab", systemImage: "plus.rectangle.on.rectangle")
-                        }.toggleStyle(.button).labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("agent-new-tab")
-                    }
-                    Spacer()
-                    DraftRecovery(terminal: terminal, editor: .agent, focus: $composing)
-                        .disabled(uploading)
-                    VoiceButton(draft: $draft.text) {
-                        speech.stopSpeaking(at: .immediate)
-                        composing = false
-                    }
+            }
+            if composing, let query = draft.fileQuery, let live = fileSource {
+                ProjectMentions(host: host, terminal: live, query: query) { file in
+                    guard fileSource === live, file.source == ProjectSource(host, live) else { return }
+                    draft.mention(file, replacing: query)
                 }
             }
-            if waiting == nil && (draft.editing || (draft.separate && draft.target == nil && !composing)) {
-                HStack {
-                    if draft.editing { Text("May edit files").foregroundStyle(StatusInk.waiting.color) }
-                    if draft.separate && draft.target == nil && !composing {
-                        Label("New tab", systemImage: "plus.rectangle.on.rectangle").foregroundStyle(theme.tint)
-                    }
-                }.font(.caption)
+            if !draft.files.isEmpty {
+                DraftReferences(draft: draft)
+                if !referencesValid && !updating {
+                    Text("The project changed. Remove the file path and choose it again.")
+                        .font(.footnote).foregroundStyle(StatusInk.waiting.color)
+                }
             }
-            if !draft.files.isEmpty { DraftReferences(draft: draft) }
             if draft.body.utf8.count > 14000 {
                 Text(verbatim: "\(draft.body.utf8.count)/16384").font(.caption.monospacedDigit())
                     .foregroundStyle(draft.body.utf8.count > 16384 ? StatusInk.error.color : .secondary)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                DraftAttachmentButton(
-                    host: host, terminal: terminal, busy: $uploading, insert: { draft.files.append($0) },
-                    includeOutput: {
-                        draft.appendScreen($0)
-                        composing = true
-                    }
-                )
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                TextField("Message", text: $draft.text, axis: .vertical).focused($composing)
-                    .lineLimit(1...(size.isAccessibilitySize ? 2 : 5))
-                    .padding(.vertical, 11).padding(.horizontal, 14).background(.quinary, in: .rect(cornerRadius: 20))
-                    .accessibilityIdentifier("agent-message")
-                VStack(spacing: 2) {
-                    if draft.text.contains("\n") || draft.text.utf8.count > 72 {
-                        Button("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right") {
-                            composing = false
-                            expanded = true
-                        }.buttonStyle(IconAction()).labelStyle(.iconOnly)
-                            .accessibilityIdentifier("expand-agent-message")
-                    }
-                    Button(action: send) {
-                        if draft.sending {
-                            ProgressView().controlSize(.small).frame(width: 44, height: 44)
-                        } else {
-                            Image(systemName: "arrow.up").font(.headline.weight(.bold))
-                                .foregroundStyle(theme.sheet).frame(width: 44, height: 44)
-                                .background(theme.tint, in: .circle)
+            VStack(alignment: .leading, spacing: 2) {
+                messageField
+                if waiting?.task ?? draft.editing {
+                    Label("May edit files", systemImage: "pencil")
+                        .font(.caption).foregroundStyle(StatusInk.waiting.color).padding(.horizontal, 6)
+                }
+                if size.isAccessibilitySize { modePicker }
+                HStack(spacing: 4) {
+                    DraftAttachmentButton(
+                        host: host, terminal: terminal, busy: $uploading, insert: { draft.files.append($0) },
+                        includeOutput: {
+                            draft.appendScreen($0)
+                            composing = true
                         }
-                    }.buttonStyle(.plain).disabled(!available).opacity(available || draft.sending ? 1 : 0.45)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .accessibilityLabel("Send").accessibilityIdentifier("agent-send")
+                    )
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    if !size.isAccessibilitySize { modePicker }
+                    Spacer(minLength: 0)
+                    VoiceButton(draft: messageText) {
+                        speech.stopSpeaking(at: .immediate)
+                        composing = false
+                    }
+                    sendButton
                 }
             }
-        }.padding(.horizontal, 14).padding(.vertical, 10).background(.bar).disabled(draft.sending)
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .background(.primary.opacity(0.06), in: .rect(cornerRadius: 24))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(composing ? theme.tint.opacity(0.55) : .primary.opacity(0.1))
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .disabled(draft.sending)
+    }
+
+    private var messageField: some View {
+        HStack(alignment: .top, spacing: 0) {
+            TextField("Message or @file", text: messageText, axis: .vertical).focused($composing)
+                .lineLimit(1...(size.isAccessibilitySize ? 2 : 5))
+                .padding(.horizontal, 9).padding(.vertical, 9).frame(minHeight: 44).contentShape(.rect)
+                .accessibilityIdentifier("agent-message")
+            if draft.text.contains("\n") || draft.text.utf8.count > 72 {
+                Button("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    composing = false
+                    expanded = true
+                }.buttonStyle(IconAction()).labelStyle(.iconOnly)
+                    .accessibilityIdentifier("expand-agent-message")
+            }
+            if !starting {
+                DraftRecovery(terminal: terminal, editor: .agent, focus: $composing).disabled(uploading)
+            }
+            if !starting && draft.target == nil {
+                Toggle(isOn: $draft.separate) {
+                    Label("New tab", systemImage: "plus.rectangle.on.rectangle")
+                }.toggleStyle(.button).labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("agent-new-tab")
+            }
+        }
+    }
+
+    @ViewBuilder private var modePicker: some View {
+        if waiting != nil {
+            Label("Answer the agent’s question", systemImage: "questionmark.bubble")
+                .font(.footnote).foregroundStyle(theme.muted).lineLimit(size.isAccessibilitySize ? nil : 2)
+        } else if !draft.hasMoved(from: nil, following: following) {
+            Picker("Mode", selection: $draft.editing) {
+                Text("Ask").tag(false)
+                Text("Task").tag(true)
+            }
+            .pickerStyle(.segmented).frame(maxWidth: size.isAccessibilitySize ? .infinity : 158)
+        }
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            if draft.sending {
+                ProgressView().controlSize(.small).frame(width: 44, height: 44)
+            } else {
+                Image(systemName: "arrow.up").font(.headline.weight(.bold))
+                    .foregroundStyle(theme.sheet).frame(width: 40, height: 40)
+                    .background(theme.tint, in: .circle)
+                    .frame(width: 44, height: 44).contentShape(.rect)
+            }
+        }.buttonStyle(.plain).disabled(!available).opacity(available || draft.sending ? 1 : 0.45)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityLabel("Send").accessibilityIdentifier("agent-send")
     }
 
     private func choose(_ id: TerminalID?) {
@@ -738,6 +1023,7 @@ struct AgentsView: View {
         draft.target = id
         showingInbox = false
         history = []
+        loaded = nil
         draft.editing = false
         revision = UUID()
     }
@@ -784,10 +1070,12 @@ struct AgentsView: View {
             !Task.isCancelled && token == revision && focus == draft.target && connection.resolve(fleet) === host
         }
         updating = true
+        loaded = nil
         defer { if token == revision { updating = false } }
         do {
             while current() {
-                let modern = host.layout.inboxRevision != 0
+                let inboxRevision = host.layout.inboxRevision
+                let modern = inboxRevision != 0
                 if modern {
                     guard case .turns(let turns) = try await host.request(.agentOverview), current() else { return }
                     linked = turns
@@ -803,6 +1091,7 @@ struct AgentsView: View {
                     else { return }
                     history = turns
                     if let last = turns.last { remember(last) }
+                    if host.layout.inboxRevision == inboxRevision { loaded = conversationChange }
                 } else if focus != nil {
                     history = []
                 }
@@ -833,6 +1122,8 @@ struct AgentsView: View {
         let source = parent
         let original = draft.target
         let pendingAnswer = waiting
+        let previous = following
+        guard original == nil || pendingAnswer != nil || previous != nil else { return }
         let body = draft.body
         let edits = pendingAnswer?.task ?? draft.editing
         let target = provider
@@ -841,15 +1132,16 @@ struct AgentsView: View {
             for: .init(
                 parent: source, program: target, model: model,
                 body: body, edits: edits, reply: pendingAnswer?.id,
-                separate: original == nil && draft.separate ? true : nil), human: modern)
+                separate: original == nil && (draft.separate || starting) ? true : nil,
+                following: previous), human: modern)
         let key = draft.last?.key
         draft.sending = true
         Task {
             defer { draft.sending = false }
             do {
                 guard destination.resolve(fleet) === host, host.terminals[terminal.id] === terminal,
-                    original == draft.target, parent == source, waiting?.id == pendingAnswer?.id,
-                    draft.body.utf8.elementsEqual(body.utf8), key == draft.last?.key
+                    original == draft.target, parent == source, waiting?.id == pendingAnswer?.id, following == previous,
+                    referencesValid, draft.body.utf8.elementsEqual(body.utf8), key == draft.last?.key
                 else { throw AgentMailbox.Failure.offline }
                 guard case .turns(let turns) = try await host.request(request), turns.count == 1,
                     let turn = turns.first,
@@ -857,7 +1149,8 @@ struct AgentsView: View {
                     turn.parent == source,
                     original == nil ? turn.agent == target : turn.terminal == original,
                     turn.key == key, !turn.id.isEmpty, turn.question.utf8.elementsEqual(body.utf8),
-                    turn.task == edits, pendingAnswer == nil || !modern || turn.isUser
+                    turn.task == edits, previous == nil || (turn.isUser && turn.id != previous),
+                    pendingAnswer == nil || !modern || turn.isUser
                 else {
                     throw AgentMailbox.Failure.unknown
                 }
@@ -867,12 +1160,27 @@ struct AgentsView: View {
                     return
                 }
                 draft.sent()
+                if starting {
+                    // An acknowledgement may arrive after leaving this
+                    // sheet, switching tabs, or replacing the connection.
+                    guard case .newConversation(host.id, terminal.id) = fleet.panel,
+                        fleet.currentTerminal === terminal, fleet.acceptsNavigation
+                    else { return }
+                    fleet.panel = nil
+                    host.selectOpened(turn.terminal)
+                    return
+                }
                 draft.target = turn.terminal
                 if let answered = pendingAnswer { history.removeAll { $0.id == answered.id } }
                 if !history.contains(where: { $0.id == turn.id }) { history.append(turn) }
                 revision = UUID()
-            } catch BridgeFailure.remote("malformed request") where draft.separate && original == nil {
+            } catch BridgeFailure.remote("malformed request") where (starting || draft.separate) && original == nil {
                 issue = String(localized: "Update Moonship on this computer to open a separate tab.")
+            } catch BridgeFailure.remote("malformed request") where previous != nil {
+                issue = String(localized: "Update Moonship on this computer to continue the conversation.")
+            } catch BridgeFailure.remote("the conversation has changed") {
+                issue = String(localized: "The conversation changed. Review the latest message before sending.")
+                revision = UUID()
             } catch {
                 issue = error.localizedDescription
                 revision = UUID()

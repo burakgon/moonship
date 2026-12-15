@@ -30,6 +30,7 @@ unsafe extern "C" {
         timeout: *const Timespec,
     ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_listpgrppids(group: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
@@ -78,6 +79,13 @@ struct ProcBsdInfo {
 }
 
 const _: () = assert!(std::mem::size_of::<ProcBsdInfo>() == 136);
+
+pub fn shell_alone(shell: Pid) -> bool {
+    let mut pids = [0 as Pid; 2];
+    // SAFETY: at most two PIDs can be written to this buffer of two.
+    let count = unsafe { proc_listpgrppids(shell, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
+    count == 1 && pids[0] == shell
+}
 
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
@@ -233,6 +241,13 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
 }
 
 impl Termios {
+    pub(super) fn edits_line(&self) -> bool {
+        const ICANON: c_ulong = 0x100;
+        const ECHO: c_ulong = 0x8;
+        const ISIG: c_ulong = 0x80;
+        self.c_lflag & (ICANON | ECHO | ISIG) == ISIG
+    }
+
     pub(super) fn keep_editor_flags(&mut self, saved: &Self) {
         self.c_oflag = saved.c_oflag;
     }

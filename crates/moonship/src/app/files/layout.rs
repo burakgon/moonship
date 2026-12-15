@@ -44,14 +44,20 @@ pub(super) struct Bounds {
     pub tiny: bool,
 }
 impl Bounds {
-    pub fn new(f: &Files, size: (usize, usize), scale: f64) -> Self {
-        let (w, h) = (size.0 as i32, size.1 as i32);
+    pub fn new(f: &Files, area: Rect, scale: f64) -> Self {
+        let (w, h) = (area.width, area.height);
         let p = |n| px(scale, n);
         let tight = w < p(570.) || h < p(430.);
-        let gap = p(if tight { 5. } else { 21. });
-        let top = p(31.).min(h / 8);
-        let pick = f.picking;
-        let width = (w - 2 * gap).clamp(1, p(if pick { 694. } else { 1250. }).max(1));
+        let pick = f.picking();
+        let gap = if !pick {
+            0
+        } else if tight {
+            p(5.)
+        } else {
+            p(21.)
+        };
+        let top = if pick { p(31.).min(h / 8) } else { 0 };
+        let width = if pick { (w - 2 * gap).clamp(1, p(694.).max(1)) } else { w };
         // Pin the entry while filtering. Shrink only the space below it.
         let capacity = if f.catalog.is_some() {
             f.results.len().clamp(2, 8)
@@ -65,39 +71,22 @@ impl Bounds {
                 163. + 50. * count as f64
             }
         };
-        let full = (h - gap - top).clamp(1, p(if pick { picker_height(8) } else { 940. }).max(1));
+        let full = if pick { (h - gap - top).clamp(1, p(picker_height(8)).max(1)) } else { h };
         let height = if pick {
             full.min(p(picker_height(capacity)))
         } else {
             full
         };
         let panel = rect(
-            (w - width) / 2,
-            top + (h - gap - top - full) / if pick { 3 } else { 2 },
+            area.x + (w - width) / 2,
+            area.y + top + (h - gap - top - full) / 3,
             width,
             height,
         );
         let tiny = full < p(302.);
         let narrow = width < p(460.);
-        let head = rect(
-            panel.x,
-            panel.y,
-            width,
-            p(if tiny {
-                36.
-            } else if tight {
-                48.
-            } else {
-                59.
-            }),
-        );
-        let fh = p(if tiny {
-            34.
-        } else if tight {
-            42.
-        } else {
-            48.
-        });
+        let head = rect(panel.x, panel.y, width, p(if !pick { 34. } else if tiny { 36. } else if tight { 48. } else {59.}));
+        let fh = p(if !pick || tiny {34.} else if tight {42.} else {48.});
         let foot = rect(panel.x, bottom(panel) - fh, width, fh);
         let searching = f.current().is_some_and(|e| e.find.is_some());
         let bar = rect(
@@ -142,9 +131,9 @@ impl Bounds {
             21.
         })
         .max(1);
-        Self {
+        let mut bounds = Self {
             scale,
-            screen: rect(0, 0, w, h),
+            screen: area,
             panel,
             body,
             head,
@@ -155,7 +144,22 @@ impl Bounds {
             cols,
             narrow,
             tiny,
+        };
+        if let Some(o) = f.visible_opening() {
+            let width = width.min(p(560.));
+            let stack = width < p(460.) && full >= p(120.);
+            let extra = if stack { p(23.) } else { 0 };
+            let height = full.min(p(if o.edited() { 158. } else { 82. }) + extra);
+            let x = area.x + (w - width) / 2;
+            let y = area.y + ((h - height) / 6).max(0);
+            let pad = p(12.).min(width / 8);
+            let line = p(39.).min(height / 2);
+            bounds.panel = rect(x, y, width, height);
+            bounds.head = rect(x + pad, y + p(2.), width - 2 * pad, line);
+            bounds.foot = rect(x + pad, y + height - line - extra - p(3.), width - 2 * pad, line + extra);
+            bounds.body = rect(x + pad, bottom(bounds.head), width - 2 * pad, bounds.foot.y - bottom(bounds.head));
         }
+        bounds
     }
     pub fn page(self) -> f64 {
         (self.body.height as f64 / self.step as f64).max(1.)
@@ -256,11 +260,11 @@ impl Canvas<'_> {
         } else {
             tint(self.theme.chrome.label, if over { 35 } else { 15 })
         };
-        self.p.fill(r, 8., bg);
+        self.p.fill(r, if r.height<=self.px(26.){5.}else{8.}, bg);
         self.p.text(
             self.p.inset(r, 2., 0.),
             title,
-            Style::Heading,
+            if r.height<=self.px(26.){Style::Message}else{Style::Heading},
             Align::Center,
             if active {
                 [255; 3]
@@ -343,10 +347,15 @@ fn short(path: &str, width: i32, scale: f64) -> String {
 }
 impl Files {
     pub(super) fn fit(&mut self, b: Bounds) {
+        if self.opening.is_some() {
+            return;
+        }
         if self.picking {
             self.scroll = self
                 .scroll
                 .clamp(0., (self.results.len() as f64 - b.page()).max(0.))
+        } else if let (Some(preview),Some(e))=(&mut self.preview,&self.editor) {
+            preview.fit(&e.field.value,b);
         } else if let Some(e) = self.current_mut() {
             e.fit(b.cols, b.page())
         }
@@ -358,11 +367,14 @@ impl Files {
         } else {
             "This computer"
         };
-        let name = root
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .unwrap_or(root);
+        let root = root.trim_end_matches('/');
+        // A quit can reveal a draft from a different project. Keep the
+        // parent directories when space allows, even for equal basenames.
+        let name = if matches!(self.dialog, Dialog::Confirm(_)) {
+            root
+        } else {
+            root.rsplit('/').next().unwrap_or(root)
+        };
         let name = if name.is_empty() { "/" } else { name };
         let name = visible(name);
         let path = short(&name, room - measure(host, s) - px(s, 22.), s);
@@ -372,6 +384,54 @@ impl Files {
             format!("{host}   /   {path}")
         }
     }
+    fn progress(&self, c: &mut Canvas, b: Bounds, o: &super::Opening) -> Option<Rect> {
+        let p = |n| px(b.scale, n);
+        let ch = &c.theme.chrome;
+        let name = short(&visible(&o.path), b.head.width, b.scale);
+        c.p.text(b.head, &name, Style::Title, Align::Start, ch.label);
+        let stack = b.foot.height > p(44.);
+        let mut info = if stack {
+            rect(b.foot.x, bottom(b.foot) - p(38.), b.foot.width, p(38.))
+        } else {
+            b.foot
+        };
+        let mut button = |action, title, active| {
+            let width = p(76.).min((b.foot.width - p(6.)) / 2);
+            let height = p(29.).min(b.foot.height);
+            let r = rect(right(info) - width, info.y + (info.height - height) / 2, width, height);
+            info.width = (info.width - width - p(6.)).max(0);
+            c.button(action, r, title, active);
+        };
+        let status = if o.confirming {
+            button(Action::Cancel, "Keep", true);
+            button(Action::Discard, "Discard", false);
+            "Discard this draft?".to_owned()
+        } else {
+            button(Action::Cancel, if o.edited() { "Cancel…" } else { "Cancel" }, false);
+            if !self.busy() {
+                button(Action::Refresh, "Retry", true);
+            }
+            if let Some(issue) = self.issue {
+                issue.short().to_owned()
+            } else if let Some(message) = self.notice {
+                message.to_owned()
+            } else if o.rejected {
+                "Input too large. Paste again after opening.".to_owned()
+            } else {
+                let room = if stack { b.foot.width } else { info.width };
+                let location = self.location(room - p(115.), b.scale);
+                format!("Opening line {}   ·   {location}", o.line)
+            }
+        };
+        if stack {
+            info = rect(b.foot.x, b.foot.y, b.foot.width, p(24.));
+        }
+        c.p.text(info, &status, Style::Message, Align::Start, ch.secondary);
+        (o.edited() && b.body.height > 0).then(|| {
+            o.draft.draw_focused(&mut c.p, b.body, c.theme, "", !o.confirming)
+        })
+    }
+
     fn picker(&self, c: &mut Canvas, b: Bounds) -> (Option<Rect>, Option<Rect>) {
         use Action::*;
         let p = |x| px(b.scale, x);
@@ -583,20 +643,21 @@ impl Files {
         };
         let p = |x| px(b.scale, x);
         let ch = &c.theme.chrome;
-        let gap = p(if b.narrow { 6. } else { 13. });
+        let gap = p(if b.narrow {5.} else {8.});
         let head = b.head;
-        let h = p(if b.tiny { 28. } else { 32. });
-        let row = |r: Rect, x, w| rect(x, r.y + (r.height - h) / 2, w, h);
-        let back = row(head, head.x + gap, p(if b.narrow { 32. } else { 66. }));
-        if b.narrow {
-            c.icon(Back, back, Icon::Folder)
-        } else {
-            c.button(Back, back, "Files", false)
+        let h=p(26.);
+        let row=|r:Rect,x,w|rect(x,r.y+(r.height-h)/2,w,h);
+        let back=row(head,head.x+gap,p(26.));
+        c.icon(Back,back,Icon::Folder);
+        let mut end=right(head)-gap;
+        if let Some(close)=self.tab_close{
+            c.hit(Close,close);
+        }else{
+            let close=row(head,end-p(26.),p(26.));
+            c.icon(Close,close,Icon::Close);
+            end=close.x-p(3.);
         }
-        let close = row(head, right(head) - gap - p(30.), p(30.));
-        c.icon(Close, close, Icon::Close);
-        let mut end = close.x - p(4.);
-        if self.outside.is_none() && e.doc.editable {
+        if self.outside.is_none() && e.doc.editable && (e.dirty() || self.busy()) {
             let save = row(head, end - p(55.), p(55.));
             end = save.x - p(4.);
             if e.dirty() && !self.busy() && self.attached && !self.check_before_save {
@@ -621,67 +682,40 @@ impl Files {
             let find = row(head, end - p(32.), p(32.));
             end = find.x - p(4.);
             c.icon(Find, find, Icon::Search);
-            if e.undoable() && head.width >= p(650.) {
+            if e.undoable() && head.width >= p(512.) {
                 let undo = row(head, end - p(54.), p(54.));
                 end = undo.x - p(4.);
                 c.button(Undo, undo, "Undo", false)
             }
-            if e.redoable() && head.width >= p(650.) {
+            if e.redoable() && head.width >= p(512.) {
                 let redo = row(head, end - p(54.), p(54.));
                 end = redo.x - p(4.);
                 c.button(Redo, redo, "Redo", false)
             }
         }
-        let mut x = right(back) + p(9.);
-        if e.dirty() {
-            let d = p(7.);
-            c.p.fill(
-                rect(x, head.y + (head.height - d) / 2, d, d),
-                4.,
-                tint(c.ink, 255),
-            );
-            x += p(12.)
+        if self.markdown() {
+            let w=p(72.).min((end-right(back)-gap).max(0));
+            let toggle=row(head,end-w,w);
+            end=toggle.x-p(4.);
+            c.button(self.preview_action(),toggle,if self.preview.is_some() {"Source"}else{"Preview"},false);
         }
-        let width = end - x - p(6.);
-        let (dir, name) = e.doc.path.rsplit_once('/').unwrap_or(("", &e.doc.path));
-        if b.tiny || b.narrow {
-            c.p.text(
-                rect(x, head.y, width, head.height),
-                name,
-                Style::Heading,
-                Align::Start,
-                ch.label,
-            )
-        } else {
-            let y = head.y + head.height / 2;
-            c.p.text(
-                rect(x, y - p(21.), width, p(22.)),
-                name,
-                Style::Heading,
-                Align::Start,
-                ch.label,
-            );
-            let within = if !dir.is_empty() {
-                format!(
-                    "{}  /  {}",
-                    if self.connection.remote() {
-                        self.connection.name()
-                    } else {
-                        "This computer"
-                    },
-                    short(dir, width - p(96.), b.scale)
-                )
-            } else {
-                self.location(width, b.scale)
-            };
-            c.p.text(
-                rect(x, y, width, p(18.)),
-                &within,
-                Style::Note,
-                Align::Start,
-                ch.secondary,
-            );
+        let x=right(back)+p(4.);
+        let width=end-x-p(5.);
+        let (dir,name) = e.doc.path.rsplit_once('/').unwrap_or(("", &e.doc.path));
+        let root=self.catalog.as_ref().map_or(&self.folder,|catalog| &catalog.root);
+        let basename=root.trim_end_matches('/').rsplit('/').next().unwrap_or(root);
+        let host=self.connection.remote().then(||self.connection.name());
+        let mut parts=Vec::with_capacity(4);
+        if let Some(host)=host { parts.push(host); }
+        parts.push(basename);
+        if !dir.is_empty() { parts.push(dir); }
+        // A compact tab may only have room for the disambiguating folder.
+        if self.tab_close.is_none() || head.width < p(620.) {
+            parts.push(name);
         }
+        let breadcrumb=visible(&parts.join("   /   "));
+        c.p.text(rect(x,head.y,width,head.height),&short(&breadcrumb,width,b.scale),Style::Message,Align::Start,ch.secondary);
+        c.hit(Back,rect(x,head.y,width,head.height));
         let mut fields = (None, None);
         if self.outside.is_some() {
             let bar = b.bar;
@@ -799,6 +833,8 @@ impl Files {
             .into()
         } else if self.busy() {
             "Checking file…".into()
+        } else if self.preview.is_some() {
+            if compact { "Preview".into() } else { "Double-click a line to edit".into() }
         } else {
             let (a, z) = e.line_span();
             let line = if a == z {
@@ -903,27 +939,33 @@ impl Files {
                 )
             }
         } else {
-            c.p.text(
-                heading,
-                "Save changes?",
-                Style::Dialog,
-                Align::Start,
-                ch.label,
-            );
-            let name = self.editor.as_ref().map_or("", |e| e.doc.path.as_str());
-            c.p.text(
-                rect(x, bottom(heading) + p(1.), room, p(22.)),
-                &short(name, room, b.scale),
-                Style::Diff,
-                Align::Start,
-                ch.secondary,
-            );
-            let h = p(32.);
-            let y = bottom(r) - gap - h;
             let can = self.attached
                 && self.outside.is_none()
                 && self.editor.as_ref().is_some_and(|e| e.doc.editable);
-            if small {
+            let title = if can {
+                "Save changes?"
+            } else if self.outside.is_some() {
+                "File changed on disk"
+            } else {
+                "Save unavailable"
+            };
+            c.p.text(heading, title, Style::Dialog, Align::Start, ch.label);
+            let name = visible(self.editor.as_ref().map_or("", |e| e.doc.path.as_str()));
+            let file = rect(x, bottom(heading) + p(1.), room, p(22.));
+            c.p.text(file, &short(&name, room, b.scale), Style::Diff, Align::Start, ch.label);
+            let h = p(32.);
+            let y = bottom(r) - gap - h;
+            let stack = small && can && y - bottom(file) >= h + p(26.);
+            let buttons = if stack { y - h - p(6.) } else { y };
+            let place = rect(x, bottom(file), room, p(20.).min(buttons - bottom(file)));
+            if place.height >= p(14.) {
+                c.p.text(place, &self.location(room, b.scale), Style::Note, Align::Start, ch.secondary);
+            }
+            if !can {
+                let width = (room - p(6.)) / 2;
+                c.button(Discard, rect(x, y, width, h), "Discard", false);
+                c.button(Cancel, rect(x + width + p(6.), y, width, h), "Cancel", true);
+            } else if stack {
                 let width = (room - p(6.)) / 2;
                 c.button(Cancel, rect(x, y - h - p(6.), width, h), "Cancel", false);
                 c.button(
@@ -932,9 +974,7 @@ impl Files {
                     "Discard",
                     false,
                 );
-                if can {
-                    c.button(SaveThen, rect(x, y, room, h), "Save", true)
-                }
+                c.button(SaveThen, rect(x, y, room, h), "Save", true)
             } else {
                 let width = (room - p(12.)) / 3;
                 c.button(Discard, rect(x, y, width, h), "Discard", false);
@@ -944,27 +984,25 @@ impl Files {
                     "Cancel",
                     false,
                 );
-                if can {
-                    c.button(
-                        SaveThen,
-                        rect(x + 2 * width + p(12.), y, width, h),
-                        "Save",
-                        true,
-                    )
-                }
+                c.button(SaveThen, rect(x + 2 * width + p(12.), y, width, h), "Save", true)
             }
         }
     }
     pub(super) fn scene(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
         let mut marks = Vec::new();
         let mut hits = Vec::new();
-        marks.push(card::filled(
-            b.screen,
-            0.,
-            b.scale,
-            [0, 0, 0, if self.picking { 79 } else { 90 }],
-        ));
-        card::frame(b.panel, b.scale, t, &mut marks);
+        let opening = self.visible_opening();
+        if self.opening.is_some() && opening.is_none() && self.editor.is_none() {
+            return Scene { marks, cursor: None, field: None, hits };
+        }
+        if self.picking() {
+            marks.push(card::filled(b.screen, 0., b.scale, [0, 0, 0, 79]));
+            card::frame(b.panel, b.scale, t, &mut marks);
+        } else {
+            marks.push(card::filled(b.panel,0.,b.scale,tint(t.background,255)));
+            marks.push(card::filled(b.head,0.,b.scale,tint(t.chrome.window,255)));
+            marks.push(card::filled(b.foot,0.,b.scale,tint(t.chrome.window,255)));
+        }
         let mut c = Canvas {
             p: Paint {
                 marks: &mut marks,
@@ -984,6 +1022,10 @@ impl Files {
                 [41, 79, 168]
             },
         };
+        if let Some(o) = opening {
+            let cursor = self.progress(&mut c, b, o);
+            return Scene { marks, cursor, field: None, hits };
+        }
         let (field, mut cursor) = if self.picking {
             self.picker(&mut c, b)
         } else {
@@ -993,8 +1035,10 @@ impl Files {
             && let Some(editor) = self.current()
         {
             c.hit(Action::Code, b.body);
-            if paint {
-                let focused =
+            if let Some(preview)=&self.preview {
+                if paint{preview.draw(&mut c,b,editor.field.selection().map(|_|editor.line_span()));}
+            }else if paint {
+                let focused = !self.terminal_focus &&
                     editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
                 let caret = editor.draw(&mut c, b, focused);
                 if focused {
@@ -1013,10 +1057,12 @@ impl Files {
             hits,
         }
     }
-    pub fn describe(&self, size: (usize, usize), s: f64, t: &Theme) -> String {
-        let b = Bounds::new(self, size, s);
+    pub fn describe(&self, area: Rect, s: f64, t: &Theme) -> String {
+        let b = Bounds::new(self, area, s);
         let scene = self.scene(b, t, false);
-        let mode = if self.picking {
+        let mode = if self.opening.is_some() {
+            "opening"
+        } else if self.picking {
             "picker"
         } else if self.on_disk {
             "disk"
@@ -1024,13 +1070,19 @@ impl Files {
             "editor"
         };
         let mut out = format!("files {} {} {mode} {:?}\n", self.id, b.panel, self.dialog);
+        if matches!(self.dialog, Dialog::Confirm(_)) {
+            let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root);
+            let _ = writeln!(out, "file-destination {} {} {}", visible(self.connection.name()), visible(root), visible(self.path().unwrap_or("")));
+        }
         if self.busy() || self.waiting() {
             out.push_str("files-busy\n")
         }
         if let Some(issue) = self.issue {
             let _ = writeln!(out, "files-error {issue:?}");
         }
-        if let Some(e) = self.current() {
+        if let Some(o) = &self.opening {
+            let _ = writeln!(out, "file-opening {} {} {}", visible(&o.path), b.body, o.draft.field.value.len());
+        } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(
                 out,
@@ -1040,7 +1092,9 @@ impl Files {
                 e.lines.len(),
                 e.dirty()
             );
-            if !self.picking {
+            if !self.picking && let Some(preview)=&self.preview{
+                preview.describe(b,&mut out,self.current().and_then(|e|e.field.selection().map(|_|e.line_span())));
+            }else if !self.picking {
                 for (i, row) in e
                     .rows
                     .iter()

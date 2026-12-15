@@ -141,4 +141,29 @@ class DraftArchiveTest {
         assertFalse(note.task)
         assertFalse(AgentMessage(3, "orbit", "\uD83D").valid)
     }
+
+    @Test fun recoveredFollowUpKeepsItsReceiptAndCannotBeRetargetedUntilReviewed() {
+        val previous = Turn("r", 5, 1, 1, false, true, true, false, 3, "orbit", "", false,
+            "Review", "key", Turn.State.Answered, "Done")
+        val current = previous.copy(id = "s", number = 2, question = "Continue")
+        val original = AgentDraft().apply { change("Try again", previous) }
+        val request = AgentMessage(3, "orbit", original.text, target = 5, after = previous.id)
+        original.prepare(request, false)
+        val row = SavedDraft("id", "past", checkNotNull(DraftScope.of(profile, 5, DraftKind.Conversation)), now,
+            original.savedBody())
+        val copy = SavedDraft.restored(row.storage())
+        assertEquals(row, copy)
+        val draft = AgentDraft().apply { review(copy.body) }
+        assertTrue(draft.stale(current))
+        assertFalse(draft.stale(previous))
+        val next = request.copy(after = current.id)
+        assertThrows(com.bgnresearch.moonship.bridge.LinkException::class.java) { draft.prepare(next, false) }
+        draft.readdress(current)
+        assertNotEquals(copy.body.attempt?.key, draft.prepare(next, false).key)
+        val legacy = row.storage().apply { remove("after"); getJSONObject("attempt").remove("after") }
+        val restored = SavedDraft.restored(legacy)
+        assertNull(restored.body.attempt)
+        assertEquals(original.text, restored.body.text)
+        assertTrue(AgentDraft().apply { review(restored.body) }.stale(previous))
+    }
 }

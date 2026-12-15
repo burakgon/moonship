@@ -1,6 +1,8 @@
 //! The switcher: ⌘P's card over the Main area, where the user types to
-//! choose among the Sidebar's Terminals the one to show.
+//! find a Terminal or reopen a saved workspace on any connected computer.
 
+mod launcher;
+pub(super) use launcher::{Launcher,Open};
 mod ports;
 mod servers;
 mod terminals;
@@ -12,7 +14,7 @@ use super::connection::Connection;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::sync::Arc;
-pub(super) use terminals::Terminal;
+pub(super) use terminals::{Destination, Jump};
 
 use super::card;
 use super::glyphs::Style;
@@ -43,14 +45,16 @@ mod size {
 }
 
 /// What the field says with nothing typed, and the list with nothing found.
-const PROMPT: &str = "Go to a Terminal";
-const NONE: &str = "No Terminal matches";
+const PROMPT: &str = "Find a terminal or project";
+const NONE: &str = "No matching terminal or project";
 
 /// The switcher's state: what is typed, and which of what it matches is
 /// chosen, counted from the first.
 #[derive(Default)]
 pub struct Switcher {
-    terminals: Vec<Terminal>,
+    pub(super) launcher:Option<Box<Launcher>>,
+    pub(super) return_to: Option<u64>,
+    terminals: Vec<Jump>,
     servers: Option<servers::Servers>,
     ports: Option<Vec<Port>>,
     pub(super) details: Option<Menu>,
@@ -65,14 +69,14 @@ pub struct Switcher {
 }
 
 impl Switcher {
-    pub fn terminals(terminals: Vec<Terminal>) -> Self {
+    pub fn terminals(terminals: Vec<Jump>) -> Self {
         Self {
             terminals,
             ..Self::default()
         }
     }
 
-    pub fn unread(terminals: Vec<Terminal>) -> Self {
+    pub fn unread(terminals: Vec<Jump>) -> Self {
         Self {
             terminals,
             unread: true,
@@ -86,7 +90,9 @@ impl Switcher {
         }
         self.filtered
             .get_or_init(|| {
-                if let Some(servers) = &self.servers {
+                if let Some(launch)=&self.launcher {
+                    (0..launch.choices.len() as u32).collect()
+                }else if let Some(servers) = &self.servers {
                     if let Some((port, _)) = &self.link {
                         servers.match_port(*port).into()
                     } else {
@@ -95,13 +101,13 @@ impl Switcher {
                 } else if let Some(rows) = &self.ports {
                     ports::matches(rows, &self.text).into()
                 } else {
-                    Terminal::rank(&self.terminals, &self.text).into()
+                    Jump::rank(&self.terminals, &self.text).into()
                 }
             })
             .clone()
     }
 
-    pub fn target(&self, index: u32) -> Option<&Terminal> {
+    pub fn target(&self, index: u32) -> Option<&Jump> {
         self.terminals.get(index as usize)
     }
 
@@ -144,6 +150,11 @@ impl Switcher {
         self.servers.as_ref().is_some_and(|s| s.route.same(route))
     }
 
+    pub(super) fn empty_services(&self)->&'static str{
+        if let Some(s)=&self.servers{s.empty()}
+        else if self.ports.as_ref().is_some_and(|p|p.is_empty()){"No forwarded ports"}
+        else{"No matching ports"}
+    }
     pub fn has_servers(&self) -> bool {
         self.servers.is_some()
     }
@@ -207,6 +218,7 @@ impl Switcher {
             return;
         }
         self.link = None;
+        if let Some(launch)=&mut self.launcher{launch.filter(&text);}
         self.text = text;
         self.filtered.take();
         self.chosen = 0;
@@ -216,7 +228,7 @@ impl Switcher {
     /// Chooses the match `by` after the one chosen, or before it, among
     /// `count`, stopping at either end.
     pub fn step(&mut self, by: isize, count: usize) {
-        self.chosen = (self.chosen as isize + by).clamp(0, count.saturating_sub(1) as isize) as usize;
+        self.choose((self.chosen as isize + by).clamp(0, count.saturating_sub(1) as isize) as usize);
     }
 
     /// The details view returns to the same filtered row on Escape.
@@ -241,6 +253,10 @@ impl Switcher {
     /// Chooses the match at `index`.
     pub fn choose(&mut self, index: usize) {
         self.chosen = index;
+        if let Some(launch)=&mut self.launcher {
+            launch.enter=false;
+            launch.picked=launch.choices.get(index).map(|c|c.action.clone());
+        }
     }
 
     pub fn chosen_index(&self, count: usize) -> usize {
@@ -318,6 +334,7 @@ pub struct Card {
     pub unavailable: Vec<u32>,
     https: Option<bool>,
     row_height: i32,
+    quick:usize,
 }
 
 impl Card {
@@ -373,16 +390,20 @@ impl Card {
         } else {
             size::FIELD
         });
-        let padding = 2 * px(size::LIST_PAD);
-        let gap = px(size::ROW_GAP);
-        let top = if short { px(6.) } else { px(size::TOP) };
+        // In a compact window the title strip takes another 32pt.
+        // Spend the vertical margins before hiding a forwarding action.
+        let tight = menu && main.height < px(154.);
+        let inset = px(if tight { 3. } else { size::LIST_PAD });
+        let gap = if tight { 0 } else { px(size::ROW_GAP) };
+        let edge = px(if tight { 2. } else { 6. });
+        let top = if short { edge } else { px(size::TOP) };
         let field = Rect {
             x,
             y: main.y + top,
             width,
             height: field_height,
         };
-        let room = main.height - top - field_height - padding - px(6.);
+        let room = main.height - top - field_height - 2 * inset - edge;
         // Preview actions should all be discoverable by pointer, even
         // in a short split. Give up hints and secondary labels first.
         let count = matches.len().max(1) as i32;
@@ -408,8 +429,8 @@ impl Card {
             .min(matches.len().saturating_sub(shown));
         let row = |i: usize| Rect {
             x: x + px(size::LIST_PAD),
-            y: field.y + field.height + px(size::LIST_PAD) + i as i32 * (row_height + gap),
-            width: (width - padding).max(0),
+            y: field.y + field.height + inset + i as i32 * (row_height + gap),
+            width: (width - 2 * px(size::LIST_PAD)).max(0),
             height: row_height,
         };
         let rows = matches
@@ -419,7 +440,7 @@ impl Card {
             .enumerate()
             .map(|(i, &id)| (id, row(i)))
             .collect();
-        let height = field_height + padding + shown as i32 * (row_height + gap) - gap + footer;
+        let height = field_height + 2 * inset + shown as i32 * (row_height + gap) - gap + footer;
         Card {
             card: Rect { height, ..field },
             field,
@@ -433,6 +454,7 @@ impl Card {
             unavailable: Vec::new(),
             https: None,
             row_height,
+            quick:0,
         }
     }
 
@@ -455,7 +477,7 @@ impl Card {
 
     /// The index among the matches of the row at a pixel, if a row is there.
     pub fn row_at(&self, x: f64, y: f64) -> Option<usize> {
-        self.rows.iter().position(|(_, rect)| rect.contains(x, y)).map(|i| self.first + i)
+        self.rows.iter().position(|(_, rect)| rect.contains(x, y)).map(|i| if self.quick>0{self.rows[i].0 as usize}else{self.first+i})
     }
 
     /// Where the field's text starts, and the room it has.
@@ -562,6 +584,10 @@ impl Card {
             } else {
                 ""
             };
+            if let Some(op)=switcher.launcher.as_ref().and_then(|l|l.choices.get(*id as usize)){
+                lines+=&format!("launch {} {rect}{mark}\n",op.key);
+                continue;
+            }
             if let Some(port) = switcher.port(*id) {
                 lines += &format!(
                     "forward {} {rect} {}:{}{mark}\n",
@@ -577,6 +603,9 @@ impl Card {
                     .map_or_else(|| id.to_string(), |t| t.label(active))
             });
             lines += &format!("choice {key} {rect}{available}{mark}\n");
+            if let Some(target) = switcher.target(*id) {
+                lines += &format!("jump-context {key} {rect} {}\n",target.context());
+            }
         }
         lines
     }
@@ -627,7 +656,9 @@ impl Card {
         let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
         match text.is_empty() {
             true => {
-                let hint = if switcher.has_servers() {
+                let hint = if let Some(launch)=&switcher.launcher {
+                    if launch.route.remote()||!desktop::browser::available(){"Search tabs, files and agents"}else{"Search tabs, files, agents or a URL"}
+                }else if switcher.has_servers() {
                     if room < self.px(249.) {
                         "App or port"
                     } else {
@@ -663,7 +694,7 @@ impl Card {
                 .rows
                 .iter()
                 .position(|&(id, _)| chosen == Some(id))
-                .map_or(0, |index| self.first + index + 1);
+                .map_or(0, |index| if self.quick>0{self.rows[index].0 as usize+1}else{self.first + index + 1});
             let hint = if switcher.has_servers() && self.rows.is_empty() && room >= self.px(270.) {
                 if cfg!(target_os = "linux") {
                     "Ctrl+R  Refresh    Esc  Close"
@@ -706,7 +737,9 @@ impl Card {
                 height: self.row_height,
             };
             marks.push(Mark::Label {
-                text: Cow::Borrowed(if let Some(servers) = &switcher.servers {
+                text: Cow::Borrowed(if let Some(launch)=&switcher.launcher {
+                    launch.empty()
+                }else if let Some(servers) = &switcher.servers {
                     servers.empty()
                 } else if let Some(ports) = &switcher.ports {
                     if ports.is_empty() {
@@ -733,6 +766,10 @@ impl Card {
                 if let Some(action) = actions().find(|a| a.id == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
+            } else if let Some(choice)=switcher.launcher.as_ref().and_then(|l|l.choices.get(id as usize)){
+                let mut p=card::Paint{marks,scale:self.scale};
+                if (id as usize)<self.quick{choice.button(rect,Some(id)==chosen,theme,&mut p);}
+                else{choice.draw(rect,Some(id)==chosen,theme,&mut p);}
             } else if let Some(port) = switcher.port(id) {
                 ports::draw_port(
                     port,
@@ -825,6 +862,12 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
                 }
                 Some(Command::ForwardedPorts) => "manage open copy stop close port forwards remote ssh tunnels",
                 Some(Command::OpenFile) => "open file quick find project source code edit lines text search recent path",
+                Some(Command::Projects) => "folders workspace tree projects jobs projeler",
+                Some(Command::TerminalList) => "list tree helpers sessions pin order terminals",
+                Some(Command::Board) => "kanban projects board stage review tasks durum pano",
+                Some(Command::Tasks) => "github tasks issues pull requests board",
+                Some(Command::Bots) => "bots assistants routines local schedules recurring",
+                Some(Command::WhatsNew) => "what's new whats new changelog release notes version updates yenilikler sürüm",
                 Some(Command::OpenFolder) => "browse directory files project open new terminal path git",
                 Some(Command::NewTask) => "new task ask an agent send message assign compose prompt question ajan sor yeni görev",
                 Some(Command::AgentTab) => "new agent tab interactive tools mcp claude codex opencode pi ajan araçları yeni sekme",
@@ -839,7 +882,7 @@ pub fn matching_actions(query: &str) -> Vec<u32> {
                 Some(Command::NewPaneBelow) => "split bottom horizontal",
                 Some(Command::NewPaneRight) => "split side vertical",
                 Some(Command::SetUpAgents) => "skill install codex claude",
-                Some(Command::GoToTerminal) => "switch search",
+                Some(Command::GoToTerminal) => "switch search quick open saved project workspace",
                 Some(Command::Settings) => "preferences theme font",
                 _ => "",
             };
@@ -1026,6 +1069,28 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn stop_forwarding_stays_clickable_below_the_compact_window_strip() {
+        for scale in [1., 1.25, 1.5, 1.75, 2., 3.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            let main = Rect {
+                x: px(8.),
+                y: px(32.),
+                width: px(194.),
+                height: px(178.) - px(32.) - px(8.),
+            };
+            let area = Card::area(main, (px(210.) as usize, px(178.) as usize), scale);
+            let card = Card::preview(area, scale, &[0, 1, 2, 3], 0);
+            assert_eq!(card.visible(), 0..4, "scale {scale}");
+            assert!(card.card.y + card.card.height <= main.y + main.height);
+            let mut bottom = card.field.y + card.field.height;
+            for (_, row) in card.rows {
+                assert!(row.height >= px(23.) && row.y >= bottom);
+                bottom = row.y + row.height;
             }
         }
     }

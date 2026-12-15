@@ -48,6 +48,9 @@ pub struct Live {
     /// How many times its thread has connected to a Core: a Core started
     /// anew, after a crash, is told the size of the cells again.
     connections: u64,
+    /// The connection that supplied this screen. A redraw while waiting
+    /// for a new Core must still use the previous Core's image serials.
+    screen_connection: u64,
     /// During recovery the previous program may no longer be running.
     /// Don't accept any input until the replacement screen is complete.
     recovering: bool,
@@ -176,14 +179,14 @@ pub fn lock(live: &Shared) -> std::sync::MutexGuard<'_, Live> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subscription(u64, u64);
 
-enum Input {
+pub(super) enum Input {
     Physical(window::Key),
     Paste(String),
     Keys(Vec<u8>),
 }
 
 impl Input {
-    fn size(&self) -> usize {
+    pub(super) fn size(&self) -> usize {
         match self {
             Self::Physical(key) => key.characters.len() + key.text.len() + key.shifted.len() + key.base.len(),
             Self::Paste(text) => text.len(),
@@ -241,10 +244,8 @@ pub enum Asker {
     Input(Shared, Subscription),
     /// A Pane, told what the Core answered.
     Pane(Shared),
-    /// The window, which shows the Terminal a request opened.
-    Show,
-    /// The agent picked in the header, opened through a login shell.
-    Name(&'static str),
+    /// The window binds early input to the id returned by this exact request.
+    Opened(mpsc::Sender<Result<u32, String>>, Option<&'static str>),
     /// The window, which would close Terminal `id` once it hears what runs
     /// in it.
     Closing(u32, Foregrounds),
@@ -298,6 +299,12 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// A new screen can have a smaller counter. Its rows are unrelated
+    /// to the ones that were under the pointer when the selection began.
+    fn shift(&self, at: u64) -> Option<usize> {
+        usize::try_from(at.checked_sub(self.at)?).ok()
+    }
+
     /// The first and last cells selected now; None if nothing is, or it
     /// scrolled off the screen.
     fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
@@ -305,7 +312,7 @@ impl Selection {
         if self.unit == Unit::All {
             return Some(((0, 0), (usize::from(rows) - 1, usize::from(cols) - 1)));
         }
-        let shift = usize::try_from(screen.scrolled().saturating_sub(self.at)).unwrap_or(usize::MAX);
+        let shift = self.shift(screen.scrolled())?;
         if self.anchor.0 < shift && self.head.0 < shift {
             return None;
         }
@@ -356,6 +363,9 @@ pub struct Pane {
     /// The link under the pointer with ⌘ held: underlined.
     pub link: Option<Marked>,
     wanted: Option<u64>,
+    /// A tab we just reattached to. Its first screen carries the row
+    /// numbers and tells us whether the program now uses another screen.
+    restore_top: Option<u64>,
     /// The text its find bar looks for, while the bar is open.
     finding: Option<Finding>,
     /// Where copy mode is reading and what it has selected, while on.
@@ -417,6 +427,7 @@ fn next_connection() -> u64 {
 }
 
 fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: super::connection::Connection) -> (UnixStream, Shared) {
+    let connections = next_connection();
     let live = Live {
         connection,
         screen: screen(cols, rows),
@@ -425,7 +436,8 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         done: false,
         ended: false,
         clipboard: None,
-        connections: next_connection(),
+        connections,
+        screen_connection: connections,
         recovering: false,
         detached: false,
         stream: stream.try_clone().ok(),
@@ -542,6 +554,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
                     live.screens += 1;
+                    live.screen_connection = live.connections;
                     live.resized += u64::from(live.screen.size() != (cols, rows));
                     (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
                     anew = true;
@@ -608,6 +621,7 @@ impl Pane {
             back: None,
             link: None,
             wanted: None,
+            restore_top: None,
             finding: None,
             copy: None,
             seen: 0,
@@ -640,6 +654,7 @@ impl Pane {
     /// Takes in what its threads brought, showing history that came; then
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
+        self.resume_reading_if_ready();
         let (changed, done, viewport, top, size, connections, found, resized, version) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
@@ -687,6 +702,11 @@ impl Pane {
         // Asked for rows the history no longer keeps, it got its oldest.
         if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
             self.wanted = Some(viewport.start);
+        }
+        // A press may have landed after the request. A different page
+        // starts at a new row even if its local scroll count is identical.
+        if !self.selects_all() && self.back.as_ref().is_none_or(|old| old.top != viewport.top || old.screen.size() != size) {
+            self.selection = None;
         }
         self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
         true
@@ -923,7 +943,7 @@ impl Pane {
         let grid = self.grid(shown);
         renderer::View {
             id: self.id,
-            connection: live.connections,
+            connection: live.screen_connection,
             screen: shown,
             pictures,
             grid,
@@ -1190,16 +1210,21 @@ impl Pane {
                 };
                 self.selection = Some(Selection { anchor: point, head: point, unit, at });
             }
-            MouseKind::Down | MouseKind::Dragged => {
-                let Some(selection) = &mut self.selection else { return };
-                // The press's cell has moved up with what scrolled since.
-                let shift = usize::try_from(at - selection.at).unwrap_or(usize::MAX);
-                selection.anchor.0 = selection.anchor.0.saturating_sub(shift);
-                (selection.head, selection.at) = (point, at);
-            }
+            MouseKind::Down | MouseKind::Dragged => self.drag_to(point, at),
             MouseKind::Up | MouseKind::Moved => return,
         }
         view.request_frame();
+    }
+
+    fn drag_to(&mut self, point: (usize, usize), at: u64) {
+        let Some(selection) = &mut self.selection else { return };
+        // The press's cell has moved up with what scrolled since.
+        let Some(shift) = selection.shift(at) else {
+            self.selection = None;
+            return;
+        };
+        selection.anchor.0 = selection.anchor.0.saturating_sub(shift);
+        (selection.head, selection.at) = (point, at);
     }
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
@@ -1380,12 +1405,37 @@ impl Pane {
         }
     }
 
+    pub(super) fn reading_position(&self) -> Option<u64> {
+        self.wanted.or(self.restore_top)
+    }
+
+    pub(super) fn restore_reading(&mut self, top: Option<u64>) {
+        self.restore_top = top;
+    }
+
+    fn resume_reading_if_ready(&mut self) {
+        let Some(row) = self.restore_top else { return };
+        let version = {
+            let live = lock(&self.live);
+            if live.incomplete() {
+                return;
+            }
+            self.restore_top = None;
+            if row >= live.top() || live.screen.modes().alt_screen {
+                return;
+            }
+            live.version
+        };
+        self.want_at(row, version);
+    }
+
     fn want(&mut self, top: u64) {
         let version = lock(&self.live).version;
         self.want_at(top, version);
     }
 
     fn want_at(&mut self, top: u64, version: u64) {
+        self.restore_top = None;
         self.wanted = Some(top);
         self.seen = version;
         let _ = self.requests.send((Request::Scrollback { id: self.id, top }, Some(Asker::Pane(self.live.clone()))));
@@ -1397,6 +1447,7 @@ impl Pane {
     }
 
     fn leave_history_with(&mut self, request_frame: impl FnOnce()) {
+        self.restore_top = None;
         // A selection does not follow the history back to the screen.
         if self.back.is_some() {
             self.selection = None;
@@ -1409,7 +1460,7 @@ impl Pane {
 
     /// Hold input only for a live subscription that hasn't finished drawing.
     /// A disconnect, even if it heals before the next UI wake, invalidates it.
-    fn queue(&mut self, input: Input) -> bool {
+    pub(super) fn queue(&mut self, input: Input) -> bool {
         let (origin, modes, ready) = {
             let live = lock(&self.live);
             let origin = if self.remote {
@@ -1563,6 +1614,7 @@ mod tests {
             ended: false,
             clipboard: None,
             connections: 1,
+            screen_connection: 1,
             recovering: false,
             detached: false,
             stream: None,
@@ -1582,6 +1634,39 @@ mod tests {
         let mut pane = Pane::new(42, live, send, (8, 16), 1.);
         pane.remote = true;
         (pane, rx)
+    }
+
+    #[test]
+    fn reattaching_waits_for_a_complete_normal_screen_unless_the_user_has_moved_on() {
+        let (mut pane, rx) = attaching();
+        pane.restore_reading(Some(42));
+        pane.resume_reading_if_ready();
+        assert_eq!(pane.reading_position(), Some(42));
+        assert!(rx.try_recv().is_err());
+
+        // A key returned us to live output before a slow Bridge answered.
+        pane.leave_history_with(|| {});
+        {
+            let mut live = lock(&pane.live);
+            live.owed = 0;
+            live.first = 100;
+        }
+        pane.resume_reading_if_ready();
+        assert_eq!(pane.reading_position(), None);
+        assert!(rx.try_recv().is_err());
+
+        // The program switched to an interactive alternate screen while hidden.
+        lock(&pane.live).screen.feed(b"\x1b[?1049h");
+        pane.restore_reading(Some(42));
+        pane.resume_reading_if_ready();
+        assert_eq!(pane.reading_position(), None);
+        assert!(rx.try_recv().is_err());
+        lock(&pane.live).screen.feed(b"\x1b[?1049l");
+        pane.restore_reading(Some(42));
+        pane.resume_reading_if_ready();
+        pane.resume_reading_if_ready();
+        assert_eq!(rx.try_recv().unwrap().0, Request::Scrollback { id: 42, top: 42 });
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -1880,6 +1965,38 @@ mod tests {
         inbox.push(&((wire::MAX_FRAME as u32) + 1).to_le_bytes());
         assert!(take(&mut inbox, &live2, || wakes2 += 1));
         assert_eq!(wakes2, 1);
+    }
+
+    #[test]
+    fn a_drag_during_page_delivery_must_not_select_unrelated_rows() {
+        let (mut pane, _rx) = attaching();
+        let page = |top| Viewport { top, start: 0, bytes: b"History".to_vec() };
+        let start = |at| Selection { anchor: (0, 0), head: (0, 0), unit: Unit::Cells, at };
+        pane.want(9);
+        pane.selection = Some(start(267));
+        assert!(pane.take_page(page(9), 267, (20, 5), 0));
+        pane.drag_to((0, 6), 0);
+        assert!(pane.selected().is_none());
+        pane.selection = Some(start(0));
+        pane.drag_to((0, 6), 0);
+        assert_eq!(pane.selected().as_deref(), Some("History"));
+        // Refreshing the same visible page should not erase the selection.
+        assert!(pane.take_page(page(9), 267, (20, 5), 0));
+        assert_eq!(pane.selected().as_deref(), Some("History"));
+        // Two different pages can both have a display scroll count of zero.
+        assert!(pane.take_page(page(8), 267, (20, 5), 0));
+        assert!(pane.selected().is_none());
+    }
+
+    #[test]
+    fn a_drag_follows_its_live_text_but_not_a_replaced_screen() {
+        let (mut pane, _rx) = attaching();
+        pane.selection = Some(Selection { anchor: (3, 1), head: (3, 1), unit: Unit::Words, at: 110 });
+        pane.drag_to((2, 9), 112);
+        assert_eq!(pane.selection.unwrap().anchor, (1, 1));
+        assert_eq!(pane.selection.unwrap().span(&screen(20, 5)), None);
+        pane.drag_to((2, 10), 0);
+        assert!(pane.selection.is_none());
     }
 
     #[test]

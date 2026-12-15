@@ -20,9 +20,10 @@ pub(super) struct Fleet {
 struct Parked {
     connection: Connection,
     bar: Bar,
+    pages: pages::Pages,
     requests: mpsc::Sender<Ask>,
     alerts: Alerts,
-    trail: Trail,
+    trail: Trail<Spot>,
     told: bool,
 }
 
@@ -40,6 +41,7 @@ impl Parked {
         Self {
             connection,
             bar,
+            pages: pages::Pages::default(),
             requests,
             alerts: Alerts::default(),
             trail: Trail::default(),
@@ -97,6 +99,18 @@ impl Scan {
 }
 
 impl Fleet {
+    pub(super) fn has_bot_drafts(&self) -> bool {
+        self.others.values().any(|other| other.pages.has_bot_drafts())
+    }
+
+    pub(super) fn connecting_to(&self) -> Option<&str> {
+        self.after.as_ref().map(|(name, ..)| name.as_str())
+    }
+
+    pub(super) fn cancel_visit(&mut self) {
+        self.after = None;
+    }
+
     pub(super) fn bar(&self, route: &Connection) -> Option<&Bar> {
         self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| &p.bar)
     }
@@ -194,7 +208,11 @@ impl Fleet {
             });
         }
         for computer in self.others.values_mut() {
-            if computer.bar.take().is_some() {
+            let changed = computer.bar.take().is_some();
+            if changed || computer.told {
+                dirty |= computer.bar.sync_projects(&computer.connection, view);
+            }
+            if changed {
                 computer.told = true;
                 let bar = &computer.bar;
                 if computer.alerts.hear(&bar.ids(), bar.heard(), |_| false, Instant::now()) {
@@ -205,8 +223,9 @@ impl Fleet {
         }
         dirty
     }
-    fn groups(&self, active: &Connection) -> Vec<Group> {
-        let rows = |name: &str| self.others.get(name).filter(|p| p.ready()).map_or_else(Vec::new, |p| p.bar.previews());
+    fn groups(&self, active: &Connection, grouped: bool) -> Vec<Group> {
+        let rows =
+            |name: &str| self.others.get(name).filter(|p| p.ready()).map_or_else(Vec::new, |p| p.bar.previews(grouped));
         let mut local = Group::local();
         local.rows = rows("local");
         let mut groups = vec![local];
@@ -263,11 +282,15 @@ impl Viewer {
         if self.bar.is_none() {
             return;
         }
+        let connecting = self.fleet.after.is_some();
         if self.fleet.poll(view, &self.connection, &mut self.forwards) {
             self.update_groups(view);
             if let Some(picker) = self.switching.as_mut().filter(|s| s.has_ports()) {
                 picker.refresh_ports(self.forwards.list());
             }
+        }
+        if connecting && self.fleet.after.is_none() {
+            self.opening_failed(view, "Could not connect · input paused");
         }
         let due: Vec<_> = self
             .fleet
@@ -284,16 +307,18 @@ impl Viewer {
         if let Some((name, create, until)) = self.fleet.after.clone() {
             if Instant::now() > until {
                 self.fleet.after = None;
+                self.opening_failed(view, "Connection timed out · input paused");
             } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) {
                 self.fleet.after = None;
                 if create {
-                    self.new_terminal();
+                    self.new_tab(view);
                 }
             }
         }
     }
-    fn update_groups(&mut self, view: View) {
-        let groups = self.fleet.groups(&self.connection);
+    pub(super) fn update_groups(&mut self, view: View) {
+        let grouped = self.bar.as_ref().is_some_and(|bar| !bar.projects.list_terminals);
+        let groups = self.fleet.groups(&self.connection, grouped);
         if let Some(bar) = &mut self.bar
             && bar.groups_changed(self.connection.name(), groups)
         {
@@ -304,23 +329,46 @@ impl Viewer {
     pub(super) fn terminal_switcher(&self) -> Option<Switcher> {
         let bar = self.bar.as_ref()?;
         let mut entries = Vec::new();
-        let mut include = |route: &Connection, source: &Bar| {
-            entries.extend(
-                source
-                    .ids()
-                    .into_iter()
-                    .map(|id| super::super::switcher::Terminal::new(route, source, id)),
-            );
+        let mut saved = Vec::new();
+        let mut include = |route: &Connection, source: &Bar, trail: &Trail<Spot>| {
+            use super::super::switcher::Jump;
+            let recent: HashMap<_, _> = source.projects.workspaces.iter()
+                .filter_map(|ws| source.workspace_terminal(ws).map(|terminal| (terminal, ws)))
+                .collect();
+            for id in source.ids() {
+                let mut jump = Jump::new(route, source, id);
+                if let Some(ws) = recent.get(&id) {
+                    if let Some(key) = trail.recent(|s| s.terminal == id).and_then(|s| s.document)
+                        && let Some(doc) = self.document_at(route, source, id, key)
+                    {
+                        entries.push(Jump::document(route, id, ws, doc));
+                    } else {
+                        jump = jump.last_used(ws);
+                    }
+                }
+                entries.push(jump);
+            }
+            if source.projects.ready {
+                saved.extend(
+                    source
+                        .projects
+                        .workspaces
+                        .iter()
+                        .filter(|ws| ws.terminals.is_empty())
+                        .map(|ws| super::super::switcher::Jump::saved(route, source, ws)),
+                );
+            }
         };
         // This is the sidebar order even if a computer is collapsed.
         for name in std::iter::once("local").chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
         {
             if name == self.connection.name() {
-                include(&self.connection, bar);
+                include(&self.connection, bar, &self.trail);
             } else if let Some(other) = self.fleet.others.get(name).filter(|p| p.ready()) {
-                include(&other.connection, &other.bar);
+                include(&other.connection, &other.bar, &other.trail);
             }
         }
+        entries.extend(saved);
         Some(Switcher::terminals(entries))
     }
 
@@ -400,6 +448,27 @@ impl Viewer {
         }
     }
 
+    pub(super) fn visit_saved(&mut self, view: View, computer: &str, id: &str) {
+        if self.machine_blocked() || !self.activate(view, computer, None) {
+            return;
+        }
+        self.resume_workspace(view, id);
+    }
+
+    // A workspace opens on its last document or review. Explicit terminal
+    // choices (including individual search hits) still select the shell.
+    pub(super) fn resume_workspace(&mut self, view: View, id: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
+        // Another window may have reopened this while the picker or board was up.
+        if let Some(t) = bar.workspace_terminal(ws) {
+            self.look_at(view, t);
+            self.restore_workspace(view, t);
+        } else if bar.projects.ready {
+            self.open_workspace_tab(view, id.to_owned());
+        }
+    }
+
     fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
         let Some(current) = &mut self.bar else {
             return false;
@@ -427,9 +496,14 @@ impl Viewer {
             let _ = view.browser("focus-terminal");
         }
         current.point_at(None);
+        for pane in &self.panes {
+            current.park_reading(pane.id, pane.reading_position());
+        }
         next.bar.inherit(current);
         std::mem::swap(&mut self.connection, &mut next.connection);
         std::mem::swap(current, &mut next.bar);
+        self.pages.close();
+        std::mem::swap(&mut self.pages, &mut next.pages);
         std::mem::swap(&mut self.requests, &mut next.requests);
         std::mem::swap(&mut self.trail, &mut next.trail);
         std::mem::swap(&mut self.alerts, &mut next.alerts);
@@ -485,12 +559,20 @@ impl Viewer {
                 self.refresh_machines(view);
             }
             Action::Terminal(name, id) => {
+                if self.activate(view, &name, Some(id)) {
+                    self.restore_workspace(view, id);
+                }
+            }
+            Action::Tab(name, id) => {
                 self.activate(view, &name, Some(id));
+            }
+            Action::Saved(name, id) => {
+                self.visit_saved(view, &name, &id);
             }
             Action::Select(name) | Action::New(name) => {
                 if self.activate(view, &name, None) {
                     if create {
-                        self.new_terminal();
+                        self.new_tab(view);
                     }
                 } else {
                     if name == "local" || self.fleet.hosts.iter().any(|h| h.name == name && h.state == "offline") {
@@ -498,6 +580,7 @@ impl Viewer {
                     }
                     self.fleet.due = None;
                     self.fleet.after = Some((name, create, Instant::now() + Duration::from_secs(20)));
+                    view.waker().wake_after(Duration::from_millis(20001));
                     self.refresh_machines(view);
                 }
             }
@@ -522,12 +605,7 @@ impl Viewer {
             self.fleet.after = None;
             return false;
         }
-        let Event::Mouse(mouse) = event else {
-            if matches!(event, Event::Key(_) | Event::Text(_) | Event::Command(_) | Event::Paste(_)) {
-                self.fleet.after = None;
-            }
-            return false;
-        };
+        let Event::Mouse(mouse) = event else { return false };
         if mouse.kind == MouseKind::Down {
             self.fleet.after = None;
             self.fleet.pressed = None;

@@ -91,6 +91,29 @@ def chooser():
         termios.tcsetattr(0, termios.TCSADRAIN, tty_before)
 
 
+def feedback(streaming):
+    """Inline agent prompt. Even a single wheel sequence changes the counter."""
+    before = termios.tcgetattr(0)
+    try:
+        tty.setraw(0)
+        os.write(1, b"\033]7501;state=idle:app=antigravity\007\033[?2004h")
+        os.write(1, b"".join(f"History {i:04d}\r\n".encode() for i in range(400)))
+        os.write(1, b"\033[?1002h\033[?1006h")
+        count = 0
+        while True:
+            os.write(1, f"\r\033[KRate 1 2 3  Input {count}".encode())
+            if streaming and not select.select([0], [], [], 0.02)[0]:
+                os.write(1, b"\r\n")
+                continue
+            data = os.read(0, 16384)
+            if not data or b"\x03" in data:
+                return
+            count += len(data)
+    finally:
+        os.write(1, b"\033[?1006l\033[?1002l\033[?2004l")
+        termios.tcsetattr(0, termios.TCSADRAIN, before)
+
+
 def editor():
     """Verify the UTF-8 and hardware key sequence without logging input."""
     tty_before = termios.tcgetattr(0)
@@ -142,6 +165,7 @@ def relay(core):
     muted = set()
     remaining = {}
     held = {}
+    openings = {}
     documents = {}
     quiet = None
     late_pong = None
@@ -165,6 +189,7 @@ def relay(core):
         if kind == 3:
             views.pop(stream, None)
             sidebars.discard(stream)
+            openings.pop(stream, None)
         if kind == 2 and data == frame(bytes([19])):
             sidebars.add(stream)
             if trigger("list-start", 0):
@@ -174,12 +199,22 @@ def relay(core):
                 send(1, packet(2, stream, frame(bytes([13]))[:2]))
         if kind == 2 and len(data) >= 9:
             tag, terminal = struct.unpack_from("<BI", data, 4)
+            # Delay only the next Open, Beside or saved workspace launch.
+            # Other streams, including PTY input, must remain responsive.
+            if (tag in (1, 27) or tag == 56 and data[9:17] == frame(b"open")) and trigger("open-hold", 0):
+                openings[stream] = raw
+                return
             if tag == 34:
                 event(f"trace-{terminal}", "helper")
                 if trigger("helper-lost", terminal):
                     documents[stream] = (terminal, None)
             if tag == 8:
                 event(f"trace-{terminal}", "resize")
+            if tag == 57 and len(data) >= 49 and struct.unpack_from("<I", data, 9)[0] == 32:
+                if struct.unpack_from("<I", data, 45)[0] == 1:
+                    event(f"trace-{terminal}", "commit")
+                    if trigger("commit-lost", terminal):
+                        documents[stream] = (terminal, None)
             if tag == 47 and len(data) >= 49 and struct.unpack_from("<I", data, 9)[0] == 32:
                 command = struct.unpack_from("<I", data, 45)[0]
                 if command == 2:
@@ -274,6 +309,10 @@ def relay(core):
             if trigger("release", terminal):
                 send(1, data)
                 del held[stream]
+        for stream, data in list(openings.items()):
+            if trigger("open-release", 0):
+                send(sink, data)
+                del openings[stream]
         for stream, terminal in list(views.items()):
             if stream in muted:
                 continue
@@ -313,6 +352,8 @@ if __name__ == "__main__":
             relay(child)
     elif sys.argv[1:] == ["editor"] and os.isatty(0):
         editor()
+    elif sys.argv[1:] in (["feedback"], ["feedback-live"]) and os.isatty(0):
+        feedback(sys.argv[1] == "feedback-live")
     elif len(sys.argv) == 2 and sys.argv[1].isdecimal() and os.isatty(0):
         chooser()
     else:

@@ -30,8 +30,21 @@ impl Workspaces {
         if !self.visible {
             return String::new();
         }
-        self.scene(bar, size, scale, theme)
-            .describe(self.id, self.page, self.problem)
+        let mut out = self.scene(bar, size, scale, theme)
+            .describe(self.id, self.page, self.problem);
+        if let Some(source) = &self.source {
+            out.push_str(&format!("workspace-source {}\n", source.id));
+            if let Some(task) = &source.task {
+                out.push_str(&format!("workspace-link {}\n", task.link));
+            }
+        }
+        if let Some(base) = self.project.as_ref().and_then(|p| self.starting_point(p)) {
+            out.push_str(&format!("workspace-base {}\n", crate::app::text_field::visible(&base.name)));
+        }
+        if self.page == Page::Create && let Ok(name) = self.valid_name() {
+            out.push_str(&format!("workspace-branch ms/{name}\n"));
+        }
+        out
     }
     fn insert(&mut self, text: &str, paste: bool) {
         if let Some(f) = self.field() {
@@ -73,7 +86,7 @@ impl Workspaces {
         if primary && !k.repeat {
             match k.base.to_ascii_lowercase().as_str() {
                 "n" if self.page == Page::List => return Some(New),
-                "r" if matches!(self.page, Page::List | Page::Browse) => return Some(Refresh),
+                "r" if matches!(self.page, Page::List | Page::Browse) || self.project.is_none() => return Some(Refresh),
                 _ => {}
             }
         }
@@ -91,14 +104,14 @@ impl Workspaces {
                     return Some(OpenFolder);
                 }
                 if self.project.is_none() && self.page != Page::Browse {
-                    return Some(if self.problem == Some(super::Issue::NotRepo) {
+                    return Some(if self.source.is_none() && self.problem == Some(super::Issue::NotRepo) {
                         Browse
                     } else {
                         Refresh
                     });
                 }
                 if self.page == Page::Create {
-                    return Some(if self.focus == Title {
+                    return Some(if primary || self.focus == Title {
                         Create
                     } else {
                         self.focus
