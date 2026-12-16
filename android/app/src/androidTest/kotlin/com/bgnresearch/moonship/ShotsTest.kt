@@ -413,9 +413,14 @@ internal class ShotsTest : ProjectClient() {
         press("new-agent")
         Thread.sleep(500)
         click("agent-claude")
+        waitFor("a chat by itself") { (fleet.panel as? StartForm)?.asChat == true }
         press("new-agent")
         Thread.sleep(600)
         capture("chat-start-menu-$theme")
+        click("agent-as-terminal")
+        waitFor("its Terminal when chosen") { (fleet.panel as? StartForm)?.asChat == false }
+        press("new-agent")
+        Thread.sleep(600)
         click("agent-as-chat")
         Thread.sleep(400)
         capture("chat-start-$theme")

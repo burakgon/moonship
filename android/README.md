@@ -40,7 +40,9 @@ When an agent waits, its row shows an amber question mark and its question. Insi
 
 ## Chat
 
-An agent that runs as a chat shows its answers as text and its steps as short lines that open on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field, send pictures and files with **+**, let a message wait, or stop it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts. **…** goes on with it as a terminal, or back.
+An agent that runs as a chat shows its answers as text and its steps as short lines that open on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field, send pictures and files with **+**, let a message wait, or stop it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts.
+
+A new workspace starts Claude Code as a chat; choose its terminal beside the agent if you want that, and the phone remembers it. **…** goes on with the same conversation as a terminal or back, also for a Claude Code typed in a shell. It asks first while the agent works.
 
 ## Start something
 

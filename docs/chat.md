@@ -18,7 +18,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
-  `Opened { id }` with the new Tab, which takes the old one's place.
+  `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
+  asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
+  something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
+  asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
 and proven by a real turn (`"chatAgents":["claude","antigravity"]`; `codex` once its own turn has run); a computer without the field has none. Wherever a
