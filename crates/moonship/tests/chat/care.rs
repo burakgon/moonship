@@ -50,8 +50,9 @@ fn closing_a_chat_ends_its_agent_and_whatever_carries_its_mark() {
     let (id, mut client) = chat_with(&ms, &[]);
     send(&mut client, "spawn a server");
     let log = logged(&ms, "spawned ");
-    // As long as the guard takes to note what the agent started.
-    std::thread::sleep(Duration::from_millis(700));
+    // As long as the guard takes to note what the agent started, twice a
+    // second, also on a computer busy with the whole suite.
+    std::thread::sleep(Duration::from_millis(1500));
     let agent = pids(&log, "pid ").pop().unwrap();
     let left = pids(&log, "spawned ").pop().unwrap();
     assert!(alive(&agent) && alive(&left));
