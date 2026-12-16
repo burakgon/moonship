@@ -6408,7 +6408,7 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
 }
 
 #[test]
-fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its_pages() {
+fn back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its_pages() {
     let ms = Moonship::new();
     let titled = |title: &str| ms.open(&["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
     let [a, b, c, d] = ["one", "two", "three", "four"].map(titled);
@@ -6426,18 +6426,18 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
         window_called(app, title);
         wait_for_layout(&ms, |layout| layout.contains(&format!("focus {id}\n")));
     };
-    let back = |app: &mut AppWindow| command(app, "Window", "Navigate Back");
-    let forward = |app: &mut AppWindow| command(app, "Window", "Navigate Forward");
+    let back = |app: &mut AppWindow| command(app, "Go", "Back");
+    let forward = |app: &mut AppWindow| command(app, "Go", "Forward");
     // At either end, nothing moves.
     let stays = |app: &mut AppWindow, id: &str, title: &str| {
         std::thread::sleep(Duration::from_millis(200));
         at(app, id, title);
     };
-    command(&mut app, "Window", "Show Next Terminal");
+    command(&mut app, "Go", "Next Tab");
     at(&mut app, &b, "two");
-    command(&mut app, "Window", "Focus Pane Right");
+    command(&mut app, "Go", "Pane on the Right");
     at(&mut app, &c, "three");
-    command(&mut app, "Window", "Show Next Terminal");
+    command(&mut app, "Go", "Next Tab");
     at(&mut app, &d, "four");
     back(&mut app);
     at(&mut app, &c, "three");
@@ -6451,9 +6451,9 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
     at(&mut app, &b, "two");
     forward(&mut app);
     at(&mut app, &c, "three");
-    // A step of its own drops what Navigate Back left ahead: the trail is
+    // A step of its own drops what Back left ahead: the trail is
     // one, two, three, two.
-    command(&mut app, "Window", "Show Previous Terminal");
+    command(&mut app, "Go", "Pane on the Left");
     at(&mut app, &b, "two");
     forward(&mut app);
     stays(&mut app, &b, "two");
@@ -6466,7 +6466,7 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
     at(&mut app, &c, "three");
     // A Terminal closed leaves the trail: one, three, four.
     ms.ok(&["close", &b]);
-    app.describe_until(|described| described.find("row", &b).is_none());
+    app.describe_until(|described| described.find("tab", &b).is_none());
     back(&mut app);
     at(&mut app, &a, "one");
     back(&mut app);
@@ -8391,7 +8391,7 @@ fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
 }
 
 #[test]
-fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
+fn control_tab_goes_through_the_tabs_and_command_brackets_through_the_panes_of_a_split() {
     let ms = Moonship::new();
     // Programs that ask for keys as kitty sends them, which tell Command
     // and Control keys apart, and show whatever they are sent.
@@ -8402,33 +8402,27 @@ fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
     let mut app = AppWindow::open_app(&ms);
     let focused = |app: &mut AppWindow, id: &str| {
         app.describe_until(|d| d.find("pane", id).is_some());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
-            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_for_layout(&ms, |layout| layout.lines().any(|line| line == format!("focus {id}")));
     };
     focused(&mut app, &ids[0]);
-    // ⌃⇥ shows the next Terminal, ⌃⇧⇥ the one before, coming round.
+    // ⌃⇧⇥ shows the tab before, ⌃⇥ the next, coming round.
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
+    focused(&mut app, &ids[0]);
     key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
     focused(&mut app, &ids[1]);
-    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
-    focused(&mut app, &ids[0]);
-    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
-    focused(&mut app, &ids[3]);
-    // ⌘1 shows the first row, ⌘9 the last.
-    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
-    focused(&mut app, &ids[0]);
-    key(&mut app, "down", 0x19, COMMAND, ["9", "9", "("]);
-    focused(&mut app, &ids[3]);
     // ⌘] and ⌘[ go through the Panes of the Split shown.
-    key(&mut app, "down", 0x13, COMMAND, ["2", "2", "@"]);
-    focused(&mut app, &ids[1]);
     key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
     focused(&mut app, &ids[2]);
     key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
     focused(&mut app, &ids[1]);
     key(&mut app, "down", 0x21, COMMAND, ["[", "[", "{"]);
+    focused(&mut app, &ids[2]);
+    // Back at the Split, its Pane used last has the keys.
+    key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
     focused(&mut app, &ids[2]);
     // None of these keys reached a program.
     for id in &ids {
@@ -14922,7 +14916,7 @@ fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
 }
 
 #[test]
-fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
+fn command_shift_brackets_switch_tabs_on_us_and_turkish_layouts() {
     let ms = Moonship::new();
     // Programs under the kitty keyboard protocol so any leaked Command key shows up.
     let ids: Vec<String> = (0..4).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
@@ -14943,7 +14937,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     };
     focused(&mut app, &ids[0]);
 
-    // Hidden alternates in the Window menu, right after Show Next/Previous Terminal.
+    // Hidden alternates in the Go menu, right after Next and Previous Tab.
     // AppKit localizes `]` and `[` to the host layout (`ü`/`ğ` on Turkish-Q),
     // matching Next Pane and Previous Pane.
     let menus = app.ask("menus");
@@ -14951,7 +14945,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
@@ -14962,10 +14956,10 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     let prev_pane_key = field(window_lines.iter().find(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane"), 2);
     assert!(matches!(next_pane_key, "]" | "ü"), "unexpected Next Pane key: {next_pane_key:?}");
     assert!(matches!(prev_pane_key, "[" | "ğ"), "unexpected Previous Pane key: {prev_pane_key:?}");
-    let next_idx = window_lines.iter().position(|l| l.starts_with("item Show Next Terminal\t")).expect("Show Next Terminal in Window menu");
-    let prev_idx = window_lines.iter().position(|l| l.starts_with("item Show Previous Terminal\t")).expect("Show Previous Terminal in Window menu");
-    assert_eq!(window_lines.get(next_idx + 1).copied(), Some(format!("item \tcommand:\t{next_pane_key}\t120000\t3\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
-    assert_eq!(window_lines.get(prev_idx + 1).copied(), Some(format!("item \tcommand:\t{prev_pane_key}\t120000\t4\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
+    let next_idx = window_lines.iter().position(|l| l.starts_with("item Next Tab\t")).expect("Next Tab in the Go menu");
+    let prev_idx = window_lines.iter().position(|l| l.starts_with("item Previous Tab\t")).expect("Previous Tab in the Go menu");
+    assert_eq!(window_lines.get(next_idx + 1).copied(), Some(format!("item \tcommand:\t{next_pane_key}\t120000\t3\thidden\twhen-hidden").as_str()), "Go menu: {window_lines:#?}");
+    assert_eq!(window_lines.get(prev_idx + 1).copied(), Some(format!("item \tcommand:\t{prev_pane_key}\t120000\t4\thidden\twhen-hidden").as_str()), "Go menu: {window_lines:#?}");
 
     // The view's performKeyEquivalent: leaves ⌘⇧] and ⌘⇧[ on both layouts.
     for (layout, right, left) in [
@@ -14977,12 +14971,11 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
         assert_eq!(equivalent(&mut app, 0x21, COMMAND | SHIFT, left), "ok left", "{layout}");
     }
 
-    // On U.S. layout: forward across Terminals and wrap around, then backward.
+    // On U.S. layout: forward across the tabs, of which a Split is one, and
+    // around, then backward.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
     focused(&mut app, &ids[1]);
-    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
-    focused(&mut app, &ids[2]);
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
     focused(&mut app, &ids[3]);
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
@@ -14990,9 +14983,9 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
     focused(&mut app, &ids[3]);
     key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
-    focused(&mut app, &ids[2]);
+    focused(&mut app, &ids[1]);
 
-    // On Turkish-QWERTY-PC: the same physical keys (Ü/Ğ) switch Terminals too.
+    // On Turkish-QWERTY-PC: the same physical keys (Ü/Ğ) switch tabs too.
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["Ü", "ü", "Ü"]);
     focused(&mut app, &ids[3]);
@@ -15030,7 +15023,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
 }
 
 #[test]
-fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
+fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
     let ms = Moonship::new();
     let digits: [(u16, &str, &str, &str); 9] = [
         (0x12, "1", "!", "!"),
@@ -15056,24 +15049,24 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
         app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
     };
 
-    // Ten Terminals under the kitty keyboard protocol: pin the tenth so it
-    // leads the Sidebar, and join two into a Split so all ten sit in order:
-    // [ids[9], ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7], ids[8]].
-    let ids: Vec<String> = (0..10).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    // Ten workspaces, each with a Terminal under the kitty keyboard
+    // protocol: the tenth is pinned, so that it comes first.
+    let program = ["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"];
+    let ids: Vec<String> = (0..10).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
     ms.ok(&["pin", &ids[9]]);
-    ms.ok(&["join", &ids[2], &ids[1], "right"]);
     ms.ok(&["focus", &ids[0]]);
     let order = [&ids[9], &ids[0], &ids[1], &ids[2], &ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8]];
     let mut app = AppWindow::open_app(&ms);
     focused(&ms, &mut app, &ids[0]);
+    app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 10);
 
-    // Window menu has hidden items for ⌘1..⌘9 with tags 24..=32.
+    // The Go menu has hidden items for ⌘1..⌘9 with tags 27..=35.
     let menus = app.ask("menus");
     let window_lines: Vec<&str> = menus
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
@@ -15083,7 +15076,7 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
     }
 
     // Both U.S. and Turkish-QWERTY-PC: performKeyEquivalent: leaves ⌘1..⌘9,
-    // ⌘1..⌘8 jump to rows 1..8 (pinned row first), and ⌘9 jumps to the 10th (last).
+    // and they go to rows 1 to 9, the pinned one first.
     for (layout, turkish) in [("com.apple.keylayout.US", false), ("com.apple.keylayout.Turkish-QWERTY-PC", true)] {
         assert_eq!(app.ask(&format!("layout {layout}")), "ok");
         for &(code, d, us_shift, tr_shift) in &digits {
@@ -15093,13 +15086,12 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
         for (i, &(code, d, us_shift, tr_shift)) in digits.iter().enumerate() {
             let shifted = if turkish { tr_shift } else { us_shift };
             key(&mut app, "down", code, COMMAND, [d, d, shifted]);
-            let want = if i == 8 { order[9] } else { order[i] };
-            focused(&ms, &mut app, want);
+            focused(&ms, &mut app, order[i]);
         }
     }
 
     // While Settings is open, NSMenu::performKeyEquivalent: itself dispatches the
-    // hidden ⌘1 and ⌘9 items (dismissing Settings and jumping to first/last).
+    // hidden ⌘1 and ⌘9 items, which put Settings away and go to their rows.
     assert_eq!(app.ask("settings"), "ok");
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
@@ -15109,45 +15101,34 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
-    focused(&ms, &mut app, order[9]);
+    focused(&ms, &mut app, order[8]);
 
     // Physical-key fallback when a layout does not type digits unshifted (e.g. AZERTY).
     key(&mut app, "down", 0x12, COMMAND, ["&", "&", "1"]);
     focused(&ms, &mut app, order[0]);
     key(&mut app, "down", 0x19, COMMAND, ["ç", "ç", "9"]);
-    focused(&ms, &mut app, order[9]);
+    focused(&ms, &mut app, order[8]);
 
     for id in &ids {
         assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
     }
     drop(app);
 
-    // With only 3 Terminals, a number past the last does nothing and ⌘9 jumps to the 3rd.
-    let ms2 = Moonship::new();
-    let short: Vec<String> = (0..3).map(|_| ms2.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
-    ms2.ok(&["pin", &short[2]]);
-    ms2.ok(&["focus", &short[2]]);
-    let mut app2 = AppWindow::open_app(&ms2);
-    focused(&ms2, &mut app2, &short[2]);
-    // Order is [short[2], short[0], short[1]]. Starting on the first (short[2]),
-    // ⌘4..⌘8 do nothing (never clamping to the last).
-    for &(code, d, _, tr_shift) in &digits[3..8] {
-        key(&mut app2, "down", code, COMMAND, [d, d, tr_shift]);
-        app2.describe();
-        assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[2])), "⌘{d} moved focus from {}", short[2]);
+    // With three, a number past the last does nothing.
+    let ms = Moonship::new();
+    let ids: Vec<String> = (0..3).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
+    ms.ok(&["focus", &ids[1]]);
+    let mut app = AppWindow::open_app(&ms);
+    focused(&ms, &mut app, &ids[1]);
+    app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 3);
+    for &(code, d, _, shifted) in &digits[3..] {
+        key(&mut app, "down", code, COMMAND, [d, d, shifted]);
+        app.describe();
+        assert!(ms.ok(&["layout"]).contains(&format!("focus {}", ids[1])), "⌘{d} led away");
     }
-    // Starting on the middle one (short[0]), ⌘5 still does nothing.
-    key(&mut app2, "down", 0x13, COMMAND, ["2", "2", "'"]);
-    focused(&ms2, &mut app2, &short[0]);
-    key(&mut app2, "down", 0x17, COMMAND, ["5", "5", "%"]);
-    app2.describe();
-    assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[0])), "⌘5 moved focus from {}", short[0]);
-    // ⌘9 still jumps to the last (short[1]).
-    key(&mut app2, "down", 0x19, COMMAND, ["9", "9", ")"]);
-    focused(&ms2, &mut app2, &short[1]);
-    for id in &short {
-        assert_eq!(ms2.ok(&["read", id]).trim(), "", "{id} heard a key");
-    }
+    key(&mut app, "down", 0x14, COMMAND, ["3", "3", "^"]);
+    focused(&ms, &mut app, &ids[2]);
+    assert!(ids.iter().all(|id| ms.ok(&["read", id]).trim().is_empty()));
 }
 
 #[test]
@@ -15196,21 +15177,21 @@ fn option_command_arrows_focus_the_bordering_pane_with_most_overlap() {
     app.describe_until(|desc| ids.iter().all(|id| desc.find("pane", id).is_some()));
     focused(&mut app, a);
 
-    // Window menu items exist right under Next Pane and Previous Pane.
+    // The Go menu has them right under Next Pane and Previous Pane.
     let menus = app.ask("menus");
     let window_lines: Vec<&str> = menus
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
     let prev_pane_idx = window_lines.iter().position(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane");
-    assert_eq!(window_lines.get(prev_pane_idx + 1).copied(), Some("item Focus Pane Left\tcommand:\t\\\\u{f702}\t180000\t36\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 2).copied(), Some("item Focus Pane Right\tcommand:\t\\\\u{f703}\t180000\t37\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 3).copied(), Some("item Focus Pane Up\tcommand:\t\\\\u{f700}\t180000\t38\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 4).copied(), Some("item Focus Pane Down\tcommand:\t\\\\u{f701}\t180000\t39\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 1).copied(), Some("item Pane on the Left\tcommand:\t\\\\u{f702}\t180000\t36\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 2).copied(), Some("item Pane on the Right\tcommand:\t\\\\u{f703}\t180000\t37\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 3).copied(), Some("item Pane Above\tcommand:\t\\\\u{f700}\t180000\t38\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 4).copied(), Some("item Pane Below\tcommand:\t\\\\u{f701}\t180000\t39\tvisible\tnot-when-hidden"), "{window_lines:#?}");
 
     // Test on both U.S. and Turkish-QWERTY-PC layouts.
     for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
