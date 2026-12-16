@@ -24,6 +24,13 @@ fn key(app: &mut App, code: u16, base: u8) {
         base.to_ascii_uppercase()
     ));
 }
+/// Finds a file by its name in Search and opens it, as a person does who
+/// waits for its row.
+#[track_caller]
+fn open_by_name(app: &mut App, words: &str, row: &str) {
+    app.search(words);
+    app.pick(row);
+}
 fn gutter(app: &mut App, line: usize, extend: bool) {
     let [x, y, _, h] = rect_of(&app.scene(), &format!("file-line {line} "));
     app.ask(&format!(
@@ -123,17 +130,15 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         );
         app.ask("resize 1120 754");
         until(|| app.scene().contains(&format!("pane {id} ")));
-        app.ask("open-file");
-        ready(&mut app, "file pick 0 ");
-        save(&mut app, "start");
-        app.ask("paste icerik");
-        ready(&mut app, "file pick 0 ");
-        assert!(!app.scene().contains("file pick 1 "));
-        app.click("file clear");
-        app.ask("commit navi:9");
-        ready(&mut app, "file pick 1 ");
+        // A name is found without its marks, and a line after it.
+        app.search("icerik");
+        until(|| app.picks().contains(&"*İçerik.md | Sources".to_owned()));
+        assert!(!app.picks().iter().any(|row| row.contains(".swift")), "{:?}", app.picks());
+        app.ask("select-all");
+        app.ask("commit navigation.swift:9");
+        until(|| app.picks().iter().filter(|row| row.contains("Navigation.swift")).count() == 2);
         save(&mut app, "names");
-        send_key(&mut app, 0x24, 0);
+        app.pick("Navigation.swift | Sources");
         ready(&mut app, "files-lines 9 9 ");
         assert!(app.ask("copy").contains("Sources/Navigation.swift:9"));
         save(&mut app, "editor");
@@ -189,11 +194,7 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         assert_eq!(fs::read_to_string(&doc).unwrap(), "my draft");
         app.ask("resize 278 215");
         save(&mut app, "tiny");
-        app.ask("open-file");
-        ready(&mut app, "file pick 0 ");
-        save(&mut app, "tiny-picker");
-        app.ask("paste readme");
-        send_key(&mut app, 0x24, 0);
+        open_by_name(&mut app, "readme", "README.md");
         ready(&mut app, "files-lines 1 1 1 false");
         assert!(app.ask("copy").contains("README.md:1"));
         app.ask("commit x");
@@ -254,9 +255,7 @@ fn typing_during_an_in_flight_save_does_not_restore_old_contents() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 840 630");
     until(|| app.scene().contains(&format!("pane {id} ")));
-    app.ask("open-file");
-    app.ask("paste Sources/Navigation.swift");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
     ready(&mut app, "file-line 5 ");
     app.ask("select-all");
     app.ask("commit first");
@@ -266,10 +265,7 @@ fn typing_during_an_in_flight_save_does_not_restore_old_contents() {
     assert_eq!(fs::read_to_string(&doc).unwrap(), "first");
     app.ask("select-all");
     assert!(app.ask("copy").contains("first and second"));
-    app.ask("open-file");
-    app.ask("paste README");
-    ready(&mut app, "file pick 0 ");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "README", "README.md");
     ready(&mut app, "files-lines 1 1 1 false");
     assert!(app.ask("copy").contains("README.md:1"));
     assert_eq!(fs::read_to_string(&doc).unwrap(), "first");
@@ -495,9 +491,7 @@ fn another_file_keeps_the_unsaved_tab_and_quick_open_never_duplicates_it() {
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
     app.ask("commit Draft B");
-    app.ask("open-file");
-    app.ask("paste Sources/Navigation.swift");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
     ready(&mut app, "file-tab-close Sources/Navigation.swift ");
     let scene = app.scene();
     assert_eq!(
@@ -809,10 +803,8 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 820 620");
     ready(&mut app, &format!("tab {id} "));
-    app.ask("open-file");
-    ready(&mut app, "file pick 0 ");
-    app.ask("commit Sources/Navigation.swift:4");
-    ready(&mut app, "file pick 0 ");
+    app.search("Sources/Navigation.swift:4");
+    until(|| app.picks().contains(&"*Navigation.swift | Sources".to_owned()));
     let slow = pause_bridge(&pair);
     send_key(&mut app, 0x24, 0);
     app.ask("commit // Draft ");
@@ -821,10 +813,8 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     app.ask("select-all");
     assert!(app.ask("copy").contains("// Draft     var tabs:"));
     app.click(&format!("tab {id}"));
-    app.ask("open-file");
-    ready(&mut app, "file pick 0 ");
-    app.ask("commit Sources/Navigation.swift:4");
-    ready(&mut app, "file pick 0 ");
+    app.search("Sources/Navigation.swift:4");
+    until(|| app.picks().contains(&"*Navigation.swift | Sources".to_owned()));
     let slow = pause_bridge(&pair);
     send_key(&mut app, 0x24, 0);
     app.ask("commit Prefix ");
@@ -1245,7 +1235,7 @@ fn remote_save_and_commit_refresh_badges_without_touching_the_local_checkout() {
 }
 
 #[test]
-fn quick_open_shows_the_project_and_branch_and_cancels_back_to_the_same_draft() {
+fn search_finds_a_project_by_its_branch_and_cancels_back_to_the_same_draft() {
     let host = Client::new();
     let (orbit, _) = fixture(&host);
     let atlas = host.0.join("Atlas");
@@ -1264,23 +1254,23 @@ fn quick_open_shows_the_project_and_branch_and_cancels_back_to_the_same_draft() 
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("commit unfinished");
-    for menu in [true, false] {
-        if menu { app.ask("go-to-terminal"); } else { app.click("button search"); }
-        ready(&mut app, "switcher card ");
+    for keys in [true, false] {
+        if keys { app.ask("command 25"); } else { app.click("button search"); }
+        ready(&mut app, "picker card ");
         app.ask("commit fix/keyboard");
-        let s = app.scene();
-        assert!(s.contains(&format!("choice {other} ")) && !s.contains(&format!("choice {orbit} ")), "{s}");
+        until(|| app.picks().contains(&"*Atlas | fix/keyboard".to_owned()));
+        assert!(!app.picks().iter().any(|row| row.contains("Orbit")), "{:?}", app.picks());
         maybe_save_frame(&mut app, &host.0, "jump-branch");
+        // The first Escape clears what was typed, the next leaves.
+        send_key(&mut app, 0x35, 0);
         send_key(&mut app, 0x35, 0);
         ready(&mut app, "files-lines 1 1 1 true");
         let s = app.scene();
-        assert!(!s.contains("switcher card ") && s.contains(&format!("pane {orbit} ")), "{s}");
+        assert!(!s.contains("picker card ") && s.contains(&format!("pane {orbit} ")), "{s}");
         app.ask("resize 820 620");
     }
-    app.ask("go-to-terminal");
-    let s=app.scene();
-    assert!(s.lines().any(|l| l.starts_with(&format!("jump-context {other} ")) && l.contains("Atlas") && l.contains("fix/keyboard")),"{s}");
-    app.ask("commit fix/keyboard");
+    app.search("fix/keyboard");
+    until(|| app.picks().contains(&"*Atlas | fix/keyboard".to_owned()));
     send_key(&mut app, 0x24, 0);
     ready(&mut app, &format!("pane {other} "));
     app.ask("commit atlas-only");
