@@ -16,6 +16,8 @@
                 let name, key, fingerprint, user: String
                 let mode: ConnectionMode?
                 let preview: Int?
+                /// More private computers, each with its own server.
+                let others: [Fixture]?
             }
             let url = URL.temporaryDirectory.appending(path: "TestHost.json")
             let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
@@ -46,9 +48,6 @@
             host.requestDirect = ProcessInfo.processInfo.arguments.contains("-MoonshipTestFirstSignIn")
             host.profile.mosh = ProcessInfo.processInfo.arguments.contains("-MoonshipTestMosh")
             host.profile.standby = ProcessInfo.processInfo.arguments.contains("-MoonshipTestStandby")
-            if let port = f.preview, let url = URL(string: "http://localhost:\(port)/?token=private") {
-                host.profile.bookmarks = [url]
-            }
             if ProcessInfo.processInfo.arguments.contains("-MoonshipMeasureRecovery") {
                 let forward = ProcessInfo.processInfo.arguments.contains("-MoonshipTestForward") ? f.preview : nil
                 let observer = MeasuredFrame(forward: forward)
@@ -89,6 +88,15 @@
                 focused = host.id
                 host.state = .login
                 return true
+            }
+            for other in f.others ?? [] {
+                let endpoint = Endpoint(
+                    host: "127.0.0.1", port: other.port, user: other.user, fingerprints: [other.fingerprint])
+                guard let hash = Data(base64Encoded: String(other.fingerprint.dropFirst(7)) + "="), hash.count == 32
+                else { throw BridgeFailure.malformed }
+                let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
+                let peer = add(Profile(id: id, name: other.name, endpoint: endpoint, mode: other.mode ?? .moonship))
+                peer.connect(credential: try Credential.importing(other.key))
             }
             show(host)
             host.connect(credential: login)

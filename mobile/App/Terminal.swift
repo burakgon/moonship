@@ -149,8 +149,6 @@ final class Terminal: Identifiable {
     var shellIssue: String?
     @ObservationIgnored var shellReader: Task<Void, Never>?
     let agent = AgentDraft()
-    // A new tab must never inherit the reply being written to this one.
-    @ObservationIgnored lazy var newConversation = AgentDraft()
     // Interactive programs always keep their real terminal. Chat is an
     // alternate view of a consultation owned by this terminal's Keeper.
     private var prefersTerminal = false
@@ -198,7 +196,7 @@ final class Terminal: Identifiable {
     func acceptsKeyBar(in fleet: Fleet, session: UInt64) -> Bool {
         keyBarSession == session && canType && fleet.currentTerminal === self && fleet.showsDetail
             && !fleet.suspended && !fleet.locked && fleet.panel == nil
-            && host?.showing == true && host?.overview.visible == false
+            && host?.showing == true
     }
 
     @ObservationIgnored weak var inputOwner: TerminalInput?
@@ -214,7 +212,6 @@ final class Terminal: Identifiable {
         }
     }
     var inputRejected: Bool { inputIssue != nil }
-    var drawing = false
 
     /// A dropped transport must not dismiss the keyboard or resize a live
     /// session twice. Only canType authorizes sending to the computer.
@@ -336,7 +333,7 @@ final class Terminal: Identifiable {
     }
 
     var canSwitchStream: Bool {
-        ready && !isClosing && !isFinding && !drawing && !readingHistory && selection == nil
+        ready && !isClosing && !isFinding && !readingHistory && selection == nil
             && !inputRejected && inputOwner?.markedTextRange == nil
     }
 
@@ -488,7 +485,6 @@ final class Terminal: Identifiable {
         stopMomentum()
         pages.reset()
         previewOnly = false
-        drawing = false
         shellReader?.cancel()
         shellReader = nil
         rawPipe?.close()
@@ -850,6 +846,8 @@ final class Terminal: Identifiable {
         let source: PasteSource
         let preview: PastePreview
         let destination: String
+        /// Called once the reviewed text has gone to the program.
+        var written: (() -> Void)?
         fileprivate let input: UInt64
         fileprivate weak var connection: AnyObject?
 
@@ -898,7 +896,9 @@ final class Terminal: Identifiable {
     func approvePaste(_ review: PasteReview) -> Bool {
         guard canApprovePaste(review) else { return false }
         pasteReview = nil
-        return writePaste(review.text, enter: review.enter)
+        guard writePaste(review.text, enter: review.enter) else { return false }
+        review.written?()
+        return true
     }
 
     private func writePaste(_ text: String, enter: Bool) -> Bool {

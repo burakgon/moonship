@@ -1,6 +1,6 @@
 import Foundation
 
-/// A workspace or bot ID is meaningful only on the connection that
+/// A workspace ID is meaningful only on the connection that
 /// supplied it. Discard selections after a handoff, even to the same host.
 public struct ProjectID: Hashable, Sendable, Decodable {
     fileprivate static let key = CodingUserInfoKey(rawValue: "projectConnection")!
@@ -22,8 +22,9 @@ public struct ProjectID: Hashable, Sendable, Decodable {
 /// can change independently of the workspace where it was opened.
 public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public let id: ProjectID
-    public let root, project, name, folder, branch, issue: String
-    public let stage: ProjectStage
+    public let root, project, name, folder, branch: String
+    private let deletable: Bool?
+    public var canDelete: Bool { deletable == true }
     public let terminals: [TerminalID]
     private let git, shared: Bool?
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
@@ -31,49 +32,7 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public var sharesFolder: Bool { shared == true }
 }
 
-public enum ProjectStage: String, CaseIterable, Decodable, Sendable {
-    case todo, doing, review, done
-}
-
-public struct ProjectBot: Identifiable, Decodable, Sendable, Equatable {
-    public enum Interval: Int, Decodable, Sendable, CaseIterable {
-        case manual = 0
-        case hourly = 60
-        case daily = 1440
-        case weekly = 10080
-    }
-
-    public enum Status: String, Decodable, Sendable {
-        case idle = ""
-        case running, answered
-        case needsInput = "needs_input"
-        case failed, cancelled, stopping
-
-        public var active: Bool { self == .running || self == .needsInput || self == .stopping }
-    }
-
-    public let id, workspace: ProjectID
-    public let name, agent, instructions: String
-    public let terminal: TerminalID
-    public let status: Status
-    public let next: UInt64
-    public let revision: String?
-    private let minutes: Interval
-    fileprivate let turn: String?
-    fileprivate var revisionArgument: [String] { revision.map { [$0] } ?? [] }
-    public var interval: Interval { minutes }
-    public var canStop: Bool {
-        (status == .running || status == .needsInput) && turn?.isEmpty == false
-    }
-}
-
-public struct BotMessage: Decodable, Sendable, Equatable {
-    public enum Role: String, Decodable, Sendable { case user, assistant }
-    public let role: Role
-    public let text: String
-}
-
-private protocol ProjectResponse: Decodable, Sendable {
+protocol ProjectResponse: Decodable, Sendable {
     var version: Int { get }
     func validate() throws
 }
@@ -81,14 +40,15 @@ private protocol ProjectResponse: Decodable, Sendable {
 public struct ProjectCatalog: ProjectResponse {
     let version: Int
     public let workspaces: [ProjectWorkspace]
-    public let bots: [ProjectBot]
+    public private(set) var workspaceTasks = false
+    public private(set) var taskAgents: [String] = []
     public let agents: [String]
     /// The computer keeps the names of workspaces and lets several use one
     /// folder. Earlier ones have a workspace for each folder.
     public let named: Bool
 
     private enum Key: String, CodingKey {
-        case version, workspaces, bots, agents
+        case version, workspaces, agents, workspaceTasks, taskAgents
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -103,13 +63,14 @@ public struct ProjectCatalog: ProjectResponse {
         }
         version = try list.decode(Int.self, forKey: .version)
         workspaces = try list.decode([ProjectWorkspace].self, forKey: .workspaces)
-        bots = try list.decode([ProjectBot].self, forKey: .bots)
+        workspaceTasks = try list.decodeIfPresent(Bool.self, forKey: .workspaceTasks) == true
+        if workspaceTasks { taskAgents = try list.decodeIfPresent([String].self, forKey: .taskAgents) ?? [] }
         agents = try list.decode([String].self, forKey: .agents)
         named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
     }
 
-    fileprivate func validate() throws {
-        guard workspaces.count <= 1024, bots.count <= 64 else { throw BridgeFailure.overflow }
+    func validate() throws {
+        guard workspaces.count <= 1024 else { throw BridgeFailure.overflow }
         var ids = Set<ProjectID>()
         var folders = [Data: Bool]()
         var terminals = Set<TerminalID>()
@@ -124,26 +85,6 @@ public struct ProjectCatalog: ProjectResponse {
                 item.terminals.allSatisfy({ $0 != 0 && terminals.insert($0).inserted })
             else { throw BridgeFailure.malformed }
         }
-        var botIDs = Set<ProjectID>()
-        for bot in bots {
-            if let revision = bot.revision {
-                guard (1...128).contains(revision.utf8.count), revision.utf8.allSatisfy({ (32...126).contains($0) })
-                else { throw BridgeFailure.malformed }
-            }
-            guard botIDs.insert(bot.id).inserted, ids.contains(bot.workspace),
-                !bot.name.isEmpty, bot.name.utf8.count <= 128, bot.instructions.utf8.count <= 4096,
-                (bot.interval == .manual) == (bot.next == 0)
-            else { throw BridgeFailure.malformed }
-        }
-    }
-}
-
-private struct BotHistory: ProjectResponse {
-    let version: Int
-    let messages: [BotMessage]
-
-    func validate() throws {
-        guard messages.count <= 128 else { throw BridgeFailure.overflow }
     }
 }
 
@@ -156,67 +97,13 @@ private struct ProjectLaunch: ProjectResponse {
     }
 }
 
-public struct GitHubTask: Identifiable, Decodable, Sendable, Equatable {
-    public enum Kind: String, Decodable, Sendable { case issue, pr }
-    public enum State: String, Decodable, Sendable { case open, closed, draft, merged }
-
-    public let kind: Kind
-    public let state: State
-    public let number: Int
-    public let title, author: String
-    public let url: URL
-
-    public var id: Int { number }
-}
-
-/// Preserve the exact workspace and repository shown to the user. Keep
-/// navigation, local links and confirmed issue changes on this same result.
-public struct ProjectTasks: Sendable {
-    public let workspace: ProjectID
-    public let repo: String
-    public let items: [GitHubTask]
-
-    public func reference(_ task: GitHubTask) -> String { repo + "#" + String(task.number) }
-}
-
-private struct GitHubResponse: ProjectResponse {
-    let version: Int
-    let repo: String
-    let items: [GitHubTask]
-
-    func validate() throws {
-        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2, let owner = parts.first, let name = parts.last,
-            (1...39).contains(owner.utf8.count), owner.first != "-", owner.last != "-",
-            owner.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
-            (1...100).contains(name.utf8.count), name != ".", name != "..",
-            name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) }),
-            items.count <= 200
-        else { throw BridgeFailure.malformed }
-        var seen = Set<Int>()
-        for item in items {
-            let kind = item.kind == .issue ? "issues" : "pull"
-            guard (1...Int(Int32.max)).contains(item.number), seen.insert(item.number).inserted,
-                item.kind == .pr || item.state == .open || item.state == .closed,
-                item.url.absoluteString == "https://github.com/\(repo)/\(kind)/\(item.number)",
-                item.title.utf8.count <= 4096, item.author.utf8.count <= 256
-            else { throw BridgeFailure.malformed }
-        }
-    }
-}
-
-private struct ProjectConfirmation: ProjectResponse {
-    let version: Int
-    func validate() throws {}
-}
-
 public struct ProjectRequest: Sendable {
     let args: [String]
     fileprivate let connection: UUID
 
     var readOnly: Bool {
         switch args.first {
-        case "list", "github", "bot-history": true
+        case "list", "ship", "bases": true
         default: false
         }
     }
@@ -239,7 +126,7 @@ public struct ProjectRequest: Sendable {
 }
 
 extension Bridge {
-    private func project<Value: ProjectResponse>(_ operation: String, _ id: ProjectID? = nil, args: [String] = [])
+    func project<Value: ProjectResponse>(_ operation: String, _ id: ProjectID? = nil, args: [String] = [])
         async throws -> Value
     {
         var values = [operation]
@@ -260,70 +147,12 @@ extension Bridge {
         try await project("add", args: [folder])
     }
 
-    public func moveProject(_ id: ProjectID, to stage: ProjectStage) async throws -> ProjectCatalog {
-        try await project("move", id, args: [stage.rawValue])
+    public func renameProject(_ id: ProjectID, name: String) async throws -> ProjectCatalog {
+        try await project("rename", id, args: [name])
     }
 
     public func forgetProject(_ id: ProjectID) async throws -> ProjectCatalog {
         try await project("forget", id)
-    }
-
-    public func github(_ id: ProjectID) async throws -> ProjectTasks {
-        let result: GitHubResponse = try await project("github", id)
-        return ProjectTasks(workspace: id, repo: result.repo, items: result.items)
-    }
-
-    public func linkProject(_ task: GitHubTask, in tasks: ProjectTasks) async throws -> ProjectCatalog {
-        guard tasks.items.contains(task) else { throw WorkspaceIssue.changed }
-        return try await project("link", tasks.workspace, args: [tasks.reference(task)])
-    }
-
-    public func unlinkProject(_ id: ProjectID) async throws -> ProjectCatalog {
-        try await project("link", id, args: [""])
-    }
-
-    /// Call only from the confirmation for this exact issue. A lost
-    /// receipt requires another read before any further change.
-    public func confirmIssueChange(_ task: GitHubTask, in tasks: ProjectTasks) async throws {
-        guard task.kind == .issue, tasks.items.contains(task) else { throw WorkspaceIssue.changed }
-        let state = task.state == .open ? "closed" : "open"
-        let _: ProjectConfirmation = try await project(
-            "github-state", tasks.workspace, args: [tasks.repo, "issue", String(task.number), state, "confirm"])
-    }
-
-    public func addBot(in workspace: ProjectID, name: String, agent: String, instructions: String)
-        async throws -> ProjectCatalog
-    {
-        try await project("bot-add", workspace, args: [name, agent, instructions])
-    }
-
-    public func editBot(_ bot: ProjectBot, name: String, agent: String, instructions: String)
-        async throws -> ProjectCatalog
-    {
-        try await project("bot-edit", bot.id, args: [name, agent, instructions] + bot.revisionArgument)
-    }
-
-    public func scheduleBot(_ bot: ProjectBot, interval: ProjectBot.Interval) async throws -> ProjectCatalog {
-        try await project("bot-schedule", bot.id, args: [String(interval.rawValue)] + bot.revisionArgument)
-    }
-
-    public func removeBot(_ bot: ProjectBot) async throws -> ProjectCatalog {
-        try await project("bot-remove", bot.id, args: bot.revisionArgument)
-    }
-
-    public func runBot(_ bot: ProjectBot, message: String = "") async throws -> TerminalID {
-        let result: ProjectLaunch = try await project("bot-run", bot.id, args: [message] + bot.revisionArgument)
-        return result.terminal
-    }
-
-    public func stopBot(_ bot: ProjectBot) async throws -> ProjectCatalog {
-        guard bot.canStop, let receipt = bot.turn else { throw WorkspaceIssue.changed }
-        return try await project("bot-stop", bot.id, args: [receipt])
-    }
-
-    public func botHistory(_ bot: ProjectBot) async throws -> [BotMessage] {
-        let result: BotHistory = try await project("bot-history", bot.id)
-        return result.messages
     }
 
     public func openProject(_ id: ProjectID) async throws -> TerminalID {
@@ -359,5 +188,42 @@ extension Bridge {
         } catch {
             throw WorkspaceIssue.check
         }
+    }
+}
+
+public struct DeletionPreview: ProjectResponse {
+    let version: Int
+    let key: String
+    public let workspace: ProjectID
+    public let name, folder, branch: String
+    public let terminals: [TerminalID]
+    public let uncommitted, commits, more: Int
+    public let lost: [String]
+
+    func validate() throws {
+        guard key.utf8.count == 64, key.allSatisfy(\.isHexDigit), uncommitted >= 0, commits >= 0, more >= 0,
+            ["deleted", "shared", "kept", "missing"].contains(folder)
+        else { throw BridgeFailure.malformed }
+    }
+}
+
+public struct DeletedWorkspace: ProjectResponse {
+    let version: Int
+    let deleted: Bool
+    public let stash, branch: String
+    func validate() throws {
+        guard deleted else { throw BridgeFailure.malformed }
+    }
+}
+
+extension Bridge {
+    public func previewDeletion(_ id: ProjectID) async throws -> DeletionPreview {
+        let preview: DeletionPreview = try await project("delete", id)
+        guard preview.workspace == id else { throw BridgeFailure.malformed }
+        return preview
+    }
+
+    public func delete(_ preview: DeletionPreview) async throws -> DeletedWorkspace {
+        try await project("delete", preview.workspace, args: [preview.key])
     }
 }

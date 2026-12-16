@@ -43,7 +43,6 @@ final class DeferredClose: Identifiable {
             target.pendingOpen = nil
             target.isClosing = true
             target.keyboard = false
-            target.drawing = false
             target.modifiers = 0
             target.locked = 0
         }

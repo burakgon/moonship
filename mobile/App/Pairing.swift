@@ -333,8 +333,6 @@ struct ComputerEditor: View {
             // Keep changes from other scenes and the current handshake.
             profile.endpoint.fingerprints = host.profile.endpoint.fingerprints
             profile.direct = accountChanged ? nil : host.profile.direct
-            profile.bookmarks = host.profile.bookmarks
-            profile.savedTabs = host.profile.savedTabs
             profile.installation = accountChanged ? nil : host.profile.installation
             profile.keeper = host.profile.keeper
             profile.selected = host.profile.selected

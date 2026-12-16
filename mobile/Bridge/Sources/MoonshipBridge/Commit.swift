@@ -1,7 +1,9 @@
 import Foundation
 
 public enum CommitIssue: Error, Equatable, Sendable {
-    case changed, unavailable(String), message, unconfirmed, busy, update
+    case changed
+    case unavailable(String)
+    case message, unconfirmed, busy, update
 }
 
 /// Only a preview from this Bridge can authorize a write to the index it reviewed.

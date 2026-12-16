@@ -9,10 +9,8 @@ struct TerminalCanvas: UIViewRepresentable {
     let type: TypeSettings
     let openURL: (URL) -> Void
     let activate: () -> Void
-    let overview: () -> Void
     let paste: (String) -> Void
     @Environment(\.theme) private var theme
-    @Environment(TerminalZoom.self) private var zoom
     @Environment(Fleet.self) private var fleet
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -22,10 +20,8 @@ struct TerminalCanvas: UIViewRepresentable {
         view.configure(terminal: terminal, active: active, theme: theme, type: type)
         view.openURL = openURL
         view.activate = activate
-        view.zoom = zoom
         view.fleet = fleet
         view.reduceMotion = reduceMotion
-        view.overview = overview
         view.input.pasteText = paste
         view.input.holdsFocus = active && terminal.keepsControls
         view.input.enabledForInput = active && terminal.canType
@@ -338,13 +334,11 @@ final class GridView: UIView {
     let input = TerminalInput()
     var openURL: ((URL) -> Void)?
     var activate: (() -> Void)?
-    var overview: (() -> Void)?
-    weak var zoom: TerminalZoom?
     weak var fleet: Fleet?
     private var acceptsWheel: Bool {
         guard let fleet, let terminal else { return false }
         return fleet.currentTerminal === terminal && fleet.showsDetail && !fleet.locked && !fleet.suspended
-            && fleet.panel == nil && zoom?.visible != true && window?.windowScene?.activationState == .foregroundActive
+            && fleet.panel == nil && window?.windowScene?.activationState == .foregroundActive
     }
     var reduceMotion = false
     private var painter: GridPainter?
@@ -389,20 +383,6 @@ final class GridView: UIView {
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.minimumPressDuration = 0.33
         addGestureRecognizer(hold)
-        let overview = UITapGestureRecognizer(target: self, action: #selector(twoFingers))
-        overview.numberOfTouchesRequired = 2
-        addGestureRecognizer(overview)
-        let draw = UILongPressGestureRecognizer(target: self, action: #selector(drawShortcut(_:)))
-        draw.minimumPressDuration = 0.4
-        draw.numberOfTouchesRequired = 2
-        addGestureRecognizer(draw)
-        for direction: UISwipeGestureRecognizer.Direction in [.left, .right] {
-            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(switched(_:)))
-            swipe.direction = direction
-            swipe.numberOfTouchesRequired = 2
-            swipe.require(toFail: pinch)
-            addGestureRecognizer(swipe)
-        }
         accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: String(localized: "Next terminal")) { [weak self] _ in
                 self?.terminal?.host?.cycle(1)
@@ -634,14 +614,6 @@ final class GridView: UIView {
         if !Preferences.shared.keyBar.manual { terminal.keyboard = true }
     }
 
-    @objc private func twoFingers() { overview?() }
-    @objc private func drawShortcut(_ gesture: UILongPressGestureRecognizer) {
-        if active, gesture.state == .began, terminal?.canType == true { terminal?.drawing = true }
-    }
-    @objc private func switched(_ gesture: UISwipeGestureRecognizer) {
-        terminal?.host?.cycle(gesture.direction == .left ? 1 : -1)
-    }
-
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         guard let terminal, let p = hit(at: hold.location(in: self))?.cell else { return }
         if hold.state == .began {
@@ -655,18 +627,13 @@ final class GridView: UIView {
         }
     }
 
-    // UIKit dispatches both touches to this grid when they start in
-    // one pane. The SwiftUI recognizer handles a pinch across siblings.
+    private var initialSize = 13.0
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-        guard let terminal, let host = terminal.host, let zoom, !zoom.open else { return }
-        if pinch.state == .began {
-            cancelGlide(settle: true)
+        guard active, window != nil else { return }
+        if pinch.state == .began { initialSize = Preferences.shared.type.size }
+        if pinch.state == .changed {
+            Preferences.shared.type.size = max(8, min(28, (initialSize * pinch.scale).rounded()))
         }
-        let p = pinch.location(in: self)
-        let origin = terminal.paneFrame?.origin ?? .zero
-        zoom.track(
-            pinch.state, point: CGPoint(x: p.x + origin.x, y: p.y + origin.y),
-            scale: pinch.scale, speed: pinch.velocity, on: host, reduce: reduceMotion)
     }
 
     private var rowHeight: CGFloat {
@@ -736,33 +703,8 @@ final class GridView: UIView {
     }
 
     @objc private func scrolled(_ pan: GridPan) {
-        guard let terminal, let host = terminal.host else { return }
+        guard let terminal else { return }
         let delta = pan.translation(in: self)
-        if pan.state == .began {
-            turningPage = false
-            if active, pan.numberOfTouches == 1, let screen = terminal.visible, let zoom {
-                let here = pan.location(in: self)
-                let start = CGPoint(x: here.x - delta.x, y: here.y - delta.y)
-                let ownsScroll =
-                    screen.alternate || screen.tracksMouse || terminal.showingHistory || terminal.pages.active
-                // On touch devices a pan commonly begins with zero
-                // displacement. Velocity is available on that very frame.
-                let direction = delta == .zero ? pan.velocity(in: self) : delta
-                if let side = PaneSlide.direction(
-                    translation: direction, start: start, size: bounds.size,
-                    scrollable: ownsScroll || screen.first > 0, atLiveBottom: !ownsScroll),
-                    zoom.startSlide(side, terminal: terminal, reduce: reduceMotion)
-                {
-                    cancelGlide(settle: true)
-                    turningPage = true
-                }
-            }
-        }
-        if turningPage {
-            zoom?.slide(pan.state, translation: delta, speed: pan.velocity(in: self), on: host)
-            if pan.state != .began && pan.state != .changed { turningPage = false }
-            return
-        }
         guard let screen = terminal.visible else { return }
         switch pan.state {
         case .began:

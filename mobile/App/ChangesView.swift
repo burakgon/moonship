@@ -133,7 +133,9 @@ struct ChangesView: View {
     }
 
     @ViewBuilder private func commitButton(_ repo: Repository) -> some View {
-        if host.profile.mode == .moonship && comparing == nil && !repo.readOnly && repo.changes.contains(where: \.staged) {
+        if host.profile.mode == .moonship && comparing == nil && !repo.readOnly
+            && repo.changes.contains(where: \.staged)
+        {
             Button("Commit staged", systemImage: "checkmark.circle") {
                 committed = nil
                 approval = CommitTarget(connection: host.connectionID, folder: folder, branch: terminal.workspaceBranch)
@@ -734,7 +736,7 @@ struct PatchView: View {
                 at: index, file: file.path, staged: staged, wholeChange: whole,
                 through: end, revision: area)
             try terminal.agent.appendReview(excerpt)
-            fleet.panel = .agents(host.id, terminal.id)
+            fleet.panel = .send(host.id, terminal.id)
         } catch { issue = error.localizedDescription }
     }
 

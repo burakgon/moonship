@@ -40,7 +40,6 @@ struct NewWorkspace: View {
         let attempt: Int
     }
 
-    private let task: (GitHubTask, ProjectTasks)?
     /// A Git folder that Projects does not have. Only its branches are known.
     private let folder: WorkspaceProject?
     private let reload: () -> Void
@@ -69,10 +68,9 @@ struct NewWorkspace: View {
     @FocusState private var focused: Bool
 
     init(
-        host: Computer, workspace: ProjectWorkspace?, task: (GitHubTask, ProjectTasks)? = nil,
+        host: Computer, workspace: ProjectWorkspace?,
         needsProject: @escaping (Bool) -> Void = { _ in }
     ) {
-        self.task = task
         self.needsProject = needsProject
         folder = nil
         reload = {}
@@ -81,7 +79,6 @@ struct NewWorkspace: View {
     }
 
     init(host: Computer, folder: WorkspaceProject, reload: @escaping () -> Void) {
-        task = nil
         needsProject = { _ in }
         self.folder = folder
         self.reload = reload
@@ -100,7 +97,7 @@ struct NewWorkspace: View {
     private var named: Bool { host.projects.catalog?.named == true }
     private var unborn: Bool { problem == .noHistory || listing?.bases.isEmpty == true }
     private var separate: Bool { folder != nil || item?.isGit == true && !unborn && problem != .notRepo }
-    private var canShare: Bool { item != nil && named && task == nil }
+    private var canShare: Bool { item != nil && named }
     private var sharing: Bool { canShare && (start == .folder || !separate) }
     private var reading: Bool { listing == nil && problem == nil && separate }
 
@@ -131,7 +128,6 @@ struct NewWorkspace: View {
         .onAppear {
             visible = true
             needsProject(item == nil && folder == nil)
-            if title.isEmpty, let (item, _) = task { title = names.suggestion(WorkspaceNames.title(for: item)) }
             if program == nil { program = fleet.workspaceProgram(on: host) }
         }
         .onDisappear { visible = false }
@@ -169,10 +165,6 @@ struct NewWorkspace: View {
         return VStack(spacing: 0) {
             Form {
                 Section {
-                    if let (item, tasks) = task {
-                        Label(tasks.reference(item), systemImage: "link").font(.subheadline.weight(.medium))
-                            .accessibilityIdentifier("workspace-link")
-                    }
                     // A free name stands in for an empty field. It shows that
                     // nothing has to be typed.
                     TextField(suggestion, text: $title).autocorrectionDisabled()
@@ -225,7 +217,7 @@ struct NewWorkspace: View {
                 Text(verbatim: fleet.computerName(host)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        if task == nil && folder == nil {
+        if folder == nil {
             row("Project", id: "workspace-project", open: .project) { value }
         } else {
             LabeledContent("Project") { value }.frame(minHeight: 32)
@@ -331,8 +323,6 @@ struct NewWorkspace: View {
             Text("This branch is no longer available. Choose another.").foregroundStyle(StatusInk.error.color)
         } else if eager {
             Text("Starts as soon as the branches are read.")
-        } else if task != nil {
-            Text("The link is saved on this computer. The task on GitHub stays unchanged.")
         } else {
             Text("Starts from the last commit. Uncommitted edits stay in the project’s folder.")
         }
@@ -391,7 +381,7 @@ struct NewWorkspace: View {
         guard let item, item.isGit || !named else { return }
         do {
             guard host.canInteract, let bridge = host.bridge else { throw WorkspaceIssue.offline }
-            let value = try await bridge.workspaces(in: item, named: named, linking: task)
+            let value = try await bridge.workspaces(in: item, named: named)
             guard !Task.isCancelled else { return }
             guard host.bridge === bridge else { throw WorkspaceIssue.changed }
             if let program, !value.agents.contains(program) { self.program = nil }

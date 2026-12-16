@@ -1,4 +1,3 @@
-import AppIntents
 import MoonshipBridge
 import SwiftUI
 
@@ -8,12 +7,7 @@ struct MoonshipApp: App {
     var body: some Scene {
         WindowGroup(id: "workspace", for: WorkspaceTarget.self) { target in
             HostContainer(target: target.wrappedValue).ignoresSafeArea()
-                .onAppIntentExecution(OpenScreen.self) { intent in
-                    Incoming.shared.destination = Destination(intent.target)
-                }
-                .onOpenURL { url in
-                    if let destination = Destination(url: url) { Incoming.shared.destination = destination }
-                }
+
         }
     }
 }
@@ -104,8 +98,6 @@ struct WindowRoot: View {
                         detail
                     }
             }
-        } else if !book, let host = fleet.current {
-            ProjectDesk(host: host)
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
                 TerminalList(narrow: sidebarWidth < 244)
@@ -206,9 +198,6 @@ struct WindowRoot: View {
             opening = false
         }
         .onChange(of: phase, initial: true) { _, newPhase in fleet.scene(newPhase) }
-        .onChange(of: phase == .active && !fleet.locked && preferences.watch, initial: true) { _, enabled in
-            if enabled { PhoneWatch.shared.activateIfEnabled() }
-        }
         .onChange(of: horizontal, initial: true) { _, size in fleet.resize(size == .regular) }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
@@ -242,8 +231,6 @@ struct WindowRoot: View {
                     fleet.roomForPanes = $0
                 }
                 .ignoresSafeArea(.keyboard)
-            LiveStatusUpdates(fleet: fleet)
-            ConversationUpdates(fleet: fleet)
             NavigationEvents(fleet: fleet)
         }
     }
@@ -305,13 +292,6 @@ struct PanelContent: View {
     private func host(_ id: UUID) -> Computer? { fleet.computers.first { $0.id == id } }
     var body: some View {
         switch panel {
-        case .servers(let ids):
-            DevelopmentServers(hosts: ids.compactMap(host)) { computer, address in
-                fleet.show(computer)
-                computer.browser.visit(address)
-                fleet.panel = .browser(computer.id)
-            }
-        case .desktop(let id): RemoteDesktop(host: id.flatMap(host))
         case .discover: ComputerEditor(nil, find: true)
         case .pairing: PairingFlow()
         case .computer(let id): ComputerEditor(id.flatMap(host))
@@ -319,38 +299,12 @@ struct PanelContent: View {
         case .connections: Connections()
         case .sessions(let h, let id, let side):
             if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
-        case .forwards(let h): if let c = host(h) { ForwardsView(host: c) } else { unavailable }
-        case .forwardedPorts: ForwardedPorts()
         case .settings: PreferencesView()
         case .diagnostics: DiagnosticsView().sheetTitle("Diagnostics")
-        case .commands: Commands()
-        case .floating(let h): if let c = host(h) { FloatingPicker(host: c) } else { unavailable }
-        case .tools(let h, let id):
-            if let c = host(h), let terminal = c.terminals[id] {
-                WorkspaceTools(host: c, terminal: terminal)
-            } else {
-                unavailable
-            }
-        case .overview: Overview()
-        case .activity: ActivityList()
-        case .agentInbox: AgentInboxView()
-        case .usage(let h): if let c = host(h) { UsageView(host: c) } else { unavailable }
-        case .savedChats(let h): if let c = host(h) { SavedChats(host: c) } else { unavailable }
         case .rename(let h, let id): if let c = host(h) { Rename(host: c, id: id) } else { unavailable }
         case .close(let h, let id): if let c = host(h) { Close(host: c, id: id) } else { unavailable }
         case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
-        case .history(let h, let id): if let t = host(h)?.terminals[id] { History(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
-        case .shortcuts: Shortcuts()
-        case .reviewShortcut(let h, let id, let shortcut):
-            if let t = host(h)?.terminals[id],
-                let value = Preferences.shared.shortcuts.first(where: { $0.id == shortcut })
-            {
-                ShortcutReview(terminal: t, value: value)
-            } else {
-                unavailable
-            }
-        case .open(let h): if let c = host(h) { OpenProgram(host: c) } else { unavailable }
         case .droppedFile(let h, let id, let document):
             if let c = host(h), let t = c.terminals[id] {
                 FilesView(host: c, terminal: t, incoming: document)
@@ -383,37 +337,17 @@ struct PanelContent: View {
             } else {
                 unavailable
             }
+        case .delete(let h, let item):
+            if let c = host(h) { WorkspaceDeletion(host: c, item: item) } else { unavailable }
         case .addProject(let h):
             if let c = host(h) { AddProject(host: c) } else { unavailable }
-        case .board(let h):
-            if let c = host(h) { WorkspaceBoard(host: c) } else { unavailable }
-        case .githubTasks(let h):
-            if let c = host(h) { GitHubTasks(host: c) } else { unavailable }
-        case .bots(let h):
-            if let c = host(h) { Bots(host: c) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
-        case .simulators(let h): if let c = host(h) { SimulatorView(host: c) } else { unavailable }
-        case .desktopTabs(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { DesktopTabsView(host: c, terminal: t) } else { unavailable }
-        case .agentSetup(let h): if let c = host(h) { AgentSetupView(host: c) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
-        case .agentTab(let h, let id):
-            if let c = host(h), let t = c.terminals[id] {
-                NewAgentTab(host: c, terminal: t, pushed: false)
-            } else {
-                unavailable
-            }
-        case .agents(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { AgentsView(host: c, terminal: t) } else { unavailable }
-        case .newConversation(let h, let id):
-            if let c = host(h), let t = c.terminals[id] {
-                AgentsView(host: c, terminal: t, mode: .newTab)
-            } else {
-                unavailable
-            }
+        case .send(let h, let id):
+            if let c = host(h), let t = c.terminals[id] { SendToAgent(host: c, terminal: t) } else { unavailable }
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         }

@@ -159,11 +159,6 @@ struct Welcome: View {
                         fleet.panel = .discover
                     }
                 }
-                Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                option("Remote desktop", "display", "Mac, VNC or RDP") {
-                    fleet.panel = .desktop(computer?.id)
-                }
-                .accessibilityIdentifier("welcome-desktop")
             }
             .background(.ultraThinMaterial, in: .rect(cornerRadius: 23))
             .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(.primary.opacity(0.075)) }

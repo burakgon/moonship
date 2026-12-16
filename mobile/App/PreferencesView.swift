@@ -12,19 +12,6 @@ struct Connections: View {
     @State private var query = ""
     @State private var wide = false
 
-    private func portForwarding(_ host: Computer) -> some View {
-        Button {
-            fleet.panel = .forwards(host.id)
-        } label: {
-            HStack {
-                if !type.isAccessibilitySize {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                }
-                Text("Port forwarding").fixedSize(horizontal: false, vertical: true)
-            }.font(.body)
-        }
-    }
-
     // Keep discovery visible when the list contains computers. A full-width
     // form row for every shortcut pushed Connect below the sheet on iPad.
     private func shortcut(
@@ -59,12 +46,6 @@ struct Connections: View {
             if vertical { Divider().padding(.horizontal, 14) }
             shortcut("Find", "Find computers", "dot.radiowaves.left.and.right", id: "discover-computers") {
                 fleet.panel = .discover
-            }
-            if fleet.computers.contains(where: { $0.canInspectServices }) {
-                if vertical { Divider().padding(.horizontal, 14) }
-                shortcut("Servers", "Find development servers", "server.rack", id: "computer-servers") {
-                    fleet.panel = .servers(fleet.computers.filter { $0.canInspectServices }.map(\.id))
-                }
             }
         }
         .padding(.vertical, vertical ? 10 : 4)
@@ -185,21 +166,7 @@ struct Connections: View {
                 }
             }.accessibilityIdentifier("direct-settings")
         }
-        Button {
-            fleet.panel = .desktop(host.id)
-        } label: {
-            Label("Remote desktop", systemImage: "display").labelStyle(FormActionLabel())
-        }
-        .accessibilityIdentifier("connection-desktop")
-        if host.canRequestVideo {
-            Button {
-                fleet.panel = .live(host.id, nil)
-            } label: {
-                Label("Live screens", systemImage: "rectangle.on.rectangle").labelStyle(FormActionLabel())
-            }.accessibilityIdentifier("connection-live")
-        }
         if host.online {
-            if host.ssh != nil { portForwarding(host) }
             if host.profile.supportsStandby {
                 let state = host.standby.status
                 let title =
@@ -235,8 +202,6 @@ struct Connections: View {
                     }
                 }
             }.accessibilityIdentifier("connection-details")
-        } else if !host.forwards.isEmpty {
-            portForwarding(host)
         }
         Button("Edit computer", systemImage: "pencil") { fleet.panel = .computer(host.id) }
         if host.state != .login {
@@ -275,11 +240,6 @@ struct Connections: View {
             } else if filter.isEmpty {
                 Section {
                     shortcuts
-                    if fleet.computers.contains(where: \.hasForwardedPorts) {
-                        Button("Forwarded ports", systemImage: "point.3.connected.trianglepath.dotted") {
-                            fleet.panel = .forwardedPorts
-                        }.labelStyle(FormActionLabel()).accessibilityIdentifier("computer-forwards")
-                    }
                 }
             } else if hosts.isEmpty {
                 EmptySearch("No matching computers", text: $query, id: "computers")
@@ -321,7 +281,7 @@ struct Connections: View {
 }
 
 enum SettingsSection: String, CaseIterable {
-    case appearance, terminal, shortcuts, privacy, drafts, watch, workspace, about
+    case appearance, terminal, shortcuts, privacy, about
 
     var title: LocalizedStringKey {
         switch self {
@@ -329,9 +289,6 @@ enum SettingsSection: String, CaseIterable {
         case .terminal: "Terminal"
         case .shortcuts: "Shortcuts"
         case .privacy: "Privacy and alerts"
-        case .drafts: "Drafts"
-        case .watch: "Apple Watch"
-        case .workspace: "Workspace"
         case .about: "About Moonship"
         }
     }
@@ -342,9 +299,6 @@ enum SettingsSection: String, CaseIterable {
         case .terminal: "terminal"
         case .shortcuts: "keyboard"
         case .privacy: "lock"
-        case .drafts: "doc.text"
-        case .watch: "applewatch"
-        case .workspace: "rectangle.split.2x1"
         case .about: "info.circle"
         }
     }
@@ -413,8 +367,6 @@ struct PreferencesView: View {
                 }
                 Section("Shortcuts") {
                     Button("Key bar", systemImage: "keyboard") { fleet.panel = .keyBar }.id(SettingsSection.shortcuts)
-                    NavigationLink("Custom shortcuts") { Shortcuts() }
-                    NavigationLink("Drawn shortcuts") { GestureSettings() }
                 }
                 Section {
                     Toggle(
@@ -434,7 +386,6 @@ struct PreferencesView: View {
                                 }
                             })
                     ).id(SettingsSection.privacy)
-                    Button("Activity", systemImage: "waveform.path") { fleet.panel = .activity }
                     Toggle(
                         "Agent alerts",
                         isOn: Binding(
@@ -462,42 +413,10 @@ struct PreferencesView: View {
                         "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship."
                     ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                DraftSettings()
-                if PhoneWatch.supported {
-                    Section {
-                        Toggle("Apple Watch", isOn: $prefs.watch)
-                            .accessibilityIdentifier("watch-access").id(SettingsSection.watch)
-                    } footer: {
-                        Text(
-                            "While Moonship is open and unlocked, your paired watch can request agent updates and send replies you confirm. No SSH keys are shared."
-                        ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Section("Workspace") {
-                    Button("Computers", systemImage: "laptopcomputer") { fleet.panel = .connections }.id(
-                        SettingsSection.workspace)
-                    Button("Commands", systemImage: "command") { fleet.panel = .commands }
-                }
                 Section("About Moonship") {
                     ReleaseNotesLink().id(SettingsSection.about)
                     NavigationLink("Diagnostics") { DiagnosticsView() }
                     NavigationLink("Acknowledgements") { Acknowledgements() }
-                }
-            }
-            .sheetTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Settings sections", systemImage: "list.bullet") {
-                        ForEach(SettingsSection.allCases, id: \.self) { section in
-                            if section != .watch || PhoneWatch.supported {
-                                Button(section.title, systemImage: section.icon) {
-                                    withAnimation(reduceMotion ? nil : .snappy) {
-                                        reader.scrollTo(section, anchor: .top)
-                                    }
-                                }.accessibilityIdentifier("settings-" + section.rawValue)
-                            }
-                        }
-                    }.accessibilityIdentifier("settings-sections")
                 }
             }
         }

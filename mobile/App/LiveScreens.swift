@@ -86,10 +86,9 @@ struct LiveScreens: View {
                     Label("Connect with Direct", systemImage: "bolt.horizontal.circle")
                 } description: {
                     Text(
-                        "Pair with Moonship Direct to share a single window. For the whole desktop, use OpenScreens."
+                        "Pair with Moonship Direct to share a single window."
                     )
                 } actions: {
-                    desktop
                     if host.profile.route == nil && host.profile.mode == .moonship {
                         NavigationLink("Moonship Direct") { DirectSettings(host: host) }
                             .buttonStyle(.borderedProminent)
@@ -102,7 +101,7 @@ struct LiveScreens: View {
                     Text("Check Moonship Direct on the Mac and refresh the list.")
                 } actions: {
                     Button("Try again") { revision = UUID() }
-                    desktop
+
                 }
             } else if let catalog {
                 switch catalog.state {
@@ -112,10 +111,8 @@ struct LiveScreens: View {
                         Label("Window sharing is off", systemImage: "macwindow")
                     } description: {
                         Text(
-                            "Use OpenScreens for the desktop. To share one window, turn on screen sharing in Moonship Direct on the Mac."
+                            "To share one window, turn on screen sharing in Moonship Direct on the Mac."
                         )
-                    } actions: {
-                        desktop
                     }
                 case .permission:
                     ContentUnavailableView {
@@ -125,7 +122,7 @@ struct LiveScreens: View {
                             "On the Mac, allow Moonship Direct in Privacy & Security → Screen & System Audio Recording. No audio is captured."
                         )
                     } actions: {
-                        desktop
+
                     }
                 }
             } else {
@@ -140,18 +137,6 @@ struct LiveScreens: View {
                 }
             }
         }
-    }
-
-    private var desktop: some View {
-        Button {
-            fleet.panel = .desktop(host.id)
-        } label: {
-            Label("Open with OpenScreens", systemImage: "display")
-                .labelStyle(FormActionLabel()).frame(minHeight: 44)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(.primary).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityIdentifier("live-desktop")
     }
 
     private func sources(_ catalog: ScreenCatalog) -> some View {
@@ -221,7 +206,6 @@ struct LiveScreens: View {
                 EmptySearch("No matching screens", text: $search, id: "live")
                     .listRowInsets(.init()).listRowBackground(Color.clear)
             }
-            if term.isEmpty { Section { desktop } }
         }
         .listFilter("Find a window", text: $search, id: "live")
         .scrollDismissesKeyboard(.immediately)

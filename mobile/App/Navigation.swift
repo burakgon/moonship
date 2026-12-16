@@ -6,22 +6,7 @@ import UserNotifications
 /// Outside events can request navigation only. A terminal number can be
 /// reused after a Keeper restart, so don't route using the number alone.
 enum Destination: Hashable {
-    case activity, overview, commands
     case notification(String)
-
-    init(_ screen: LaunchScreen) {
-        switch screen {
-        case .terminals: self = .overview
-        case .commands: self = .commands
-        case .activity: self = .activity
-        }
-    }
-
-    init?(url: URL) {
-        let text = url.absoluteString.lowercased()
-        guard let screen = LaunchScreen.allCases.first(where: { $0.link?.absoluteString == text }) else { return nil }
-        self.init(screen)
-    }
 
     static func token(profile: Profile, id: TerminalID) -> String? {
         guard let keeper = profile.keeper else { return nil }
@@ -60,7 +45,8 @@ final class Incoming {
             return false
         }
         destination = nil
-        fleet.panel = .activity
+        fleet.panel = nil
+        fleet.compactColumn = .sidebar
         return true
     }
 }
@@ -70,7 +56,6 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        PageClip.cleanPreviousLaunch()
         StagedDocument.cleanPreviousLaunch()
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -81,7 +66,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     ) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         let token = response.notification.request.content.userInfo["target"] as? String
-        await MainActor.run { Incoming.shared.destination = token.map(Destination.notification) ?? .activity }
+        await MainActor.run { Incoming.shared.destination = token.map(Destination.notification) }
     }
 }
 
@@ -96,11 +81,7 @@ struct NavigationEvents: View {
             guard let pending, !Task.isCancelled, incoming.destination == pending, !fleet.finished, !fleet.locked else {
                 return
             }
-            switch pending {
-            case .activity: fleet.panel = .activity
-            case .overview: fleet.panel = .overview
-            case .commands: fleet.panel = .commands
-            case .notification(let token):
+            if case .notification(let token) = pending {
                 // On cold launch the verified sidebar may still be arriving.
                 let end = ContinuousClock.now + .seconds(4)
                 await Task.yield()

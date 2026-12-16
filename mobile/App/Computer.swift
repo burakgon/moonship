@@ -99,16 +99,9 @@ final class Computer: Identifiable {
         guard let documentID else { return nil }
         return selectedTerminal?.projectDrafts.first { $0.id == documentID && $0.inTab }
     }
-    // The compact stack and the split view do not share SwiftUI state.
-    // Keep the user's overview alive when the display switches between them.
-    let overview = TerminalZoom()
     var zoomed = false
     var roomForPanes = true
     var fullScreen = false
-    var floating: Terminal?
-    var minimized = false
-    var previewTooSmall = false
-    var floatingPosition = FloatingPosition()
     var limitedByPreview = false
     var fixedDivision = false
     var expanded = false
@@ -149,22 +142,6 @@ final class Computer: Identifiable {
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
 
-    // Same order as the drawer. Preview listeners belong to individual
-    // tabs, never to the list of manually opened forwards.
-    var previewPorts: [PreviewPort] {
-        let tabs = layout.ordered.flatMap { id -> [PreviewPort] in
-            guard let terminal = terminals[id] else { return [] }
-            return terminal.browser.pages.compactMap {
-                PreviewPort(page: $0, browser: terminal.browser, terminal: id)
-            }
-        }
-        return tabs
-            + standaloneBrowser.pages.compactMap {
-                PreviewPort(page: $0, browser: standaloneBrowser, terminal: nil)
-            }
-    }
-
-    var hasForwardedPorts: Bool { !forwards.isEmpty || !previewPorts.isEmpty }
     var shells = ShellLayout()
     private(set) var forwards = [PortForward]()
 
@@ -246,7 +223,6 @@ final class Computer: Identifiable {
 
     func toggleFullScreen(_ id: TerminalID) {
         guard terminals[id] != nil else { return }
-        if overview.visible { overview.interrupt(host: self, restoreKeyboard: true) }
         fullScreen.toggle()
         if selected == id {
             fitOnShow = true
@@ -914,7 +890,7 @@ final class Computer: Identifiable {
                 && profile.activeDirect == access && profile.installation == proof.device
                 && profile.keeper == proof.keeper && connectionAddresses == routes
                 && self.selected == selected && selectedTerminal === terminal && layout == savedLayout
-                && terminal.inputGeneration == revision && terminal.canType && !overview.visible
+                && terminal.inputGeneration == revision && terminal.canType
                 && visible.contains(selected) && visible.allSatisfy { terminals[$0]?.canSwitchStream == true }
         }
         guard eligible() else { return }
@@ -1223,7 +1199,6 @@ final class Computer: Identifiable {
         draft.inTab = true
         terminal.endKeyPresses()
         terminal.keyboard = false
-        terminal.drawing = false
         if terminal.isFinding { terminal.endFind() }
         fullScreen = false
         select(terminal.id, document: draft.id)
@@ -1252,7 +1227,6 @@ final class Computer: Identifiable {
             if let old = selectedTerminal {
                 if old.keyboard && Preferences.shared.keyBar.keepKeyboard { terminals[id]?.keyboard = true }
                 old.endKeyPresses()
-                old.drawing = false
                 old.keyboard = false
                 old.modifiers = 0
                 old.locked = 0
@@ -1300,17 +1274,13 @@ final class Computer: Identifiable {
                 selectedTerminal?.pasteReview = nil
                 selectionCheck?.cancel()
                 cancelUpgrade()
-                overview.interrupt(host: self)
                 waitingForGrid = nil
                 lostAt = nil
             }
         }
     }
     func reconcile() {
-        if let item = floating, terminals[item.id] !== item || selected == item.id { floating = nil }
-        var next = (showing && online) ? group?.ids ?? [] : []
-        let preview = !next.isEmpty && !minimized && !previewTooSmall && !background ? floatingPreview : nil
-        if let preview { next.append(preview.id) }
+        let next = (showing && online) ? group?.ids ?? [] : []
         for id in visible where !next.contains(id) {
             if profile.mode == .moonship { terminals[id]?.detach() } else { terminals[id]?.setPreviewOnly(false) }
         }
@@ -1320,7 +1290,7 @@ final class Computer: Identifiable {
             guard let terminal = terminals[id] else { continue }
             // An editor or transcript can keep the current snapshot, but
             // has no input responder or cell grid to claim the desktop size.
-            terminal.setPreviewOnly(editing || terminal === preview || terminal.showingChat)
+            terminal.setPreviewOnly(editing || terminal.showingChat)
             if profile.mode == .moonship { terminal.attach() } else { terminal.restoreSize() }
         }
         guard profile.mode == .moonship else { return }
@@ -1409,7 +1379,6 @@ final class Computer: Identifiable {
     }
 
     func disconnect(permanent: Bool = true) {
-        overview.interrupt(host: self)
         generation = UUID()
         userStopped = permanent
         link?.cancel()
@@ -1419,7 +1388,6 @@ final class Computer: Identifiable {
             requestDirect = false
             detail = nil
             directRetry = DirectRetry()
-            floating = nil
             closeForwards()
             lostAt = nil
             roundTrips = TimingSamples()
@@ -1489,8 +1457,6 @@ final class Computer: Identifiable {
         if !active {
             selectionCheck?.cancel()
             cancelUpgrade()
-            overview.interrupt(host: self)
-            for page in browsers.flatMap(\.pages) where page.inspectable { page.inspectable = false }
             waitingForGrid = nil
             lostAt = nil
             healthCheck?.cancel()
@@ -1502,7 +1468,6 @@ final class Computer: Identifiable {
             bridge?.pauseHeartbeat()
             focusChanged()
             standby.setVisible(false)
-            if floating != nil { reconcile() }
             for id in visible {
                 terminals[id]?.endKeyPresses()
                 terminals[id]?.releaseSize()
@@ -1580,3 +1545,5 @@ final class Computer: Identifiable {
         }
     }
 }
+
+enum InspectorTool: String { case changes, files }

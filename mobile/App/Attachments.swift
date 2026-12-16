@@ -71,13 +71,13 @@ struct PastedImage: Transferable {
 /// The agent protocol accepts text. Keep separate, removable references
 /// until Send, and always show the exact destination before uploading.
 struct ProjectSource: Equatable {
-    let computer: InboxTarget
+    let computer: TransferTarget
     let terminal: TerminalID
     let folder: Data
     let branch: Data?
 
     @MainActor init(_ host: Computer, _ source: Terminal) {
-        computer = InboxTarget(host)
+        computer = TransferTarget(host)
         terminal = source.id
         folder = Data(source.facts.folder.utf8)
         branch = source.workspaceBranch
@@ -149,7 +149,8 @@ struct ProjectMentions: View {
                     throw ProjectFileIssue.offline
                 }
                 let files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
-                let index = try await ProjectSearch.build(files.paths, recent: terminal.recentFiles.paths(in: files.key))
+                let index = try await ProjectSearch.build(
+                    files.paths, recent: terminal.recentFiles.paths(in: files.key))
                 guard !Task.isCancelled, target == source else { return }
                 listing = Listing(files: files, index: index, source: target)
             } catch {
@@ -244,7 +245,6 @@ struct ReviewedUpload {
 struct PreviewUploadButton: View {
     enum Source {
         case picture(Capture)
-        case movie(PageClip)
     }
 
     let source: Source
@@ -314,8 +314,6 @@ struct PreviewUploadButton: View {
                 switch source {
                 case .picture(let capture):
                     attachment = try Attachment.picture(capture)
-                case .movie(let clip):
-                    attachment = try await Attachment.read(clip.url)
                 }
                 guard host.fileSession === session else { throw BridgeFailure.disconnected }
                 pending = try ReviewedUpload(attachment, on: host, terminal: terminal)
@@ -502,7 +500,8 @@ struct DraftReferences: View {
                         }
                         .accessibilityLabel("Remove from draft")
                         .accessibilityHint(
-                            file.source == nil ? "The uploaded file stays on the computer." : "The file stays on the computer.")
+                            file.source == nil
+                                ? "The uploaded file stays on the computer." : "The file stays on the computer.")
                     }
                     .padding(.leading, 14).background(.quinary, in: .capsule)
                     .contextMenu {

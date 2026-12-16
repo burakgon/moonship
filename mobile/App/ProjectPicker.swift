@@ -121,7 +121,9 @@ struct ProjectPicker: View {
                 get: { draft != nil },
                 set: { shown in
                     if !shown {
-                        if let draft, !draft.inTab, !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+                        if let draft, !draft.inTab, !draft.retained {
+                            terminal.projectDrafts.removeAll { $0 === draft }
+                        }
                         draft = nil
                     }
                 })

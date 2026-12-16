@@ -9,20 +9,10 @@ import UserNotifications
 enum Panel: Identifiable {
     case settings
     case diagnostics
-    case activity
-    case agentInbox
-    case usage(UUID)
-    case savedChats(UUID)
     case computer(UUID?)
     case discover
     case pairing
-    case desktop(UUID?)
-    case servers([UUID])
-    case commands
-    case tools(UUID, TerminalID)
     case login(UUID)
-    case floating(UUID)
-    case overview
     case files(UUID, TerminalID)
     case project(UUID, TerminalID)
     case patch(UUID, TerminalID, InspectorPatch)
@@ -30,37 +20,24 @@ enum Panel: Identifiable {
     case changes(UUID, TerminalID)
     case workspaces(UUID, TerminalID)
     case newWorkspace(UUID, ProjectWorkspace?)
+    case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
-    case board(UUID)
-    case githubTasks(UUID)
-    case bots(UUID)
     case browser(UUID)
-    case simulators(UUID)
     case live(UUID, SharedSurface.Kind?)
-    case agentSetup(UUID)
-    case desktopTabs(UUID, TerminalID)
-    case agents(UUID, TerminalID)
-    case newConversation(UUID, TerminalID)
-    case agentTab(UUID, TerminalID)
+    case send(UUID, TerminalID)
     case compose(UUID, TerminalID)
     case rename(UUID, TerminalID)
     case close(UUID, TerminalID)
-    case history(UUID, TerminalID)
     case connections
-    case forwards(UUID)
-    case forwardedPorts
     case sessions(UUID, TerminalID?, Side?)
     case copyMode(UUID, TerminalID)
     case keyBar
-    case shortcuts
-    case reviewShortcut(UUID, TerminalID, UUID)
-    case open(UUID)
 
     enum Presentation { case sheet, fullScreen }
 
     var presentation: Presentation {
         switch self {
-        case .browser, .simulators, .desktopTabs, .live, .board, .githubTasks: .fullScreen
+        case .browser, .live: .fullScreen
         default: .sheet
         }
     }
@@ -80,7 +57,7 @@ enum Panel: Identifiable {
 @MainActor @Observable
 final class Fleet {
     var computers = [Computer]()
-    let mailbox = AgentMailbox()
+    var searchRequested = 0
     var focused: UUID?
     var current: Computer? { computers.first { $0.id == focused } }
     var currentTerminal: Terminal? { current?.selectedTerminal }
@@ -96,24 +73,16 @@ final class Fleet {
     }
 
     var pendingClose: DeferredClose?
-    @ObservationIgnored private var returnFromClose: Panel?
     var panel: Panel? {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
-            returnFromClose = nil
-            if case .close = panel {
-                switch oldValue {
-                case .overview, .tools: returnFromClose = oldValue
-                default: break
-                }
-            }
         }
     }
 
     func cancelCloseConfirmation() {
         guard case .close = panel else { return }
-        panel = returnFromClose
+        panel = nil
     }
     var notice: String?
     var compactColumn: NavigationSplitViewColumn = .sidebar {
@@ -159,7 +128,6 @@ final class Fleet {
     func shutdown() {
         guard !finished else { return }
         finished = true
-        mailbox.clear()
         cancelClose()
         authentication?.invalidate()
         authentication = nil
@@ -217,7 +185,7 @@ final class Fleet {
                 let wanted = requested != nil ? requested === host : (other == nil || host.profile.mode == .moonship)
                 if wanted && host.profile.automatic && host.state != .login { host.connect() }
             }
-            if let current, current.selected != nil, current.state != .login {
+            if requested?.selected != nil {
                 compactColumn = .detail
             }
             monitor.pathUpdateHandler = { [weak self] path in
@@ -452,7 +420,6 @@ final class Fleet {
     }
 
     func select(_ host: Computer, _ id: TerminalID) {
-        if host.overview.visible { host.overview.interrupt(host: host) }
         if host.terminals[id] != nil {
             host.select(id)
         } else {
@@ -485,7 +452,6 @@ final class Fleet {
                 target.disconnect()
                 target.state = .stopped(String(localized: "Select a verified SSH jump host."))
             }
-            mailbox.forget(host.id)
             computers.removeAll { $0 === host }
             if host.id == focused {
                 focused = nil

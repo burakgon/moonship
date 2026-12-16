@@ -180,17 +180,6 @@ struct TypeSettings: Equatable, Codable {
     }
 }
 
-struct Shortcut: Equatable, Codable, Identifiable {
-    var id = UUID()
-    var label: String
-    var text: String
-    var enter = false
-    var sequence: [KeyChord]?
-    var pinned: Bool?
-    var digit: Int?
-    var runOnKey: Bool?
-}
-
 @MainActor @Observable
 final class Preferences {
     static let shared = Preferences()
@@ -202,10 +191,7 @@ final class Preferences {
         var haptics = true
         var lock = false
         var alerts = false
-        var watch: Bool?
         var draftGeneration: UUID?
-        var gestures: [GestureBinding]?
-        var shortcuts = [Shortcut(label: "git", text: "git status --short"), Shortcut(label: "pwd", text: "pwd")]
     }
     private var values: Values {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: "preferences") }
@@ -245,21 +231,9 @@ final class Preferences {
         get { values.alerts }
         set { values.alerts = newValue }
     }
-    var watch: Bool {
-        get { values.watch == true }
-        set { values.watch = newValue }
-    }
     var draftGeneration: UUID? {
         get { values.draftGeneration }
         set { values.draftGeneration = newValue }
-    }
-    var shortcuts: [Shortcut] {
-        get { values.shortcuts }
-        set { values.shortcuts = newValue }
-    }
-    var gestures: [GestureBinding] {
-        get { values.gestures ?? GestureBinding.defaults }
-        set { values.gestures = newValue }
     }
     var themes: [Theme] { [.dark, .light, .oled] + [custom].compactMap { $0 } }
     func theme(for scheme: ColorScheme) -> Theme {

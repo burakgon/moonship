@@ -72,18 +72,16 @@ final class Browser {
         var horizontal: Bool { self == .right || self == .left }
         var leading: Bool { self == .top || self == .left }
     }
+    static var full: BridgeFailure { .remote(String(localized: "Close a browser tab to make room.")) }
     nonisolated static let pageLimit = 24
     var dock: Dock = .right
     var visibleDock: Dock?
     var dockedTo: TerminalID?
     var share: Double = 0.48
     var pages = [Page]()
-    var selected: UUID? {
-        willSet { if newValue != selected { current?.recorder.stop() } }
-    }
+    var selected: UUID?
     var current: Page? { pages.first { $0.id == selected } }
     var closed = [URL]()
-    var instruction: Instruction?
     var reopening: URL?
     var pending: Site?
     var replacePending: UUID?
@@ -257,7 +255,6 @@ final class Browser {
         dockedTo = nil
         replacePending = nil
         closed = []
-        instruction = nil
         reopening = nil
         pending = nil
         failure = nil
@@ -273,13 +270,11 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let forward: PortForward?
     private(set) var stopped = false
     var capture: Capture?
-    let recorder = PageRecorder()
     var title = ""
     @ObservationIgnored private var webObservations = [NSKeyValueObservation]()
     var displayURL: URL?
     var loading = false
     var failure: String?
-    var inspectable = false { didSet { web.isInspectable = inspectable } }
     var desktop = false
     var viewport: CGFloat = 0
     var zoom: CGFloat = 1 { didSet { web.pageZoom = zoom } }
@@ -288,7 +283,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     var newTab: ((URL) -> Void)?
     var address: String { (displayURL ?? site.url).absoluteString }
 
-    init(site: Site, forward: PortForward?, settings: SavedPage? = nil) throws {
+    init(site: Site, forward: PortForward?) throws {
         guard site.loopback == (forward != nil) else { throw BridgeFailure.disconnected }
         self.site = site
         self.forward = forward
@@ -297,12 +292,6 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         configuration.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
-        if let settings {
-            viewport = settings.viewport
-            desktop = settings.desktop
-            zoom = settings.zoom
-            web.pageZoom = zoom
-        }
         web.navigationDelegate = self
         web.uiDelegate = self
         // Titles may arrive after didFinish. History API navigation can
@@ -347,8 +336,6 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     func stop() {
         guard !stopped else { return }
         stopped = true
-        inspectable = false
-        recorder.discard()
         capture = nil
         forward?.onExpired = nil
         webObservations.removeAll()
@@ -421,7 +408,6 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        inspectable = false
         loading = true
         failure = nil
         update()

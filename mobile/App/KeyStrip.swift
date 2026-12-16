@@ -56,8 +56,6 @@ struct KeyStrip: View {
         HStack(spacing: 2) {
             if let host = terminal.host {
                 Menu {
-                    Button("Draw shortcut", systemImage: "scribble.variable") { terminal.drawing = true }
-                        .accessibilityIdentifier("draw-shortcut")
                     Button("Compose", systemImage: "square.and.pencil") { fleet.panel = .compose(host.id, terminal.id) }
                     Button("Insert file or photo", systemImage: "paperclip") {
                         fleet.panel = .files(host.id, terminal.id)
@@ -75,10 +73,6 @@ struct KeyStrip: View {
                     }
                     Button("Preview a site", systemImage: "globe") { fleet.panel = .browser(host.id) }
                     Divider()
-                    ForEach(preferences.shortcuts) { shortcut in
-                        Button(shortcut.label) { terminal.run(shortcut) }
-                    }
-                    Button("Edit shortcuts", systemImage: "slider.horizontal.3") { fleet.panel = .shortcuts }
                     Button("Key bar", systemImage: "keyboard") { fleet.panel = .keyBar }
                         .accessibilityIdentifier("edit-key-bar")
                     Menu("Terminal history") {
@@ -232,16 +226,6 @@ struct KeyStrip: View {
     }
 
     @ViewBuilder private func primary(_ width: CGFloat) -> some View {
-        ForEach(preferences.shortcuts.filter { $0.pinned == true }) { shortcut in
-            Button {
-                terminal.run(shortcut)
-                haptic()
-            } label: {
-                tile(
-                    Text(verbatim: shortcut.label).font(.system(.subheadline, design: .monospaced, weight: .medium)),
-                    active: true)
-            }.accessibilityHint(shortcut.description)
-        }
         keyList(left: true, width: width)
     }
     private func secondary(_ width: CGFloat) -> some View {
@@ -253,12 +237,6 @@ struct KeyStrip: View {
             let label = StripKeyLabel(key: key, symbols: layout.symbols)
             Group {
                 switch key {
-                case .draw:
-                    Button {
-                        terminal.drawing = true
-                    } label: {
-                        label.frame(width: width, height: max(44, keyHeight - 5)).contentShape(.rect)
-                    }
                 case .code(let code):
                     Button {
                         guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
