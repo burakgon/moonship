@@ -1,6 +1,8 @@
 //! Drive the native window through the same pointer and keyboard path as a user.
 use super::*;
 
+#[path = "attention.rs"]
+mod attention;
 #[path = "computers.rs"]
 mod computers;
 #[path = "conversations.rs"]
@@ -204,6 +206,44 @@ fn github_fixture(host: &Client) {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+/// Another Terminal of a project, behind the one in front.
+fn another(host: &Client, title: &str) -> String {
+    let front = host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("focus ").map(str::to_owned));
+    let id = terminal_in(host, "Orbit", title);
+    if let Some(front) = front {
+        host.ok(&["focus", &front]);
+    }
+    id
+}
+
+/// Two Terminals in one project, the first one in front, and a file open
+/// over it with words that are not saved.
+fn with_a_draft(host: &Client) -> App {
+    github_fixture(host);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Kept\n").unwrap();
+    host.ok(&["focus", "1"]);
+    another(host, "Server");
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1460 840");
+    see(&mut app, "\ntab 2 ");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 1 ");
+    app.ask("commit Draft ");
+    see(&mut app, "files-lines 1 1 2 true");
+    app
+}
+
+/// The draft is as it was left, in front or in its tab.
+#[track_caller]
+fn keeps_the_draft(host: &Client, app: &mut App) {
+    app.click("file-tab notes.txt");
+    see(app, "files-lines ");
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim(), "ok Draft Kept\\n");
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Kept\n");
 }
 
 #[test]

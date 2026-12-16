@@ -1699,18 +1699,9 @@ impl Viewer {
                 Some(command) => {
                     // Every other command puts the cards away: the one
                     // that asks, and the one the user opened.
-                    self.put_away_closing(view);
-                    let asked = self.hooking.is_some();
-                    self.put_away_hook(view);
+                    let switching = self.switching.is_some();
                     let palette = self.switching.as_ref().is_some_and(|s| s.commands);
-                    let switching = self.switching.take().is_some();
-                    let in_front = asked | switching | self.renaming.take().is_some() | self.screen.is_some();
-                    if self.screen.is_some() {
-                        self.toggle_settings(view);
-                    }
-                    if in_front {
-                        view.request_frame();
-                    }
+                    let in_front = self.put_away_cards(view);
                     match command {
                         // Close Terminal closes what is in front, as ⌘W
                         // closes a Settings window and not the window
@@ -2430,6 +2421,23 @@ impl Viewer {
         }
     }
 
+    /// Puts the cards away: the one that asks, and the one the user opened.
+    /// Whether one of them, or the question about a hook, was in front.
+    fn put_away_cards(&mut self, view: View) -> bool {
+        let in_front = self.hooking.is_some() || self.switching.is_some() || self.renaming.is_some() || self.screen.is_some();
+        self.put_away_closing(view);
+        self.put_away_hook(view);
+        self.switching = None;
+        self.renaming = None;
+        if self.screen.is_some() {
+            self.toggle_settings(view);
+        }
+        if in_front {
+            view.request_frame();
+        }
+        in_front
+    }
+
     /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
     /// when Claude Code is there without the hook and no other card shows:
     /// once the Core has told the Sidebar, which only the App's own window
@@ -2894,6 +2902,12 @@ impl Viewer {
             view.bring_forward();
         }
         if let Some(token) = id {
+            // Asked for from outside the window, it shows whatever was in
+            // front, as with a command that goes to a Terminal.
+            self.put_away_cards(view);
+            self.computers = None;
+            self.notes = None;
+            self.set_aside();
             if let Some(entry) = self.delivered.get(&token) {
                 self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {
