@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_to_end">Go to the end</string>
+    <string name="chat_worked">Worked for %1$s</string>
+    <string name="chat_worked_plain">Worked</string>
+    <string name="chat_opened">Open</string>
+    <string name="chat_folded">Folded</string>
+    <string name="chat_seconds">%1$d s</string>
+    <string name="chat_minutes">%1$d m %2$d s</string>
+    <string name="chat_hours">%1$d h %2$d m</string>
+    <string name="chat_thought">Thought</string>
+    <string name="chat_for">for %1$s</string>
+    <string name="chat_exit">exit %1$d</string>
+    <string name="chat_failed">failed</string>
+    <string name="chat_stopped">stopped</string>
+    <string name="chat_refused">refused</string>
+    <string name="chat_passed">%1$d passed</string>
+    <string name="chat_earlier">%1$s earlier</string>
+    <string name="chat_plan_of">%1$d of %2$d</string>
+    <string name="chat_unsure">It may have arrived.</string>
+    <string name="chat_send_again">Send Again</string>
+    <string name="chat_not_sent">Not sent.</string>
+    <string name="chat_allowed">Allowed</string>
+    <string name="chat_denied">Not allowed</string>
+    <string name="chat_ask_gone">No longer asked</string>
+    <string name="chat_you">you, %1$s</string>
+    <string name="chat_on_phone">on the phone</string>
+    <string name="chat_on_tablet">on the tablet</string>
+    <string name="chat_lost">%1$s ended in the middle of its work.</string>
+    <string name="chat_lost_more">What it did so far is kept. Your next message starts it again.</string>
+    <plurals name="chat_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="chat_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+    <plurals name="chat_more_lines">
+        <item quantity="one">%1$d more line</item>
+        <item quantity="other">%1$d more lines</item>
+    </plurals>
+    <plurals name="chat_run_read">
+        <item quantity="one">read %1$d file</item>
+        <item quantity="other">read %1$d files</item>
+    </plurals>
+    <plurals name="chat_run_search">
+        <item quantity="one">searched %1$d time</item>
+        <item quantity="other">searched %1$d times</item>
+    </plurals>
+    <plurals name="chat_run_edit">
+        <item quantity="one">edited %1$d file</item>
+        <item quantity="other">edited %1$d files</item>
+    </plurals>
+    <plurals name="chat_run_run">
+        <item quantity="one">ran %1$d command</item>
+        <item quantity="other">ran %1$d commands</item>
+    </plurals>
+    <plurals name="chat_run_fetch">
+        <item quantity="one">read %1$d page</item>
+        <item quantity="other">read %1$d pages</item>
+    </plurals>
+    <plurals name="chat_run_thought">
+        <item quantity="one">thought %1$d time</item>
+        <item quantity="other">thought %1$d times</item>
+    </plurals>
+    <plurals name="chat_run_other">
+        <item quantity="one">%1$d more step</item>
+        <item quantity="other">%1$d more steps</item>
+    </plurals>
+</resources>

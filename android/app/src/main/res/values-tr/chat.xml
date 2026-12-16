@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_to_end">Sona git</string>
+    <string name="chat_worked">%1$s çalıştı</string>
+    <string name="chat_worked_plain">Çalıştı</string>
+    <string name="chat_opened">Açık</string>
+    <string name="chat_folded">Kapalı</string>
+    <string name="chat_seconds">%1$d sn</string>
+    <string name="chat_minutes">%1$d dk %2$d sn</string>
+    <string name="chat_hours">%1$d sa %2$d dk</string>
+    <string name="chat_thought">Düşündü</string>
+    <string name="chat_for">%1$s</string>
+    <string name="chat_exit">çıkış %1$d</string>
+    <string name="chat_failed">başarısız</string>
+    <string name="chat_stopped">durduruldu</string>
+    <string name="chat_refused">reddedildi</string>
+    <string name="chat_passed">%1$d geçti</string>
+    <string name="chat_earlier">%1$s önce</string>
+    <string name="chat_plan_of">%1$d / %2$d</string>
+    <string name="chat_unsure">Ulaşmış olabilir.</string>
+    <string name="chat_send_again">Yeniden Gönder</string>
+    <string name="chat_not_sent">Gönderilmedi.</string>
+    <string name="chat_allowed">İzin verildi</string>
+    <string name="chat_denied">İzin verilmedi</string>
+    <string name="chat_ask_gone">Artık sorulmuyor</string>
+    <string name="chat_you">siz, %1$s</string>
+    <string name="chat_on_phone">telefonda</string>
+    <string name="chat_on_tablet">tablette</string>
+    <string name="chat_lost">%1$s işinin ortasında durdu.</string>
+    <string name="chat_lost_more">Şimdiye kadar yaptıkları duruyor. Bir sonraki mesajınız onu yeniden başlatır.</string>
+    <plurals name="chat_files">
+        <item quantity="one">%1$d dosya</item>
+        <item quantity="other">%1$d dosya</item>
+    </plurals>
+    <plurals name="chat_results">
+        <item quantity="one">%1$d sonuç</item>
+        <item quantity="other">%1$d sonuç</item>
+    </plurals>
+    <plurals name="chat_more_lines">
+        <item quantity="one">%1$d satır daha</item>
+        <item quantity="other">%1$d satır daha</item>
+    </plurals>
+    <plurals name="chat_run_read">
+        <item quantity="one">%1$d dosya okudu</item>
+        <item quantity="other">%1$d dosya okudu</item>
+    </plurals>
+    <plurals name="chat_run_search">
+        <item quantity="one">%1$d kez aradı</item>
+        <item quantity="other">%1$d kez aradı</item>
+    </plurals>
+    <plurals name="chat_run_edit">
+        <item quantity="one">%1$d dosyayı düzenledi</item>
+        <item quantity="other">%1$d dosyayı düzenledi</item>
+    </plurals>
+    <plurals name="chat_run_run">
+        <item quantity="one">%1$d komut çalıştırdı</item>
+        <item quantity="other">%1$d komut çalıştırdı</item>
+    </plurals>
+    <plurals name="chat_run_fetch">
+        <item quantity="one">%1$d sayfa okudu</item>
+        <item quantity="other">%1$d sayfa okudu</item>
+    </plurals>
+    <plurals name="chat_run_thought">
+        <item quantity="one">%1$d kez düşündü</item>
+        <item quantity="other">%1$d kez düşündü</item>
+    </plurals>
+    <plurals name="chat_run_other">
+        <item quantity="one">%1$d adım daha</item>
+        <item quantity="other">%1$d adım daha</item>
+    </plurals>
+</resources>

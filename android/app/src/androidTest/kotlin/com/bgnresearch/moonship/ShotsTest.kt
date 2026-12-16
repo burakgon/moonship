@@ -6,6 +6,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import kotlinx.coroutines.launch
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.swipeDown
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
@@ -209,6 +211,65 @@ internal class ShotsTest : ProjectClient() {
         waitFor("opened", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr?.number == 129 }
         Thread.sleep(900)
         capture("opened-$theme")
+    }
+
+    /** The chat of the drawings, played by `moonship chat --play`: reading it. */
+    private fun chat(name: String): ChatRoom {
+        val id = open(name)
+        val room = ui.runOnUiThread {
+            val host = fleet.selected!!
+            val terminal = host.projects.listing.workspaces.first { it.id == id }.terminals.first { host.sidebar.chats[it] != null }
+            host.select(terminal)
+            host.chat(terminal)!!
+        }
+        waitFor("the chat", 30_000) { room.ready && room.items.isNotEmpty() }
+        return room
+    }
+
+    @Test fun chatReading() {
+        home()
+        val room = chat("Skip idle frames")
+        // The play holds at the approval; what came before it is drawn.
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        Thread.sleep(1_200)
+        capture("chat-working-$theme")
+        ui.onNodeWithTag("chat-list").performScrollToKey("fi2")
+        ui.onNodeWithTag("fold-i2").performClick()
+        Thread.sleep(600)
+        capture("chat-turn-open-$theme")
+        ui.onNodeWithTag("chat-list").performScrollToKey("si6")
+        ui.onNodeWithTag("step-i6").performClick()
+        Thread.sleep(600)
+        capture("chat-diff-$theme")
+        ui.onNodeWithTag("chat-list").performScrollToKey("fi2")
+        ui.onNodeWithTag("fold-i2").performClick()
+        ui.onNodeWithTag("chat-list").performScrollToKey("si19")
+        ui.onNodeWithTag("step-i19").performClick()
+        Thread.sleep(600)
+        capture("chat-output-$theme")
+        // Answered elsewhere: the card closes, the play goes on to the question, then to the limit.
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
+        waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
+        Thread.sleep(1_500)
+        capture("chat-limit-$theme")
+        ui.runOnUiThread {
+            android.util.Log.i("ChatShots", "phase=${room.state?.phase} rows=" + room.items.takeLast(5).joinToString { "${it.kind}:${it.id}:${it.state}:${it.json.optString("end")}" })
+        }
+    }
+
+    @Test fun chatLong() {
+        home()
+        val room = chat("Read a long chat")
+        waitFor("the whole play", 30_000) { room.items.any { it.id == "i3000" } || room.items.size >= 40 }
+        Thread.sleep(1_500)
+        capture("chat-long-$theme")
+        // Older items come in while scrolling up, and what is in view stays.
+        repeat(6) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f, durationMillis = 120) } }
+        waitFor("older items", 20_000) { room.items.size > 100 }
+        Thread.sleep(1_000)
+        capture("chat-older-$theme")
     }
 
     @Test fun browser() {
