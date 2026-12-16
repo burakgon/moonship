@@ -557,12 +557,12 @@ impl Computers {
             if pressable {
                 spots.push((Spot::Row(machine.name.clone()), r));
             }
-            // The drawing keeps them ten points off the edge.
-            let mut end = card.x + card.width - px(PAD + 10.);
+            // The drawing keeps them ten points off the edge, and a button
+            // in the same column on a row without a menu.
+            let end = card.x + card.width - px(PAD + 10. + 28. + 6.);
             if pressable {
-                let more = Rect { x: end - px(28.), y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) };
+                let more = Rect { x: end + px(6.), y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) };
                 spots.push((Spot::More(machine.name.clone()), more));
-                end = more.x - px(6.);
             }
             if let Some((_, label)) = machine.link.choice() {
                 let width = wide(Style::Tab, label, scale) + px(24.);
