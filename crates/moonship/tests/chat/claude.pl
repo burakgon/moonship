@@ -57,6 +57,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $line =~ s/[\r\n]+$//;
         next if $line eq '';
         exit 0 if $line eq '/exit';
+        # What its hooks tell Moonship: `status working` and the like.
+        if ($line =~ /^status (\w+)(?: (.+))?$/) { print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\told\n"; next }
         $n++;
         open my $t, '>>', $file;
         print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";

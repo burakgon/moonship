@@ -73,3 +73,31 @@ fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
     assert!(chat.contains(&format!("--resume {session}")) && chat.contains("-p "), "{chat}");
     assert!(!Command::new("kill").args(["-0", &terminal_agent]).stderr(Stdio::null()).status().unwrap().success());
 }
+
+#[test]
+fn an_agent_at_work_or_asking_in_a_terminal_is_never_cut_off_to_go_on_as_a_chat() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let tell = |status: &str, n: usize| {
+        ms.ok(&["write", &id, &format!("status {status}\r")]);
+        ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.trim() == "told").count() == n);
+    };
+    let agent = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    let lives = || Command::new("kill").args(["-0", &agent]).stderr(Stdio::null()).status().unwrap().success();
+    let refused = |why: &str| {
+        let tried = ms.run(&["chat", "continue", &id]);
+        assert!(!tried.status.success() && String::from_utf8_lossy(&tried.stderr).contains(why), "{tried:?}");
+        assert!(lives() && ms.ok(&["layout"]).contains(&format!("tab {id}\n")), "it was cut off");
+    };
+    tell("working", 1);
+    refused("Claude Code is working: stop it first.");
+    tell("blocked kind=permission", 2);
+    refused("Claude Code asks something: answer it first.");
+    // Done, it goes on as a chat.
+    tell("done", 3);
+    let new = ms.ok(&["chat", "continue", &id]).trim().to_owned();
+    assert_ne!(new, id);
+    assert!(!ms.ok(&["layout"]).contains(&format!("tab {id}\n")));
+}
