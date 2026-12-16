@@ -453,7 +453,7 @@ impl Files {
             }
             self.ask(&mut c, b);
         }
-        if let Some(question) = &self.question {
+        if let Some((question, _)) = &self.question {
             cursor = None;
             c.hits.clear();
             question.draw(self.window, b.scale, t, c.p.marks);
@@ -471,7 +471,7 @@ impl Files {
             "editor"
         };
         let mut out = format!("files {} {} {mode} {:?}\n", self.id, b.panel, self.dialog);
-        if let Some(question) = &self.question {
+        if let Some((question, _)) = &self.question {
             let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root);
             let _ = writeln!(out, "file-destination {} {} {}", visible(self.connection.name()), visible(root), visible(self.path().unwrap_or("")));
             out.push_str(&question.places(self.window, s));

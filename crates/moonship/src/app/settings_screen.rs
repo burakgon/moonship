@@ -3,8 +3,9 @@
 //! its own line and no other, as a person would write it, and the window
 //! behind shows it. What a new Terminal runs and where it starts are typed:
 //! what a field says is kept when it loses the keyboard, on Return and when
-//! the card closes. What the settings would not take is said in red under
-//! its row, as is what is wrong in the file.
+//! the card closes; Escape leaves it as its setting was. What the settings
+//! would not take is said in red under its row, as is what is wrong in the
+//! file.
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -199,9 +200,9 @@ fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 
-/// How a key leaves a field: Return and Tab stay while what it says cannot
-/// be kept; Escape, a click elsewhere and closing the card let it go when
-/// they come again after that was said.
+/// How a field is left keeping what it says: Return and Tab stay while
+/// that cannot be kept; a click elsewhere and closing the card let it go
+/// when they come again after that was said. Escape keeps nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leave {
     Stay,
@@ -733,8 +734,15 @@ impl SettingsScreen {
                 return Answer::default();
             }
             let leave = match key.code {
-                0x35 if key.repeat => return Answer::default(),
-                0x35 => Leave::Go,
+                // Escape goes back a step: the field is left as its
+                // setting was, a way out of what was half typed.
+                0x35 => {
+                    if !key.repeat {
+                        self.typing = None;
+                        (self.refused, self.told) = (None, None);
+                    }
+                    return Answer::default();
+                }
                 0x24 | 0x4c | 0x30 => Leave::Stay,
                 _ => {
                     if field.edit_key(view, key) {
