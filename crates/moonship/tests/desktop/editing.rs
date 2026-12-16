@@ -290,12 +290,12 @@ fn finding_in_a_terminal_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn quick_open_answers_the_keys_text_has_everywhere() {
+fn search_answers_the_keys_text_has_everywhere() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 25");
-    until(|| app.scene().contains("switcher card "));
-    check(&mut app, "Quick open", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+    see(&mut app, "picker card ");
+    check(&mut app, "Search", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
 /// Selects to the start of a line of text, with a key that only text has:
@@ -320,7 +320,7 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
         ("the tree", 0, "explorer find"),
         ("a new workspace", 81, ""),
         ("a new computer", 62, "add computer"),
-        ("Open File", 72, ""),
+        ("Search", 25, ""),
         ("a review", 67, "change search"),
     ] {
         if command != 0 {
@@ -391,21 +391,6 @@ fn a_terminal_keeps_its_keys_beside_a_file() {
         app.ask("commit y");
         until(|| host.ok(&["read", "1"]).contains("^A^N^Exy"));
     }
-}
-
-/// ⌃N and ⌃P go through a list as they go through lines.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_list_that_text_filters_is_gone_through_from_its_field() {
-    let host = Client::new();
-    let mut app = start(&host);
-    app.ask("command 72");
-    until(|| app.scene().contains("file pick 0 "));
-    app.ask("commit txt");
-    until(|| app.scene().contains("file pick 1 ") && !app.scene().contains("file pick 2 "));
-    press(&mut app, CONTROL, (0x2d, "n"));
-    press(&mut app, 0, RETURN);
-    until(|| app.scene().contains("file-tab plan.txt "));
 }
 
 /// Command on a Mac, Control on Linux.
@@ -697,17 +682,13 @@ fn a_search_in_copy_mode_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
+fn a_list_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 57");
-    until(|| app.scene().contains("switcher card "));
-    let says = |app: &mut App| said_in(&app.scene(), "switcher card ");
-    let chosen = |app: &mut App| {
-        let scene = app.scene();
-        let row = scene.lines().find(|line| line.starts_with("choice ") && line.ends_with(" chosen")).unwrap();
-        row.split(' ').nth(1).unwrap().to_string()
-    };
+    see(&mut app, "picker card ");
+    let says = |app: &mut App| said_in(&app.scene(), "picker card ");
+    let chosen = |app: &mut App| app.picks().into_iter().find_map(|row| row.strip_prefix('*').map(str::to_owned)).unwrap();
     // Goes to an end of the rows, where a step further changes nothing.
     let goes = |app: &mut App, (held, key): (usize, Press), further: Press| {
         let before = chosen(app);
@@ -736,6 +717,13 @@ fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     press(&mut app, 0, RIGHT);
     assert_eq!((says(&mut app), chosen(&mut app)), ("t|e".into(), second.clone()));
     assert_ne!(second, first);
+    // On a Mac ⌃N and ⌃P go through a list as they go through lines.
+    if cfg!(target_os = "macos") {
+        press(&mut app, CONTROL, (0x23, "p"));
+        assert_eq!(chosen(&mut app), first);
+        press(&mut app, CONTROL, (0x2d, "n"));
+        assert_eq!(chosen(&mut app), second);
+    }
     press(&mut app, 0, BACKSPACE);
     assert_eq!(says(&mut app), "|e");
     let first = chosen(&mut app);
@@ -746,21 +734,22 @@ fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     app.ask("select-all");
     assert_eq!(says(&mut app), "[e]");
     app.ask("commit new term");
-    click_in(&mut app, "switcher card ", (37, 40), 1);
+    click_in(&mut app, "picker card ", (94, 54), 1);
     assert_eq!(says(&mut app), "|new term");
-    click_in(&mut app, "switcher card ", (50, 40), 2);
+    click_in(&mut app, "picker card ", (104, 54), 2);
     assert_eq!(says(&mut app), "[new] term");
     assert_eq!(copied(&mut app), "new");
     app.ask("commit open");
     assert_eq!(says(&mut app), "open| term");
     // A drag that ends over a row does not run it.
-    let [x, y, ..] = rect_of(&app.scene(), "switcher card ");
-    app.ask(&format!("mouse down 0 {} {} 1", x + 37, y + 40));
-    app.ask(&format!("mouse drag 0 {} {} 1", x + 600, y + 140));
-    app.ask(&format!("mouse up 0 {} {} 1", x + 600, y + 140));
+    let [x, y, ..] = rect_of(&app.scene(), "picker card ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 94, y + 54));
+    app.ask(&format!("mouse drag 0 {} {} 1", x + 600, y + 160));
+    app.ask(&format!("mouse up 0 {} {} 1", x + 600, y + 160));
     assert_eq!(says(&mut app), "[open term]");
     press(&mut app, 0, ESCAPE);
-    assert!(!app.scene().contains("switcher card "));
+    press(&mut app, 0, ESCAPE);
+    assert!(!app.scene().contains("picker card "));
 }
 
 /// Writes a text, cuts it and writes another: the one cut is what Copy
@@ -813,7 +802,7 @@ fn cut_takes_what_is_selected_out_of_every_card() {
     for (place, command, shows) in [
         ("finding in a terminal", 8, "find bar "),
         ("a name", 44, "rename card "),
-        ("Quick open", 25, "switcher card "),
+        ("Search", 25, "picker card "),
         ("a setting", 1, "setting command "),
     ] {
         app.ask(&format!("command {command}"));
@@ -823,6 +812,9 @@ fn cut_takes_what_is_selected_out_of_every_card() {
             until(|| app.scene().contains("field command "));
         }
         cuts(&mut app, place);
-        press(&mut app, 0, ESCAPE);
+        // Search is cleared by the first Escape.
+        for _ in 0..if place == "Search" { 2 } else { 1 } {
+            press(&mut app, 0, ESCAPE);
+        }
     }
 }

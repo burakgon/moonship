@@ -42,7 +42,7 @@ fn reading_release_notes_keeps_the_active_editor_and_blocks_input_behind_it() {
     let host = Client::new();
     let mut app = start(&host);
     app.ask("resize 820 620");
-    app.click("button notice");
+    app.ask("command 80"); // What's New
     assert!(app.scene().contains("notes installed "));
     app.ask("commit hidden");
     app.ask("resize 389 470");
@@ -81,135 +81,74 @@ fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell(
 }
 
 #[test]
-fn quick_open_by_project_or_branch_offers_the_last_draft_and_the_shell_separately() {
+fn search_by_project_or_branch_leads_back_to_the_draft_and_by_number_to_its_shell() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("workspace local.Atlas");
-    until(|| app.scene().contains("pane 2 "));
     app.ask("resize 820 620");
-    for query in ["Orbit", "notes.txt", "main"] {
-        app.ask("go-to-terminal");
-        let empty = app.scene();
-        assert!(!empty.contains("choice document-"), "{empty}");
-        app.ask(&format!("commit {query}"));
-        let choices = app.scene();
-        assert!(
-            choices
-                .lines()
-                .any(|l| l.starts_with("choice document-") && l.ends_with("chosen")),
-            "{choices}"
-        );
-        if query != "notes.txt" {
-            assert!(choices.contains("choice 1 "), "{choices}");
-        }
-        if query != "main" {
-            send_key(&mut app, 0x35, 0);
-            assert!(app.scene().contains("pane 2 "));
-        }
+    for words in ["Orbit", "main"] {
+        app.click("workspace local.Atlas");
+        see(&mut app, "\npane 2 ");
+        app.search(words);
+        app.pick("Orbit | main");
+        see(&mut app, "files-lines 1 1 1 true");
     }
-    send_key(&mut app, 0x24, 0);
-    continue_editing(&host, &mut app);
     app.ask("command 45"); // Back
-    until(|| app.scene().contains("pane 2 "));
-}
-
-#[test]
-fn quick_open_by_terminal_number_keeps_the_explicit_shell_target() {
-    let host = Client::new();
-    let mut app = start(&host);
-    app.click("workspace local.Atlas");
-    until(|| app.scene().contains("pane 2 "));
-    app.ask("go-to-terminal");
-    app.ask("commit Orbit #1");
-    let choices = app.scene();
-    assert!(
-        !choices.contains("choice document-") && choices.contains("choice 1 "),
-        "{choices}"
-    );
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("pane 1 "));
+    see(&mut app, "\npane 2 ");
+    app.search("#1");
+    app.pick("cat | Orbit");
+    see(&mut app, "\npane 1 ");
+    assert!(!app.scene().contains("files-lines "), "{}", app.scene());
     app.ask("commit -shell");
     until(|| host.ok(&["read", "1"]).trim() == "shell-draft-shell");
-    assert_eq!(
-        std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(),
-        "Original"
-    );
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Original");
+    app.click("file-tab notes.txt");
+    see(&mut app, "files-lines 1 1 1 true");
 }
 
 #[test]
-fn quick_open_by_branch_returns_to_the_last_active_tab_without_hiding_the_others() {
+fn search_by_branch_returns_to_the_tab_used_last() {
     let host = Client::new();
     github_fixture(&host);
     terminal_in(&host, "Orbit", "Build");
     terminal_in(&host, "Atlas", "Other");
     host.ok(&["focus", "2"]);
     let mut app = App::start(&host, &["app", "--control"]);
-    until(|| app.scene().contains("workspace local.Atlas ") && app.scene().contains("pane 2 "));
+    until(|| app.row("local.Atlas").is_some() && app.scene().contains("\npane 2 "));
     app.ask("commit build-draft");
     app.click("workspace local.Atlas");
-    until(|| app.scene().contains("pane 3 "));
-    app.ask("go-to-terminal");
-    app.ask("commit main");
-    let choices = app.scene();
-    assert!(choices.contains("choice 1 "), "{choices}");
-    assert!(
-        choices
-            .lines()
-            .any(|l| l.starts_with("choice 2 ") && l.ends_with("chosen")),
-        "{choices}"
-    );
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("pane 2 "));
+    see(&mut app, "\npane 3 ");
+    app.search("main");
+    app.pick("Orbit | main");
+    see(&mut app, "\npane 2 ");
     app.ask("commit -new");
     until(|| host.ok(&["read", "2"]).trim() == "build-draft-new");
     assert!(host.ok(&["read", "1"]).trim().is_empty());
 }
 
 #[test]
-fn quick_open_distinguishes_same_project_and_terminal_number_on_two_computers() {
+fn search_leads_to_the_draft_on_the_computer_it_is_on() {
     let pair = Pair::new();
-    let local = terminal_in(&pair.here, "Orbit", "Orbit");
-    let other = terminal_in(&pair.there, "Orbit", "Orbit");
-    assert_eq!(local, other);
-    let here = pair.here.0.join("Orbit/notes.txt");
-    let there = pair.there.0.join("Orbit/notes.txt");
-    std::fs::write(&here, "Local").unwrap();
-    std::fs::write(&there, "Studio").unwrap();
+    for (host, text) in [(&pair.here, "Local"), (&pair.there, "Studio")] {
+        terminal_in(host, "Orbit", "Shell");
+        std::fs::write(host.0.join("Orbit/notes.txt"), text).unwrap();
+    }
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some() && app.row("studio.Orbit").is_some());
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
-    until(|| app.scene().contains("files-lines "));
+    see(&mut app, "files-lines ");
     app.ask("select-all");
     app.ask("commit Studio-edit");
     app.click("workspace local.Orbit");
-    until(|| app.scene().contains("active-computer local "));
-    for query in ["Orbit", "studio Orbit"] {
-        app.ask("go-to-terminal");
-        app.ask(&format!("commit {query}"));
-        let choices = app.scene();
-        let expected = if query == "Orbit" {
-            "choice 1 "
-        } else {
-            "choice studio.document-"
-        };
-        assert!(
-            choices
-                .lines()
-                .any(|l| l.starts_with(expected) && l.ends_with("chosen")),
-            "{query}: {choices}"
-        );
-        if query == "Orbit" {
-            send_key(&mut app, 0x35, 0);
-        }
-    }
-    send_key(&mut app, 0x24, 0);
+    see(&mut app, "active-computer local ");
+    app.search("orbit studio");
+    app.pick("Orbit | studio");
     until(|| app.scene().contains("active-computer studio ") && app.scene().contains("files-lines "));
     app.ask("commit -now");
     app.click("file save");
-    until(|| std::fs::read_to_string(&there).unwrap() == "Studio-edit-now");
-    assert_eq!(std::fs::read_to_string(here).unwrap(), "Local");
+    until(|| std::fs::read_to_string(pair.there.0.join("Orbit/notes.txt")).unwrap() == "Studio-edit-now");
+    assert_eq!(std::fs::read_to_string(pair.here.0.join("Orbit/notes.txt")).unwrap(), "Local");
     for host in [&pair.here, &pair.there] {
         assert!(!host.ok(&["read", "1"]).contains("-now"));
     }
@@ -595,10 +534,9 @@ fn holding_escape_closes_the_tool_and_never_the_file_behind_it() {
 fn a_command_from_the_palette_does_what_its_shortcut_does_in_the_file() {
     let host = Client::new();
     let mut app = start(&host);
-    app.ask("command 57"); // Command Palette
-    app.ask("commit Find…");
-    assert!(app.scene().lines().any(|l| l.starts_with("choice 8 ") && l.ends_with("chosen")), "{}", app.scene());
-    send_key(&mut app, 0x24, 0);
+    app.ask("command 57"); // Commands
+    app.ask("commit find");
+    app.pick("Find");
     let scene = app.scene();
     assert!(scene.contains("files-lines ") && scene.contains("file done "), "{scene}");
     send_key(&mut app, 0x35, 0);
@@ -625,18 +563,16 @@ fn choosing_the_covered_terminal_itself_shows_it() {
 }
 
 #[test]
-fn a_command_found_by_quick_open_does_what_its_shortcut_does_there() {
+fn a_command_found_by_search_does_what_its_shortcut_does_there() {
     let host = Client::new();
     let mut app = start(&host);
-    app.ask("go-to-terminal");
-    app.ask("commit find");
-    app.click("choice command-8");
+    app.search("find");
+    app.pick("Find");
     let scene = app.scene();
     assert!(scene.contains("file find ") && scene.contains("files-lines "), "{scene}");
     send_key(&mut app, 0x35, 0);
-    app.ask("go-to-terminal");
-    app.ask("commit settings");
-    app.click("choice command-1");
+    app.search("settings");
+    app.pick("Settings");
     see(&mut app, "setting card ");
     send_key(&mut app, 0x35, 0);
     continue_editing(&host, &mut app);

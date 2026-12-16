@@ -348,11 +348,9 @@ fn resume_a_question_from_another_project_before_ever_opening_the_conversation()
     // Its row asks the question, whoever is in front.
     until(|| app.row("local.Orbit").is_some_and(|row| row.state == "waiting" && !row.front && row.says == "Which platform should I check first?" && row.terminal == "2"));
     maybe_save_frame(&mut app,&c.0,"resume-atlas");
-    app.ask("go-to-terminal");
-    app.ask("commit orbit platform");
-    see(&mut app,"choice 2 ");
-    let s=app.scene();
-    assert_eq!(s.lines().filter(|r|r.starts_with("choice ")).count(),1,"{s}");
+    // Search finds it by what it asks.
+    app.search("orbit platform");
+    assert_eq!(app.picks(), ["[Workspaces]", "*Orbit"]);
     maybe_save_frame(&mut app,&c.0,"resume-search");
     send_key(&mut app,0x24,0);
     see(&mut app,"chat 2.reply ");

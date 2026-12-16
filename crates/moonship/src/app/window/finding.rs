@@ -66,6 +66,7 @@ impl Viewer {
             let servers = self.read_servers(view);
             self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
         }
+        self.copy_told(view, event);
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.put_search_away(view),

@@ -1065,12 +1065,14 @@ impl App {
         });
         rows.collect()
     }
-    /// Waits for the row that reads so, and presses it.
+    /// Waits for the row that reads so, or begins with this name, and
+    /// presses it.
     #[track_caller]
     fn pick(&mut self, reads: &str) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
         let at = loop {
-            if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(|row| row.trim_start_matches('*') == reads) {
+            if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(wanted) {
                 break at;
             }
             assert!(std::time::Instant::now() < deadline, "no {reads:?} in {:?}", self.picks());
