@@ -394,11 +394,20 @@ fn program(start: Start) -> Result<(), String> {
     };
     // The setup first, before the agent's first process; opened again in
     // the middle of it, it is not run again by itself.
+    // How many times it began and ended, as the journal has it: what
+    // began and did not end may have run.
+    let count = |key: &str| talk.head.num(key).filter(|n| *n >= 0. && *n <= f64::from(u32::MAX)).map_or(0, |n| n as u32);
+    let (began, ended) = (count("setupBegan"), count("setupEnded"));
     let driver: Box<dyn drive::Driver> = match (setup, talk.head.get("setup").and_then(drive::setup::Plan::of)) {
         (Some(plan), _) => Box::new(drive::setup::Setup::new(driver, &talk.chat, plan)),
+        (None, Some(plan)) if began > ended => Box::new(drive::setup::Setup::interrupted(driver, &talk.chat, plan, began)),
         (None, Some(plan)) => match talk.item(drive::setup::STEP).as_ref().and_then(|step| step.str("state").map(str::to_owned)).as_deref() {
-            None | Some("doing") => Box::new(drive::setup::Setup::interrupted(driver, &talk.chat, plan)),
-            Some("failed") if talk.item(drive::setup::NOTE).is_some_and(|note| note.str("kind") == Some("note")) => Box::new(drive::setup::Setup::undecided(driver, &talk.chat, plan)),
+            // It had not begun, as while the question of trust waited: it
+            // runs once that is answered, as the first time.
+            None if began == 0 => Box::new(drive::setup::Setup::new(driver, &talk.chat, plan)),
+            Some("failed") if talk.item(drive::setup::NOTE).is_some_and(|note| note.str("kind") == Some("note")) => {
+                Box::new(drive::setup::Setup::undecided(driver, &talk.chat, plan, began))
+            }
             _ => driver,
         },
         _ => driver,

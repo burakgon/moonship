@@ -326,10 +326,11 @@ impl Guarded {
         Guarded(guard(group, chat, mark).ok())
     }
 
-    /// The program ended: the guard is let go, and ends what it left.
-    pub fn done(&mut self) {
+    /// The program ended: the guard is let go, and ends what it left
+    /// (`end`) or leaves it (`rest`).
+    pub fn done(&mut self, word: &[u8]) {
         if let Some((mut socket, guard)) = self.0.take() {
-            let _ = socket.write_all(b"end");
+            let _ = socket.write_all(word);
             drop(socket);
             GUARDS.with(|g| g.borrow_mut().push(guard));
         }

@@ -694,6 +694,12 @@ impl Talk {
                 }
             }
             Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
+            Event::Head(change) => {
+                for (key, value) in change.members() {
+                    self.head.set(key, value.clone());
+                }
+                let _ = self.journal.append(&change.text(), true);
+            }
         }
         self.next(driver);
     }
@@ -829,6 +835,11 @@ impl Talk {
         }
         if stuck && self.running.is_some() {
             can.push(J::from("hard"));
+        }
+        // A new workspace's setup under way is stopped as a turn is, before
+        // the agent has said what it can.
+        if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) && !can.iter().any(|c| c.as_str() == Some("stop")) {
+            can.push(J::from("stop"));
         }
         state.set("can", J::Arr(can));
         for key in ["context", "limit", "signin", "setup"] {

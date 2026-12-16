@@ -1,7 +1,7 @@
 //! A new workspace's setup in a chat whose program went in the middle of
 //! it: opened again, the chat says the setup may have run and offers to run
 //! it again; it never runs twice by itself, nor outlives the program.
-use super::claude::STAND_IN;
+use super::claude::{log, STAND_IN};
 use super::*;
 
 /// The process whose command line is `words` exactly: its number.
@@ -25,7 +25,14 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
     let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
     let program = [exe, "chat", "--agent", "claude", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
     let id = ms.open(&program);
-    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    // While it runs, a window can stop it, before the agent said what it can.
+    let mut lines = first;
+    if !lines.iter().any(|l| l.contains(r#""setup":{"doing""#)) {
+        lines.extend(client.until(|l| l.contains(r#""setup":{"doing""#)));
+    }
+    let state = lines.iter().rev().find(|l| l.contains(r#""setup":{"doing""#)).unwrap();
+    assert!(state.contains(r#""can":["stop"]"#), "{state}");
     client.until(|l| l.contains("installing"));
     let deadline = Instant::now() + Duration::from_secs(8);
     while process("sleep 6087").is_none() {
@@ -86,4 +93,97 @@ fn a_chat_opened_again_after_its_setup_failed_keeps_its_words_and_the_choice() {
     // The choice is still the person's.
     let answered = client.ask_lines(r#"{"do":"act","id":"setup-note","action":"start"}"#).join("\n");
     assert!(answered.contains(r#""gone":["setup-note"]"#) && answered.ends_with(r#""ok":true}"#), "{answered}");
+}
+
+/// The journal of the one chat of `ms`.
+fn only_chat(ms: &Moonship) -> String {
+    let journal = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jsonl")).unwrap();
+    journal.file_stem().unwrap().to_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_setup_waits_for_the_question_of_trust_also_in_a_chat_opened_again_before_it_ran() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let ran = ms.dir.join("home/setup-ran");
+    let command = format!("echo ran >> '{}'; echo installed", ran.display());
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let program = [exe, "chat", "--agent", "claude", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
+    let id = ms.open(&program);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains("Do you trust this folder?")) {
+        client.until(|l| l.contains("Do you trust this folder?"));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!ran.exists(), "the setup ran before the folder was trusted");
+    // Gone before the answer, opened again: asked again, nothing ran.
+    let pid = process(&program.join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let again = ms.open(&[exe, "chat", "--open", &only_chat(&ms)]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let mut lines = first;
+    if !lines.iter().any(|l| l.contains("Do you trust this folder?")) {
+        lines.extend(client.until(|l| l.contains("Do you trust this folder?")));
+    }
+    let all = lines.join("\n");
+    assert!(!all.contains("It may have run") && !all.contains(r#""id":"setup""#), "{all}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!ran.exists());
+    // Trusted: it runs, once. The card is the one asked now.
+    let state = match lines.iter().rev().find(|l| l.contains(r#""asks":["trust-"#)) {
+        Some(state) => state.clone(),
+        None => client.until(|l| l.contains(r#""asks":["trust-"#)).pop().unwrap(),
+    };
+    let ask = state.split(r#""asks":[""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    client.until(|l| l.contains(r#""id":"setup""#) && l.contains(r#""state":"done""#));
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn an_update_renews_the_program_only_once_its_setup_is_done_and_it_never_runs_again() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let (ran, hang) = (ms.dir.join("home/setup-ran"), ms.dir.join("home/hang"));
+    std::fs::write(&hang, "").unwrap();
+    let command = format!("echo ran >> '{}'; echo installing; while [ -e '{}' ]; do sleep 0.1; done; echo installed", ran.display(), hang.display());
+    let exe = ms.dir.join("moonship");
+    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let line = format!(
+        "MOONSHIP_CHAT_QUIET_MS=700 exec {} chat --agent claude --first {} --setup {} --setup-root {} --setup-path {} --setup-name {}",
+        quote(exe.to_str().unwrap()), quote("Count the frames"), quote(&command), quote(folder.to_str().unwrap()), quote(folder.to_str().unwrap()), quote("Count the frames")
+    );
+    let id = ms.open(&["sh", "-c", &line]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let epoch = field(&first[0], "epoch").unwrap();
+    client.until(|l| l.contains("installing"));
+    // An update while it runs: the program waits for it.
+    ms.install_update();
+    std::thread::sleep(Duration::from_millis(2500));
+    let (_, now) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
+    assert_eq!(field(&now[0], "epoch").unwrap(), epoch, "renewed in the middle of the setup");
+    // Done: the first words go, and once quiet, the program renews.
+    std::fs::remove_file(&hang).unwrap();
+    client.until(|l| l.contains("You said: Count the frames"));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let renewed = loop {
+        if let Ok(stream) = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))) {
+            drop(stream);
+            let (_, again) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+            if field(&again[0], "epoch").is_some_and(|e| e != epoch) {
+                break again.join("\n");
+            }
+        }
+        assert!(Instant::now() < deadline, "the program never renewed itself");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(renewed.contains(r#""id":"setup""#) && renewed.contains("installed"), "{renewed}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1, "{}", log(&ms));
 }

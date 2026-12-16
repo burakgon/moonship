@@ -211,6 +211,9 @@ pub enum Event {
     /// What the chat now goes on with, as if the person had chosen it:
     /// the mode Claude went back to after an approved plan.
     Chosen(&'static str, String),
+    /// A change to the chat's head, on the disk before the next tick: how
+    /// many times a new workspace's setup began and ended.
+    Head(J),
 }
 
 /// A user message on its way to the agent.

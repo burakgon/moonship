@@ -36,6 +36,10 @@ impl Plan {
 enum Phase {
     /// For the folder's trust.
     Waiting,
+    /// Its beginning told to the journal, which has it on the disk before
+    /// the next tick: then it runs. So a chat that goes in the middle of it
+    /// always knows it began.
+    Starting,
     /// `stopping` since Stop asked it to end.
     Running { child: Child, out: std::io::PipeReader, began: Instant, stopping: Option<Instant>, guard: Guarded },
     /// It failed, was stopped or may have run: the person chooses.
@@ -74,21 +78,22 @@ impl Setup {
         Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Waiting, events: vec![], asked: false, runs: 0, out: String::new() }
     }
 
-    /// A chat opened again whose setup did not end where it was seen:
-    /// it may have run; the person chooses.
-    pub fn interrupted(inner: Box<dyn Driver>, chat: &str, plan: Plan) -> Setup {
+    /// A chat opened again whose setup began (`runs` times) and did not
+    /// end where it was seen: it may have run; the person chooses.
+    pub fn interrupted(inner: Box<dyn Driver>, chat: &str, plan: Plan, runs: u32) -> Setup {
         let out = "It may have run: the chat ended in the middle of it.".to_owned();
-        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs: 1, out };
+        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs, out };
         setup.step("failed", None);
         setup.note("It may have run.");
+        setup.ended();
         setup.state(None, Some("Setup failed"));
         setup
     }
 
     /// A chat opened again whose setup failed before, the person's choice
     /// not yet made: it is still theirs, as the step and the note say.
-    pub fn undecided(inner: Box<dyn Driver>, chat: &str, plan: Plan) -> Setup {
-        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs: 1, out: String::new() };
+    pub fn undecided(inner: Box<dyn Driver>, chat: &str, plan: Plan, runs: u32) -> Setup {
+        let mut setup = Setup { inner, chat: chat.to_owned(), plan, phase: Phase::Failed, events: vec![], asked: true, runs, out: String::new() };
         setup.state(None, Some("Setup failed"));
         setup
     }
@@ -130,8 +135,19 @@ impl Setup {
         self.events.push(Event::State(J::obj().with("setup", setup).with("phase", phase)));
     }
 
-    fn run(&mut self) {
+    /// Tells the journal it begins; it runs at the next tick.
+    fn begin(&mut self) {
         self.runs += 1;
+        self.events.push(Event::Head(J::obj().with("setupBegan", f64::from(self.runs))));
+        self.phase = Phase::Starting;
+    }
+
+    /// Tells the journal this run ended, with its step's last state.
+    fn ended(&mut self) {
+        self.events.push(Event::Head(J::obj().with("setupEnded", f64::from(self.runs))));
+    }
+
+    fn run(&mut self) {
         let (reader, writer) = match std::io::pipe() {
             Ok(pair) => pair,
             Err(e) => return self.failed(None, &format!("Moonship could not run the setup: {e}")),
@@ -170,6 +186,7 @@ impl Setup {
         self.phase = Phase::Failed;
         self.step("failed", ms);
         self.note(said);
+        self.ended();
         self.state(None, Some("Setup failed"));
     }
 
@@ -208,14 +225,21 @@ impl Setup {
             }
             return;
         };
-        // What it left in its group goes with it.
-        guard.done();
+        // One that did its work may leave a server it started, as in a
+        // Terminal; of one that failed or was stopped, nothing stays.
+        if status.success() {
+            guard.done(b"rest");
+        } else {
+            let _ = crate::sys::signal_group(child.id() as i32, 9);
+            guard.done(b"end");
+        }
         let ms = began.elapsed().as_secs_f64() * 1000.;
         let stopped = stopping.is_some() || crate::projects::setup::stopped(status);
         match status.code() {
             Some(0) => {
                 self.phase = Phase::Done;
                 self.step("done", Some(ms));
+                self.ended();
                 self.state(None, None);
             }
             _ if stopped => self.failed(Some(ms), "Setup was stopped."),
@@ -227,7 +251,7 @@ impl Setup {
 
 impl Driver for Setup {
     fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Running { .. }) || self.inner.busy()
+        matches!(self.phase, Phase::Starting | Phase::Running { .. }) || self.inner.busy()
     }
 
     fn rest(&mut self) -> bool {
@@ -270,8 +294,9 @@ impl Driver for Setup {
 
     fn wake(&self) -> Option<Instant> {
         let ours = match self.phase {
+            Phase::Starting => Some(Instant::now()),
             Phase::Running { .. } => Some(Instant::now() + Duration::from_millis(100)),
-            Phase::Waiting => Some(Instant::now() + Duration::from_millis(50)),
+            Phase::Waiting => Some(Instant::now() + Duration::from_millis(250)),
             _ => None,
         };
         match (ours, self.inner.wake()) {
@@ -289,9 +314,10 @@ impl Driver for Setup {
                     self.inner.waiting();
                 }
                 if !self.inner.blocked() {
-                    self.run();
+                    self.begin();
                 }
             }
+            Phase::Starting => self.run(),
             Phase::Running { .. } => self.check(),
             _ => {}
         }
@@ -336,7 +362,13 @@ impl Driver for Setup {
             return Ok(());
         }
         match action {
-            "again" => self.run(),
+            // Again past the question of trust, as the first time.
+            "again" => {
+                self.events.push(Event::Gone(vec![NOTE.into()]));
+                self.state(None, None);
+                self.asked = false;
+                self.phase = Phase::Waiting;
+            }
             "start" => {
                 self.phase = Phase::Done;
                 self.events.push(Event::Gone(vec![NOTE.into()]));
@@ -358,7 +390,7 @@ impl Driver for Setup {
     fn end(&mut self) {
         if let Phase::Running { child, guard, .. } = &mut self.phase {
             let _ = crate::sys::signal_group(child.id() as i32, 9);
-            guard.done();
+            guard.done(b"end");
         }
         self.inner.end();
     }
