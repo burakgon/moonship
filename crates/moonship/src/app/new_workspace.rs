@@ -394,31 +394,48 @@ impl NewWorkspace {
     fn form(&self, size: (usize, usize), scale: f64) -> Form {
         let px = |n: f64| (n * scale).round() as i32;
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
+        let width = px(86.);
+        let mut widths = [Part::Project, Part::Agent, Part::Place].map(|part| {
+            let caret = if self.opens(part) { 18. } else { 0. };
+            px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label(part)) + caret + 11.)
+        });
+        // Where the card is too narrow for one row, where it starts and the
+        // button have the second one to themselves.
+        let gap = px(GAP);
+        let two = widths.iter().sum::<i32>() + 3 * gap + width > wide;
+        let fit = |widths: &mut [i32], room: i32| {
+            // The longest gives way first.
+            while widths.iter().sum::<i32>() + gap * widths.len() as i32 > room + gap {
+                let Some(longest) = widths.iter_mut().max().filter(|width| **width > px(36.)) else { break };
+                *longest -= 1;
+            }
+        };
+        if two {
+            let (first, second) = widths.split_at_mut(2);
+            fit(first, wide);
+            fit(second, wide - width - gap);
+        }
+        let row = px(CHIP) + gap;
         let note = if self.note().is_some() { px(26.) } else { 0 };
-        let fixed = 2 * px(PAD) + px(10.) + px(CHIP + 2.) + note;
+        let fixed = 2 * px(PAD) + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + note;
         let room = size.1 as i32 - 2 * px(8.) - fixed;
         // It grows with what is written, up to half of the window.
         let high = self.words.height(wide, scale).max(px(104.)).min((size.1 as i32 / 2).max(px(104.))).min(room).max(px(26.));
         let card = picker::place(size, scale, fixed + high);
         let words = Rect { x: card.x + px(PAD), y: card.y + px(PAD), width: wide, height: high };
         let y = words.y + high + px(10.);
-        let width = px(86.);
-        let start = Rect { x: words.x + wide - width, y, width, height: px(CHIP + 2.) };
-        let mut widths = [Part::Project, Part::Agent, Part::Place].map(|part| {
-            let caret = if self.opens(part) { 18. } else { 0. };
-            px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label(part)) + caret + 11.)
-        });
-        // The longest gives way first.
-        let most = start.x - words.x - px(GAP) * 3;
-        while widths.iter().sum::<i32>() > most {
-            let Some(at) = (0..3).max_by_key(|&at| widths[at]).filter(|&at| widths[at] > px(36.)) else { break };
-            widths[at] -= px(1.).max(1);
-        }
+        let last = if two { y + row } else { y };
+        let start = Rect { x: words.x + wide - width, y: last, width, height: px(CHIP + 2.) };
         let mut x = words.x;
         let chips = [0, 1, 2].map(|at| {
-            let rect = Rect { x, y: y + px(1.), width: widths[at], height: px(CHIP) };
-            x += widths[at] + px(GAP);
-            ([Part::Project, Part::Agent, Part::Place][at], rect)
+            let part = [Part::Project, Part::Agent, Part::Place][at];
+            if two && part == Part::Place {
+                x = words.x;
+            }
+            let top = if part == Part::Place { last } else { y };
+            let rect = Rect { x, y: top + px(1.), width: widths[at], height: px(CHIP) };
+            x += widths[at] + gap;
+            (part, rect)
         });
         let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: start.y + start.height + px(8.), width: wide - px(8.), height: px(18.) });
         Form { card, words, chips, start, note }
