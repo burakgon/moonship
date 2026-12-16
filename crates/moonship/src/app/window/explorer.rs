@@ -548,9 +548,9 @@ impl Explorer {
                         p.fill(r, 5., c.group);
                     }
                     let key = if cfg!(target_os = "linux") {
-                        "Ctrl+Shift+L"
+                        "Ctrl+Shift+O"
                     } else {
-                        "⌘O"
+                        "⌘P"
                     };
                     p.find(r, "Find file", key, ink);
                 }
