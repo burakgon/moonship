@@ -20,7 +20,7 @@ Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
 and type `localhost`. Install `lsof` to list supported tools running
 under your account on the selected computer. Filter by name or port
 and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
-refresh. For a [remote preview](bridges.md#preview-a-remote-server),
+refresh. For a [remote preview](bridges.md#open-its-development-servers),
 choose a browser or copy the local URL. **Browser → Forwarded Ports…**
 lists the previews in this window. Both commands work in the Linux
 client without Chromium using the default browser or clipboard.

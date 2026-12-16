@@ -49,7 +49,7 @@ moonship answer RECEIPT                               # takes the result
 
 Add `--tab` for a conversation that is not tied to the terminal you are in, `--model NAME@EFFORT` for another model, and `--json` for programs. `moonship cancel`, `unqueue` and `resume-queue` work on a receipt. Each agent uses its own account and can cost money. Send only what it needs, and check its work yourself.
 
-[How conversations work and what survives a restart](agent-communication.md), in Turkish.
+Conversations outlive an update and a crash of Moonship. Restarting the computer ends them: nothing is sent again by itself, because it could cost money twice. Up to 12 turns can be under way at once, and a helper can ask helpers of its own, four levels deep. A message holds up to 16 KB, an answer up to 64 KB.
 
 ## Run programs where you can see them
 
