@@ -107,6 +107,8 @@ impl FindBar {
             (Some(((row, col), (last_row, last_col))), Some(count), _) => format!(" found {row} {col} {last_row} {last_col} {}", count.label()),
             (Some(((row, col), (last_row, last_col))), None, _) => format!(" found {row} {col} {last_row} {last_col}"),
             (None, _, true) => " missing".into(),
+            // A chat counts its matches and has no cells.
+            (None, Some(count), false) => format!(" found {}", count.label()),
             (None, _, false) => String::new(),
         };
         format!("find bar {}{found}{} text {}\n", self.rect, finding.text.describe(), finding.text.value)

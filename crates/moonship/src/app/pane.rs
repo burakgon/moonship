@@ -401,6 +401,9 @@ pub struct Pane {
     restore_top: Option<u64>,
     /// The text its find bar looks for, while the bar is open.
     finding: Option<Finding>,
+    /// Its chat is shown in place of its Terminal: its find bar looks in
+    /// the chat, and the Core is not asked.
+    pub talk: bool,
     /// Where copy mode is reading and what it has selected, while on.
     copy: Option<copy_mode::CopyMode>,
     /// The screen's version when the history shown was asked for.
@@ -663,6 +666,7 @@ impl Pane {
             wanted: None,
             restore_top: None,
             finding: None,
+            talk: false,
             copy: None,
             seen: 0,
             told: None,
@@ -890,6 +894,9 @@ impl Pane {
 
     /// Asks the Core where the text is.
     fn look(&mut self, look: Look) {
+        if self.talk {
+            return;
+        }
         let Some(finding) = &mut self.finding else { return };
         finding.asked += 1;
         finding.look = Some(look);
@@ -908,7 +915,20 @@ impl Pane {
         self.apply_found(found, resized, || view.request_frame())
     }
 
+    /// What the chat in its place found: which match is shown of how many,
+    /// and whether none is.
+    pub fn found_in_chat(&mut self, (count, missing): (Option<(u32, u32)>, bool)) -> bool {
+        let Some(finding) = &mut self.finding else { return false };
+        let count = count.map(|(index, total)| Count { index, total });
+        let changed = finding.count != count || finding.missing != missing;
+        (finding.count, finding.missing, finding.place) = (count, missing, None);
+        changed
+    }
+
     fn apply_found(&mut self, found: Option<FoundReply>, resized: u64, request_frame: impl FnOnce()) -> bool {
+        if self.talk {
+            return false;
+        }
         let Some(finding) = &mut self.finding else { return false };
         let mut changed = false;
         if finding.resized != resized {

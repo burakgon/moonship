@@ -192,6 +192,7 @@ fn press(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
 }
 
 const COMMAND: usize = 1 << 20;
+const SHIFT: usize = 1 << 17;
 const OPTION: usize = 1 << 19;
 
 fn composer(app: &mut App) -> String {
@@ -599,4 +600,41 @@ fn much_at_the_foot_of_a_low_window_leaves_the_feed_its_room_and_the_card_scroll
     until(|| !app.scene().contains(" scrolled 0"));
     // The buttons stay where they are, at the card's foot.
     assert_eq!(rect_of(&app.scene(), "talk-card choice-allow "), rect_of(&scene, "talk-card choice-allow "));
+}
+
+#[test]
+fn find_looks_in_the_whole_chat_and_opens_what_folds_the_match() {
+    let host = Client::new();
+    let thought = r#"{"after":0,"set":[{"id":"i6","kind":"thought","turn":"i2","text":"A flag per pane lets draw return early.","ms":4200}]}"#;
+    play(&host, &format!("{DONE}{thought}\n"));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    app.ask("commit a draft");
+    // The thought is in a finished turn, folded: find opens both.
+    assert!(!app.scene().contains("per pane"));
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    app.ask("commit per pane");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i6 0 drawn 1");
+    assert!(app.scene().lines().any(|l| l.starts_with("find bar ") && l.contains(" 1 of 1 ") && l.ends_with(" text per pane")), "{}", app.scene());
+    // Return goes to the match before, round at the ends; case aside.
+    for _ in 0.."per pane".len() {
+        press(&mut app, 0x33, 0, ["\u{7f}", "\u{7f}", "\u{7f}"]);
+    }
+    app.ask("commit FRAMES");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i5 0 ");
+    press(&mut app, 0x24, 0, ["\r", "\r", "\r"]);
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    press(&mut app, 0x24, SHIFT, ["\r", "\r", "\r"]);
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i5 0 ");
+    app.ask("commit  nowhere");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 missing drawn 0");
+    // Escape puts it away, and the keys are the composer's again, its
+    // draft as it was.
+    press(&mut app, 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
+    until(|| !app.scene().contains("\ntalk-find "));
+    assert_eq!(composer(&mut app), "a draft");
+    app.ask("commit !");
+    assert_eq!(composer(&mut app), "a draft!");
 }

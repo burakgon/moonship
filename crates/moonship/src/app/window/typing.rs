@@ -44,6 +44,7 @@ impl Viewer {
             return false;
         }
         pane.edit_finding(view, |field| field.insert(text, pasted));
+        self.chat_find(view, None);
         true
     }
 

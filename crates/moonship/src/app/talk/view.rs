@@ -156,6 +156,9 @@ pub struct Talk {
     pub(super) files_coming: Option<std::sync::mpsc::Receiver<crate::review::files::Catalog>>,
     /// Whether it has the keys: the Pane in front.
     pub focused: bool,
+    /// What its find bar looks for, and how many matches were drawn last.
+    pub(super) find: Option<super::find::Find>,
+    found_drawn: usize,
 }
 
 /// What a chat asks the window to do.
@@ -218,6 +221,8 @@ impl Talk {
             pans: Default::default(),
             caret: None,
             focused: false,
+            find: None,
+            found_drawn: 0,
             files: None,
             files_coming: None,
         }
@@ -448,6 +453,43 @@ impl Talk {
         self.page = Some(key);
     }
 
+    /// Opens what folds the match shown, its turn, its run of steps or its
+    /// thought, and brings it into view, a third down the feed.
+    pub fn show_found(&mut self, frame: &Frame) {
+        let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
+        let Some(item) = self.conv.get(&id) else { return };
+        let (turn, thought) = (item.turn.clone(), item.kind == "thought");
+        let width = frame.width();
+        if thought && self.opened.thoughts.insert(id.clone()) {
+            self.opened.rev += 1;
+        }
+        let has = |t: &mut Self| t.rows(width).rows.iter().any(|r| r.id == id);
+        if !has(self) && let Some(turn) = turn {
+            if self.opened.turns.insert(turn) {
+                self.opened.rev += 1;
+            }
+            if !has(self) {
+                let runs: Vec<String> = self
+                    .rows(width)
+                    .rows
+                    .iter()
+                    .filter_map(|r| match (&r.act, &r.body) {
+                        (Some(Act::Run(run)), Body::Fold { open: false, .. }) => Some(run.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                for run in runs {
+                    self.opened.runs.insert(run);
+                    self.opened.rev += 1;
+                }
+            }
+        }
+        let Some(y) = self.rows(width).rows.iter().find(|r| r.id == id).map(|r| r.y) else { return };
+        self.follow = false;
+        self.anchor = None;
+        self.top = (y - frame.height() * 0.35).max(0.);
+    }
+
     /// What is at a point, in pixels.
     pub fn hit(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
         if !rect_has(frame.area, x, y) {
@@ -662,6 +704,12 @@ impl Talk {
         let column_x = frame.column.x;
         let hover = self.hover.clone();
         let selection = self.selection.clone().map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+        if let Some(find) = &mut self.find {
+            find.refresh(&self.conv);
+        }
+        let query = self.find.as_ref().map(|f| f.query.clone()).filter(|q| !q.is_empty());
+        let current = self.find.as_ref().and_then(|f| f.current().cloned());
+        let mut drawn = 0;
         let Some((_, built)) = &self.built else { return };
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
@@ -676,8 +724,10 @@ impl Talk {
                 (Some(Hit::Act(h)), Some(a)) => h == a,
                 _ => false,
             };
-            paint_row(row, k, p, t, x, y, frame, spin, lit, selection.as_ref(), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice));
+            let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, lit, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice));
         }
+        self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
         if self.jump_shown(end) {
             let r = jump(frame);
@@ -695,6 +745,12 @@ impl Talk {
         let _ = writeln!(out, "talk-column {} {} {} {} {}", self.terminal, frame.column.x, frame.column.y, frame.column.width, frame.column.height);
         let points = |v: i32| (f64::from(v) / frame.scale).round();
         let _ = writeln!(out, "talk-feed {} {} {} {} {} points {} wide {} high", self.terminal, frame.feed.x, frame.feed.y, frame.feed.width, frame.feed.height, points(frame.column.width), points(frame.feed.height));
+        if let Some(find) = &self.find {
+            let (count, missing) = find.count();
+            let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
+            let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
+            let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
+        }
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
             out,
@@ -902,7 +958,13 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, selection: Option<&(Point, Point)>, pans: &[f64]) {
+/// A row drawn; how many matches of a find it shows. `marked` is what is
+/// selected, and what is looked for with the match shown, if in this row.
+type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, (selection, found): Marked<'_>, pans: &[f64]) -> usize {
+    let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
     let px = |v: f64| (v * scale).round() as i32;
@@ -915,6 +977,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
             p.fill(bubble, 16., tint(c.label, 0x14));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
+            shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), scale);
             text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover, pans);
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "It was not sent." };
@@ -928,6 +991,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
+            shown += found_in(laid, found, p, t, x, y, scale);
             text::paint(laid, p, t, x, y, clip, hover, pans);
         }
         Body::Fold { label, open } => {
@@ -1076,6 +1140,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
         }
     }
+    shown
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {
@@ -1084,6 +1149,43 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     let right = (a.x + a.width).min(b.x + b.width);
     let bottom = (a.y + a.height).min(b.y + b.height);
     Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
+}
+
+/// Where `count` characters of a line end, from its start, in points.
+fn x_at(line: &text::Line, count: usize) -> f64 {
+    let mut left = count;
+    for run in &line.runs {
+        let n = run.text.chars().count();
+        if left <= n {
+            return run.x + text::x_of(run, left);
+        }
+        left -= n;
+    }
+    line.runs.last().map_or(0., |r| r.x + r.width)
+}
+
+/// The matches of a find in a row's text, under it, the one shown
+/// brighter; how many.
+fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, scale: f64) -> usize {
+    let Some((query, current)) = found else { return 0 };
+    let px = |v: f64| (v * scale).round() as i32;
+    let dark = t.is_dark();
+    let mut n = 0;
+    for line in &laid.lines {
+        for (a, b) in super::find::places(&feed::line_text(line), query) {
+            let lit = current == Some(n);
+            n += 1;
+            let (x0, x1) = (x_at(line, a), x_at(line, b));
+            let alpha = match (lit, dark) {
+                (true, true) => 0x90,
+                (true, false) => 0xb0,
+                (false, true) => 0x38,
+                (false, false) => 0x4c,
+            };
+            p.fill(Rect { x: x + px(line.x + x0 - 1.), y: y + px(line.y + 1.), width: px(x1 - x0 + 2.).max(1), height: px(line.height - 2.) }, 3., tint(t.chrome.status[2], alpha));
+        }
+    }
+    n
 }
 
 /// The part of a row's text a selection covers, under it.

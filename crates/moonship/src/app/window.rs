@@ -1228,6 +1228,11 @@ impl Handler for Viewer {
         if let Some(bar) = &self.bar && self.talks.sync(view, &self.connection, bar, wake) {
             view.request_frame();
         }
+        if let Some(bar) = &self.bar {
+            for pane in &mut self.panes {
+                pane.talk = self.talks.covers(&self.connection, bar, pane.id);
+            }
+        }
         if self.talks.take_closed() {
             self.glyphs.empty();
             view.request_frame();
@@ -1373,6 +1378,22 @@ impl Viewer {
             || self.has_dialog() && !self.for_terminal(event) {return false;}
         let Some(bar) = &self.bar else {return false};
         if bar.dragging() || self.held.is_some() {return false;}
+        // A chat's find bar takes the keys, and a press on it; a press
+        // elsewhere closes it, as over a Terminal.
+        if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.talk && pane.finding().is_some()) {
+            match event {
+                Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } => return false,
+                Event::Mouse(m) if self.find_bar().is_some_and(|b| b.inside(m.x, m.y)) => return false,
+                Event::Mouse(m) if m.kind == MouseKind::Down => {
+                    let id = pane.id;
+                    if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                        pane.close_finding(view);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(bar) = &self.bar else {return false};
         if let Some(select) = self.chats.input(view, &self.connection, bar, event, self.glyphs.scale, &self.theme) {
             if let Some(id) = select { self.look_at(view, id); }
             return true;
@@ -1626,6 +1647,7 @@ impl Viewer {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
                             }
+                            self.chat_find(view, None);
                         }
                         Command::UseSelectionForFind => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -3084,6 +3106,13 @@ impl Viewer {
             view.request_frame();
             return;
         };
+        // A chat's find counts again what streamed in.
+        let open: Vec<u32> = self.panes.iter().filter(|pane| pane.talk && pane.finding().is_some()).map(|pane| pane.id).collect();
+        for (id, found) in self.talks.finds(&self.connection, &open) {
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.found_in_chat(found);
+            }
+        }
         let started = Instant::now();
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
@@ -3396,11 +3425,29 @@ impl Viewer {
         if key.kind != Some(KeyKind::Down) {
             return;
         }
+        let older = key.modifiers & modifiers::SHIFT == 0;
         match key.code {
             ESCAPE if !key.composing => pane.close_finding(view),
-            RETURN | ENTER if !key.composing => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
-            _ => pane.edit_finding(view, |text| text.edit_key(view, key)),
+            RETURN | ENTER if !key.composing => {
+                pane.find_further(older);
+                self.chat_find(view, Some(older));
+            }
+            _ => {
+                pane.edit_finding(view, |text| text.edit_key(view, key));
+                self.chat_find(view, None);
+            }
         }
+    }
+
+    /// The chat in the Pane keys go to looks for what its find bar says,
+    /// and moves to the match before (`Some(true)`) or after the one shown.
+    pub(super) fn chat_find(&mut self, view: View, older: Option<bool>) {
+        let Some(bar) = &self.bar else { return };
+        let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.talk) else { return };
+        let Some(typed) = pane.finding().map(|finding| finding.text.value.clone()) else { return };
+        let found = self.talks.find(&self.connection, bar, pane.id, &typed, older, self.glyphs.scale);
+        pane.found_in_chat(found);
+        view.request_frame();
     }
 
     /// Sends what the user types to the Pane keys go to, showing its screen

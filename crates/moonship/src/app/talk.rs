@@ -7,6 +7,7 @@
 mod asking;
 mod composer;
 mod feed;
+mod find;
 mod line;
 pub mod markdown;
 mod model;
@@ -35,6 +36,9 @@ pub(crate) enum Act {
     Compact,
     Clear,
 }
+
+/// Which match of a find is shown of how many, and whether none is.
+pub(crate) type Found = (Option<(u32, u32)>, bool);
 
 /// A chat not shown for this long lets its line go.
 const REST: Duration = Duration::from_secs(30);
@@ -326,6 +330,41 @@ impl Talks {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.act(act);
         }
+    }
+
+    /// Looks in the chat of `id` for `typed`, what its find bar says, and
+    /// moves to the match before the one shown (`Some(true)`) or after it,
+    /// bringing it into view. Which match is shown of how many, and whether
+    /// none is found.
+    pub fn find(&mut self, route: &Connection, bar: &Bar, id: u32, typed: &str, older: Option<bool>, scale: f64) -> Found {
+        let Some(shown) = Self::shown(bar).find(|s| s.id == id).copied() else { return (None, false) };
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return (None, false) };
+        let find = talk.find.get_or_insert_with(Default::default);
+        let changed = find.look(&talk.conv, typed);
+        if let Some(older) = older {
+            find.step(older);
+        }
+        let count = find.count();
+        if changed || older.is_some() {
+            let frame = Self::frame(talk, &shown, scale);
+            talk.show_found(&frame);
+        }
+        count
+    }
+
+    /// Lets go of the finds of chats whose find bar closed; for the others,
+    /// which match is shown of how many, as the chat grew.
+    pub fn finds(&self, route: &Connection, open: &[u32]) -> Vec<(u32, Found)> {
+        let mut out = vec![];
+        for talk in self.talks.borrow_mut().iter_mut().filter(|t| t.route.same(route)) {
+            if !open.contains(&talk.terminal) {
+                talk.find = None;
+            } else if let Some(find) = &mut talk.find {
+                find.refresh(&talk.conv);
+                out.push((talk.terminal, find.count()));
+            }
+        }
+        out
     }
 
     /// The options of the chat in Terminal `terminal`: for its menus.
