@@ -29,10 +29,8 @@ final class ChatFeed {
     @ObservationIgnored private weak var bridge: Bridge?
     @ObservationIgnored private var retry: Task<Void, Never>?
     private(set) var paging = false
-    /// When older items were last put above: for a moment after, the feed
-    /// moves down by whatever grows above it, as the rows that came are
-    /// measured for real.
-    @ObservationIgnored var prepended: Date?
+    /// Older items were just put above: the next growth of the content is theirs.
+    @ObservationIgnored var prepended = false
 
     init(terminal: TerminalID) {
         self.terminal = terminal
@@ -74,7 +72,7 @@ final class ChatFeed {
         Task {
             defer { paging = false }
             try? await session.older()
-            prepended = .now
+            prepended = true
             sync()
         }
     }

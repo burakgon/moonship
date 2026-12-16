@@ -10,6 +10,8 @@ struct ChatView: View {
     @Environment(\.theme) private var theme
     @State private var atEnd = true
     @State private var nearTop = false
+    /// Keeps the first row in sight still while what is above it changes.
+    @State private var hold = ChatHold()
     @State private var position = ScrollPosition(edge: .bottom)
     @FocusState private var composing: Bool
     /// The chat's height: a card leaves the feed at least 120 points.
@@ -31,13 +33,26 @@ struct ChatView: View {
                     }
                     ForEach(feed.rows) { row in
                         ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
+                            // Each row says where it is, so the first in sight can be held still.
+                            .onGeometryChange(for: CGRect.self) {
+                                $0.frame(in: .named("feed"))
+                            } action: {
+                                hold.report(row.id, $0)
+                            }
+                            .onAppear { hold.appeared(row.id) }
+                            .onDisappear { hold.gone(row.id) }
                     }
                 }
-                // The rows are targets: what is in view stays where it is when older items come above.
-                .scrollTargetLayout()
                 .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
+                .coordinateSpace(.named("feed"))
+                .background {
+                    ChatScrollFinder {
+                        hold.scroll = $0
+                        hold.align = { y in position.scrollTo(y: y) }
+                    }
+                }
             }
             .scrollPosition($position)
             // Reading puts the keyboard away: a scroll or a tap in the feed.
@@ -48,6 +63,12 @@ struct ChatView: View {
                 geometry.contentSize.height - geometry.visibleRect.maxY < 48
             } action: { _, end in
                 atEnd = end
+                hold.following = end
+            }
+            .onScrollGeometryChange(for: CGRect.self) {
+                $0.visibleRect
+            } action: { _, seen in
+                hold.pick(seen)
             }
             // Older items load before the top is reached: within one and a half screens of it.
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -60,9 +81,9 @@ struct ChatView: View {
             .onScrollGeometryChange(for: CGSize.self) {
                 CGSize(width: $0.contentOffset.y, height: $0.contentSize.height)
             } action: { old, new in
-                if let at = feed.prepended, Date().timeIntervalSince(at) < 1.5, !atEnd {
-                    // Older items came above: down by what grew there, so what was in view stays where it is.
-                    if new.height != old.height { position.scrollTo(y: old.width + (new.height - old.height)) }
+                if feed.prepended && new.height != old.height {
+                    feed.prepended = false
+                    hold.prepended(new.height - old.height)
                 } else if atEnd && new.height > old.height && !feed.paging {
                     // At the end, the end is followed as it grows.
                     position.scrollTo(edge: .bottom)
@@ -75,7 +96,7 @@ struct ChatView: View {
                     _, now in
                     measure.geometry = now
                 }
-                .task { if ChatMeasure.on { await measure.run(feed: feed, position: $position) } }
+                .task { if ChatMeasure.on { await measure.run(feed: feed, hold: hold, position: $position) } }
             #endif
             .overlay(alignment: .bottom) {
                 if !atEnd {
