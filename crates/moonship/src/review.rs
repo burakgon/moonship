@@ -101,10 +101,10 @@ fn git_with_limit(
     if result == Err(LARGE) && args.first() == Some(&"status") { Err(MANY) } else { result }
 }
 
-/// Bound both time and output for noninteractive Git and GitHub operations.
+/// Bound both time and output for noninteractive Git operations.
 /// Neither a hung child nor a diagnostic containing credentials reaches
 /// the caller. Git diff --no-index also uses exit code 1 for a difference.
-pub(crate) fn capture(
+fn capture(
     cmd: &mut Command,
     input: Option<&[u8]>,
     timeout: Duration,
@@ -253,22 +253,6 @@ fn repository(folder: &Path) -> Result<String> {
         return Err(FAILED);
     }
     Ok(root.to_owned())
-}
-
-/// Tasks bind to one explicit origin of this checkout. Do not expand
-/// include directives or use credentials to contact a remote.
-pub(crate) fn origin(folder: &Path) -> Option<String> {
-    if Path::new(&repository(folder).ok()?) != folder {
-        return None;
-    }
-    let data = git(
-        folder,
-        &["config", "--local", "--no-includes", "--null", "--get-all", "remote.origin.url"],
-        None,
-        FAILED,
-    ).ok()?;
-    let url = std::str::from_utf8(data.strip_suffix(b"\0")?).ok()?;
-    (url.len() <= 4096 && !url.chars().any(char::is_control)).then(|| url.into())
 }
 
 fn list(folder: &Path) -> Result<List> {
