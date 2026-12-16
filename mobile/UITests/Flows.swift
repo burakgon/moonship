@@ -3377,17 +3377,19 @@ final class Flows: XCTestCase {
                 "rail-agents", "rail-board", "rail-tasks", "rail-bots", "rail-activity", "list-computers",
                 "rail-settings",
             ]
-            var edge = app.frame.minX
+            // On the open display they stand under each other.
+            let column = app.buttons["rail-projects"].exists
+            var edge = column ? app.frame.minY : app.frame.minX
             for id in ids {
                 let action = app.buttons[id].firstMatch
                 XCTAssertTrue(action.isHittable, id)
                 let frame = action.frame
-                XCTAssertGreaterThanOrEqual(frame.minX + 0.001, edge, id)
+                XCTAssertGreaterThanOrEqual((column ? frame.minY : frame.minX) + 0.001, edge, id)
                 XCTAssertGreaterThanOrEqual(frame.width + 0.001, 44, id)
                 XCTAssertGreaterThanOrEqual(frame.height + 0.001, 44, id)
-                edge = frame.maxX
+                edge = column ? frame.maxY : frame.maxX
             }
-            XCTAssertLessThanOrEqual(edge, app.frame.maxX)
+            XCTAssertLessThanOrEqual(edge, column ? app.frame.maxY : app.frame.maxX)
         }
         capture("One workspace row", fold: false, fullDisplay: true)
         let disclosure = button("project-disclosure-Projects")
@@ -3589,11 +3591,18 @@ final class Flows: XCTestCase {
         button("project-save").tap()
         XCTAssertTrue(button("project-workspace-Constellation").isHittable)
         XCTAssertFalse(app.buttons["project-disclosure-Constellation"].exists)
-        let create = button("project-new-workspace-Constellation")
-        XCTAssertGreaterThanOrEqual(create.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(create.frame.height, 44)
-        capture("Start from a closed project", fold: false)
-        create.tap()
+        let create = app.buttons["project-new-workspace-Constellation"].firstMatch
+        if create.exists {
+            XCTAssertGreaterThanOrEqual(create.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+            capture("Start from a closed project", fold: false)
+            create.tap()
+        } else {
+            // Beside the terminals the name has the room of the plus.
+            button("project-options-Constellation").tap()
+            capture("Start from a closed project", fold: false)
+            button("project-menu-new-workspace").tap()
+        }
         let name = app.textFields["workspace-name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         button("workspace-base").tap()

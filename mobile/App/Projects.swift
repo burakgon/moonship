@@ -506,11 +506,31 @@ struct NewWorkspaceButton: View {
     }
 }
 
+/// The plus of a project, where there is no room for it in the row.
+private struct NewWorkspaceItem: View {
+    let host: Computer
+    let workspace: ProjectWorkspace
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        if host.projects.canStart(in: workspace) {
+            Button("New workspace", systemImage: "square.3.layers.3d") {
+                fleet.panel = .newWorkspace(host.id, workspace)
+            }
+            .accessibilityIdentifier("project-menu-new-workspace")
+            .disabled(!host.canInteract || host.workspaceOpening != nil)
+        }
+    }
+}
+
 struct ProjectHeading: View {
     let host: Computer
     let row: Projects.Row
     let single: Bool
     let expanded: Bool
+    /// In the column beside the terminals the name needs the room of the
+    /// plus. The named button is above it, and the row's menu has it too.
+    let column: Bool
     let toggle: () -> Void
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
@@ -549,7 +569,7 @@ struct ProjectHeading: View {
     var body: some View {
         HStack(spacing: 0) {
             heading
-            if single, let item = row.workspace { NewWorkspaceButton(host: host, workspace: item) }
+            if single, !column, let item = row.workspace { NewWorkspaceButton(host: host, workspace: item) }
             if let id = host.projects.preferred(in: row) {
                 let count = row.terminals.count
                 let summary =
@@ -574,6 +594,7 @@ struct ProjectHeading: View {
             } else if let item = row.workspace {
                 Menu {
                     Button("Open in terminal", systemImage: "terminal") { fleet.openProject(item, on: host) }
+                    if single && column { NewWorkspaceItem(host: host, workspace: item) }
                     Button("Forget workspace", systemImage: "minus.circle", role: .destructive) {
                         forgetting = item
                     }
@@ -648,7 +669,7 @@ struct ProjectHeading: View {
                         }.font(.caption).dynamicTypeSize(...DynamicTypeSize.xLarge)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if !single && terminal == nil {
                     Image(systemName: "plus.rectangle").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -669,6 +690,7 @@ struct ProjectHeading: View {
         .contextMenu {
             if let workspace = row.workspace {
                 Button("New terminal", systemImage: "terminal") { fleet.openProject(workspace, on: host) }
+                if single { NewWorkspaceItem(host: host, workspace: workspace) }
                 Button("Workspace board", systemImage: "rectangle.split.3x1") {
                     host.projects.boardRoot = Data(workspace.root.utf8)
                     fleet.panel = .board(host.id)

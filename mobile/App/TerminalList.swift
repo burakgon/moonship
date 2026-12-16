@@ -370,7 +370,7 @@ struct TerminalList: View {
                                             let expanded = expandedProjects.contains(key)
                                             ProjectHeading(
                                                 host: host, row: workspace, single: group.workspaces.count == 1,
-                                                expanded: expanded
+                                                expanded: expanded, column: desktop
                                             ) {
                                                 if expanded {
                                                     expandedProjects.remove(key)
