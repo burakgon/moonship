@@ -1,3 +1,4 @@
+import Foundation
 import MoonshipBridge
 import Testing
 
@@ -110,6 +111,94 @@ import Testing
         #expect(ChatAsk.settle(typing: false) == .zero)
     }
 
+    /// road-0180/phone/engine-words.tsv, copied here: Android has the same list.
+    private var engineWords: [(english: String, turkish: String)] {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "engine-words.tsv")
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
+        }
+    }
+
+    @Test func theEnginesOwnSentencesAreSaidInThePhonesLanguage() throws {
+        let rows = engineWords
+        #expect(rows.count > 60)
+        let words = ChatWords(
+            Dictionary(
+                rows.map {
+                    (
+                        $0.english.replacingOccurrences(of: "%s", with: "%@"),
+                        $0.turkish.replacingOccurrences(of: "%s", with: "%@")
+                    )
+                }
+            ) {
+                first, _ in first
+            })
+        for row in rows {
+            // Every sentence, its one place filled with a command.
+            let english = row.english.replacingOccurrences(of: "%s", with: "cargo bench")
+            #expect(
+                words.local(english) == row.turkish.replacingOccurrences(of: "%s", with: "cargo bench"),
+                "\(row.english)")
+        }
+        // What is not ours, the agent's own words, stays as it came.
+        #expect(words.local("Which color?") == "Which color?")
+        #expect(words.local("Allow mcp__db__query?") == "mcp__db__query için izin verilsin mi?")
+        // The phone carries the same list, in Turkish.
+        let bundled = try #require(
+            Bundle(for: ChatHold.self).path(
+                forResource: "Engine", ofType: "strings", inDirectory: nil, forLocalization: "tr"))
+        let table = try #require(NSDictionary(contentsOfFile: bundled) as? [String: String])
+        #expect(table.count == rows.count)
+        for row in rows {
+            #expect(table[row.english.replacingOccurrences(of: "%s", with: "%@")] != nil, "\(row.english)")
+        }
+    }
+
+    @Test func anEditAndTheTrustQuestionLeaveTheirOwnLines() {
+        let edit = item([
+            "id": "e", "kind": "ask", "of": "allow", "title": "Write notes.md?", "what": "notes.md",
+            "code": "--- /dev/null\n+++ b/notes.md\n+hello", "diff": "--- /dev/null\n+++ b/notes.md\n+hello",
+            "choices": [["id": "allow", "name": "Allow", "main": true]], "answer": ["by": "x", "choice": "allow"],
+            "state": "answered",
+        ])
+        #expect(
+            ChatAsk.line(edit, said: nil, me: "x", device: "iPhone") == String(localized: "Allowed") + " notes.md · "
+                + String(localized: "you, on the iPhone"))
+        func trust(_ choice: String) -> ChatItem {
+            item([
+                "id": "t", "kind": "ask", "of": "allow", "trust": true, "title": "Do you trust this folder?",
+                "what": "/Users/ada/Developer/orbit",
+                "choices": [
+                    ["id": "yes", "name": "Trust and Go On", "main": true],
+                    ["id": "no", "name": "Don’t Trust", "no": true],
+                ],
+                "answer": ["by": "MacBook", "choice": choice], "state": "answered",
+            ])
+        }
+        #expect(
+            ChatAsk.line(trust("yes"), said: nil, me: "x", device: "iPhone") == String(localized: "Trusted \("orbit")")
+                + " · MacBook")
+        #expect(
+            ChatAsk.line(trust("no"), said: nil, me: "x", device: "iPhone") == String(
+                localized: "Not trusted: \("orbit")") + " · MacBook")
+    }
+
+    @Test func anAskWithoutATurnIsDrawnAndItsLineStays() {
+        // A request from work in the background has no turn: an ordinary approval.
+        let open = item([
+            "id": "b", "kind": "ask", "at": 1, "of": "allow", "title": "Run this command?", "code": "make",
+            "state": "open",
+        ])
+        // Open, it is a row that draws nothing: its card comes from the state's asks, turn or none.
+        #expect(ids(ChatFeed.rows([open], state: nil, opened: [])) == ["b"])
+        let answered = item([
+            "id": "b", "kind": "ask", "at": 1, "of": "allow", "title": "Run this command?", "code": "make",
+            "answer": ["by": "x", "choice": "allow"], "state": "answered",
+        ])
+        #expect(ids(ChatFeed.rows([answered], state: nil, opened: [])) == ["b"])
+    }
+
     @Test func aChatIsStartedByItsAgentsChatName() {
         #expect(StartOrder.program("claude", chat: true) == "chat:claude")
         // Antigravity's program is agy; a chat knows it as antigravity.
@@ -155,7 +244,7 @@ import Testing
                 == String(localized: "Allowed") + " cargo check · MacBook")
         #expect(
             ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
-                == "Don’t Allow: cargo check · " + String(localized: "you, on the iPhone"))
+                == ChatWords.local("Don’t Allow") + ": cargo check · " + String(localized: "you, on the iPhone"))
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
                 == "Always allow cargo · MacBook")

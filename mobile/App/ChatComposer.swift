@@ -105,6 +105,8 @@ struct ChatComposer: View {
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
 
     private var placeholder: String {
+        // While the trust question stands, what is written is no answer: it waits in the queue.
+        if trusting { return String(localized: "Ask for the next step") }
         if !(feed.state?.asks.isEmpty ?? true) { return String(localized: "Or tell it what to do instead") }
         if working { return String(localized: "Say something to add") }
         if feed.items.contains(where: { $0.kind == "turn" }) { return String(localized: "Ask for the next step") }
@@ -344,7 +346,12 @@ struct ChatComposer: View {
         attached.append(Attachment(bytes: data, name: "Pasted.png"))
     }
 
-    private func send(after: Bool) {
+    private var trusting: Bool {
+        (feed.state?.asks ?? []).contains { id in feed.items.contains { $0.id == id && $0["trust"]?.bool == true } }
+    }
+
+    private func send(after asked: Bool) {
+        let after = asked || trusting
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attached
         guard !words.isEmpty || !files.isEmpty, let chat = terminal.chatID else { return }

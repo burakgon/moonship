@@ -170,7 +170,7 @@ struct ChatRowView: View {
     var body: some View {
         switch row {
         case .user(let item):
-            ChatBubble(item: item)
+            ChatBubble(item: item, terminal: terminal, feed: feed)
         case .turn(let item, let open):
             if let ms = item["ms"]?.int, item["end"] != nil {
                 Button {
@@ -246,6 +246,8 @@ struct ChatRowView: View {
 /// What a person said: on the right, at most 84 % wide.
 struct ChatBubble: View {
     let item: ChatItem
+    let terminal: Terminal
+    let feed: ChatFeed
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -257,10 +259,21 @@ struct ChatBubble: View {
                 .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.84 }
             switch item.state {
             case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
-            case "unsure": Text("It may have arrived.").font(.caption).foregroundStyle(Ink.waitingText)
-            case "failed":
-                Text(item["why"]?.string ?? String(localized: "Not sent.")).font(.caption)
-                    .foregroundStyle(Ink.failed)
+            case "unsure", "failed":
+                // "It may have arrived." or "It was not sent.", and the message once more.
+                HStack(spacing: 10) {
+                    Text(
+                        verbatim: ChatWords.local(
+                            item["why"]?.string
+                                ?? (item.state == "unsure" ? "It may have arrived." : String(localized: "Not sent.")))
+                    )
+                    .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
+                    Button("Send Again") {
+                        if let chat = terminal.chatID { feed.send(item.text, after: false, chat: chat) }
+                    }
+                    .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
+                }
+                .font(.caption)
             default: EmptyView()
             }
             if let by = item["by"]?.string, by != UIDevice.current.name {
@@ -366,7 +379,8 @@ struct ChatStep: View {
                     }
                     .frame(width: 18)
                     // The verb keeps its width; what it acted on takes the rest, cut in its middle.
-                    Text(verbatim: item["title"]?.string ?? "").chatFont(size: 14.5, weight: .medium).fixedSize()
+                    Text(verbatim: ChatWords.local(item["title"]?.string ?? "")).chatFont(size: 14.5, weight: .medium)
+                        .fixedSize()
                     Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
                         size: 13.5, design: .monospaced
                     )
@@ -520,7 +534,7 @@ struct ChatNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: item.text).chatFont(size: 15)
+            Text(verbatim: ChatWords.local(item.text)).chatFont(size: 15)
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)

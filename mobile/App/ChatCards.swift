@@ -23,6 +23,43 @@ enum ChatVisible {
     }
 }
 
+/// The engine's own fixed sentences in the phone's language: whole ones,
+/// and those with one place (a command, a file, a name). What is not in the
+/// table, the agent's own words among them, is shown as it came.
+struct ChatWords: Sendable {
+    let whole: [String: String]
+    let patterns: [(prefix: String, suffix: String, local: String)]
+
+    init(_ entries: [String: String]) {
+        whole = entries.filter { !$0.key.contains("%@") }
+        patterns = entries.compactMap { key, local in
+            let parts = key.components(separatedBy: "%@")
+            return parts.count == 2 ? (parts[0], parts[1], local) : nil
+        }.sorted { $0.prefix.count + $0.suffix.count > $1.prefix.count + $1.suffix.count }
+    }
+
+    /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
+    static let shared = ChatWords(
+        Bundle.main.path(forResource: "Engine", ofType: "strings").flatMap {
+            NSDictionary(contentsOfFile: $0) as? [String: String]
+        }
+            ?? [:])
+
+    func local(_ english: String) -> String {
+        if let local = whole[english] { return local }
+        for pattern in patterns
+        where english.count > pattern.prefix.count + pattern.suffix.count && english.hasPrefix(pattern.prefix)
+            && english.hasSuffix(pattern.suffix)
+        {
+            let place = String(english.dropFirst(pattern.prefix.count).dropLast(pattern.suffix.count))
+            return pattern.local.replacingOccurrences(of: "%@", with: place)
+        }
+        return english
+    }
+
+    static func local(_ english: String) -> String { shared.local(english) }
+}
+
 /// What a press on Allow does.
 enum ChatAllowPress: Equatable { case fetch, show, send }
 
@@ -69,6 +106,13 @@ enum ChatAsk {
         var words: String
         if item.state == "gone" {
             words = (item["title"]?.string ?? "") + " " + String(localized: "(withdrawn)")
+        } else if item["trust"]?.bool == true {
+            // "Trusted orbit", "Not trusted: orbit": the folder's last part.
+            let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
+            let folder = (item["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
+            words =
+                named?["no"]?.bool == true
+                ? String(localized: "Not trusted: \(folder)") : String(localized: "Trusted \(folder)")
         } else if item["of"]?.string == "allow" {
             let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
             let yes = named?["no"]?.bool != true
@@ -76,13 +120,16 @@ enum ChatAsk {
             if let name, yes, name.hasPrefix("Allow"), !name.contains(" ") {
                 words = String(localized: "Allowed")
             } else if let name {
-                words = yes ? name : name + ":"
+                words = ChatWords.local(name) + (yes ? "" : ":")
             } else {
                 words = String(localized: "Answered")
             }
+            // An edit says its file, not the first line of its change.
             let first =
-                (item["short"]?.string ?? item["code"]?.string ?? item["what"]?.string ?? "")
-                .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+                item["diff"] != nil
+                ? (item["what"]?.string ?? "")
+                : (item["short"]?.string ?? item["code"]?.string ?? item["what"]?.string ?? "")
+                    .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
             if !first.isEmpty && named?["standing"]?.bool != true { words += " " + first }
         } else {
             var names = [String]()
@@ -208,9 +255,14 @@ struct ChatApprovalCard: View {
     private func button(_ choice: ChatValue, main: Bool) -> some View {
         Button {
             guard let id = choice["id"]?.string else { return }
-            if choice["no"]?.bool == true { send(id, words: true) } else { allow(id) }
+            // A trust question takes no words: what is written waits in the queue.
+            if choice["no"]?.bool == true {
+                send(id, words: asked["trust"]?.bool != true)
+            } else {
+                allow(id)
+            }
         } label: {
-            label(ChatVisible.text(choice["name"]?.string ?? ""), height: 48)
+            label(ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")), height: 48)
         }
         .buttonStyle(.plain).chatFont(size: 16, weight: main ? .semibold : .medium)
         .foregroundStyle(main ? Color(rgb: theme.background) : .primary)
@@ -250,7 +302,7 @@ struct ChatApprovalCard: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-                        Text(verbatim: ChatVisible.text(asked["title"]?.string ?? ""))
+                        Text(verbatim: ChatVisible.text(ChatWords.local(asked["title"]?.string ?? "")))
                             .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.bottom, 6).id("title")
@@ -262,7 +314,7 @@ struct ChatApprovalCard: View {
                     ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line) }
                     ForEach(["why", "partial"], id: \.self) { member in
                         if let words = asked[member]?.string, !words.isEmpty {
-                            Text(verbatim: ChatVisible.text(words)).chatFont(size: 14.5)
+                            Text(verbatim: ChatVisible.text(ChatWords.local(words))).chatFont(size: 14.5)
                                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
                                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8).id("after-" + member)
                         }

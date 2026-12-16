@@ -1030,3 +1030,6 @@
 "Continue as Chat" = "Sohbet Olarak Sürdür";
 "Continue as Terminal" = "Terminalde Sürdür";
 "Form" = "Biçim";
+"Not trusted: %@" = "Güvenilmedi: %@";
+"Send Again" = "Yeniden Gönder";
+"Trusted %@" = "%@ klasörüne güvenildi";
