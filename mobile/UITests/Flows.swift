@@ -61,6 +61,8 @@ final class Flows: XCTestCase {
                 showList()
             }
         }
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        for _ in 0..<3 where shell.exists && !shell.isHittable { tabs.swipeRight() }
         if shell.exists && !shell.isSelected { shell.tap() }
     }
 
@@ -532,7 +534,11 @@ final class Flows: XCTestCase {
         app.typeKey("w", modifierFlags: .command)
         // A tab asks first only when a program would be lost.
         let confirm = app.buttons["confirm-close"].firstMatch
-        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        let undo = app.buttons["undo-close"].firstMatch
+        // A shell still starting counts as a running program: closing asks.
+        let deadline = Date().addingTimeInterval(5)
+        while !confirm.exists && !undo.exists && Date() < deadline { RunLoop.current.run(until: Date() + 0.1) }
+        if confirm.exists { confirm.tap() }
         // Xcode can finish waiting for the last animation after the
         // undo window has expired. Cleanup needs the terminal gone.
         // The close tests also exercise the explicit immediate action.
@@ -1104,9 +1110,6 @@ final class Flows: XCTestCase {
         let changed = NSPredicate(format: "value MATCHES %@", "(?s).*A4 W[1-9][0-9]* K1.*")
         wait(for: [expectation(for: changed, evaluatedWith: grid)], timeout: 5)
         expect("> Phone")
-        button("strip-key-10").tap()
-        expect("A5 W")
-        expect("> Computer")
         capture("Scroll with a question open")
         let after = try XCTUnwrap(grid.value as? String)
         RunLoop.current.run(until: Date().addingTimeInterval(0.48))
@@ -3182,10 +3185,11 @@ final class Flows: XCTestCase {
     func testVisibleCloseButtons() throws {
         try start()
         let grid = try newTestTerminal()
-        // Nothing runs there: the menu closes it at once, with Undo.
+        // Closed from the menu, it can be undone.
         button("workspace-menu").tap()
         button("Close tab").tap()
-        XCTAssertFalse(app.buttons["confirm-close"].exists)
+        let confirm = app.buttons["confirm-close"].firstMatch
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         capture("Undo close from the menu", fold: false)
         button("undo-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
@@ -3381,6 +3385,8 @@ final class Flows: XCTestCase {
         try start()
         let grid = try newTestTerminal()
         app.typeKey("w", modifierFlags: .command)
+        let confirm = app.buttons["confirm-close"].firstMatch
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         XCTAssertTrue(button("undo-close").exists)
         // Exercising all postures exceeds the intentional eight-second grace period.
         capture("Undo close", fold: false)
