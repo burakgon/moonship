@@ -3286,7 +3286,8 @@ impl Viewer {
         }
         if let Some(host) = self.connection.host() {
             let state = host.state();
-            let syncing = self.connection.stale() || self.panes.iter().any(|p| lock(&p.live).accepting().is_none());
+            let waits = |live: &pane::Live| live.accepting().is_none() && !live.over();
+            let syncing = self.connection.stale() || self.panes.iter().any(|p| waits(&lock(&p.live)));
             rows.push_str(&format!("bridge {} 0 0 0 0 {}\n", host.name, if syncing && state == "online" { "syncing" } else { state }));
         }
         let panes: String = self
