@@ -55,7 +55,7 @@ internal class ProjectFilesTest : EmulatorClient() {
         assumeTrue(options.getString("views") == "yes" && options.getString("documents") == "yes")
         if (direct) loginDirect() else loginSSH()
         assumeTrue(project.startsWith("/home/guest/Orbit-"))
-        ui.runOnUiThread { host.newTerminal(project) }
+        ui.runOnUiThread { fleet.show(host); host.newTerminal(project) }
         waitFor("isolated project terminal") {
             host.selectedSession?.facts?.folder == project && session.ready && session.view?.inputEnabled == true
         }
@@ -63,8 +63,8 @@ internal class ProjectFilesTest : EmulatorClient() {
     }
 
     private fun picker(): ProjectFilesPage {
-        projectTools()
-        click("open-project-file")
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("workspace-files")
         waitFor("project picker") { fleet.panel is ProjectFilesPage }
         return ui.runOnUiThread { fleet.panel as ProjectFilesPage }
     }
@@ -245,7 +245,7 @@ internal class ProjectFilesTest : EmulatorClient() {
         val edit = ui.runOnUiThread { editor.draft.body }
         val snapshot = ui.runOnUiThread { FileSave(Target(owner), editor) }
         val quote = ui.runOnUiThread { page.question("Unsaved draft")!! }
-        ui.runOnUiThread { host.newTerminal("/home/guest") }
+        ui.runOnUiThread { fleet.show(host); host.newTerminal("/home/guest") }
         waitFor("a different terminal") { host.selectedSession !== owner && !page.canRequest }
         ui.runOnUiThread {
             page.save(snapshot)

@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <plurals name="terminal_count">
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
@@ -58,7 +58,7 @@
     <string name="paste_anyway">Paste anyway</string>
     <string name="paste_send_anyway">Send anyway</string>
     <string name="paste_hidden">Hidden characters appear as ⟨U+…⟩. The terminal filters out some controls.</string>
-    <string name="paste_length">Scroll to review the full text (%1$,d bytes).</string>
+    <string name="paste_length" tools:ignore="PluralsCandidate">Scroll to review the full text (%1$,d bytes).</string>
     <string name="paste_end">End of text</string>
     <string name="compose_insert">Insert without Return</string>
     <string name="compose_send">Send with Return</string>

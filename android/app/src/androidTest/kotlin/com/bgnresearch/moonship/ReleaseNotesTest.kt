@@ -32,21 +32,18 @@ internal class ReleaseNotesTest : EmulatorClient() {
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
-        ui.onNodeWithTag("release-return").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("release-preview").performScrollTo().assertIsDisplayed()
+        for (name in listOf("list", "start", "ship", "preview", "host")) {
+            ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
+        }
         ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
             .assertTextContains("0.15.8-dev (6)", substring = true)
         ui.onNodeWithTag("release-paste").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("0.15.6-dev (5)", substring = true).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("0.15.5-dev (4)", substring = true).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("release-since").performScrollTo().assertTextContains("0.14.0", substring = true)
-        for (name in listOf("projects", "tasks", "bots", "host")) {
-            ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
-        }
-        capture("release-projects")
         ui.onNodeWithTag("earlier-release").performScrollTo().assertIsDisplayed()
             .assertTextContains("0.15.2-dev (3)", substring = true)
-        ui.onNodeWithTag("release-workspace").performScrollTo().assertIsDisplayed()
+        // Nothing names what left in 0.17.
+        for (gone in listOf("Board", "Bots", "Tasks")) ui.onNodeWithText(gone, substring = true).assertDoesNotExist()
         capture("previous-release")
     }
 
@@ -187,8 +184,8 @@ internal class ReleaseNotesTest : EmulatorClient() {
                 host.profile.directOnly && host.selected == original && host.selectedSession?.view?.inputEnabled == true
         }
         val terminal = ui.runOnUiThread { session.also { it.draft = "check the release" } }
-        computerTools()
-        ui.onNodeWithText(context.getString(R.string.settings)).performScrollTo().performClick()
+        ui.runOnUiThread { fleet.home() }
+        ui.onNodeWithTag("settings").performClick()
         ui.onNodeWithTag("release-unread").assertIsDisplayed().performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
         capture("updated-release")

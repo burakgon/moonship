@@ -49,24 +49,4 @@ internal class LandingTest : EmulatorClient() {
         assertTrue(ui.runOnUiThread { fleet.panel == null && fleet.saved.isEmpty() })
     }
 
-    @Test fun toolsStayAtTheSameHeightAndKeepActionsOnTheCorrectTab() {
-        loginDirect()
-        openTerminal()
-        val selected = ui.runOnUiThread { session }
-        press("workspace-tools")
-        val tabs = listOf("tools-terminal", "tools-project", "tools-computer")
-        val sections = listOf("compose-command", "quick-files", "live-open")
-        ui.waitForIdle()
-        val baseline = ui.onNodeWithTag("tools-terminal").fetchSemanticsNode().boundsInWindow.top
-        for (index in listOf(0, 1, 2, 0)) {
-            press(tabs[index])
-            ui.waitForIdle()
-            ui.onNodeWithTag(tabs[index]).assertIsSelected()
-            ui.onNodeWithTag(sections[index]).assertIsDisplayed()
-            for (tag in sections.filterNot { it == sections[index] }) ui.onNodeWithTag(tag).assertDoesNotExist()
-            val top = ui.onNodeWithTag(tabs[index]).fetchSemanticsNode().boundsInWindow.top
-            assertEquals("switching tools moved the navigation", baseline, top, 3f)
-            assertSame(selected, ui.runOnUiThread { session })
-        }
-    }
 }

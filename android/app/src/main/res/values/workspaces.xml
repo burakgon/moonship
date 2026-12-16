@@ -25,7 +25,10 @@
     <string name="new_space_menu">New workspace…</string>
     <string name="rename_title">Rename workspace</string>
     <string name="space_ended">Ended</string>
-    <string name="back_waiting">Back, %1$d waiting</string>
+    <plurals name="back_waiting">
+        <item quantity="one">Back, %1$d waiting</item>
+        <item quantity="other">Back, %1$d waiting</item>
+    </plurals>
     <string name="key_more">Compose, photo, file or paste</string>
     <string name="key_photo">Photo</string>
     <string name="key_file">File</string>
@@ -54,9 +57,15 @@
     <string name="remove_title">Remove “%1$s” from the list?</string>
     <string name="delete_looking">Looking at what is there…</string>
     <string name="delete_lost">Lost for good, as Git ignores them: %1$s.</string>
-    <string name="delete_lost_more">Lost for good, as Git ignores them: %1$s and %2$d more.</string>
+    <plurals name="delete_lost_more">
+        <item quantity="one">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+        <item quantity="other">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+    </plurals>
     <string name="delete_working_one">%1$s is still working there.</string>
-    <string name="delete_working_many">%1$d agents are still working there.</string>
+    <plurals name="delete_working_many">
+        <item quantity="one">%1$d agent is still working there.</item>
+        <item quantity="other">%1$d agents are still working there.</item>
+    </plurals>
     <string name="delete_folder_goes">Its folder goes.</string>
     <string name="delete_both_go">Its folder and its branch go.</string>
     <string name="delete_missing">Its folder is gone already.</string>

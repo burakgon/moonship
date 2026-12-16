@@ -49,7 +49,20 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
     val repo = page.repo
     val ship = desk.status
     val changed = remember(repo) { files(repo?.changes.orEmpty()) }
+    // While an agent works, the files follow what the computer says changed.
+    LaunchedEffect(ship?.head, ship?.files, ship?.added, ship?.removed, ship?.ahead) { page.reread() }
     Column(Modifier.fillMaxSize().testTag("changes")) {
+        if (panel) {
+            // The panel has no top bar: with no next step, what else can be done is behind "…" here.
+            val others = if (page.next() == null) page.others(null) else emptyList()
+            if (others.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
+                Box {
+                    var open by remember { mutableStateOf(false) }
+                    Tool(G.Ellipsis, t(R.string.ship_more), Modifier.testTag("changes-more")) { open = true }
+                    StepsMenu(fleet, page, others, open) { open = false }
+                }
+            }
+        }
         if (!panel) Top(t(R.string.changes), page.desk.workspace?.displayName ?: page.host.profile.name,
             { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
             NotesTool(page)
@@ -394,7 +407,7 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
                 })
             val total = chosen.mapNotNull { desk.counts[it] }.fold(0 to 0) { a, b -> a.first + b.first to a.second + b.second }
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 4.dp)) {
-                Text(t(R.string.ship_chosen, chosen.size, paths.size), Modifier.weight(1f), color = ink.muted, fontSize = 13.sp,
+                Text(pluralStringResource(R.plurals.ship_chosen, paths.size, chosen.size, paths.size), Modifier.weight(1f), color = ink.muted, fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold)
                 if (total.first + total.second > 0) Counts(total.first, total.second, 13)
             }

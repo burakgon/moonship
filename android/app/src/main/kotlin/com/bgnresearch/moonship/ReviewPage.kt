@@ -14,6 +14,7 @@ import com.bgnresearch.moonship.bridge.ReviewRevision
 import com.bgnresearch.moonship.bridge.ReviewedChange
 import com.bgnresearch.moonship.bridge.ShellReview
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
@@ -107,6 +108,26 @@ internal class ReviewPage(
         } else origin.project.review
         client = fresh
         return fresh
+    }
+
+    /** Reads the list again without a spinner, when the computer says the files changed. */
+    fun reread() {
+        val before = repo ?: return
+        if (busy || source != null || detail != null || !anchor.valid) return
+        scope.launch {
+            try {
+                val list = api().list(null)
+                anchor.check()
+                if (repo === before && source == null && detail == null && !busy) {
+                    repo = list
+                    desk.details(files(list.changes))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The list on screen stays; a pull or the next change reads again.
+            }
+        }
     }
 
     fun refresh(revision: ReviewRevision? = source) {

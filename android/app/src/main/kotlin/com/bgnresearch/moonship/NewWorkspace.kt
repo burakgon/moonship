@@ -24,6 +24,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.*
 import kotlinx.coroutines.CancellationException
@@ -220,7 +221,7 @@ internal fun Fleet.start(form: StartForm) {
     val order = form.order()
     val host = order.host
     if (!form.ready) return
-    host.app.settings.file.edit().putString("agent." + host.id, order.agent).apply()
+    host.app.settings.file.edit { putString("agent." + host.id, order.agent) }
     val before = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.id }.toSet()
     val item = Starting(System.nanoTime(), order, before, moves)
     starts.add(item)

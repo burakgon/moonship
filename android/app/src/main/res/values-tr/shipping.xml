@@ -35,7 +35,10 @@
         <item quantity="other">%2$s dalından beri %1$d commit</item>
     </plurals>
     <string name="ship_message">Commit mesajı</string>
-    <string name="ship_chosen">%2$d dosyadan %1$d</string>
+    <plurals name="ship_chosen">
+        <item quantity="one">%2$d dosyadan %1$d</item>
+        <item quantity="other">%2$d dosyadan %1$d</item>
+    </plurals>
     <plurals name="ship_commit_now">
         <item quantity="one">%1$d dosyayı commit et</item>
         <item quantity="other">%1$d dosyayı commit et</item>

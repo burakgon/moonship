@@ -25,12 +25,14 @@ internal class CommitHostTest : ProjectClient() {
                 "git config --local commit.gpgsign true && printf 'Ready %s\\n' locally")
             waitFor("disposable repository configured") { "Ready locally" in session.screen!!.text }
         }
-        projectTools()
-        click("quick-changes")
+        // The staged commit stays for computers before 0.17, which have no ship.
+        ui.runOnUiThread { host.ships.older() }
+        press("workspace-tools")
+        click("workspace-review")
         waitFor("working repository") { (fleet.panel as? ReviewPage)?.repo?.root == project }
         val review = ui.runOnUiThread { fleet.panel as ReviewPage }
         ui.onNodeWithTag("review-commit").assertDoesNotExist()
-        press("change-false-orbit.kt")
+        press("change-orbit.kt")
         waitFor("patch loaded") { review.detail?.file?.path == "orbit.kt" && review.ready }
         press("review-apply")
         press("confirm-action")

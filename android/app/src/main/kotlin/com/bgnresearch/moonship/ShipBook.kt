@@ -30,6 +30,14 @@ internal class ShipBook(private val host: Computer) {
 
     fun pull(workspace: String) = answers[workspace]?.pr
 
+    /** For tests: act as a computer before 0.17, which has no `ship`. */
+    @androidx.annotation.VisibleForTesting
+    internal fun older() {
+        answers.clear()
+        reading.clear()
+        supported = false
+    }
+
     /** GitHub only when asked, and not more than once a minute unless an action was taken. */
     fun read(workspace: String, github: Boolean = false, force: Boolean = false) {
         if (workspace.isEmpty() || supported == false || !host.interactive || !host.profile.isBridge) return

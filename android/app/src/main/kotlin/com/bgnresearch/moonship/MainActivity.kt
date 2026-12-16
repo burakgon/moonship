@@ -1,5 +1,9 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.ui.platform.LocalWindowInfo
+
+import androidx.compose.ui.platform.LocalDensity
+
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
@@ -32,7 +36,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -172,7 +175,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     }
     BackHandler(!fleet.locked && (page != null || host != null)) { fleet.back() }
     // A workspace is one surface with its terminal, up to the status bar.
-    val surface = if (fleet.below == null && host != null && !fleet.locked && LocalConfiguration.current.screenWidthDp < 840) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
+    val surface = if (fleet.below == null && host != null && !fleet.locked && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 840.dp) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
         else ink.base
     Box(Modifier.fillMaxSize().background(surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when {

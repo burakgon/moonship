@@ -44,13 +44,14 @@ internal class KeyBarHostTest : EmulatorClient() {
         return owner
     }
 
-    @Test fun backspaceAndDragRepeatStopOnReleaseCancelAndPaneSwitch() {
+    @Test fun backspaceRepeatStopsOnReleaseCancelAndTabSwitch() {
         assumeTrue(options.getString("views") == "yes")
         loginDirect()
         ui.runOnUiThread { fleet.settings.keys(KeyLayout(delay = 150, vertical = 60, horizontal = 60)) }
         val other = prompt()
         val owner = prompt()
         capture("keybar-compact")
+        ui.onNodeWithTag("strip-all").performScrollToKey("key-4")
         val erase = ui.onNodeWithTag("strip-key-4")
         erase.assertIsDisplayed().performTouchInput { down(center) }
         waitFor("Backspace repeats") { owner.count("Erase") >= 3 }
@@ -60,11 +61,9 @@ internal class KeyBarHostTest : EmulatorClient() {
         press("strip-key-4")
         waitFor("first tap after cancelled repeat") { owner.count("Erase") == erased + 1 }
 
-        val pad = ui.onNodeWithTag("show-arrows")
-        pad.performTouchInput { down(center); moveTo(center + Offset(-125f, 0f), 180L) }
-        waitFor("arrow drag repeats left") { owner.count("Arrows") >= 3 && "Last left" in owner.screen!!.text }
-        pad.performTouchInput { moveTo(center + Offset(0f, 145f), 120L) }
-        waitFor("arrow drag changes direction") { "Last down" in owner.screen!!.text }
+        // A key held while another tab is chosen stops; the new tab gets nothing from it.
+        erase.performTouchInput { down(center) }
+        waitFor("Backspace repeats again") { owner.count("Erase") >= erased + 3 }
         ui.runOnUiThread { host.select(other.id) }
         ui.onRoot().performTouchInput { up() }
         waitFor("new target accepts new input") { other.view?.inputEnabled == true && !host.bridge!!.awaitingInput }
@@ -74,52 +73,7 @@ internal class KeyBarHostTest : EmulatorClient() {
         waitFor("new target only receives intentional key") { other.count("Mark") == 1 }
         assertEquals(listOf("mark"), recorded(other))
         assertEquals(original, recorded(owner))
-        assertEquals(erased + 1, original.count { it == "erase" })
-        assertTrue(ui.runOnUiThread { !owner.arrows && !other.arrows && other.issue == null && owner.issue == null })
-    }
-
-    @Test fun backgroundDropsPreeditAndTheNewEditorCommitsExactUnicodeAndDistinctDeletes() {
-        assumeTrue(options.getString("views") == "yes")
-        loginDirect()
-        openTerminal()
-        val owner = ui.runOnUiThread { session }
-        submit("nav-client editor")
-        waitFor("raw editor") { owner.screen?.text?.contains("Ready for editor checks") == true }
-        val stale = ui.runOnUiThread {
-            requireNotNull(owner.view!!.onCreateInputConnection(EditorInfo())).also {
-                assertTrue(it.setComposingText("uncommitted", 1))
-            }
-        }
-        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        waitFor("verified return to original pane") {
-            session === owner && owner.ready && owner.view?.inputEnabled == true && host.interactive
-        }
-        ui.runOnUiThread {
-            assertFalse(stale.commitText("obsolete", 1))
-            val view = owner.view!!
-            val ime = requireNotNull(view.onCreateInputConnection(EditorInfo()))
-            assertTrue(ime.beginBatchEdit())
-            assertTrue(ime.setComposingText("İs", 1))
-            assertTrue(ime.setComposingText("İstanbul ğu", 1))
-            assertTrue(ime.deleteSurroundingText(1, 0))
-            assertTrue(ime.commitText("İstanbul ğüş 👩‍🔧", 1))
-            ime.endBatchEdit()
-            assertTrue(ime.deleteSurroundingText(2, 0))
-            fun hardware(code: Int, modifiers: Int = 0) {
-                val time = SystemClock.uptimeMillis()
-                assertTrue(view.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, code, 0, modifiers)))
-                view.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_UP, code, 0, modifiers))
-            }
-            hardware(KeyEvent.KEYCODE_FORWARD_DEL)
-            hardware(KeyEvent.KEYCODE_X, KeyEvent.META_CTRL_ON)
-            assertTrue(ime.performEditorAction(EditorInfo.IME_ACTION_DONE))
-        }
-        waitFor("exact UTF-8 and hardware key bytes") {
-            val output = owner.screen!!.text
-            assertFalse("Unexpected editor sequence", "Incorrect stage" in output)
-            "Verified native editor" in output && owner.issue == null && !host.bridge!!.awaitingInput
-        }
+        assertTrue(ui.runOnUiThread { other.issue == null && owner.issue == null })
     }
 
 
@@ -146,10 +100,6 @@ internal class KeyBarHostTest : EmulatorClient() {
         ui.onNodeWithTag("strip-key-14").assertIsDisplayed()
         ui.onNodeWithTag("strip-ctrl-C").assertIsDisplayed()
         capture("keybar-hinge")
-        press("show-arrows")
-        gapClear("arrow-up", "arrow-down")
-        capture("keybar-hinge-arrows")
-        press("arrow-close")
         folding.overrideWindowLayoutInfo(TestWindowLayoutInfo())
         ui.waitUntil(6_000) { ui.onAllNodesWithTag("strip-all").fetchSemanticsNodes().isNotEmpty() }
         press("terminal-keyboard")

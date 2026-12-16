@@ -9,10 +9,7 @@
     <string name="web_ended">Önizleme sona erdi. Devam etmek için yeni bir bağlantı açın.</string>
     <string name="web_not_listed">Direct ile önizleme için geliştirme sunucusu listede olmalı. Sunucular’ı yenileyin veya SSH kullanın.</string>
     <string name="web_full">Yer açmak için bir sekmeyi veya port yönlendirmesini kapatın.</string>
-    <string name="web_title">Projeyi tarayıcıda açın</string>
-    <string name="web_hint">%1$s üzerindeki bir proje için 3000 gibi bir port veya bir web adresi girin.</string>
     <string name="web_address">Adres veya port</string>
-    <string name="web_url">Adres girin</string>
     <string name="web_terminal_links">Bu terminaldeki bağlantılar</string>
     <string name="web_recent">Son açılanlar</string>
     <string name="web_in_app">Moonship’te aç</string>

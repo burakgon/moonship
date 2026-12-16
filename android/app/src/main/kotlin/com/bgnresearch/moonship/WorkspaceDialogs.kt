@@ -74,13 +74,13 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
                     if (seen.lost.isNotEmpty()) {
                         val shown = seen.lost.take(4).joinToString(", ") { visibleText(it) }
                         val rest = (seen.lost.size - 4).coerceAtLeast(0) + seen.more
-                        Text(if (rest > 0) t(R.string.delete_lost_more, shown, rest) else t(R.string.delete_lost, shown), color = ink.danger)
+                        Text(if (rest > 0) pluralStringResource(R.plurals.delete_lost_more, rest, shown, rest) else t(R.string.delete_lost, shown), color = ink.danger)
                     }
                     if (unsaved > 0) Text(pluralStringResource(R.plurals.delete_unsaved, unsaved, unsaved), color = ink.danger)
                     when (working.size) {
                         0 -> Unit
                         1 -> Text(t(R.string.delete_working_one, working.first()), color = ink.warning)
-                        else -> Text(t(R.string.delete_working_many, working.size), color = ink.warning)
+                        else -> Text(pluralStringResource(R.plurals.delete_working_many, working.size, working.size), color = ink.warning)
                     }
                     Text(when {
                         seen.folder == "deleted" && seen.branch.isEmpty() -> t(R.string.delete_folder_goes)

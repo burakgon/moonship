@@ -41,7 +41,7 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (back) {
             val waiting = state.fleet.waiting().size
-            val label = if (waiting > 0) t(R.string.back_waiting, waiting) else t(R.string.back)
+            val label = if (waiting > 0) pluralStringResource(R.plurals.back_waiting, waiting, waiting) else t(R.string.back)
             Row(Modifier.height(44.dp).widthIn(min = 44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
                 .clickable(role = Role.Button) { state.fleet.home() }.semantics { contentDescription = label }
                 .testTag("workspace-back").padding(start = 11.dp, end = if (waiting > 0) 14.dp else 11.dp),

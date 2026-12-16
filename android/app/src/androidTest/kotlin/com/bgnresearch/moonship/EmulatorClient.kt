@@ -59,15 +59,7 @@ internal abstract class EmulatorClient {
         }
     }
 
-    protected fun projectTools() {
-        ui.onNodeWithTag("workspace-tools").performClick()
-        ui.onNodeWithTag("tools-project").performClick()
-    }
 
-    protected fun computerTools() {
-        ui.onNodeWithTag("workspace-tools").performClick()
-        ui.onNodeWithTag("tools-computer").performClick()
-    }
 
     protected fun click(tag: String) { ui.onNodeWithTag(tag).performScrollTo().performClick() }
 
@@ -116,7 +108,8 @@ internal abstract class EmulatorClient {
 
     protected fun openTerminal() {
         val before = ui.runOnUiThread { host.selected }
-        ui.runOnUiThread { host.newTerminal() }
+        // The list comes first now: go to the computer, then open a terminal there.
+        ui.runOnUiThread { fleet.show(host); host.newTerminal() }
         waitFor("live terminal") {
             host.selected != before && host.selectedSession?.ready == true &&
                 session.view?.inputEnabled == true && session.screen?.text?.isNotBlank() == true

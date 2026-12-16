@@ -25,7 +25,10 @@
     <string name="new_space_menu">Yeni çalışma alanı…</string>
     <string name="rename_title">Çalışma alanını yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
-    <string name="back_waiting">Geri, %1$d bekliyor</string>
+    <plurals name="back_waiting">
+        <item quantity="one">Geri, %1$d bekliyor</item>
+        <item quantity="other">Geri, %1$d bekliyor</item>
+    </plurals>
     <string name="key_more">Yaz, fotoğraf, dosya veya yapıştır</string>
     <string name="key_photo">Fotoğraf</string>
     <string name="key_file">Dosya</string>
@@ -54,9 +57,15 @@
     <string name="remove_title">“%1$s” listeden kaldırılsın mı?</string>
     <string name="delete_looking">Orada ne olduğuna bakılıyor…</string>
     <string name="delete_lost">Git onları yok saydığı için kalıcı olarak gider: %1$s.</string>
-    <string name="delete_lost_more">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</string>
+    <plurals name="delete_lost_more">
+        <item quantity="one">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</item>
+        <item quantity="other">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</item>
+    </plurals>
     <string name="delete_working_one">%1$s orada hâlâ çalışıyor.</string>
-    <string name="delete_working_many">Orada hâlâ %1$d ajan çalışıyor.</string>
+    <plurals name="delete_working_many">
+        <item quantity="one">Orada hâlâ %1$d ajan çalışıyor.</item>
+        <item quantity="other">Orada hâlâ %1$d ajan çalışıyor.</item>
+    </plurals>
     <string name="delete_folder_goes">Klasörü gider.</string>
     <string name="delete_both_go">Klasörü ve dalı gider.</string>
     <string name="delete_missing">Klasörü zaten yok.</string>

@@ -35,7 +35,10 @@
         <item quantity="other">%1$d commits since %2$s</item>
     </plurals>
     <string name="ship_message">Commit message</string>
-    <string name="ship_chosen">%1$d of %2$d files</string>
+    <plurals name="ship_chosen">
+        <item quantity="one">%1$d of %2$d file</item>
+        <item quantity="other">%1$d of %2$d files</item>
+    </plurals>
     <plurals name="ship_commit_now">
         <item quantity="one">Commit %1$d file</item>
         <item quantity="other">Commit %1$d files</item>

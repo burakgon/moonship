@@ -9,10 +9,7 @@
     <string name="web_ended">This preview has ended. Open a new connection to continue.</string>
     <string name="web_not_listed">Direct previews need a listed development server. Refresh Servers or use SSH.</string>
     <string name="web_full">Close a tab or a forwarded port to make room.</string>
-    <string name="web_title">Browse your project</string>
-    <string name="web_hint">Try a port like 3000 to see a local project on %1$s, or enter a website.</string>
     <string name="web_address">Address or port</string>
-    <string name="web_url">Enter address</string>
     <string name="web_terminal_links">Links from this terminal</string>
     <string name="web_recent">Recently opened</string>
     <string name="web_in_app">Open in Moonship</string>
