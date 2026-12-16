@@ -1566,6 +1566,9 @@ extern "C" fn woken(context: *mut c_void) {
     deliver(wake.view as Id, Event::Wake);
 }
 
+/// A menu to show, and where: none for where the pointer is.
+type Asked = (Vec<MenuItem>, Option<(f64, f64)>);
+
 /// The view's state, owned by the view.
 struct State {
     handler: RefCell<Box<dyn Handler>>,
@@ -1606,7 +1609,7 @@ struct State {
     /// Shift alone, in place of what the user's layout makes of it.
     pretended: RefCell<Option<(String, String)>>,
     /// A menu to show where the mouse is once the event being handled is.
-    menu: RefCell<Option<(Vec<MenuItem>, Option<(f64, f64)>)>>,
+    menu: RefCell<Option<Asked>>,
     /// The window's buttons and what holds them, whose moves are told.
     lights: Cell<[Id; 4]>,
 }

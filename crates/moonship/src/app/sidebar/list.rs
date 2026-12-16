@@ -289,7 +289,7 @@ impl Bar {
         let Some(facts) = self.facts.get(&id) else { return String::new() };
         let folder = || self.abbreviate(&facts.folder);
         if self.agent(id).is_none() && !facts.conversation {
-            let shell = facts.title.is_empty() || facts.title == facts.program;
+            let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program);
             return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
         }
         if facts.exited.is_some() {

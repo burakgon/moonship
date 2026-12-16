@@ -354,7 +354,7 @@ mod tests {
         let drawn = ALL.map(|icon| draw(icon, 48));
         for (i, data) in drawn.iter().enumerate() {
             let icon = ALL[i];
-            assert!(data.iter().any(|&ink| ink == 255), "{icon:?} is faint");
+            assert!(data.contains(&255), "{icon:?} is faint");
             let edge = (0..48).flat_map(|n| [n, 47 * 48 + n, n * 48, n * 48 + 47]);
             assert!(edge.into_iter().all(|pixel| data[pixel] == 0), "{icon:?} is cut at its box");
             assert!(drawn[..i].iter().all(|other| other != data), "{icon:?} looks like another");

@@ -239,15 +239,26 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
         return Err("Reconnect to this computer.".into());
     }
     let stream = computer.stream(false).map_err(|_| "Cannot reach this computer.")?;
-    crate::projects::run(stream, computer.remote(), args)
+    crate::projects::run(stream, computer.remote(), args).map_err(|reason| if reason == crate::projects::UNKNOWN { older(computer) } else { reason })
+}
+
+/// What is said of a command that an earlier Moonship does not have.
+pub fn older(computer: &Connection) -> String {
+    match computer.name() {
+        "local" => "Update Moonship on this computer to do this.".into(),
+        name => format!("Update Moonship on {name} to do this."),
+    }
 }
 
 #[derive(Default)]
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
+    /// The computer keeps names of workspaces, and several in one folder:
+    /// since 0.16.
     pub named_workspaces: bool,
     /// The computer passes a first message on to an agent it starts, and
-    /// the programs there that take one.
+    /// the programs there that take one. Since 0.17, as are other names for
+    /// workspaces and their end.
     pub tasks: bool,
     pub task_agents: Vec<String>,
     by_terminal: HashMap<u32, usize>,
