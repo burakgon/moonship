@@ -25,12 +25,24 @@ moonship bridge map
 moonship --on studio app
 ```
 
-## Manage computers in the Sidebar
+## Manage computers
 
-Click **Add computer** at the bottom of the Sidebar. Give the computer a
-short name like studio and enter its SSH address or alias. Press **Add &
-Connect**. If SSH fails, edit the saved address and retry. Opening the
-Sidebar never dials a saved offline address.
+Choose **Computers** at the foot of the list, or **Go → Computers…**. Each
+saved computer has a row: online with its address, connecting, not
+connected, or why it could not connect and what to do. Its button
+connects, disconnects, stops connecting or tries again. **•••** shows it,
+changes its address or removes it. A press on a row shows that computer,
+connecting first if needed. Opening the card never dials a saved address.
+Another computer's Moonship working on this one has a row with
+**Disconnect** alone.
+
+**Add a Computer…** takes an SSH address or a name from `~/.ssh/config`,
+and a name for the list, which follows the address until you write
+another. **Connect** saves it and connects; once it is online, the window
+shows it. If it fails, the card says why and keeps what you typed, and a
+computer that was never online is not kept. The address takes `--port`,
+`--identity`, `--host-key-alias` and `--bin`, as `moonship bridge add`
+does. Removing asks first; the computer's Terminals keep running there.
 
 Hover over a computer's heading to reveal its controls. Click the arrow to fold the list.
 Select a Terminal under another heading to switch computers in this
@@ -39,20 +51,8 @@ first if needed. The title shows which computer receives your input.
 Browser panes stay local. The power button connects or disconnects
 without closing any Terminals.
 
-Click **•••** on a computer to edit or remove its saved route. The
-**Computers** button at the top shows all routes, the latest round trip
-and incoming connections. Select a row with the arrow keys. Space
-toggles its connection. **Open** or Enter opens a separate window for
-that computer. Escape goes back. Removing a saved route requires
-confirmation.
-
-Choose the magnifier in **Computers** or press ⌘F on macOS, Ctrl+F on
-Linux or / on either platform. Combine an account, address, port and
-status, for example `dev studio 2244 offline`. Matching ignores case
-and common accents. The list stays local. Searching never opens a
-connection or looks in SSH identity paths. Use the arrows and Enter to
-open a result. In the field, Space, Backspace and Delete edit text.
-Press Escape once to leave search and again to close Computers.
+On a Mac, **Connect a Phone…** opens Moonship Direct. Elsewhere it shows
+a code to scan with Moonship on the phone, for the network you choose.
 
 ## Find a terminal
 
