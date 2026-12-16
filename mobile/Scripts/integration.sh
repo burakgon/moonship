@@ -49,10 +49,10 @@ AGENT
 chmod 700 "$dir/.config/moonship/agents/orbit-check"
 fixture_path=
 if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
-    # Use the same local gh and Ask programs as the host Bridge tests.
+    # The stand-in GitHub CLI of the host's ship tests; without its reply
+    # files it answers like a GitHub that can't be reached.
     mkdir -p "$dir/.local/bin"
-    install -m 700 crates/moonship/tests/projects/gh "$dir/.local/bin/gh"
-    install -m 700 crates/moonship/tests/projects/local "$dir/.config/moonship/agents/local"
+    install -m 700 crates/moonship/tests/projects/ship-gh "$dir/.local/bin/gh"
     fixture_path="$dir/.local/bin:"
     export PATH="$fixture_path$PATH" XDG_CONFIG_HOME="$dir/.config"
     [[ "$(command -v gh)" == "$dir/.local/bin/gh" ]] || exit 2
