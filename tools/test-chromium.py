@@ -854,7 +854,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert not httpd.received
         bg = str(run("open", "--background", url + "next"))
         run("wait", bg, "#send")
-        assert run("eval", "current", "location.pathname") == "/next"
+        assert run("eval", "current", "location.pathname") == "/"
         assert not next(p for p in run("list") if str(p["page"]) == bg)["visible"]
         assert where(bg) == "tab"
         run("record", bg, "start", deny=True)

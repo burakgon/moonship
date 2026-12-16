@@ -89,7 +89,7 @@ impl Bar {
         self.workspace_tabs().0.iter().map(|ids| self.tab_choice(ids)).collect()
     }
 
-    pub(super) fn same_workspace(&self, a: u32, b: u32) -> bool {
+    pub fn same_workspace(&self, a: u32, b: u32) -> bool {
         matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b)
     }
 
@@ -249,11 +249,21 @@ impl Bar {
         Rect { x: tab.x + tab.width - side - self.px(4.), y: tab.y + (tab.height - side) / 2, width: side, height: side }
     }
 
-    /// A Split is closed Pane by Pane, at the lines over them.
+    /// What a tab's cross closes: its one Terminal, a page beside it staying,
+    /// or its page. A Split is closed Pane by Pane, at the lines over them.
+    fn closer(&self, ids: &[u32]) -> Option<u32> {
+        let terminals: Vec<_> = ids.iter().copied().filter(|&id| self.browsers.page(id).is_none()).collect();
+        match (&terminals[..], ids) {
+            ([terminal], _) => Some(*terminal),
+            ([], [page]) => Some(*page),
+            _ => None,
+        }
+    }
+
     pub(super) fn tab_close_at(&self, x: f64, y: f64) -> Option<Button> {
         let item = self.item_at(x, y)?;
         match &item.tab {
-            Tab::Panes(ids) if ids.len() == 1 && self.cross(item.rect).contains(x, y) => Some(Button::Close(ids[0])),
+            Tab::Panes(ids) if self.cross(item.rect).contains(x, y) => self.closer(ids).map(Button::Close),
             _ => None,
         }
     }
@@ -370,7 +380,10 @@ impl Bar {
             }
             let ink = if front || over { c.label } else { c.secondary };
             let cross = self.cross(r);
-            let closes = !matches!(&item.tab, Tab::Panes(ids) if ids.len() > 1);
+            let closes = match &item.tab {
+                Tab::Panes(ids) => self.closer(ids).is_some(),
+                Tab::File(_) => true,
+            };
             let shows = closes && (front || over);
             // The name ends where the cross starts, whether that shows or not.
             let face = Rect { width: cross.x - r.x + self.px(8.), ..r };
@@ -416,7 +429,7 @@ impl Bar {
             for id in ids {
                 let _ = writeln!(out, "tab {id} {} {front} {title}", item.rect);
             }
-            if let [id] = ids[..] {
+            if let Some(id) = self.closer(ids) {
                 let _ = writeln!(out, "button {id}.close {}", self.cross(item.rect));
             }
         }

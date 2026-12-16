@@ -2094,11 +2094,11 @@ impl Viewer {
             view.set_option(settings.option);
         }
         self.settings = settings;
-        if self.theme.chrome.window != theme.chrome.window && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
-            let [r, g, b] = theme.chrome.window;
-            let _ = self.browser(view, &format!("color {r} {g} {b}"));
-        }
+        let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
         self.theme = theme;
+        if repaint {
+            self.paint_pages(view);
+        }
         self.place();
         view.request_frame();
     }
@@ -2622,9 +2622,9 @@ impl Viewer {
     /// Another shell in the workspace in front, in its own folder.
     fn new_tab(&mut self, view: View) {
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
-            && let Some(workspace) = bar.focus().and_then(|id| bar.projects.workspace(id))
+            && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
         {
-            self.open_workspace_tab(view, workspace.id.clone());
+            self.open_workspace_tab(view, workspace);
         } else {
             self.new_terminal(view);
         }

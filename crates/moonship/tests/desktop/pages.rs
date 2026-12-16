@@ -252,6 +252,10 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
     host.ok(&["close", "2"]);
     until(|| tabs(&mut app) == (vec![key.clone()], key.clone()));
     assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    // Browser has no Terminal of this workspace to go back to: it stays.
+    app.ask("command 55");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(tabs(&mut app), (vec![key.clone()], key.clone()));
     // Its cross closes it, and the window goes on as after a last Terminal.
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty() && tabs(&mut app).1 == "3");
@@ -271,4 +275,27 @@ fn search_finds_a_page_as_a_tab_of_its_workspace_and_brings_it_in_front() {
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains(&format!("\nbrowser-focus {number}\n")));
     assert_eq!(pages(&mut app)[0].0, key);
+}
+
+#[test]
+fn a_new_tab_beside_the_pages_of_a_workspace_without_terminals_opens_in_that_workspace() {
+    let host = Client::new();
+    for (folder, title) in [("Orbit", "Editor"), ("Atlas", "Docs")] {
+        terminal_in(&host, folder, title);
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("page on");
+    app.ask("resize 1600 900");
+    until(|| app.row("local.Atlas").is_some() && tabs(&mut app).0 == ["1"]);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, ..) = pages(&mut app).remove(0);
+    host.ok(&["close", "1"]);
+    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()));
+    // It comes in front, in this workspace, its tab before the page's.
+    app.add_tab("Terminal");
+    until(|| tabs(&mut app).0.len() == 2 && tabs(&mut app).0[1] == key && tabs(&mut app).1 != key);
+    assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    assert!(!tabs(&mut app).0.contains(&"2".to_owned()), "{:?}", tabs(&mut app));
 }
