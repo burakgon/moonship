@@ -166,8 +166,25 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private var lastAlert = 0L
+
+    /** A short sound, never speech, when an agent waits or is done while the app is in front. */
+    private fun alert() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!settings.alerts || !visible || locked || now - lastAlert < 2_000) return
+        lastAlert = now
+        try {
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60)
+                .apply { startTone(android.media.ToneGenerator.TONE_PROP_ACK, 160) }
+                .also { tone -> viewModelScope.launch { kotlinx.coroutines.delay(400); tone.release() } }
+        } catch (_: RuntimeException) {
+            // No audio on this device right now.
+        }
+    }
+
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
+        value.onAttention = { alert() }
         saved.add(value)
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)

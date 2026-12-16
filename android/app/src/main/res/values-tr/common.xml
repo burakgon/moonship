@@ -26,7 +26,6 @@
     <string name="more">Diğer</string>
     <string name="save">Kaydet</string>
     <string name="remove">Kaldır</string>
-    <string name="forget">Unut</string>
     <string name="copy">Kopyala</string>
     <string name="paste">Yapıştır</string>
     <string name="copied">Kopyalandı</string>
@@ -49,19 +48,16 @@
     <string name="files">Dosyalar</string>
     <string name="browser">Tarayıcı</string>
     <string name="live_screens">Canlı ekranlar</string>
-    <string name="agents">Ajanlar</string>
     <string name="compose">Komut yaz</string>
     <string name="folder">Klasör</string>
     <string name="name">Ad</string>
     <string name="options">Seçenekler</string>
-    <string name="keyboard">Klavye</string>
     <string name="full_screen">Tam ekran</string>
     <string name="exit_full_screen">Tam ekrandan çık</string>
     <string name="no_results">Sonuç yok</string>
     <string name="no_matches">Eşleşme bulunamadı. Başka bir sözcük deneyin.</string>
     <string name="sign_in">Giriş yap</string>
     <string name="sign_in_ssh">SSH ile giriş yap</string>
-    <string name="allow">İzin ver</string>
     <string name="paused">Duraklatıldı</string>
     <string name="working">Çalışıyor</string>
     <string name="error">Hata</string>

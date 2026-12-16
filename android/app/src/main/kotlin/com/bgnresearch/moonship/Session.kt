@@ -201,12 +201,12 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     var chatOverride by mutableStateOf<Boolean?>(null)
         private set
-    val showChat get() = facts.conversation && (chatOverride ?: host.app.settings.openChat) && !host.fullScreen
+    val showChat get() = facts.conversation && (chatOverride ?: true) && !host.fullScreen
 
     fun presentChat(chat: Boolean?) {
         if (host.sessions[id] !== this || !facts.conversation || closing) return
         if (active) host.leaveOpening()
-        if (chat ?: host.app.settings.openChat) {
+        if (chat ?: true) {
             view?.hideKeyboard()
             keyboard = false
             cancelInput()

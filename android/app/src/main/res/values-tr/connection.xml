@@ -71,7 +71,7 @@
     <string name="revoke">Erişimi iptal et</string>
     <string name="revoke_direct">Mac’te Direct erişimi iptal edilsin mi?</string>
     <string name="forget_direct">Bu cihazda Direct’i unut</string>
-    <string name="forget_title">%1$s unutulsun mu?</string>
+    <string name="forget_title">%1$s kaldırılsın mı?</string>
     <string name="forget_body">Giriş ve bağlantı bilgileri bu cihazdan silinir. Bilgisayardaki çalışmalarınız korunur.</string>
     <string name="key_mismatch">Bilgisayar farklı bir makine anahtarı gönderdi. Yeni bir bağlantı kurmadan önce anahtarı ayrıca doğrulayın.</string>
     <string name="login_unsupported">Moonship başlatılamadı. Bilgisayara yükleyin veya SSH kabuğu kullanın.</string>
@@ -97,4 +97,5 @@
     <string name="restored_views">Yenilenen terminal ekranları</string>
     <string name="stalled_input">Eksik tuş onayları</string>
     <string name="stalled_scroll">Eksik kaydırma onayları</string>
+    <string name="remove_computer">Bu bilgisayarı kaldır…</string>
 </resources>

@@ -28,13 +28,13 @@ class Preferences(context: Context) {
         private set
     var blink by mutableStateOf(file.getBoolean("blink", false))
         private set
-    var reduceMotion by mutableStateOf(file.getBoolean("reduceMotion", false))
+    // Follows the system's "remove animations" as well as an earlier choice here.
+    var reduceMotion by mutableStateOf(file.getBoolean("reduceMotion", false) ||
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
         private set
     var haptics by mutableStateOf(file.getBoolean("haptics", true))
         private set
     var keepKeyboard by mutableStateOf(file.getBoolean("keepKeyboard", true))
-        private set
-    var openChat by mutableStateOf(file.getBoolean("openChat", true))
         private set
     internal var keyLayout by mutableStateOf(KeyLayout.decode(file.getString("keyLayout.v1", null)))
         private set
@@ -72,7 +72,6 @@ class Preferences(context: Context) {
             "reduceMotion" -> reduceMotion = value
             "haptics" -> haptics = value
             "keepKeyboard" -> keepKeyboard = value
-            "openChat" -> openChat = value
             "lock" -> locked = value
             "alerts" -> alerts = value
             else -> error("Unknown option")

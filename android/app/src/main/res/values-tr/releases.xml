@@ -1,6 +1,5 @@
 <resources>
     <string name="release_title">Yenilikler</string>
-    <string name="release_version">Sürüm</string>
     <string name="release_installed">Yüklü</string>
     <string name="release_previous">Önceki deneme sürümü · %1$s</string>
     <string name="release_offline_hint">Bu sürüm geçmişini çevrimdışı okuyabilirsiniz.</string>

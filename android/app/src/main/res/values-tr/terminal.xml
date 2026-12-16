@@ -72,6 +72,5 @@
     <string name="terminal_restoring">Ekran yeniden yükleniyor…</string>
     <string name="terminal_interrupted">Bu ekran durakladı. Devam etmek için yenileyin.</string>
     <string name="terminal_refresh">Bu ekranı yenile</string>
-    <string name="terminal_arrows">Ok tuşları ve Enter</string>
     <string name="terminal_key_bar">Tuş çubuğunu göster</string>
 </resources>

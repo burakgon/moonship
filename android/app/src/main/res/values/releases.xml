@@ -1,6 +1,5 @@
 <resources>
     <string name="release_title">What’s New</string>
-    <string name="release_version">Version</string>
     <string name="release_installed">Installed</string>
     <string name="release_previous">Earlier test build · %1$s</string>
     <string name="release_offline_hint">You can read this history offline.</string>

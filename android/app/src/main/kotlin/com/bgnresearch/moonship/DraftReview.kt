@@ -16,35 +16,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun DraftSettings(center: DraftCenter) {
-    var action by remember { mutableStateOf<Int?>(null) }
-    Group {
-        Toggle(t(R.string.draft_recovery), center.enabled, subtitle = t(R.string.draft_setting_hint), icon = G.LockKeyhole,
-            enabled = !center.busy) { action = if (it) R.string.draft_enable else R.string.draft_disable }
-        if (center.enabled) {
-            Rule()
-            Detail(t(R.string.draft_clear), Modifier.testTag("draft-clear"), icon = G.Trash, danger = true,
-                enabled = !center.busy) { action = R.string.draft_clear_title }
-        }
-    }
-    if (center.problem) ErrorNote(t(R.string.storage_error))
-    if (center.enabled) CopyText(t(R.string.draft_privacy), Modifier.padding(horizontal = 5.dp))
-    action?.let { label ->
-        val enable = label == R.string.draft_enable
-        val button = when (label) {
-            R.string.draft_enable -> R.string.allow
-            R.string.draft_disable -> R.string.draft_turn_off
-            else -> R.string.draft_clear
-        }
-        val message = if (enable) t(R.string.draft_explain) + "\n\n" + t(R.string.draft_privacy) else t(R.string.draft_clear_hint)
-        Confirm(t(label), message, t(button), { action = null }, danger = !enable) {
-            action = null
-            center.configure(label != R.string.draft_disable)
-        }
-    }
-}
-
-@Composable
 internal fun DraftReview(writer: DraftWriter?, empty: Boolean, accepts: (DraftBody) -> Boolean) {
     if (writer == null) return
     val center = writer.center

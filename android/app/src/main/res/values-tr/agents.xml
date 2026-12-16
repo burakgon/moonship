@@ -19,6 +19,4 @@
     <string name="agent_code">Kod</string>
     <string name="agent_copy_code">Kodu kopyala</string>
     <string name="agent_attach">Bağlam ekle</string>
-    <string name="agent_open_chat">Yazışmaları sohbet görünümünde aç</string>
-    <string name="agent_open_chat_hint">Bu cihazdaki sorular ve görevler için geçerlidir. Görünümü değiştirmek için sekmeye basılı tutun. Etkileşimli programlar her zaman terminalde açılır.</string>
 </resources>

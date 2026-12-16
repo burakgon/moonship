@@ -1,6 +1,6 @@
 <resources>
     <string name="bar_title">Tuş çubuğu</string>
-    <string name="bar_hint">Tuşları seçin, sıralayın ve tekrar hızını ayarlayın.</string>
+    <string name="bar_hint">Tuşları ve sıralarını seç.</string>
     <string name="bar_side_left">Sol taraf</string>
     <string name="bar_side_right">Sağ taraf</string>
     <string name="bar_split">Katlanır ekranlarda iki tarafı birbirinden bağımsız kaydırabilirsiniz. Diğer ekranlarda tuşlar birlikte kayar.</string>
@@ -19,14 +19,6 @@
     <string name="bar_characters">Karakterler</string>
     <string name="bar_functions">İşlev tuşları</string>
     <string name="bar_tools">Araçlar</string>
-    <string name="bar_symbols">Simge kullan</string>
-    <string name="bar_manual">Klavyeyi elle aç</string>
-    <string name="bar_manual_hint">Bir bölmeye dokunarak odağı oraya taşıyın. Yazmak için klavye düğmesini kullanın.</string>
-    <string name="bar_repeat">Tuş tekrarı</string>
-    <string name="bar_delay">Tekrar başlamadan önce</string>
-    <string name="bar_horizontal">Sol ve sağ</string>
-    <string name="bar_vertical">Yukarı ve aşağı</string>
-    <string name="bar_repeat_hint">Yön tuşlarını açmak için ok düğmesine dokunun veya imleci hareket ettirmek için sürükleyin. Aralık kısaldıkça hız artar.</string>
     <string name="bar_reset">Tuş düzenini sıfırla</string>
     <string name="bar_reset_body">İki taraftaki tuşlar ilk düzene dönsün mü? Tekrar hızları ve diğer tercihleriniz korunur.</string>
     <string name="bar_shift">Üst karakter</string>

@@ -219,4 +219,19 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_500)
         capture("book-workspace-$theme")
     }
+
+    @Test fun settings() {
+        home()
+        press("settings")
+        Thread.sleep(800)
+        capture("settings-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        press("computers")
+        Thread.sleep(800)
+        capture("computers-$theme")
+        val first = ui.runOnUiThread { fleet.saved.first().id }
+        click("options-$first")
+        Thread.sleep(800)
+        capture("computer-$theme")
+    }
 }

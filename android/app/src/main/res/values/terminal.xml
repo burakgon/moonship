@@ -72,6 +72,5 @@
     <string name="terminal_restoring">Restoring this screen…</string>
     <string name="terminal_interrupted">This screen paused. Refresh to continue.</string>
     <string name="terminal_refresh">Refresh this screen</string>
-    <string name="terminal_arrows">Arrow keys and Enter</string>
     <string name="terminal_key_bar">Show key bar</string>
 </resources>

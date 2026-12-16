@@ -19,6 +19,4 @@
     <string name="agent_code">Code</string>
     <string name="agent_copy_code">Copy code</string>
     <string name="agent_attach">Add context</string>
-    <string name="agent_open_chat">Open conversations in chat</string>
-    <string name="agent_open_chat_hint">Applies to Ask and Task on this device. Long-press a tab to change its view. Interactive programs always open in the terminal.</string>
 </resources>

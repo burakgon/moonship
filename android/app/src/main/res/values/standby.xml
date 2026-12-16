@@ -3,7 +3,5 @@
     <string name="standby_preparing">Preparing</string>
     <string name="standby_ready">Ready</string>
     <string name="standby_unavailable">Unavailable</string>
-    <string name="standby_enable">Keep a standby connection</string>
     <string name="standby_status">Standby connection · %1$s</string>
-    <string name="standby_explanation">Keep a second SSH connection open while this workspace is visible. It can take over faster if the first one stalls. Uses more battery and data.</string>
 </resources>

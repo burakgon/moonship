@@ -177,15 +177,12 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
             else Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
         }) {
-            Tool(G.Settings, t(R.string.settings)) { fleet.open(Panel.Settings) }
-            Tool(G.Plus, t(R.string.add_computer)) { fleet.open(Panel.Add) }
         }
         Column(
             Modifier.weight(1f).widthIn(max = 650.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (fleet.saved.size > 2 || query.isNotEmpty()) Field(query, t(R.string.search), Modifier.testTag("computer-filter"), icon = G.Search) { query = it }
             if (shown.isEmpty()) CopyText(t(if (fleet.saved.isEmpty()) R.string.no_computers else R.string.no_results))
             for (host in shown) key(host.id) {
                 val p = host.profile
@@ -212,6 +209,7 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                     }
                 }
             }
+            Action(t(R.string.add_computer), Modifier.testTag("add-computer"), G.Plus, secondary = true) { fleet.open(Panel.Add) }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -269,13 +267,6 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                         enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
                     if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else Detail(t(R.string.route_direct), icon = G.Radio)
-                if (p.supportsStandby && host.online && host.hasLogin) {
-                    Rule()
-                    val title = if (p.usesStandby) t(R.string.standby_status, t(host.standby.state.label))
-                        else t(R.string.standby_enable)
-                    Toggle(title, p.usesStandby, subtitle = t(R.string.standby_explanation), icon = G.Network,
-                        modifier = Modifier.testTag("manage-standby")) { host.change(p.copy(standby = it)) }
-                }
                 if (p.access != null && p.canEnroll) {
                     Rule()
                     Detail(t(R.string.revoke), Modifier.testTag("manage-revoke"), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH && !host.revoking,
@@ -288,20 +279,12 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 }
             }
         }
-        if (host.canReadServices) Group {
-            if (host.canReadVideo) {
-                Detail(t(R.string.live_screens), Modifier.testTag("manage-live"), icon = G.Monitor) {
-                    allow { fleet.open(LivePage(host)) }
-                }
-                Rule()
-            }
-        }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)
         if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
         else Action(t(R.string.connect), icon = G.LogIn, onClick = open)
-        Action(t(R.string.forget), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
+        Action(t(R.string.remove_computer), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
         if (forget) Confirm(t(R.string.forget_title, p.name), t(R.string.forget_body),
-            t(R.string.forget), { forget = false }, danger = true) { fleet.forget(host) }
+            t(R.string.remove), { forget = false }, danger = true) { fleet.forget(host) }
         if (authorize) Confirm(t(R.string.pair_direct), t(R.string.route_enroll_review, p.endpoint.account),
             t(R.string.pair_direct), { authorize = false }) {
             authorize = false
