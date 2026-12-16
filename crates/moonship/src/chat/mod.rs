@@ -6,6 +6,8 @@
 
 pub mod diff;
 mod drive;
+/// The id of the step a new workspace's setup is in a chat.
+pub use drive::setup::STEP as SETUP_STEP;
 mod host;
 mod journal;
 pub mod js;

@@ -366,6 +366,9 @@ pub fn short(command: &str) -> String {
             break;
         }
         words.push(word.trim_end_matches(';'));
+        if word.ends_with(';') {
+            break;
+        }
     }
     let short = words.join(" ");
     if short.is_empty() { line.chars().take(40).collect() } else { short }

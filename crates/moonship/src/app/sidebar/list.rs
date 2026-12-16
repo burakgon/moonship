@@ -988,6 +988,7 @@ mod tests {
                 own: true,
                 deletable: false,
                 terminals: terminals.to_vec(),
+                setup: None,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }

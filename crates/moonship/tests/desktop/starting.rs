@@ -488,3 +488,187 @@ fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
     until(|| app.row("local.Read_the_docs").is_some_and(|row| row.front));
     assert_eq!(rows(&mut app), before + 1, "{}", app.scene());
 }
+
+/// A stand-in pnpm: it says what it was asked and where, and waits while
+/// `$HOME/hold` is there; with `$HOME/fail` it fails.
+const PNPM: &str = "#!/bin/sh\nprintf 'pnpm %s in %s\\n' \"$*\" \"$PWD\" >> \"$HOME/pnpm-ran\"\necho 'Progress: resolved 1, reused 1'\nwhile [ -f \"$HOME/hold\" ]; do sleep 0.1; done\n[ -f \"$HOME/fail\" ] && exit 1\nexit 0\n";
+
+/// Orbit with a pnpm lockfile, and the stand-in on the PATH of the
+/// computer.
+fn orbit_with_pnpm(host: &Client) -> App {
+    install_in(host, "pnpm", PNPM);
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/package.json"), "{\"name\":\"orbit\"}\n").unwrap();
+    std::fs::write(host.0.join("Orbit/pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    install_in(host, ".local/bin/claude", AGENT);
+    install_in(host, ".local/bin/codex", AGENT);
+    github_fixture(host);
+    git(host, &["add", "."]);
+    git(host, &["commit", "-qm", "First"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app
+}
+
+/// The card's line of the setup: whether it is ticked, and what it says.
+fn setup_line(app: &mut App) -> Option<String> {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("setup-line "))?;
+    let words: Vec<_> = line.splitn(6, ' ').collect();
+    Some(format!("{} {}", words[4], words[5].trim_start_matches("focus ")))
+}
+
+fn saved_setup(host: &Client) -> String {
+    host.ok(&["projects", "setup", host.0.join("Orbit").to_str().unwrap()]).trim_end().to_owned()
+}
+
+/// Waits until the computer keeps the setup so.
+#[track_caller]
+fn kept(host: &Client, wanted: &str) {
+    for _ in 0..200 {
+        if saved_setup(host) == wanted {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(saved_setup(host), wanted);
+}
+
+const COMMAND_E: &str = "command 43";
+
+#[test]
+fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_new_workspace() {
+    let host = Client::new();
+    let mut app = orbit_with_pnpm(&host);
+    new_card(&mut app);
+    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
+    maybe_save_frame(&mut app, &host.0, "setup-unticked");
+    // Nothing runs that nobody ticked.
+    assert!(saved_setup(&host).contains(r#""on":false"#));
+    app.click("setup-line");
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
+    until(|| saved_setup(&host).contains(r#""on":true"#));
+    maybe_save_frame(&mut app, &host.0, "setup-ticked");
+    app.ask("commit Install it");
+    app.ask(RETURN);
+    until(|| app.row("local.Install_it").is_some_and(|row| row.front));
+    let terminal = app.row("local.Install_it").unwrap().terminal;
+    until(|| host.ok(&["read", &terminal]).contains("told Install it"));
+    let shown = host.ok(&["read", &terminal]);
+    let (setup, agent) = (shown.find("$ pnpm install --frozen-lockfile").unwrap(), shown.find("told Install it").unwrap());
+    assert!(setup < shown.find("Progress: resolved 1").unwrap() && setup < agent, "{shown}");
+    let ran = std::fs::read_to_string(host.0.join("pnpm-ran")).unwrap();
+    assert_eq!(ran.lines().count(), 1, "{ran}");
+    assert!(ran.starts_with("pnpm install --frozen-lockfile in ") && !ran.trim_end().ends_with("/Orbit"), "{ran}");
+    // The next card has it ticked; in the project's own folder nothing new
+    // is made, and nothing is set up.
+    new_card(&mut app);
+    until(|| setup_line(&mut app).as_deref() == Some("on Run pnpm install first"));
+    pick(&mut app, "place", "Work in the Project Folder");
+    assert_eq!(setup_line(&mut app), None, "{}", app.scene());
+    pick(&mut app, "place", "New Branch from main");
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
+    app.ask(ESCAPE);
+}
+
+#[test]
+fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_back_to_the_proposal() {
+    let host = Client::new();
+    let mut app = orbit_with_pnpm(&host);
+    new_card(&mut app);
+    until(|| setup_line(&mut app).is_some());
+    let field = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("setup-field ")?.split_once(" text ")?.1.to_owned()));
+    // ⌘E opens the field with the whole command, and the line makes way.
+    app.ask(COMMAND_E);
+    assert_eq!(field(&mut app).as_deref(), Some("pnpm install --frozen-lockfile"), "{}", app.scene());
+    assert_eq!(setup_line(&mut app), None);
+    app.ask("select-all");
+    app.ask("commit pnpm install && pnpm build");
+    maybe_save_frame(&mut app, &host.0, "setup-editing");
+    app.ask(RETURN);
+    assert_eq!(field(&mut app), None);
+    assert!(app.scene().contains("new-workspace card "), "Return kept it, and the card stays");
+    // One's own words are a yes, and the card says them short.
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
+    kept(&host, r#"{"command":"pnpm install && pnpm build","on":true,"from":""}"#);
+    maybe_save_frame(&mut app, &host.0, "setup-edited");
+    // Escape leaves the field as it was, and the card open.
+    app.ask(COMMAND_E);
+    app.ask("commit  --silent");
+    app.ask(ESCAPE);
+    assert_eq!(field(&mut app), None);
+    assert!(app.scene().contains("new-workspace card "));
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
+    // Emptied, it is what the project proposes again: not ticked.
+    app.ask(COMMAND_E);
+    app.ask("select-all");
+    app.ask("key down 33 0 7f 7f 7f");
+    app.ask(RETURN);
+    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
+    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
+    // The keyboard: the line is in the Tab order after Start, and Space
+    // ticks it.
+    let focused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("setup-line ") && line.contains(" focus "));
+    for _ in 0..6 {
+        if focused(&mut app) {
+            break;
+        }
+        app.ask("key down 30 0 09 09 09");
+    }
+    assert!(focused(&mut app), "{}", app.scene());
+    app.ask("key down 31 0 20 20 20");
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
+    until(|| saved_setup(&host).contains(r#""on":true"#));
+}
+
+#[test]
+fn a_project_with_nothing_to_propose_gets_its_setup_command_from_its_menu() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    until(|| chip(&mut app, "place") == "From main");
+    assert_eq!(setup_line(&mut app), None);
+    app.ask(ESCAPE);
+    let menu = app.menu_of("workspace local.Orbit");
+    assert!(menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
+    app.choose("Setup Command…");
+    see(&mut app, "\nsetup-field ");
+    app.ask("commit make deps");
+    app.ask(RETURN);
+    kept(&host, r#"{"command":"make deps","on":true,"from":""}"#);
+    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run make deps first"));
+}
+
+#[test]
+fn the_row_says_what_the_setup_does_and_that_it_failed() {
+    let host = Client::new();
+    let mut app = orbit_with_pnpm(&host);
+    host.ok(&["projects", "setup", host.0.join("Orbit").to_str().unwrap(), "--on"]);
+    std::fs::write(host.0.join("hold"), "").unwrap();
+    std::fs::write(host.0.join("fail"), "").unwrap();
+    new_card(&mut app);
+    until(|| setup_line(&mut app).as_deref() == Some("on Run pnpm install first"));
+    app.ask("commit Install it");
+    app.ask(RETURN);
+    for _ in 0..400 {
+        if app.row("local.Install_it").is_some_and(|row| row.says == "Setting up: pnpm install") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(app.row("local.Install_it").map(|row| row.says), Some("Setting up: pnpm install".into()));
+    maybe_save_frame(&mut app, &host.0, "setup-running");
+    std::fs::remove_file(host.0.join("hold")).unwrap();
+    for _ in 0..400 {
+        if app.row("local.Install_it").is_some_and(|row| row.says == "Setup failed" && row.state == "failed") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let row = app.row("local.Install_it").unwrap();
+    assert_eq!((row.says.as_str(), row.state.as_str()), ("Setup failed", "failed"), "{}", app.scene());
+    let terminal = app.row("local.Install_it").unwrap().terminal;
+    until(|| host.ok(&["read", &terminal]).contains("Setup ended with 1. Press Return to start Claude Code anyway, R to run it again."));
+    maybe_save_frame(&mut app, &host.0, "setup-failed");
+}

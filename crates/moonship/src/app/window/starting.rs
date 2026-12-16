@@ -245,6 +245,12 @@ impl Viewer {
                         (None, Some(card)) => card.select_all(),
                         (None, None) => {}
                     },
+                    // ⌘E opens the field of the project's setup.
+                    Some(Command::UseSelectionForFind) => {
+                        if let (None, Some(card)) = (&self.starting.folders, &mut self.starting.card) {
+                            card.edit_setup();
+                        }
+                    }
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
                     Some(Command::CloseTerminal) => {}
                     // A history is never emptied out of sight.
@@ -341,6 +347,20 @@ impl Viewer {
         }
     }
 
+    /// The card for a project, with the field of its setup open: from the
+    /// "Setup Command…" of its menu.
+    pub(super) fn setup_command(&mut self, view: View, id: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
+        let Some(source) = bar.projects.main(&ws.root).map(Source::of) else { return };
+        if self.starting.card.is_none() {
+            self.compose(view, source, false);
+        }
+        if let Some(card) = &mut self.starting.card {
+            card.edit_setup();
+        }
+    }
+
     /// The same words for a project of another computer.
     pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, id: &str) {
         self.put_card_away(view);
@@ -397,6 +417,12 @@ impl Viewer {
         let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);
         if changed {
             view.request_frame();
+        }
+        // A setup that was changed is so in the list, for the next card.
+        if self.starting.card.as_mut().is_some_and(NewWorkspace::kept)
+            && let Some(bar) = &mut self.bar
+        {
+            bar.projects.refresh();
         }
         if let Some((.., answer)) = &self.starting.adding {
             let answer = match answer.try_recv() {

@@ -24,6 +24,36 @@ pub struct Workspace {
     /// another's. What the user made only leaves the list.
     pub deletable: bool,
     pub terminals: Vec<u32>,
+    /// What a new workspace of the project runs first, on the row of its
+    /// own folder: since 0.19.
+    pub setup: Option<Setup>,
+}
+
+/// A project's setup as its computer tells it: the command, whether a
+/// person ticked it, and the file it was proposed from (none for one's own
+/// words).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub command: String,
+    pub on: bool,
+    pub from: String,
+}
+
+impl Setup {
+    /// Of `{"command","on","from"}`; `{}` is none. A command may have
+    /// lines and tabs, and nothing else that does not show.
+    pub fn read(body: &str, value: &Value) -> Option<Self> {
+        let command = value.get("command")?.as_str()?;
+        let from = value.get("from").and_then(Value::as_str).unwrap_or_default();
+        let on = value.get("on").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
+        let shows = |text: &str| !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'));
+        (!command.trim().is_empty() && shows(command) && !from.chars().any(char::is_control)).then(|| Self { command: command.to_owned(), on, from: from.to_owned() })
+    }
+
+    /// A computer's answer to `projects setup`.
+    pub fn of(body: &str) -> Option<Self> {
+        Self::read(body, &json::parse(body)?)
+    }
 }
 
 impl Workspace {
@@ -70,6 +100,7 @@ struct Directory {
     agents: Vec<String>,
     task_agents: Vec<String>,
     chat_agents: Vec<String>,
+    setups: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -196,6 +227,7 @@ fn decode(body: &str) -> Option<Directory> {
                 git,
                 own: true,
                 deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                setup: v.get("setup").and_then(|setup| Setup::read(body, setup)),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -223,6 +255,8 @@ fn decode(body: &str) -> Option<Directory> {
         task_agents: names("taskAgents").unwrap_or_else(|| agents.iter().filter(|name| crate::agents::interactive(name)).cloned().collect()),
         // Since 0.18: the agents the computer can talk with in a chat.
         chat_agents: names("chatAgents").unwrap_or_default(),
+        // Since 0.19: a new workspace can run what the project needs.
+        setups: says("setups"),
         agents,
     })
 }
@@ -270,6 +304,8 @@ pub struct Projects {
     pub task_agents: Vec<String>,
     /// The agents the computer can talk with in a chat; none before 0.18.
     pub chat_agents: Vec<String>,
+    /// The computer runs a project's setup in a new workspace: since 0.19.
+    pub setups: bool,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -331,6 +367,7 @@ impl Projects {
                     own: true,
                     deletable: false,
                     terminals: vec![],
+                    setup: None,
                 });
                 rows.len() - 1
             });
@@ -450,6 +487,7 @@ impl Projects {
                         self.agents = rows.agents;
                         self.task_agents = rows.task_agents;
                         self.chat_agents = rows.chat_agents;
+                        self.setups = rows.setups;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;
@@ -485,5 +523,26 @@ impl Projects {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_tells_its_setup_on_its_own_row_and_the_computer_that_it_runs_them() {
+        let body = r#"{"version":1,"workspaces":[{"id":"a","project":"orbit","root":"/o","name":"orbit","folder":"/o","branch":"main","terminals":[],"setup":{"command":"npm ci\nnpm run build","on":true,"from":"package-lock.json"}},{"id":"b","project":"orbit","root":"/o","name":"fix","folder":"/w/fix","branch":"fix","terminals":[]},{"id":"c","project":"odd","root":"/c","name":"odd","folder":"/c","branch":"","terminals":[],"setup":{"command":"echo \u001b[31m","on":true,"from":""}}],"agents":[],"setups":true}"#;
+        let listing = decode(body).unwrap();
+        assert!(listing.setups);
+        let setup = Setup { command: "npm ci\nnpm run build".into(), on: true, from: "package-lock.json".into() };
+        assert_eq!(listing.workspaces[0].setup, Some(setup));
+        assert_eq!(listing.workspaces[1].setup, None);
+        // What would not show as it is runs from nowhere here.
+        assert_eq!(listing.workspaces[2].setup, None);
+        assert_eq!(Setup::of("{}"), None);
+        assert_eq!(Setup::of(r#"{"command":"make deps","on":false,"from":""}"#), Some(Setup { command: "make deps".into(), on: false, from: String::new() }));
+        // Before 0.19 a computer runs none.
+        assert!(!decode(r#"{"version":1,"workspaces":[],"agents":[]}"#).unwrap().setups);
     }
 }

@@ -37,6 +37,8 @@ const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
 /// What a person writes to an agent in a chat: as it will read, and as much
 /// as a message may hold.
 const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 1 << 20 };
+/// A command, as it is typed in a shell: a project's setup.
+const COMMAND: Look = Look { style: Style::Code, line: 18., inset: (8., 5.), most: crate::projects::setup::COMMAND_MOST };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -247,6 +249,9 @@ impl Editor {
     /// The composer of a chat.
     pub fn chat(text: String) -> Self {
         Self { look: CHAT, ..Self::new(text) }
+    }
+    pub fn command(text: String) -> Self {
+        Self { look: COMMAND, ..Self::new(text) }
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)

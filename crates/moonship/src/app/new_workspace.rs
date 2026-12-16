@@ -9,7 +9,7 @@ use super::{
     icons::Icon,
     multiline::Editor,
     picker::{self, Face, Item, Pick, Picker},
-    projects::Workspace,
+    projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
     sidebar::{Bar, Rect},
     text_field::visible,
@@ -19,8 +19,13 @@ use crate::{
     agents::Agent,
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
 };
-use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
-use std::{fmt::Write as _, sync::mpsc};
+use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// The saved workspace a new one is made from: the project's own folder, or
 /// the row it was asked for on.
@@ -104,6 +109,10 @@ pub enum Part {
     /// A chat or a Terminal, for an agent that can be both: a press
     /// switches it.
     Form,
+    /// The line of the project's setup, under the chips: a press ticks it.
+    Setup,
+    /// Its "Edit…", and the field that opens in its place.
+    Edit,
 }
 
 /// What an item of its menus does.
@@ -168,6 +177,36 @@ pub struct NewWorkspace {
     hover: Option<Part>,
     held: Option<Part>,
     focus: Part,
+    /// Whether the computer runs a project's setup in a new workspace, and
+    /// each project's as it was told; what is shown of this one, and what
+    /// the computer said of it last, to go back to where a change fails.
+    setups: bool,
+    known_setups: HashMap<String, Setup>,
+    setup: Option<Setup>,
+    told: Option<Setup>,
+    /// What was asked of the computer about it, whether as a change, and
+    /// the change to send once that is answered: the last one wins.
+    asking: Option<(bool, mpsc::Receiver<Result<String, String>>)>,
+    queued: Option<Vec<String>>,
+    /// That a change was kept, for the list to be read again.
+    kept: bool,
+    /// The field its command is written in, while it is open.
+    command: Option<Editor>,
+    waker: Option<Waker>,
+}
+
+/// What the line says of a setup: the command by its first words, and "…"
+/// where more follows than its flags.
+pub fn setup_says(command: &str) -> String {
+    let short = crate::projects::setup::short(command);
+    let mut lines = command.lines().filter(|line| !line.trim().is_empty());
+    let first = lines.next().unwrap_or_default();
+    let words: Vec<_> = first.split_whitespace().take_while(|word| !matches!(*word, "&&" | "||" | ";" | "|" | "&")).collect();
+    let cut = words.len() < first.split_whitespace().count() || words.iter().any(|word| word.ends_with(';'));
+    // Past four words, before a flag, they are not said either.
+    let unsaid = words.iter().take_while(|word| !word.starts_with('-')).count() > short.split_whitespace().count();
+    let more = lines.next().is_some() || cut || unsaid;
+    format!("Run {short}{} first", if more { "…" } else { "" })
 }
 
 /// What a program is called.
@@ -185,6 +224,10 @@ struct Form {
     words: Rect,
     chips: Vec<(Part, Rect)>,
     start: Rect,
+    /// The setup's line, or its field while it is open, and the line's
+    /// "Edit…".
+    setup: Option<Rect>,
+    edit: Option<Rect>,
     note: Option<Rect>,
     /// Whether the branch's chip says less, to keep one row.
     short: bool,
@@ -202,6 +245,8 @@ impl NewWorkspace {
             .filter(|name| name.is_empty() || agents.contains(name))
             .or_else(|| agents.first().cloned())
             .unwrap_or_default();
+        let known_setups: HashMap<_, _> = bar.projects.mains().filter_map(|ws| Some((ws.root.clone(), ws.setup.clone()?))).collect();
+        let setup = known_setups.get(&source.root).cloned();
         let mut card = Self {
             lost: connection.disconnected(),
             connection,
@@ -220,8 +265,18 @@ impl NewWorkspace {
             hover: None,
             held: None,
             focus: Part::Words,
+            setups: bar.projects.setups,
+            known_setups,
+            told: setup.clone(),
+            setup,
+            asking: None,
+            queued: None,
+            kept: false,
+            command: None,
+            waker: Some(view.waker()),
         };
         card.read(view);
+        card.read_setup();
         card
     }
 
@@ -275,6 +330,178 @@ impl NewWorkspace {
         self.source.git && !matches!(&self.known, Known::Read(project) if project.bases.is_empty())
     }
 
+    /// Asks the computer what the project's setup is now: its file may say
+    /// something else since the list was read.
+    fn read_setup(&mut self) {
+        if self.setups {
+            self.send(vec![], false);
+        }
+    }
+
+    /// Sends a change of the setup, or a question about it, to the
+    /// computer that has the folder.
+    fn send(&mut self, change: Vec<String>, changes: bool) {
+        if self.asking.is_some() {
+            if changes {
+                self.queued = Some(change);
+            }
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), self.waker.clone());
+        let mut args = vec!["setup".to_owned(), self.source.root.clone()];
+        args.extend(change);
+        let asking = std::thread::Builder::new().name("setup".into()).spawn(move || {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            if tx.send(projects::request(&connection, &args)).is_ok()
+                && let Some(waker) = waker
+            {
+                waker.wake();
+            }
+        });
+        if asking.is_ok() {
+            self.asking = Some((changes, rx));
+        }
+    }
+
+    fn change_setup(&mut self, change: &[&str]) {
+        self.send(change.iter().map(|word| (*word).to_owned()).collect(), true);
+    }
+
+    /// What the computer answered. A change that failed goes back to what
+    /// it said before.
+    fn setup_told(&mut self, changed: bool, answer: Result<String, String>) {
+        match answer {
+            Ok(body) => {
+                let state = Setup::of(&body);
+                match &state {
+                    Some(state) => self.known_setups.insert(self.source.root.clone(), state.clone()),
+                    None => self.known_setups.remove(&self.source.root),
+                };
+                self.told.clone_from(&state);
+                if self.queued.is_none() {
+                    self.setup = state;
+                }
+                self.kept |= changed;
+            }
+            // An earlier Moonship: it runs nothing first.
+            Err(reason) if !changed && reason == crate::projects::UNKNOWN => (self.setups, self.setup) = (false, None),
+            Err(_) if !changed => {}
+            Err(reason) => {
+                self.says = Some(reason);
+                self.setup.clone_from(&self.told);
+            }
+        }
+    }
+
+    /// Takes the computer's answer about the setup, and sends what waited
+    /// for it.
+    fn poll_setup(&mut self) -> bool {
+        let Some((changed, answer)) = &self.asking else { return false };
+        let answer = match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Cannot reach this computer.".to_owned()),
+            Ok(answer) => answer,
+        };
+        let changed = *changed;
+        self.asking = None;
+        self.setup_told(changed, answer);
+        if let Some(change) = self.queued.take() {
+            self.send(change, true);
+        }
+        true
+    }
+
+    /// Waits a moment for what was changed to be kept: a workspace started
+    /// now runs what the card shows.
+    fn settle(&mut self) {
+        let until = Instant::now() + Duration::from_secs(3);
+        while let Some((changed, answer)) = self.asking.take() {
+            let answer = match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Err(mpsc::RecvTimeoutError::Timeout) => return self.asking = Some((changed, answer)),
+                Err(_) => Err("Cannot reach this computer.".to_owned()),
+                Ok(answer) => answer,
+            };
+            self.setup_told(changed, answer);
+            if let Some(change) = self.queued.take() {
+                self.send(change, true);
+            }
+        }
+    }
+
+    /// Whether a change was kept since this was asked last.
+    pub fn kept(&mut self) -> bool {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// Whether the line of the setup can be there: where something new is
+    /// made, on a computer that runs one.
+    fn setting_up(&self) -> bool {
+        self.setups && self.branching() && self.place != Place::Folder
+    }
+
+    /// Whether the line is there, and its field.
+    fn setup_line(&self) -> Option<&Setup> {
+        self.setup.as_ref().filter(|_| self.setting_up() && self.command.is_none())
+    }
+
+    fn editing(&self) -> Option<&Editor> {
+        self.command.as_ref().filter(|_| self.setting_up())
+    }
+
+    fn tick(&mut self) {
+        let Some(setup) = &mut self.setup else { return };
+        setup.on = !setup.on;
+        let change = if setup.on { "--on" } else { "--off" };
+        self.says = None;
+        self.change_setup(&[change]);
+    }
+
+    /// Opens the field with the command, or an empty one where nothing is
+    /// known: the project's "Setup Command…", ⌘E, or the line's "Edit…".
+    pub fn edit_setup(&mut self) {
+        if !self.setting_up() || self.branches.is_some() {
+            return;
+        }
+        if self.command.is_none() {
+            let mut editor = Editor::command(self.setup.as_ref().map(|setup| setup.command.clone()).unwrap_or_default());
+            editor.field.cursor = editor.field.value.len();
+            self.command = Some(editor);
+        }
+        self.focus = Part::Edit;
+    }
+
+    /// Keeps what the field says: the same command ticked, one's own words
+    /// as a yes, nothing as what the project proposes.
+    fn keep_setup(&mut self) {
+        let Some(editor) = self.command.take() else { return };
+        let text = editor.field.value.trim().to_owned();
+        self.says = None;
+        match &self.setup {
+            _ if text.is_empty() && self.setup.is_none() => {}
+            _ if text.is_empty() => self.change_setup(&["--clear"]),
+            Some(setup) if setup.command == text => {
+                if !setup.on {
+                    self.tick();
+                }
+            }
+            _ => {
+                self.setup = Some(Setup { command: text.clone(), on: true, from: String::new() });
+                self.change_setup(&["--set", &text]);
+            }
+        }
+        // The next Return starts it.
+        if self.focus == Part::Edit {
+            self.focus = Part::Words;
+        }
+    }
+
+    /// Leaves the field as the command was.
+    fn leave_setup(&mut self) {
+        self.command = None;
+        self.focus = Part::Words;
+    }
+
     fn read(&mut self, view: View) {
         self.known = Known::Nothing;
         if !self.source.git {
@@ -294,6 +521,11 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
+        let told = self.poll_setup();
+        told | self.wake_branches(view)
+    }
+
+    fn wake_branches(&mut self, view: View) -> bool {
         let lost = self.connection.disconnected();
         if std::mem::replace(&mut self.lost, lost) && !lost && !matches!(self.known, Known::Read(_)) {
             self.read(view);
@@ -414,15 +646,20 @@ impl NewWorkspace {
     }
 
     pub fn change(&mut self, view: View, change: Change) {
+        self.keep_setup();
         self.says = None;
         self.focus = Part::Words;
         match change {
             Change::Project(source) => {
                 if source.root != self.source.root {
+                    self.settle();
                     self.source = source;
                     // A choice of files or a branch was about the last one.
                     self.place = Place::Fresh;
+                    self.setup = self.known_setups.get(&self.source.root).cloned();
+                    self.told.clone_from(&self.setup);
                     self.read(view);
+                    self.read_setup();
                 }
             }
             Change::Agent(name) => {
@@ -498,7 +735,14 @@ impl NewWorkspace {
         }
         let row = px(CHIP) + gap;
         let note = if self.note().is_some() { px(26.) } else { 0 };
-        let fixed = 2 * px(PAD) + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + note;
+        // The setup's line, or its field: one row of the command to five.
+        let field = self.editing().map(|editor| editor.height(wide, scale).clamp(px(28.), px(5. * 18. + 10.)));
+        let setup = match field {
+            Some(high) => px(10.) + high,
+            None if self.setup_line().is_some() => px(26.),
+            None => 0,
+        };
+        let fixed = 2 * px(PAD) + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + setup + note;
         let room = size.1 as i32 - 2 * px(8.) - fixed;
         // It grows with what is written, up to half of the window.
         let high = self.words.height(wide, scale).max(px(104.)).min((size.1 as i32 / 2).max(px(104.))).min(room).max(px(26.));
@@ -521,8 +765,21 @@ impl NewWorkspace {
                 (part, rect)
             })
             .collect();
-        let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: start.y + start.height + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, words, chips, start, note, short }
+        let below = start.y + start.height;
+        let (setup, edit) = match (field, self.setup_line()) {
+            (Some(high), _) => (Some(Rect { x: words.x, y: below + px(10.), width: wide, height: high }), None),
+            (None, Some(line)) => {
+                // The box, what it runs, and "Edit…" after it.
+                let edit = px(Style::Note.wide("Edit…") + 8.);
+                let says = px(14. + 8. + Style::Note.wide(&setup_says(&line.command)) + 4.).min(wide - px(8.) - edit - px(6.)).max(px(40.));
+                let line = Rect { x: words.x + px(4.), y: below + px(8.), width: says, height: px(18.) };
+                (Some(line), Some(Rect { x: line.x + line.width + px(6.), width: edit, ..line }))
+            }
+            _ => (None, None),
+        };
+        let after = setup.map_or(below, |r| r.y + r.height);
+        let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: after + px(8.), width: wide - px(8.), height: px(18.) });
+        Form { card, words, chips, start, setup, edit, note, short }
     }
 
     /// Whether a chip opens a menu. The form's switches, with two to
@@ -553,7 +810,7 @@ impl NewWorkspace {
             Part::Place => visible(&self.where_to()),
             Part::Form if self.chat => "Chat".into(),
             Part::Form => "Terminal".into(),
-            Part::Words | Part::Start => String::new(),
+            Part::Words | Part::Start | Part::Setup | Part::Edit => String::new(),
         }
     }
 
@@ -564,7 +821,23 @@ impl NewWorkspace {
     /// The part at a pixel. A chip with nothing to choose only says something.
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
         let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && (self.opens(*part) || *part == Part::Form)).map(|(part, _)| *part);
-        chip.or_else(|| form.start.contains(x, y).then_some(Part::Start)).or_else(|| form.words.contains(x, y).then_some(Part::Words))
+        let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
+        let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
+        chip.or(line)
+            .or(edit)
+            .or_else(|| form.start.contains(x, y).then_some(Part::Start))
+            .or_else(|| form.words.contains(x, y).then_some(Part::Words))
+    }
+
+    /// What is written goes to the field that has the focus.
+    fn writing_to(&mut self) -> &mut Editor {
+        match &mut self.command {
+            Some(editor) if self.focus == Part::Edit => editor,
+            _ => {
+                self.focus = Part::Words;
+                &mut self.words
+            }
+        }
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -575,17 +848,24 @@ impl NewWorkspace {
         let form = self.form(size, scale);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
+            Event::Text(words) | Event::Paste(words) if self.focus == Part::Edit && self.command.is_some() => {
+                let _ = self.writing_to().insert(words);
+            }
             Event::Text(words) | Event::Paste(words) => {
                 self.focus = Part::Words;
                 self.write(words);
             }
             Event::Marked { text, selected } => {
-                self.focus = Part::Words;
-                self.words.field.composing.clone_from(text);
-                self.words.field.composing_cursor = *selected;
+                let field = &mut self.writing_to().field;
+                field.composing.clone_from(text);
+                field.composing_cursor = *selected;
             }
             Event::Copy => {
-                if let Some(words) = self.words.field.selected_text() {
+                let field = match &self.command {
+                    Some(editor) if self.focus == Part::Edit => &editor.field,
+                    _ => &self.words.field,
+                };
+                if let Some(words) = field.selected_text() {
                     let _ = view.set_pasteboard_text(words);
                 }
             }
@@ -603,6 +883,18 @@ impl NewWorkspace {
             }
             Event::Left => (self.hover, self.held) = (None, None),
             Event::Mouse(mouse) => {
+                if let (Some(editor), Some(r)) = (&mut self.command, form.setup)
+                    && editor.mouse(mouse, r, scale)
+                {
+                    self.focus = Part::Edit;
+                    return Outcome::Stay;
+                }
+                // A press anywhere else keeps what the field says, as
+                // Return does.
+                if mouse.kind == MouseKind::Down && self.command.is_some() {
+                    self.keep_setup();
+                    return Outcome::Stay;
+                }
                 if self.words.mouse(mouse, form.words, scale) {
                     self.focus = Part::Words;
                     return Outcome::Stay;
@@ -623,11 +915,15 @@ impl NewWorkspace {
                         }
                         self.held = part;
                         // A menu opens on the press, as everywhere.
-                        if let Some(chip) = part.filter(|part| !matches!(part, Part::Start | Part::Words)) {
+                        if let Some(chip) = part.filter(|part| !matches!(part, Part::Start | Part::Words | Part::Setup | Part::Edit)) {
                             return self.press(chip, &form);
                         }
                     }
-                    MouseKind::Up if self.held.take() == Some(Part::Start) && part == Some(Part::Start) => return self.press(Part::Start, &form),
+                    MouseKind::Up if self.held.is_some() && self.held == part => {
+                        if let Some(part @ (Part::Start | Part::Setup | Part::Edit)) = self.held.take() {
+                            return self.press(part, &form);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -646,8 +942,21 @@ impl NewWorkspace {
     fn press(&mut self, part: Part, form: &Form) -> Outcome {
         match part {
             Part::Words => Outcome::Stay,
-            Part::Start if self.ready() => Outcome::Start,
+            Part::Start if self.ready() => {
+                // It runs what the card says.
+                self.keep_setup();
+                self.settle();
+                Outcome::Start
+            }
             Part::Start => Outcome::Stay,
+            Part::Setup => {
+                self.tick();
+                Outcome::Stay
+            }
+            Part::Edit => {
+                self.edit_setup();
+                Outcome::Stay
+            }
             Part::Form => {
                 self.held = None;
                 self.chat = !self.chat;
@@ -663,6 +972,38 @@ impl NewWorkspace {
 
     fn key(&mut self, view: View, key: &Key, form: &Form, scale: f64) -> Outcome {
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
+        if self.focus == Part::Edit
+            && let (Some(editor), Some(r)) = (&mut self.command, form.setup)
+        {
+            match key.code {
+                _ if key.composing => {}
+                0x35 => {
+                    if !key.repeat {
+                        self.leave_setup();
+                    }
+                    return Outcome::Stay;
+                }
+                // Shift writes another line.
+                0x24 | 0x4c if key.modifiers & modifiers::SHIFT == 0 => {
+                    if !key.repeat {
+                        self.keep_setup();
+                    }
+                    return Outcome::Stay;
+                }
+                // Tab goes on from the line: to the words, or back to Start.
+                0x30 => {
+                    self.keep_setup();
+                    if key.modifiers & modifiers::SHIFT != 0 {
+                        self.focus = Part::Start;
+                    }
+                    return Outcome::Stay;
+                }
+                _ => {
+                    editor.key(view, key, r, scale);
+                    return Outcome::Stay;
+                }
+            }
+        }
         if !key.composing {
             match key.code {
                 0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
@@ -674,16 +1015,12 @@ impl NewWorkspace {
                     return Outcome::Stay;
                 }
                 0x30 => {
-                    let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Form, Part::Place, Part::Start]
-                        .into_iter()
-                        .filter(|part| self.opens(*part) || *part == Part::Form && self.can_chat())
-                        .collect();
-                    let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
-                    let by = if key.modifiers & modifiers::SHIFT != 0 { order.len() - 1 } else { 1 };
-                    self.focus = order[(at + by) % order.len()];
+                    self.tab(key.modifiers & modifiers::SHIFT != 0);
                     return Outcome::Stay;
                 }
-                0x31 | 0x7d if self.focus != Part::Words => return if key.repeat { Outcome::Stay } else { self.press(self.focus, form) },
+                0x31 | 0x7d if self.focus != Part::Words && !(key.code == 0x7d && self.focus == Part::Setup) => {
+                    return if key.repeat { Outcome::Stay } else { self.press(self.focus, form) };
+                }
                 _ => {}
             }
         }
@@ -694,6 +1031,18 @@ impl NewWorkspace {
             self.says = None;
         }
         Outcome::Stay
+    }
+
+    /// The focus goes to the next part, or with Shift to the one before.
+    fn tab(&mut self, back: bool) {
+        let line = self.setup_line().is_some();
+        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Form, Part::Place, Part::Start, Part::Setup]
+            .into_iter()
+            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) || *part == Part::Form && self.can_chat() })
+            .collect();
+        let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
+        let by = if back { order.len() - 1 } else { 1 };
+        self.focus = order[(at + by) % order.len()];
     }
 
     fn branch_input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -718,9 +1067,10 @@ impl NewWorkspace {
     }
 
     pub fn select_all(&mut self) {
-        match &mut self.branches {
-            Some(list) => list.text.select_all(),
-            None => self.words.select_all(),
+        match (&mut self.branches, &mut self.command) {
+            (Some(list), _) => list.text.select_all(),
+            (None, Some(editor)) if self.focus == Part::Edit => editor.select_all(),
+            (None, _) => self.words.select_all(),
         }
     }
 
@@ -783,10 +1133,44 @@ impl NewWorkspace {
         let [from, to] = [c.card, c.label];
         let dim = std::array::from_fn(|i| ((u16::from(from[i]) * 6 + u16::from(to[i]) * 4) / 10) as u8);
         p.text(Rect { width: form.start.width - p.px(13.), ..form.start }, "⏎", Style::Heading, Align::End, dim);
+        let mut field = None;
+        match (form.setup, self.editing(), self.setup_line()) {
+            (Some(r), Some(editor), _) => {
+                let focused = self.focus == Part::Edit;
+                if focused {
+                    card::ring(&mut p, r, 8., theme);
+                }
+                p.fill(r, 8., tint(c.label, 0x12));
+                let caret = editor.draw_focused(&mut p, r, theme, "A command to run first, as in a shell", focused);
+                field = focused.then_some(caret);
+            }
+            (Some(r), None, Some(setup)) => {
+                let side = p.px(14.);
+                let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
+                if self.focus == Part::Setup {
+                    card::ring(&mut p, square, 4., theme);
+                }
+                let lit = matches!(self.hover, Some(Part::Setup));
+                p.fill(square, 4., if setup.on { tint(theme.accent(), 255) } else { tint(c.label, if lit { 0x40 } else { 0x28 }) });
+                if setup.on {
+                    p.sized(square, Icon::Check, 12., [0xff; 3]);
+                }
+                let says = Rect { x: square.x + side + p.px(8.), width: r.x + r.width - square.x - side - p.px(8.), ..r };
+                p.text(says, &setup_says(&setup.command), Style::Note, Align::Start, if setup.on || lit { c.label } else { c.secondary });
+                // "Edit…" where the pointer or the focus is on the line.
+                if let Some(edit) = form.edit
+                    && (matches!(self.hover, Some(Part::Setup | Part::Edit)) || self.focus == Part::Setup)
+                {
+                    let ink = if self.hover == Some(Part::Edit) { theme.accent() } else { c.secondary };
+                    p.text(Rect { x: edit.x + p.px(4.), width: edit.width - p.px(4.), ..edit }, "Edit…", Style::Note, Align::Start, ink);
+                }
+            }
+            _ => {}
+        }
         if let (Some(r), Some((says, wrong))) = (form.note, self.note()) {
             p.text(r, &says, Style::Note, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
         }
-        writing.then_some(caret)
+        field.or(writing.then_some(caret))
     }
 
     /// Why a chip says what it says, at a pixel.
@@ -795,6 +1179,12 @@ impl NewWorkspace {
             return None;
         }
         let form = self.form(size, scale);
+        match self.at(&form, x, y) {
+            // The whole command, where the line says it short.
+            Some(Part::Setup) => return self.setup.as_ref().map(|setup| setup.command.clone()),
+            Some(Part::Edit) => return Some("Change the command it runs".into()),
+            _ => {}
+        }
         let (part, _) = form.chips.iter().find(|(_, rect)| rect.contains(x, y))?;
         Some(match part {
             Part::Project => self.source.folder.clone(),
@@ -833,6 +1223,19 @@ impl NewWorkspace {
             let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label_as(part, form.short));
         }
         let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
+        match (form.setup, self.editing(), self.setup_line()) {
+            (Some(rect), Some(editor), _) => {
+                let _ = writeln!(out, "setup-field {rect}{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
+            }
+            (Some(rect), None, Some(setup)) => {
+                let (on, focus) = (if setup.on { "on" } else { "off" }, if self.focus == Part::Setup { " focus" } else { "" });
+                let _ = writeln!(out, "setup-line {rect} {on}{focus} {}", setup_says(&setup.command));
+                if let Some(edit) = form.edit {
+                    let _ = writeln!(out, "setup-edit {edit}");
+                }
+            }
+            _ => {}
+        }
         if let (Some(rect), Some((says, wrong))) = (form.note, self.note()) {
             let _ = writeln!(out, "new-note {} {rect} {says}", if wrong { "wrong" } else { "plain" });
         }
@@ -897,6 +1300,15 @@ mod tests {
             hover: None,
             held: None,
             focus: Part::Words,
+            setups: true,
+            known_setups: HashMap::new(),
+            setup: None,
+            told: None,
+            asking: None,
+            queued: None,
+            kept: false,
+            command: None,
+            waker: None,
         }
     }
 
@@ -927,6 +1339,61 @@ mod tests {
         assert_eq!(shared.note(), None, "a branch is kept apart by every version");
         shared.place = Place::Folder;
         assert_eq!(shared.note(), tab);
+    }
+
+    #[test]
+    fn the_line_says_a_command_by_its_first_words_and_an_ellipsis_where_more_follows() {
+        for (command, says) in [
+            ("pnpm install --frozen-lockfile", "Run pnpm install first"),
+            ("yarn install --immutable", "Run yarn install first"),
+            ("make deps", "Run make deps first"),
+            ("pnpm install && pnpm build", "Run pnpm install… first"),
+            ("npm ci\nnpm run build\n", "Run npm ci… first"),
+            ("cp .env.example .env; pnpm i", "Run cp .env.example .env… first"),
+            ("docker compose run web setup", "Run docker compose run web… first"),
+            ("./scripts/setup.sh", "Run ./scripts/setup.sh first"),
+        ] {
+            assert_eq!(setup_says(command), says, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn the_setup_has_a_line_where_something_new_is_made_and_the_line_is_in_the_tab_order() {
+        let mut card = card(true, true);
+        card.agent = "claude".into();
+        card.agents = vec!["claude".into()];
+        let has = |card: &NewWorkspace| card.describe((1280, 800), 2.).lines().find(|line| line.starts_with("setup-line ")).map(str::to_owned);
+        // Nothing known: no line.
+        assert_eq!(has(&card), None);
+        card.setup = Some(Setup { command: "pnpm install --frozen-lockfile".into(), on: false, from: "pnpm-lock.yaml".into() });
+        assert!(has(&card).is_some_and(|line| line.ends_with(" off Run pnpm install first")), "{:?}", has(&card));
+        // In the project's own folder nothing is made, nor on a computer
+        // that runs none.
+        card.place = Place::Folder;
+        assert_eq!(has(&card), None);
+        card.place = Place::Fresh;
+        card.setups = false;
+        assert_eq!(has(&card), None);
+        card.setups = true;
+        // After Start, before the words again.
+        let mut seen = vec![];
+        for _ in 0..6 {
+            card.tab(false);
+            seen.push(card.focus);
+        }
+        assert_eq!(seen, [Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup, Part::Words]);
+        // The whole command is the line's tip, and the line makes way for
+        // its field.
+        let line = card.form((1280, 800), 2.).setup.unwrap();
+        let (x, y) = (f64::from(line.x + line.width / 2), f64::from(line.y + line.height / 2));
+        assert_eq!(card.tip(x, y, (1280, 800), 2.).as_deref(), Some("pnpm install --frozen-lockfile"));
+        card.edit_setup();
+        assert_eq!(card.focus, Part::Edit);
+        assert_eq!(has(&card), None);
+        let field = card.describe((1280, 800), 2.).lines().find(|line| line.starts_with("setup-field ")).map(str::to_owned);
+        assert!(field.is_some_and(|line| line.ends_with(" text pnpm install --frozen-lockfile")));
+        card.leave_setup();
+        assert_eq!((card.focus, card.command.is_none()), (Part::Words, true));
     }
 
     #[test]

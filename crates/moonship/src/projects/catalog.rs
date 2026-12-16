@@ -220,7 +220,8 @@ impl Snapshot {
                 let names = available.iter().filter(|name| crate::agents::interactive(name))
                     .map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 let chats = crate::chat::agents().into_iter().map(quoted).collect::<Vec<_>>().join(",");
-                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}]"#);
+                // Since 0.19 a new workspace runs its project's setup.
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true"#);
             }
         }
         whole.push('}');

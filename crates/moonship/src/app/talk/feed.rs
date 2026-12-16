@@ -753,7 +753,10 @@ impl<'a> Builder<'a> {
         }
         let has = |k: &str| !item.str(k).is_empty();
         let opens = has("diff") || has("out");
-        let open = opens && self.opened.steps.contains(&item.id);
+        // A new workspace's setup shows what it says while it runs and
+        // once it failed, as a Terminal would; a press closes it.
+        let shown = item.id == crate::chat::SETUP_STEP && matches!(state, "doing" | "failed");
+        let open = opens && self.opened.steps.contains(&item.id) != shown;
         // A command's line leaves out the `cd` into the chat's own folder;
         // opened, it is whole.
         let what = item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")).lines().next().unwrap_or_default().to_owned();
@@ -992,8 +995,15 @@ mod tests {
     fn a_setup_is_a_step_before_the_first_turn_and_its_note_has_both_buttons() {
         let c = conversation(&[r#"{"n":1,"set":[{"id":"i1","kind":"user","at":1,"text":"Count the frames","state":"waiting"},{"id":"setup","kind":"step","at":2,"verb":"run","title":"Ran","what":"pnpm install --frozen-lockfile","state":"failed","ms":1200,"out":"ERR_PNPM_OUTDATED_LOCKFILE"},{"id":"setup-note","kind":"note","at":3,"tone":"bad","text":"Setup ended with 1.","action":{"id":"start","name":"Start Anyway"},"actions":[{"id":"start","name":"Start Anyway"},{"id":"again","name":"Run Again"}]}]}"#]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
-        assert_eq!(kinds(&built), ["step Ran pnpm install --frozen-lockfile", "Note"]);
-        let note = &built.rows[1];
+        // What it said is in sight while it runs and once it failed, as in
+        // a Terminal; a press closes it.
+        assert_eq!(kinds(&built), ["step Ran pnpm install --frozen-lockfile", "Box", "Note"]);
+        let mut closed = Opened::default();
+        closed.toggle(&Act::Step("setup".into()));
+        assert_eq!(kinds(&build(&c, &mut Cache::default(), &closed, 600., 0.)), ["step Ran pnpm install --frozen-lockfile", "Note"]);
+        let done = conversation(&[r#"{"n":1,"set":[{"id":"setup","kind":"step","at":2,"verb":"run","title":"Ran","what":"pnpm install","state":"done","ms":1200,"out":"Done in 3.2s"}]}"#]);
+        assert_eq!(kinds(&build(&done, &mut Cache::default(), &Opened::default(), 600., 0.)), ["step Ran pnpm install"]);
+        let note = &built.rows[2];
         let both = [("start".to_owned(), "Start Anyway".to_owned()), ("again".to_owned(), "Run Again".to_owned())];
         assert!(matches!(&note.body, Body::Note { actions, .. } if actions[..] == both), "{:?}", note.body);
         assert_eq!(note.act, Some(Act::Note("setup-note".into(), "start".into())));

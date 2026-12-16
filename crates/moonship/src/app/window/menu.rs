@@ -24,6 +24,8 @@ pub(super) enum Offer {
     Tab(Tab),
     /// A workspace that goes on from this one's branch.
     From(String),
+    /// The card for its project, with the field of the project's setup.
+    Setup(String),
     Pin(Vec<u32>, bool),
     Reveal(String),
     Connect(String, bool),
@@ -539,6 +541,10 @@ impl Viewer {
                 if bar.projects.ready {
                     menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
                 }
+                // What a new workspace of the project runs first.
+                if bar.projects.ready && bar.projects.setups && ws.git {
+                    menu.add("Setup Command…", Offer::Setup(workspace.clone()));
+                }
                 menu.rule();
                 // A project's own folder goes by the project's name.
                 if bar.projects.ready && bar.projects.tasks && !ws.main() {
@@ -611,7 +617,7 @@ impl Viewer {
         // what a command of the menu bar opens does.
         let opens = matches!(
             &offer,
-            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
+            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Setup(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
@@ -631,6 +637,7 @@ impl Viewer {
             }
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
+            Offer::Setup(workspace) => self.setup_command(view, &workspace),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
