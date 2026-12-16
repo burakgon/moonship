@@ -15,6 +15,11 @@
 
 - While you type, Ctrl+Shift with an arrow, Home or End selects text. In 0.15.8, Ctrl+Shift with an arrow went to another pane.
 
+### Updating
+
+- This is a desktop update. Keep using 0.15.8 on iPhone, iPad and Android.
+- Skipped 0.15.9? Settings, the Board and other tools now leave your open file or review as it was. On Linux, correcting the computer’s clock no longer opens terminals a second time.
+
 ## 0.15.9 · 2026-12-16
 
 ### Keep your place

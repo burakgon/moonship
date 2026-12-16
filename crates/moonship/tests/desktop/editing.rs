@@ -767,40 +767,68 @@ fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     assert!(!app.scene().contains("switcher card "));
 }
 
+/// Writes a text, cuts it and writes another: the one cut is what Copy
+/// leaves, and the other is all there is.
+#[track_caller]
+fn cuts(app: &mut App, place: &str) {
+    app.ask("select-all");
+    app.ask("commit alpha beta");
+    app.ask("select-all");
+    press(app, PRIMARY, (0x07, "x"));
+    // With nothing selected Copy leaves what was copied last. In a file it
+    // gives the line's place.
+    if place != "a file" {
+        assert_eq!(copied(app), "alpha beta", "{place}");
+    }
+    app.ask("commit gamma");
+    app.ask("select-all");
+    assert_eq!(copied(app), "gamma", "{place}");
+}
+
 #[test]
-fn cut_takes_what_is_selected_out_of_every_text() {
+fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_message() {
     let host = Client::new();
     let mut app = start(&host);
-    // A file, then a field of each kind over its Terminal.
+    cuts(&mut app, "a file");
     for (place, command, shows) in [
-        ("a file", 0, "files-lines "),
         ("the file's Find", 8, "file find"),
         ("a review's search", 67, "change search "),
-        ("a name", 44, "rename card "),
-        ("Quick open", 25, "switcher card "),
     ] {
-        if command != 0 {
-            app.ask(&format!("command {command}"));
-        }
+        app.ask(&format!("command {command}"));
         until(|| app.scene().contains(shows));
         if place == "a review's search" {
             app.click("change search");
         }
-        app.ask("select-all");
-        app.ask("commit alpha beta");
-        app.ask("select-all");
-        press(&mut app, PRIMARY, (0x07, "x"));
-        // With nothing selected Copy leaves what was copied last. In a file
-        // it gives the line's place.
-        if command != 0 {
-            assert_eq!(copied(&mut app), "alpha beta", "{place}");
-        }
-        app.ask("commit gamma");
-        app.ask("select-all");
-        assert_eq!(copied(&mut app), "gamma", "{place}");
-        if command != 0 {
-            press(&mut app, 0, ESCAPE);
+        cuts(&mut app, place);
+        // One Escape clears what is sought, the next puts the field away.
+        // A review's third leaves it.
+        for _ in 0..if place == "a review's search" { 3 } else { 2 } {
             press(&mut app, 0, ESCAPE);
         }
+    }
+    press(&mut app, PRIMARY, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    cuts(&mut app, "a message");
+}
+
+#[test]
+fn cut_takes_what_is_selected_out_of_every_card() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    for (place, command, shows) in [
+        ("finding in a terminal", 8, "find bar "),
+        ("a name", 44, "rename card "),
+        ("Quick open", 25, "switcher card "),
+        ("a setting", 1, "setting command "),
+    ] {
+        app.ask(&format!("command {command}"));
+        until(|| app.scene().contains(shows));
+        if place == "a setting" {
+            app.click("setting command");
+            until(|| app.scene().contains("field command "));
+        }
+        cuts(&mut app, place);
+        press(&mut app, 0, ESCAPE);
     }
 }
