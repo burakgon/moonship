@@ -8,11 +8,8 @@ struct ChatView: View {
     let terminal: Terminal
     let feed: ChatFeed
     @Environment(\.theme) private var theme
-    @State private var atEnd = true
-    @State private var nearTop = false
-    /// Keeps the first row in sight still while what is above it changes.
-    @State private var hold = ChatHold()
-    @State private var position = ScrollPosition(edge: .bottom)
+    /// The feed's list: where it is, and the way to its end.
+    @State private var list = ChatListControl()
     @FocusState private var composing: Bool
     /// The feed's height and the card's under it: together they fill the
     /// same room whatever size the card takes, the keyboard up or down.
@@ -21,110 +18,35 @@ struct ChatView: View {
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var above: CGFloat = 0
-    #if DEBUG
-        @State private var measure = ChatMeasure()
-    #endif
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if feed.more && feed.ready {
-                        ProgressView().frame(maxWidth: .infinity).onAppear { feed.loadOlder() }
-                    }
-                    ForEach(feed.rows) { row in
-                        ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
-                            // Each row says where it is, so the first in sight can be held still.
-                            .onGeometryChange(for: CGRect.self) {
-                                $0.frame(in: .named("feed"))
-                            } action: {
-                                hold.report(row.id, $0)
-                            }
-                            .onAppear { hold.appeared(row.id) }
-                            .onDisappear { hold.gone(row.id) }
-                    }
-                }
-                // Twelve points of air under the last row, over the composer,
-                // the waiting messages or a card, as in the window.
-                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 12)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-                .coordinateSpace(.named("feed"))
-                .background {
-                    ChatScrollFinder {
-                        hold.scroll = $0
-                        hold.align = { y in position.scrollTo(y: y) }
-                    }
-                }
-            }
-            .scrollPosition($position)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                feedHeight = $0
-            }
-            // Reading puts the keyboard away: a scroll or a tap in the feed.
-            .scrollDismissesKeyboard(.interactively)
-            .simultaneousGesture(TapGesture().onEnded { composing = false })
-            .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY < 48
-            } action: { _, end in
-                atEnd = end
-                hold.following = end
-            }
-            .onScrollGeometryChange(for: CGRect.self) {
-                $0.visibleRect
-            } action: { _, seen in
-                hold.pick(seen)
-            }
-            // Older items load before the top is reached: within one and a half screens of it.
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y < geometry.containerSize.height * 1.5
-            } action: { _, near in
-                nearTop = near
-                if near { feed.loadOlder() }
-            }
-            .onChange(of: feed.paging) { _, paging in if !paging && nearTop { feed.loadOlder() } }
-            .onScrollGeometryChange(for: CGSize.self) {
-                CGSize(width: $0.contentOffset.y, height: $0.contentSize.height)
-            } action: { old, new in
-                if feed.prepended && new.height != old.height {
-                    feed.prepended = false
-                    hold.prepended(new.height - old.height)
-                } else if atEnd && new.height > old.height && !feed.paging {
-                    // At the end, the end is followed as it grows.
-                    position.scrollTo(edge: .bottom)
-                }
-            }
-            #if DEBUG
-                .onScrollGeometryChange(for: CGSize.self) {
-                    CGSize(width: $0.contentOffset.y, height: $0.contentSize.height)
+            ChatList(host: host, terminal: terminal, feed: feed, control: list) { composing = false }
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
                 } action: {
-                    _, now in
-                    measure.geometry = now
+                    feedHeight = $0
                 }
-                .task { if ChatMeasure.on { await measure.run(feed: feed, hold: hold, position: $position) } }
-            #endif
-            .overlay(alignment: .bottom) {
-                if !atEnd {
-                    Button {
-                        withAnimation { position.scrollTo(edge: .bottom) }
-                    } label: {
-                        Image(systemName: "arrow.down").chatFont(size: 15, weight: .semibold)
-                            .frame(width: 40, height: 40)
+                .overlay(alignment: .bottom) {
+                    if !list.atEnd {
+                        Button {
+                            list.toEnd?(true)
+                        } label: {
+                            Image(systemName: "arrow.down").chatFont(size: 15, weight: .semibold)
+                                .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
+                        .accessibilityLabel("Go to the end")
+                        .accessibilityIdentifier("chat-to-end")
                     }
-                    .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
-                    .accessibilityLabel("Go to the end")
                 }
-            }
-            .overlay {
-                if let problem = feed.problem {
-                    ContentUnavailableView(problem, systemImage: "bubble.left.and.exclamationmark.bubble.right")
-                } else if !feed.ready && feed.items.isEmpty {
-                    ProgressView()
+                .overlay {
+                    if let problem = feed.problem {
+                        ContentUnavailableView(problem, systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                    } else if !feed.ready && feed.items.isEmpty {
+                        ProgressView()
+                    }
                 }
-            }
             VStack(spacing: 0) {
                 ChatQueue(feed: feed)
                 if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
@@ -181,6 +103,8 @@ struct ChatRowView: View {
     let row: ChatFeed.Row
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
+    /// The width of a step's mark, as large as the type.
+    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 18
 
     var body: some View {
         switch row {
@@ -224,10 +148,10 @@ struct ChatRowView: View {
                     if item["in"]?.string == nil {
                         step(item)
                     } else {
-                        // A sub-agent's work, under its line.
-                        step(item).padding(.leading, 28)
+                        // A sub-agent's work, under its line: its marks under the words of that line.
+                        step(item).padding(.leading, mark + 10)
                             .overlay(alignment: .leading) {
-                                Rectangle().fill(Ink.tertiary.opacity(0.4)).frame(width: 1).padding(.leading, 9)
+                                Rectangle().fill(Ink.tertiary.opacity(0.4)).frame(width: 1).padding(.leading, mark / 2)
                             }
                     }
                 }
@@ -235,7 +159,10 @@ struct ChatRowView: View {
         case .note(let item):
             ChatNote(item: item, feed: feed)
         case .ask(let item):
-            ChatAskLine(item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal)
+            ChatAskLine(
+                item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,
+                whole: feed.opened.contains("whole-" + item.id)
+            ) { toggle("whole-" + item.id) }
         case .files(let turn):
             Button {
                 fleet.panel = .changes(host.id, terminal.id)
@@ -284,6 +211,7 @@ struct ChatBubble: View {
     let terminal: Terminal
     let feed: ChatFeed
     @Environment(\.theme) private var theme
+    @Environment(\.chatWidth) private var width
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -291,7 +219,8 @@ struct ChatBubble: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
-                .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.84 }
+                // At most 84 % of the feed's width.
+                .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
             switch item.state {
             case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
             case "unsure", "failed":
@@ -372,6 +301,7 @@ struct ChatStep: View {
     let toggle: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
+    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 18
 
     private var icon: String {
         switch item["verb"]?.string {
@@ -406,13 +336,13 @@ struct ChatStep: View {
                             ProgressView().controlSize(.mini)
                         } else if item["verb"]?.string == "run" {
                             Text(verbatim: "›_").chatFont(size: 13, weight: .medium, design: .monospaced)
-                                .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
+                                .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary).fixedSize()
                         } else {
                             Image(systemName: icon).chatFont(size: 13)
                                 .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
                         }
                     }
-                    .frame(width: 18)
+                    .frame(width: mark)
                     // The verb keeps its width; what it acted on takes the rest, cut in its middle.
                     Text(verbatim: ChatWords.local(item["title"]?.string ?? "")).chatFont(size: 14.5, weight: .medium)
                         .fixedSize()
@@ -421,13 +351,14 @@ struct ChatStep: View {
                     )
                     .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
+                    // Counts and times on one line, whole: what the step acted on gives way.
                     if let add = item["add"]?.int, add > 0 {
-                        Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
+                        Text(verbatim: "+\(add)").foregroundStyle(Ink.added).fixedSize()
                     }
                     if let del = item["del"]?.int, del > 0 {
-                        Text(verbatim: "−\(del)").foregroundStyle(Ink.removed)
+                        Text(verbatim: "−\(del)").foregroundStyle(Ink.removed).fixedSize()
                     }
-                    if let time { Text(verbatim: time).foregroundStyle(Ink.tertiary) }
+                    if let time { Text(verbatim: time).foregroundStyle(Ink.tertiary).fixedSize() }
                 }
                 .chatFont(size: 13.5, digits: true)
                 .frame(minHeight: 34).contentShape(.rect)
@@ -608,7 +539,10 @@ struct ChatAskLine: View {
     let me: String
     let host: Computer
     let terminal: Terminal
-    @State private var whole = false
+    /// Open to its whole words and its change; the feed keeps it, so a
+    /// cell that comes again shows it as it was.
+    let whole: Bool
+    let toggle: () -> Void
 
     var body: some View {
         if item.state == "answered" || item.state == "gone" {
@@ -624,7 +558,7 @@ struct ChatAskLine: View {
 
     private var line: some View {
         Button {
-            whole.toggle()
+            toggle()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
