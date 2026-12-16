@@ -593,19 +593,29 @@ impl Computers {
         // A low window gives up the words under the fields, then the title,
         // never a field or the buttons.
         let most = size.1 as i32 - 2 * px(8.);
-        let bare = px(18. + 40. + 8. + 40. + 16. + 44. + 18.);
-        let mut title = px(38.);
-        let room = |title: i32, lines: usize| bare + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
-        while room(title, lines.len()) > most && lines.len() > usize::from(form.says.is_some()) {
+        let all = lines.len();
+        let (mut title, mut gap) = (px(38.), px(16.));
+        let room = |title: i32, gap: i32, lines: usize| px(18. + 40. + 8. + 40. + 44. + 18.) + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
+        if room(title, gap, all) > most {
+            gap = px(10.);
+        }
+        while room(title, gap, lines.len()) > most && lines.len() > usize::from(form.says.is_some()) {
             lines.pop();
         }
-        if room(title, lines.len()) > most {
+        if room(title, gap, lines.len()) > most {
             title = 0;
-            while room(title, lines.len()) > most && !lines.is_empty() {
+            lines = wrap(&hint, Style::Message, f64::from(inner - px(4.)) / scale);
+            while room(title, gap, lines.len()) > most && !lines.is_empty() {
                 lines.pop();
             }
         }
-        let height = room(title, lines.len()).min(most);
+        // What does not fit goes on the last line, which ends in an ellipsis.
+        if lines.len() < all && !lines.is_empty() {
+            let before: usize = lines[..lines.len() - 1].iter().map(|line| line.split_whitespace().count()).sum();
+            let rest: Vec<_> = hint.split_whitespace().skip(before).collect();
+            *lines.last_mut().unwrap() = rest.join(" ");
+        }
+        let height = room(title, gap, lines.len()).min(most);
         let card = picker::place(size, scale, height);
         let mut y = card.y + px(18.);
         let title = (title > 0).then(|| Rect { x, y, width: inner, height: px(24.) });
@@ -621,7 +631,7 @@ impl Computers {
                 y += px(LINE);
             }
         }
-        let buttons = (card.y + card.height - px(18. + 44.)).max(y) + px(5.);
+        let buttons = (card.y + card.height - px(18. + 44.)).max(y + gap) + px(5.);
         let main = form.main_label(rows);
         let width = |style: Style, label: &str| wide(style, label, scale) + px(28.);
         let main = Rect { x: x + inner - width(Style::Heading, main).max(px(76.)), y: buttons, width: width(Style::Heading, main).max(px(76.)), height: px(30.) };
