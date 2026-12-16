@@ -141,7 +141,8 @@ fn ask(connection: &Connection, args: &[&str]) -> Answer {
     match request(connection, args).map(|body| parse(&body)) {
         Ok(Some(answer)) => answer,
         Ok(None) => Answer::Failed("Update Moonship on this computer to open pull requests.".into()),
-        Err(reason) => Answer::Failed(reason),
+        // There is nothing to refresh on the card, but a button to try again.
+        Err(reason) => Answer::Failed(reason.replace(" refresh", " try again")),
     }
 }
 
