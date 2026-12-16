@@ -102,6 +102,7 @@ fn main() -> ExitCode {
         ["projects", args @ ..] => projects::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
+        ["exec-agent", program, args @ ..] => launch::exec(program, args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
         ["status"] => status(),
@@ -385,7 +386,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
 fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> {
     let remote = bridge::selected().is_some();
     let cwd = if remote { std::path::PathBuf::new() } else { std::env::current_dir().map_err(|e| e.to_string())? };
-    let argv = command.iter().map(|s| s.to_string()).collect();
+    let mut argv: Vec<_> = command.iter().map(|s| s.to_string()).collect();
+    if !remote {
+        agents::pin(&mut argv);
+    }
     // The program starts where this command runs, with what it has.
     let env = std::env::vars_os()
         .filter(|_| !remote)

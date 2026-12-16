@@ -80,6 +80,23 @@ fn parse<'a>(args: &'a [&'a str]) -> Result<(Agent, Options, &'a [&'a str]), Str
     Ok((agent, options, &[]))
 }
 
+/// The plain agent of a workspace, Helper or Resume, without a tab's tools.
+/// Replace this process so the Keeper still owns the agent itself.
+pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
+    crate::sys::launcher_signals();
+    let path = std::path::Path::new(program);
+    let agent = path.file_name().and_then(|n| n.to_str()).and_then(Agent::named).ok_or("Unknown agent")?;
+    let path = if path.is_absolute() {
+        path.to_owned()
+    } else if program == agent.name() {
+        agents::resolve(agent).ok_or("Agent unavailable")?
+    } else {
+        return Err("Unknown agent".into());
+    };
+    let e = agents::command(&path).args(args).exec();
+    Err(format!("Could not start {}. {e}", agent.title()))
+}
+
 pub fn run(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["--help"] | ["-h"]) {
         println!("{USAGE}");
@@ -95,10 +112,9 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         .ok_or_else(|| format!("Install {} on this computer first", agent.title()))?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = me.to_str().ok_or("Use a UTF-8 executable path")?;
-    let mut command = Command::new(program);
-    command
-        .env("PATH", agents::search_path())
-        .env("MOONSHIP_EXE", exe);
+    crate::sys::launcher_signals();
+    let mut command = agents::command(&program);
+    command.env("MOONSHIP_EXE", exe);
     attach(&mut command, exe, agent, options)?;
     command.args(extra);
     let e = command.exec();
@@ -154,8 +170,12 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
         }
         Agent::OpenCode => {
             let server = format!(r#"{{"type":"local","command":[{path},{mcp}]}}"#);
-            let config = std::env::var("OPENCODE_CONFIG_CONTENT").unwrap_or_else(|_| "{}".into());
-            let config = insert(&config, &["mcp", "servers", SERVER], &server)?;
+            let config = command
+                .get_envs()
+                .find(|(name, _)| *name == "OPENCODE_CONFIG_CONTENT")
+                .and_then(|(_, value)| value?.to_str())
+                .unwrap_or("{}");
+            let config = insert(config, &["mcp", "servers", SERVER], &server)?;
             if alerts {
                 return Err("OpenCode question alerts need a compatible plugin. Start without --questions to use the MCP tools.".into());
             }

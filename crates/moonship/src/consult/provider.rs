@@ -117,13 +117,12 @@ fn prompt(turns: &[Turn], token: &str, may_delegate: bool, results: &str, questi
 fn command(turn: &Turn) -> Result<Command, String> {
     let q = &turn.question;
     let path = directory::program(&q.agent).ok_or_else(|| format!("{} is unavailable in this Helper", q.agent))?;
-    let mut command = Command::new(path);
+    let mut command = crate::agents::command(&path);
     // Some programs prefer PWD to getcwd. A background shell can pass
     // another directory, and a folder can disappear between turns.
     command
         .current_dir(&q.cwd)
         .env("MOONSHIP_TURN", &turn.id)
-        .env("PATH", crate::agents::search_path())
         .env("PWD", &q.cwd)
         .env_remove("OLDPWD")
         .env_remove("OSC7577_TOKEN")
@@ -292,10 +291,12 @@ pub(super) fn run(turns: &[Turn], ran: &mut bool) -> Result<(State, String), Str
 }
 
 fn invoke(turn: &Turn, text: String, ran: &mut bool) -> Result<String, String> {
+    // A stop may have arrived while the first turn read the profile.
+    let mut provider = command(turn)?;
     if command::get(&turn.id)?.state != State::Running {
         return Err("Stopped before starting".into());
     }
-    let mut child = command(turn)?
+    let mut child = provider
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

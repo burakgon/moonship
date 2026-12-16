@@ -8,7 +8,7 @@ use crate::{
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Mutex, mpsc},
     time::Duration,
 };
@@ -241,11 +241,10 @@ fn probe(agent: &str) -> Option<Catalog> {
         "pi" => (&["--no-extensions", "--no-skills", "--no-mcp", "--no-session", "--mode", "rpc"], "{\"type\":\"get_available_models\"}\n"),
         _ => return None,
     };
-    let mut cmd = Command::new(directory::program(agent)?);
+    let mut cmd = agents::command(&directory::program(agent)?);
     cmd.args(args)
         .current_dir("/")
         .env("PWD", "/")
-        .env("PATH", agents::search_path())
         .env("NO_COLOR", "1")
         .env_remove("OLDPWD")
         .env_remove("CLAUDECODE")

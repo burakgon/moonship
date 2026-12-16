@@ -8,6 +8,11 @@ use crate::{claude, hooks};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+mod environment;
+mod paths;
+pub use environment::{command, resolve};
+pub use paths::Paths;
+
 /// A coding agent Moonship knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agent {
@@ -19,6 +24,16 @@ pub enum Agent {
 
 /// Every agent Moonship knows, in the order it tells of them.
 pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi];
+
+/// Resolve a bare interactive agent on the computer where it will run.
+/// Leave explicit paths, other programs and every argument alone.
+pub fn pin(argv: &mut [String]) -> bool {
+    let Some(name) = argv.first_mut() else { return false };
+    let Some(path) = Agent::named(name).and_then(Agent::program) else { return false };
+    let Ok(path) = path.into_os_string().into_string() else { return false };
+    *name = path;
+    true
+}
 
 /// The command of Codex's hook: as Claude Code's, run only in a Moonship
 /// Terminal, by the binary that keeps it; through sh, as Codex runs a hook
@@ -449,9 +464,9 @@ impl Agent {
         self.home().is_some_and(|home| home.is_dir()) || self.program().is_some()
     }
 
-    /// Look up a program without running a login shell or reading its files.
+    /// Look up a program without running a login shell.
     pub fn program(self) -> Option<PathBuf> {
-        program_path(self.name())
+        Paths::default().find(self.name())
     }
 
     /// Whether Moonship's skill is where the agent reads it, as this
@@ -486,7 +501,7 @@ pub fn search_path() -> std::ffi::OsString {
     path
 }
 
-/// Consultation providers need not implement Moonship's setup hooks.
+/// Other tools such as gh keep their own, narrower search.
 pub fn program_path(name: &str) -> Option<PathBuf> {
     let path = search_path();
     std::env::split_paths(&path)

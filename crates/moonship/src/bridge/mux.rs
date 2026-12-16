@@ -893,14 +893,9 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         (shell, folder, vars)
     };
     let mut request = Request::decode(frame).ok_or_else(invalid)?;
-    if let Request::Helper { argv, .. } = &mut request
-        && let [name] = argv.as_mut_slice()
-        && crate::agents::Agent::named(name).is_some()
-        && let Some(path) = crate::directory::program(name)
-        && let Some(path) = path.to_str()
-    {
-        // A program in ~/.local/bin may be absent from sshd's PATH.
-        *name = path.to_owned();
+    if let Request::Helper { argv, .. } | Request::Open { argv, .. } = &mut request {
+        // Resolve only here. The viewer may have a different installation.
+        crate::agents::pin(argv);
     }
     match &mut request {
         Request::WorkspaceProgram { argv, env, .. } => {

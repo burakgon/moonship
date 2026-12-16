@@ -10581,19 +10581,62 @@ fn with_a_command_set_an_agent_comes_back_resumed_and_the_command_takes_its_plac
 }
 
 #[test]
+fn a_configured_agent_starts_after_the_resumed_one_finishes() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    write_settings(&ms, "command = codex\n");
+    write_program(&ms.dir.join("bin/codex"), b"#!/bin/sh\necho configured\nexec cat\n");
+    ms.reboot();
+    let resumed = ms.ok(&["restore"]);
+    let id = resumed.trim();
+    ms.wait_for_screen(id, |rows| rows.contains(&"configured") || rows.iter().any(|s| s.starts_with("resumed")));
+    assert!(ms.ok(&["read", id]).contains(&format!("resumed claude {CONVERSATION}")));
+    ms.ok(&["write", id, "\r"]);
+    ms.wait_for_screen(id, |rows| rows.contains(&"configured"));
+}
+
+#[test]
 fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_as_a_shell() {
     let ms = Moonship::with_agents();
-    // fish, say: its -c reads its arguments its own way.
-    std::fs::copy(ms.dir.join("shell/sh"), ms.dir.join("shell/fish")).unwrap();
+    std::fs::copy(ms.dir.join("shell/sh"), ms.dir.join("shell/other")).unwrap();
     let a = ms.open(&["sh", "-i"]);
     ms.wait_for_screen(&a, at_prompt);
     ms.ok(&["write", &a, "cd ~ && claude\r"]);
     ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
     ms.reboot();
-    let out = ms.command(&["restore"]).env("SHELL", ms.dir.join("shell/fish")).output().unwrap();
+    let out = ms.command(&["restore"]).env("SHELL", ms.dir.join("shell/other")).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap();
     ms.wait_for_screen(id.trim(), at_prompt);
     assert!(!ms.ok(&["read", id.trim()]).contains("resumed"));
+}
+
+#[test]
+fn a_resumed_agent_gets_the_users_exports_even_under_a_non_posix_shell() {
+    let ms = Moonship::with_agents();
+    let shell = ms.dir.join("shell/fish");
+    write_program(&shell, br#"#!/bin/sh
+export FIXTURE=ok
+exec /bin/bash --norc --noprofile "$@"
+"#);
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.reboot();
+    std::fs::remove_file(ms.dir.join("bin/claude")).unwrap();
+    let bin = ms.dir.join("home/.nvm/versions/node/v20.9.0/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_program(&bin.join("claude"), br#"#!/bin/sh
+[ "$FIXTURE" = ok ] && [ "$1" = --resume ] && echo "resumed $2"
+read line
+"#);
+    let out = ms.command(&["restore"]).env("SHELL", &shell).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap();
+    let id = id.trim();
+    let expected = format!("resumed {CONVERSATION}");
+    ms.wait_for_screen(id, |rows| at_prompt(rows) || rows.contains(&expected.as_str()));
+    assert!(ms.ok(&["read", id]).contains(&expected));
+    ms.ok(&["write", id, "\r"]);
+    ms.wait_for_screen(id, at_prompt);
 }
 
 #[test]
@@ -11994,7 +12037,8 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
 /// The App, with no agent's program on its PATH, once its Sidebar shows a
 /// row: an agent is found by its folder alone, in the home of the test.
 fn app_for_agents(ms: &Moonship) -> (AppWindow, Described) {
-    let mut app = AppWindow::open_app_from(ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_owned())]);
+    // The Finder's PATH also looks in Homebrew and MacPorts.
+    let mut app = AppWindow::open_app_from(ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin".to_owned())]);
     let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
     (app, shown)
 }

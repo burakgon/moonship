@@ -300,9 +300,10 @@ fn describe(root: &str, home: &Path) -> Result<Project> {
             });
         }
     }
+    let paths = agents::Paths::default();
     let agents = agents::AGENTS
         .iter()
-        .filter(|a| a.program().is_some())
+        .filter(|a| paths.find(a.name()).is_some())
         .map(|a| a.name().to_string())
         .collect();
     Ok(Project {

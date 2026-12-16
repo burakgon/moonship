@@ -146,20 +146,18 @@ pub fn posix(shell: &str) -> bool {
     shell.starts_with('/') && shell.rsplit('/').next().is_some_and(|name| POSIX.contains(&name))
 }
 
-/// The user's shell running `command` once its startup files have run, as
-/// a login shell would, each element of `command` one argument and none
-/// read as the shell's own words; when it ends, `then`, what a new Terminal
-/// runs, takes its place, even when Control-C ended it: the shell, which
-/// hears Control-C too, catches it, where zsh or ksh would end; `command`
-/// does not inherit the catch. Only for the shells `posix` knows.
+/// A resumed agent alone leaves a shell behind when it ends. Let sh
+/// wait for it and catch Control-C, then exec what a new Terminal runs.
+/// Only the agent launcher probes the user's login shell. This way fish
+/// and nu never have to interpret POSIX words or the resume arguments.
 pub fn wrapped(shell: &str, then: &[String], command: Vec<String>) -> Option<Vec<String>> {
-    if !posix(shell) || then.is_empty() {
+    if !(posix(shell) || shell.ends_with("/fish") || shell.ends_with("/nu")) || then.is_empty() || command.is_empty() {
         return None;
     }
     // Each word of `then` quoted whole: in '…', each ' as '\''.
     let then: Vec<String> = then.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect();
     let script = format!(r#"trap : INT; "$@"; exec {}"#, then.join(" "));
-    Some([shell, "-l", "-i", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
+    Some(["/bin/sh", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
 }
 
 /// The keys this version knows: a report that needs any other is no good.

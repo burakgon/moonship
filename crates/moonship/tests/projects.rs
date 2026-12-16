@@ -52,10 +52,14 @@ impl Host {
     /// Replace only the SSH pipe. The two computers have different runtime,
     /// settings and home folders and use the real Bridge framing.
     fn bridge_to(&self, host: &Self) {
+        self.bridge_with_shell(host, "/bin/sh", &format!("{}/bin:/usr/bin:/bin", host.0.display()));
+    }
+
+    fn bridge_with_shell(&self, host: &Self, shell: &str, path: &str) {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' bridge serve
+exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' bridge serve
 "#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
@@ -274,3 +278,6 @@ mod schedules;
 
 #[path = "projects/workspaces.rs"]
 mod workspaces;
+
+#[path = "agents/environment.rs"]
+mod environment;

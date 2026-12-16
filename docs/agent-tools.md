@@ -26,6 +26,10 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 
 Choose **Agents → New Agent Tab…** or select **Agent tab** in the Agents view. Check the folder and computer, select an installed client and open it. **Recheck** lists installed clients again without starting them. An interactive tab lets a person work with an agent directly. To assign a tracked job with a receipt, use **Message** or `moonship assign`.
 
+Moonship checks the computer’s PATH and common package manager folders, including versioned Node installs. If you use a custom location, put the executable or a link to it in `~/.local/bin`. A shell alias alone won’t appear in the list.
+
+When an agent starts, Moonship reads the exports of an interactive login shell in your home folder on that computer. This lets tools such as `npx` and `uvx` use your shell’s PATH. If a startup file asks questions or starts a multiplexer, skip that part when `MOONSHIP_SHELL_PROBE=1`. The shell gets no keyboard input. If it fails or takes longer than three seconds, the agent starts with the inherited environment and the installation folders Moonship found. Start a new Helper to pick up changes to your exports.
+
 ```sh
 moonship agent claude
 moonship agent codex

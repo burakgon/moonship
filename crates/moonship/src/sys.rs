@@ -335,6 +335,20 @@ pub fn executable(path: &Path) -> bool {
     path.is_file() && unsafe { access(name.as_ptr(), 1) == 0 }
 }
 
+/// A short configuration file on a lookup path. A FIFO in its place
+/// must never hold up the Sidebar or the Core.
+pub fn small_text(path: &Path, limit: u64) -> Option<String> {
+    use std::io::Read;
+    let file = File::options().read(true).custom_flags(O_NONBLOCK | O_NOCTTY).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= limit).then_some(text)
+}
+
 /// Readline and ZLE read individual keys and draw them while retaining
 /// signals. A raw program can share the shell's foreground group. Skip
 /// redraws in raw mode, and check the group again on the actual PTY.
@@ -431,23 +445,36 @@ pub fn signal_group(group: Pid, sig: c_int) -> io::Result<()> {
     check(unsafe { kill(-group, sig) }).map(drop)
 }
 
-// A consultation runs exactly one provider at a time in its own process
-// group so stopping it leaves the interactive Helper intact. A hangup
-// from the Keeper must still reach that group when the card is closed.
+// A launcher or consultation runs one login probe or provider at a time
+// in a separate group. A hangup from the Keeper must still reach that
+// group when the Terminal is closed. Exec resets the caught signal.
 static PROVIDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 pub fn helper_hangup() {
-    extern "C" fn hangup(_: c_int) {
+    end_provider_on(&[SIGHUP]);
+}
+
+/// Unlike a Helper, a launcher has no editor to handle Control-C.
+pub fn launcher_signals() {
+    const SIGINT: c_int = 2;
+    const SIGTERM: c_int = 15;
+    end_provider_on(&[SIGHUP, SIGINT, SIGTERM]);
+}
+
+fn end_provider_on(signals: &[c_int]) {
+    extern "C" fn hangup(sig: c_int) {
         let group = PROVIDER.load(std::sync::atomic::Ordering::SeqCst);
         // SAFETY: kill and _exit are async-signal-safe. No locks, allocation
         // or Rust destructors run in this signal handler.
         unsafe {
             if group > 1 { kill(-group, SIGKILL); }
-            _exit(1)
+            _exit(if sig == SIGHUP { 1 } else { 128 + sig })
         }
     }
-    // SAFETY: hangup has the required C signal handler signature.
-    unsafe { signal(SIGHUP, hangup as *const () as usize); }
+    for &sig in signals {
+        // SAFETY: hangup has the required C signal handler signature.
+        unsafe { signal(sig, hangup as *const () as usize); }
+    }
 }
 
 pub fn provider_group(group: Pid) {

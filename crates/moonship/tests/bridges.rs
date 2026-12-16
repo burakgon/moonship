@@ -3070,3 +3070,6 @@ fn settings_values_are_searchable_and_paged_without_losing_keyboard_focus() {
     assert!(!app.scene().contains("setting card "));
     assert!(c.ok(&["read",id.trim()]).trim().is_empty());
 }
+
+#[path = "agents/desktop.rs"]
+mod agent_environment;

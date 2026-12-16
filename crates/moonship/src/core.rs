@@ -503,7 +503,12 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    let program = resume::wrapped(argv.first()?, argv, resume::trusted(&r.argv)?)?;
+                    let mut command = vec![self.exe.to_str()?.to_owned(), "exec-agent".into()];
+                    command.extend(resume::trusted(&r.argv)?);
+                    // A configured command may itself be an agent. The
+                    // first word then says nothing about the login shell.
+                    let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
+                    let program = resume::wrapped(shell, &self.launch_argv(argv).ok()?, command)?;
                     Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned()))
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
@@ -515,6 +520,11 @@ impl Core {
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref()) {
+                // Keep the name of the lasting program, not the sh that
+                // waits for Resume and then execs it.
+                if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
+                    self.layout.set_program(id, name.to_string_lossy().into_owned());
+                }
                 opened.insert(old, id);
                 ids.push(id);
             }
@@ -1806,20 +1816,37 @@ impl Core {
         self.open_in(argv, cwd, env, parent, None)
     }
 
+    /// Workspaces and interactive Helpers name the checked agent by its
+    /// absolute path. Read the profile in the new Terminal, keeping the
+    /// original argv for the Sidebar and Restore.
+    fn launch_argv(&self, argv: &[String]) -> io::Result<Vec<String>> {
+        let mut start = Vec::new();
+        if let Some(path) = argv.first().map(Path::new)
+            && path.is_absolute()
+            && path.file_name().and_then(|n| n.to_str()).and_then(crate::agents::Agent::named).is_some()
+        {
+            let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
+            start.extend([exe.to_owned(), "exec-agent".into()]);
+        }
+        start.extend_from_slice(argv);
+        Ok(start)
+    }
+
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>) -> io::Result<u32> {
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         let env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
-        let path = argv.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
+        let start = self.launch_argv(argv)?;
+        let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;
         let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
         self.send_keeper(&ToKeeper::Open {
             id,
             program: program.to_owned(),
-            argv: argv.to_vec(),
+            argv: start,
             env: env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
             cwd: cwd.to_owned(),
             cols: COLS,

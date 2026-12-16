@@ -23,11 +23,15 @@ pub fn new_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
     local_shell(settings)
 }
 
-pub fn local_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
-    let shell = std::env::var("SHELL")
+pub fn login_shell() -> String {
+    std::env::var("SHELL")
         .ok()
         .filter(|shell| shell.starts_with('/'))
-        .unwrap_or_else(|| if cfg!(target_os = "linux") { "/bin/sh" } else { "/bin/zsh" }.into());
+        .unwrap_or_else(|| if cfg!(target_os = "linux") { "/bin/sh" } else { "/bin/zsh" }.into())
+}
+
+pub fn local_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
+    let shell = login_shell();
     let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
     let folder = settings.start_folder().map_or(home, |folder| folder.to_string_lossy().into_owned());
     let mut env: Vec<String> = std::env::vars()
@@ -48,9 +52,12 @@ pub fn local_shell(settings: &Settings) -> (Vec<String>, String, Vec<String>) {
 
 /// What a new Terminal runs: `shell` as a login shell, or the program and
 /// arguments `words` give.
-fn startup(shell: String, words: Vec<String>) -> Vec<String> {
+fn startup(shell: String, mut words: Vec<String>) -> Vec<String> {
     if words.is_empty() {
         vec![shell, "-l".to_owned()]
+    } else if crate::agents::pin(&mut words) {
+        // An interactive Helper uses the same launch as Open with.
+        words
     } else if crate::resume::posix(&shell) {
         // Found where the user's shell, its startup files read, finds what
         // is typed in it, as a resumed Agent is; and run in its place, so

@@ -69,7 +69,7 @@ fn custom() -> Option<PathBuf> {
 
 pub fn program(name: &str) -> Option<PathBuf> {
     if name == ANTIGRAVITY {
-        return agents::program_path(name);
+        return agents::Paths::default().find(name);
     }
     if let Some(agent) = Agent::named(name) {
         return agent.program();
@@ -83,17 +83,18 @@ pub fn program(name: &str) -> Option<PathBuf> {
 
 pub fn programs() -> Vec<(String, &'static str)> {
     let mut entries = Vec::new();
+    let paths = agents::Paths::default();
     for agent in agents::AGENTS {
-        let state = if agent.program().is_some() {
+        let state = if paths.find(agent.name()).is_some() {
             "available"
-        } else if agent.found() {
+        } else if agent.home().is_some_and(|home| home.is_dir()) {
             "config-only"
         } else {
             "missing"
         };
         entries.push((agent.name().to_owned(), state));
     }
-    if program(ANTIGRAVITY).is_some() {
+    if paths.find(ANTIGRAVITY).is_some() {
         entries.push((ANTIGRAVITY.into(), "available"));
     }
     if let Some(files) = custom().and_then(|p| p.read_dir().ok()) {
