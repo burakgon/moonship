@@ -1,0 +1,742 @@
+import MoonshipBridge
+import SwiftUI
+
+/// One changed file, once, however Git splits it between index and tree.
+struct ChangedFile: Identifiable {
+    let path: String
+    let entry: Change
+    var id: String { path }
+    var code: Character {
+        if entry.untracked { return "A" }
+        let pair = Array(entry.status)
+        let staged = pair.first ?? " "
+        let tree = pair.last ?? " "
+        return tree != " " ? tree : staged
+    }
+}
+
+/// What a workspace changed and what comes next for it, in the order of the
+/// desktop's panel: branch, pull request, the next step, files, commits.
+struct ChangesView: View {
+    let host: Computer
+    let terminal: Terminal
+    var inPanel = false
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.openURL) private var openURL
+    @State private var repo: Repository?
+    @State private var failure: String?
+    @State private var revision = UUID()
+    @State private var counts = [String: (Int, Int)]()
+    @State private var commits: [ReviewRevision] = []
+    @State private var branchTotal: (Int, Int)?
+    @State private var result: String?
+    @State private var busy = false
+    @State private var committing: CommitPreview?
+    @State private var proposing: PullRequestPreview?
+    @State private var pushing: PushPreview?
+    @State private var issue: String?
+
+    private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
+    private var ship: ShipStatus? { item.flatMap { host.projects.ships[$0.id.key] } }
+    private var folder: String { terminal.facts.folder.isEmpty ? terminal.workspaceFolder : terminal.facts.folder }
+
+    private var files: [ChangedFile] {
+        var seen = Set<String>()
+        return (repo?.changes ?? []).compactMap { change in
+            seen.insert(change.path).inserted ? ChangedFile(path: change.path, entry: change) : nil
+        }
+    }
+
+    /// The files as the computer counts them, where it does; else from Git's
+    /// list, each counted from its patch.
+    private var rows: [(path: String, code: Character, lines: (Int, Int)?, entry: Change?)] {
+        if let changes = ship?.changes {
+            let entries = Dictionary(files.map { ($0.path, $0.entry) }, uniquingKeysWith: { a, _ in a })
+            return changes.map { file in
+                let lines = file.added.map { ($0, file.removed ?? 0) }
+                return (file.path, file.status.first ?? "M", lines, entries[file.path])
+            }
+        }
+        return files.map { ($0.path, $0.code, counts[$0.path], $0.entry) }
+    }
+
+    /// The branch's own commits since the base: the computer's, where it
+    /// sends them; else read from the history here.
+    private var shown: [ReviewRevision] {
+        if let own = ship?.commits {
+            return own.list.compactMap { commit in
+                commit.revision.map {
+                    ReviewRevision(
+                        id: $0.id, name: commit.subject, detail: "@\(commit.time)", short: "", isBranch: false)
+                }
+            }
+        }
+        return commits
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    branchLine
+                    pullRequestLine
+                    nextStep
+                    fileSection
+                    commitSection
+                    if let failure {
+                        Text(verbatim: failure).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 10)
+                            .padding(.top, 12)
+                    }
+                    if repo != nil && files.isEmpty && commits.isEmpty && ship?.pr == nil {
+                        Text("No changes").foregroundStyle(Ink.tertiary).frame(maxWidth: .infinity)
+                            .padding(.top, 80)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 20)
+            }
+            .refreshable { refresh(github: true) }
+            .background(inPanel ? Color.clear : Ink.card)
+            .navigationTitle(inPanel ? "" : String(localized: "Changes")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !inPanel {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { fleet.panel = nil }.keyboardShortcut(.cancelAction)
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ReviewNotesLink(host: host, terminal: terminal, folder: folder)
+                    }
+                }
+            }
+        }
+        .tint(.primary)
+        .task(id: revision) { await load() }
+        .onAppear { refresh(github: true) }
+        .sheet(item: $committing) { preview in
+            NavigationStack {
+                CommitSheet(preview: preview) { message, paths in commit(preview, message: message, paths: paths) }
+            }
+            .presentationBackground(Ink.card)
+        }
+        .sheet(item: $proposing) { preview in
+            NavigationStack {
+                PullRequestSheet(preview: preview, repo: ship?.repo ?? preview.repo) { title, body, draft in
+                    open(preview, title: title, body: body, draft: draft)
+                }
+            }
+            .presentationBackground(Ink.card)
+        }
+        .confirmationDialog(
+            pushing.map { String(localized: "Push \($0.branch) to \($0.remote)?") } ?? "",
+            isPresented: Binding(get: { pushing != nil }, set: { if !$0 { pushing = nil } }), titleVisibility: .visible,
+            presenting: pushing
+        ) { preview in
+            Button("Push") { push(preview) }
+            Button("Cancel", role: .cancel) {}
+        } message: { preview in
+            Text(
+                "Hooks run on \(fleet.computerName(host)) before it goes to \(preview.destination). \(preview.signed ? String(localized: "The commits are signed there.") : "")"
+            )
+        }
+        .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: issue ?? "")
+        }
+    }
+
+    // MARK: Lines
+
+    private var branchLine: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").font(.system(size: 13)).foregroundStyle(Ink.secondary)
+            Text(verbatim: ReviewSource.visible(ship?.branch ?? repo?.branch ?? item?.branch ?? ""))
+                .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+            if let ship, !ship.base.isEmpty, ship.base != ship.branch {
+                Text("from \(Self.plain(ship.base))").foregroundStyle(Ink.tertiary).lineLimit(1).fixedSize()
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline).padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 10)
+    }
+
+    @ViewBuilder private var pullRequestLine: some View {
+        if let pr = ship?.pr {
+            Button {
+                if let url = URL(string: pr.url) { openURL(url) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.pull").font(.system(size: 13))
+                        .foregroundStyle(
+                            pr.state == .merged ? Color.purple : pr.state == .closed ? Ink.failed : Ink.done)
+                    Text(verbatim: "#\(pr.number)")
+                    Text(Self.word(pr.state)).foregroundStyle(Ink.secondary)
+                    Spacer(minLength: 0)
+                    if pr.checks != .none && pr.state != .merged {
+                        Circle().fill(Self.ink(pr.checks)).frame(width: 6, height: 6)
+                        Text(Self.word(pr.checks)).foregroundStyle(Ink.secondary)
+                    }
+                }
+                .font(.subheadline).padding(.horizontal, 10).frame(minHeight: 30).contentShape(.rect)
+            }
+            .buttonStyle(.plain).padding(.bottom, 8)
+            .accessibilityIdentifier("changes-pull-request")
+        }
+    }
+
+    /// The one wide button that names what comes next, and a menu of the
+    /// other steps that can be taken. When nothing comes next, a quiet line.
+    @ViewBuilder private var nextStep: some View {
+        if let ship, ship.next != .none {
+            HStack(spacing: 0) {
+                Button {
+                    take(ship.next)
+                } label: {
+                    Group {
+                        if busy { ProgressView().tint(Ink.buttonLabel) } else { Text(label(ship.next, ship)) }
+                    }
+                    .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(busy || !host.canInteract)
+                .accessibilityIdentifier("next-step")
+                let others = steps(ship).filter { $0 != ship.next }
+                if !others.isEmpty {
+                    Rectangle().fill(Ink.buttonLabel.opacity(0.18)).frame(width: 1, height: 44)
+                    Menu {
+                        ForEach(others, id: \.self) { step in Button(label(step, ship)) { take(step) } }
+                    } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .disabled(busy).accessibilityLabel("Other steps").accessibilityIdentifier("next-steps")
+                }
+            }
+            .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 12))
+            .buttonStyle(.plain).padding(.horizontal, 4).padding(.bottom, 4)
+            if let result { quiet(result) }
+        } else if let line = result ?? ship.flatMap({ $0.reason.isEmpty ? nil : $0.reason }) {
+            quiet(line)
+        }
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(verbatim: text).font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 10).padding(.top, 6)
+            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            .accessibilityIdentifier("changes-result")
+    }
+
+    @ViewBuilder private var fileSection: some View {
+        let rows = rows
+        if !rows.isEmpty {
+            let lines = ship.map { ($0.added, $0.removed) }
+            header(
+                rows.count == 1 ? String(localized: "1 file") : String(localized: "\(rows.count) files"),
+                lines: ship?.linesComplete == false ? nil : lines)
+            ForEach(rows, id: \.path) { row in
+                NavigationLink {
+                    if let repo, let entry = row.entry {
+                        PatchView(
+                            host: host, terminal: terminal, repo: repo, file: entry,
+                            staged: !entry.modified && entry.staged, folder: folder, version: nil,
+                            refresh: { refresh() })
+                    }
+                } label: {
+                    fileRow(name: row.path, code: row.code, count: row.lines)
+                }
+                .buttonStyle(.plain).disabled(row.entry == nil)
+                .accessibilityIdentifier("changes-file-" + row.path)
+            }
+        }
+    }
+
+    @ViewBuilder private var commitSection: some View {
+        let commits = shown
+        if !commits.isEmpty {
+            let base = Self.plain(ship?.base ?? "")
+            let more = ship?.commits?.more == true
+            header(
+                commits.count == 1 && !more
+                    ? String(localized: "1 commit since \(base)")
+                    : more
+                        ? String(localized: "More than \(commits.count) commits since \(base)")
+                        : String(localized: "\(commits.count) commits since \(base)"),
+                lines: ship?.commits.map { ($0.added, $0.removed) } ?? branchTotal)
+            ForEach(commits) { commit in
+                NavigationLink {
+                    CommitFiles(host: host, terminal: terminal, commit: commit, folder: folder)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "smallcircle.filled.circle").font(.system(size: 11))
+                            .foregroundStyle(Ink.tertiary)
+                        Text(verbatim: commit.name).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(verbatim: Self.age(commit.detail)).font(.caption).foregroundStyle(Ink.tertiary)
+                    }
+                    .font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func header(_ title: String, lines: (Int, Int)?) -> some View {
+        HStack {
+            Text(verbatim: title)
+            Spacer()
+            if let lines {
+                HStack(spacing: 5) {
+                    if lines.0 > 0 || lines.1 == 0 { Text(verbatim: "+\(lines.0)").foregroundStyle(Ink.added) }
+                    if lines.1 > 0 { Text(verbatim: "−\(lines.1)").foregroundStyle(Ink.removed) }
+                }
+                .monospacedDigit()
+            }
+        }
+        .font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+        .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 4)
+    }
+
+    private func fileRow(name: String, code: Character, count: (Int, Int)?) -> some View {
+        HStack(spacing: 9) {
+            Text(verbatim: String(code)).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(code == "A" ? Ink.done : code == "D" ? Ink.failed : Ink.waiting).frame(width: 12)
+            Text(verbatim: (name as NSString).lastPathComponent).lineLimit(1).layoutPriority(1)
+            let folder = (name as NSString).deletingLastPathComponent
+            if !folder.isEmpty {
+                Text(verbatim: folder).font(.caption).foregroundStyle(Ink.tertiary).lineLimit(1).truncationMode(.head)
+            }
+            Spacer(minLength: 4)
+            if let count {
+                HStack(spacing: 4) {
+                    if count.0 > 0 || count.1 == 0 { Text(verbatim: "+\(count.0)").foregroundStyle(Ink.added) }
+                    if count.1 > 0 { Text(verbatim: "−\(count.1)").foregroundStyle(Ink.removed) }
+                }
+                .font(.caption).monospacedDigit()
+            }
+        }
+        .font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(.rect)
+    }
+
+    // MARK: Steps
+
+    private func steps(_ ship: ShipStatus) -> [ShipStatus.Next] {
+        var steps = [ShipStatus.Next]()
+        if ship.files > 0 { steps.append(.commit) }
+        if ship.ahead > 0 { steps.append(.push) }
+        if ship.pr == nil && ship.published && ship.ahead == 0 && !ship.repo.isEmpty { steps.append(.open) }
+        if ship.pr != nil { steps.append(.view) }
+        if item?.canDelete == true { steps.append(.delete) }
+        if !steps.contains(ship.next) { steps.insert(ship.next, at: 0) }
+        return steps
+    }
+
+    private func label(_ step: ShipStatus.Next, _ ship: ShipStatus) -> String {
+        switch step {
+        case .commit:
+            ship.files == 1 ? String(localized: "Commit 1 file…") : String(localized: "Commit \(ship.files) files…")
+        case .push:
+            ship.ahead == 1 ? String(localized: "Push 1 commit") : String(localized: "Push \(ship.ahead) commits")
+        case .open: String(localized: "Open pull request…")
+        case .view: ship.pr.map { String(localized: "View #\($0.number)") } ?? String(localized: "View pull request")
+        case .delete: String(localized: "Delete workspace…")
+        case .none: ""
+        }
+    }
+
+    private func take(_ step: ShipStatus.Next) {
+        guard let item, let bridge = host.bridge, !busy else { return }
+        switch step {
+        case .view:
+            if let url = (ship?.pr?.url).flatMap(URL.init(string:)) { openURL(url) }
+        case .delete:
+            fleet.panel = .delete(host.id, item)
+        case .commit, .push, .open:
+            busy = true
+            result = nil
+            Task {
+                defer { busy = false }
+                do {
+                    switch step {
+                    case .commit: committing = try await bridge.previewCommit(item.id)
+                    case .open:
+                        let preview = try await bridge.previewPullRequest(item.id)
+                        if let pr = preview.pr {
+                            result = String(localized: "#\(pr.number) is open already.")
+                            refresh(github: true)
+                        } else {
+                            proposing = preview
+                        }
+                    default:
+                        // Goes at once; asks first only when hooks run there.
+                        let preview = try await bridge.previewPush(item.id)
+                        if preview.hooks { pushing = preview } else { push(preview) }
+                    }
+                } catch { issue = error.localizedDescription }
+            }
+        case .none: break
+        }
+    }
+
+    private func commit(_ preview: CommitPreview, message: String, paths: [String]?) {
+        guard let item, let bridge = host.bridge else { return }
+        committing = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                result = try await bridge.commit(item.id, preview, message: message, paths: paths).message
+            } catch { issue = error.localizedDescription }
+            refresh()
+        }
+    }
+
+    private func push(_ preview: PushPreview) {
+        guard let item, let bridge = host.bridge else { return }
+        pushing = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do { result = try await bridge.push(item.id, preview).message } catch { issue = error.localizedDescription }
+            refresh(github: true)
+        }
+    }
+
+    private func open(_ preview: PullRequestPreview, title: String, body: String, draft: Bool) {
+        guard let item, let bridge = host.bridge else { return }
+        proposing = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let made = try await bridge.openPullRequest(item.id, preview, title: title, body: body, draft: draft)
+                result = String(localized: "Opened #\(made.pr.number).")
+            } catch {
+                // A lost reply: look before anything else.
+                issue = error.localizedDescription
+            }
+            refresh(github: true)
+        }
+    }
+
+    // MARK: Reading
+
+    private func refresh(github: Bool = false) {
+        if let item { host.projects.ship(item, on: host, refresh: github) }
+        revision = UUID()
+    }
+
+    private func load() async {
+        let token = revision
+        failure = nil
+        do {
+            guard host.online, host.terminals[terminal.id] === terminal else { throw BridgeFailure.disconnected }
+            let path = folder
+            let fresh: Repository
+            if host.directDestination != nil || host.profile.mode == .moonship, let bridge = host.bridge {
+                fresh = try await bridge.repository(terminal: terminal.id, in: path)
+            } else {
+                guard let session = host.ssh else { throw BridgeFailure.disconnected }
+                fresh = try await session.repository(in: path)
+            }
+            guard token == revision, !Task.isCancelled else { return }
+            repo = fresh
+            if ship?.commits == nil { await readCommits(path) }
+            if ship?.changes == nil { await count(fresh) }
+        } catch {
+            if token == revision && !Task.isCancelled { failure = error.localizedDescription }
+        }
+    }
+
+    /// The commits of this branch since its base: the newest of HEAD down to
+    /// the tip of the base, or of its `origin/` copy. The computer sends no
+    /// list of them with `ship`.
+    private func readCommits(_ path: String) async {
+        guard let ship, !ship.base.isEmpty, ship.branch != ship.base, let bridge = host.bridge,
+            let history = try? await bridge.history(terminal: terminal.id, in: path)
+        else {
+            commits = []
+            return
+        }
+        let base = Self.plain(ship.base)
+        let tips = Set(history.branches.filter { [base, "origin/" + base, ship.base].contains($0.name) }.map(\.short))
+        if let end = history.commits.firstIndex(where: { tips.contains($0.short) }) {
+            commits = Array(history.commits.prefix(end))
+        } else {
+            commits = ship.published ? [] : Array(history.commits.prefix(ship.ahead))
+        }
+        if let tip = history.branches.first(where: { $0.name == ship.base || $0.name == base }), !commits.isEmpty,
+            let range = try? await bridge.compare(tip, terminal: terminal.id, in: path)
+        {
+            branchTotal = await total(range, bridge: bridge)
+        } else {
+            branchTotal = nil
+        }
+    }
+
+    /// Lines of each file, counted from its patch, a few at a time.
+    private func count(_ repo: Repository) async {
+        guard let bridge = host.bridge, repo.usesBridge else { return }
+        for file in files.prefix(40) where counts[file.path] == nil {
+            guard !Task.isCancelled else { return }
+            if let patch = try? await bridge.preview(file.entry, in: repo),
+                let parsed = try? ReviewPatch(patch.text, untracked: false)
+            {
+                counts[file.path] = (parsed.additions, parsed.deletions)
+            }
+        }
+    }
+
+    private func total(_ range: Repository, bridge: Bridge) async -> (Int, Int)? {
+        guard range.changes.count <= 40 else { return nil }
+        var sum = (0, 0)
+        for file in range.changes {
+            guard let patch = try? await bridge.preview(file, in: range),
+                let parsed = try? ReviewPatch(patch.text, untracked: false)
+            else { return nil }
+            sum.0 += parsed.additions
+            sum.1 += parsed.deletions
+        }
+        return sum
+    }
+
+    // MARK: Words
+
+    static func plain(_ branch: String) -> String { branch.hasPrefix("origin/") ? String(branch.dropFirst(7)) : branch }
+
+    static func word(_ state: ShipStatus.PullRequest.State) -> LocalizedStringKey {
+        switch state {
+        case .open: "Open"
+        case .draft: "Draft"
+        case .merged: "Merged"
+        case .closed: "Closed"
+        }
+    }
+
+    static func word(_ checks: ShipStatus.PullRequest.Checks) -> LocalizedStringKey {
+        switch checks {
+        case .passing: "Checks passing"
+        case .failing: "Checks failing"
+        case .running: "Checks running"
+        case .none: ""
+        }
+    }
+
+    static func ink(_ checks: ShipStatus.PullRequest.Checks) -> Color {
+        switch checks {
+        case .passing: Ink.done
+        case .failing: Ink.failed
+        default: Ink.waiting
+        }
+    }
+
+    /// "today" or the day, from the commit's "author · YYYY-MM-DD".
+    static func age(_ detail: String) -> String {
+        if detail.hasPrefix("@"), let seconds = TimeInterval(detail.dropFirst()) {
+            let minutes = max(0, Int(Date().timeIntervalSince1970 - seconds) / 60)
+            if minutes < 60 { return "\(max(1, minutes))m" }
+            if minutes < 24 * 60 { return "\(minutes / 60)h" }
+            return "\(minutes / (24 * 60))d"
+        }
+        guard let day = detail.split(separator: "·").last?.trimmingCharacters(in: .whitespaces),
+            let date = try? Date(day + "T12:00:00Z", strategy: .iso8601)
+        else { return "" }
+        if Calendar.current.isDateInToday(date) { return String(localized: "today") }
+        if Calendar.current.isDateInYesterday(date) { return String(localized: "yesterday") }
+        return date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+/// The files of one commit; a tap shows what it changed in each.
+private struct CommitFiles: View {
+    let host: Computer
+    let terminal: Terminal
+    let commit: ReviewRevision
+    let folder: String
+    @State private var repo: Repository?
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            Section {
+                Text(verbatim: commit.name).font(.headline)
+                if !commit.short.isEmpty {
+                    Text(verbatim: commit.detail + " · " + commit.short).font(.footnote)
+                        .foregroundStyle(Ink.secondary)
+                }
+            }
+            if let repo {
+                ForEach(repo.changes) { file in
+                    NavigationLink {
+                        PatchView(
+                            host: host, terminal: terminal, repo: repo, file: file, staged: false, folder: folder,
+                            version: commit, refresh: {})
+                    } label: {
+                        Text(verbatim: ReviewSource.visible(file.path)).font(.subheadline).lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+            } else if let failure {
+                Text(verbatim: failure).foregroundStyle(Ink.failed)
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(commit.short.isEmpty ? String(localized: "Commit") : commit.short)
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard let bridge = host.bridge else { return }
+            do { repo = try await bridge.compare(commit, terminal: terminal.id, in: folder) } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Commit: the message the computer proposes, selected, and the files with
+/// checkmarks, as the contract's "Choosing the files of a commit" says.
+struct CommitSheet: View {
+    let preview: CommitPreview
+    let commit: (String, [String]?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var message = ""
+    @State private var selection: TextSelection?
+    @State private var chosen = Set<String>()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let ready = !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chosen.isEmpty
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Message", text: $message, selection: $selection, axis: .vertical)
+                .lineLimit(2...6).focused($focused).padding(11)
+                .background(Ink.field.opacity(0.6), in: .rect(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.edge) }
+                .accessibilityIdentifier("commit-message")
+            Button {
+                commit(message, preview.paths(for: chosen))
+            } label: {
+                Text(chosen.count == 1 ? "Commit 1 file" : "Commit \(chosen.count) files")
+                    .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(.plain).disabled(!ready).opacity(ready ? 1 : 0.5)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("commit-confirm")
+            if preview.hooks || preview.signed {
+                Text(
+                    preview.hooks
+                        ? "Hooks run on the computer before the commit." : "The commit is signed on the computer."
+                )
+                .font(.footnote).foregroundStyle(Ink.secondary)
+            }
+            Text("\(chosen.count) of \(preview.all.count) files").font(.footnote.weight(.semibold))
+                .foregroundStyle(Ink.secondary).padding(.top, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(preview.all, id: \.self) { path in
+                        Button {
+                            guard preview.choosable else { return }
+                            if chosen.contains(path) { chosen.remove(path) } else { chosen.insert(path) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: chosen.contains(path) ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(chosen.contains(path) ? Ink.working : Ink.tertiary)
+                                    .font(.system(size: 17))
+                                Text(verbatim: (path as NSString).lastPathComponent).lineLimit(1)
+                                let folder = (path as NSString).deletingLastPathComponent
+                                if !folder.isEmpty {
+                                    Text(verbatim: folder).font(.caption).foregroundStyle(Ink.tertiary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .font(.subheadline).frame(minHeight: 38).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen.contains(path) ? .isSelected : [])
+                        .accessibilityIdentifier("commit-file-" + path)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 18).padding(.top, 8)
+        .navigationTitle(preview.branch).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .tint(.primary)
+        .presentationDetents([.medium, .large])
+        .onAppear {
+            chosen = preview.proposed
+            message = preview.message ?? ""
+            selection = TextSelection(range: message.startIndex..<message.endIndex)
+            focused = true
+        }
+    }
+}
+
+/// Pull request: title, text, draft, into the base.
+struct PullRequestSheet: View {
+    let preview: PullRequestPreview
+    let repo: String
+    let open: (String, String, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var text = ""
+    @State private var draft = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let ready =
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.utf8.count <= 512
+            && !title.contains("\n") && text.utf8.count <= 24_576
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Title", text: $title).font(.headline).focused($focused).padding(.vertical, 8)
+                .accessibilityIdentifier("pull-request-title")
+            Divider()
+            TextEditor(text: $text).font(.body).scrollContentBackground(.hidden).frame(minHeight: 140)
+                .padding(.top, 6).accessibilityIdentifier("pull-request-body")
+            ChipFlow(spacing: 8) {
+                Label(repo, systemImage: "shippingbox").lineLimit(1)
+                    .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
+                Label("into \(ChangesView.plain(preview.base))", systemImage: "arrow.triangle.branch").lineLimit(1)
+                    .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
+                Toggle("Draft", isOn: $draft).toggleStyle(GreenSwitch()).fixedSize()
+                    .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
+            }
+            .font(.subheadline).labelStyle(ChipLabel())
+            Button {
+                open(title.trimmingCharacters(in: .whitespacesAndNewlines), text, draft)
+            } label: {
+                Label("Open pull request", systemImage: "arrow.triangle.pull").font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(.plain).disabled(!ready).opacity(ready ? 1 : 0.5).padding(.top, 14)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("pull-request-open")
+        }
+        .padding(.horizontal, 18).padding(.bottom, 12)
+        .navigationTitle("Pull request").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .tint(.primary)
+        .presentationDetents([.large])
+        .onAppear {
+            title = preview.title
+            text = preview.body
+            draft = preview.draft
+            focused = true
+        }
+    }
+}
+
+private struct ChipLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.foregroundStyle(Ink.secondary)
+            configuration.title
+        }
+    }
+}

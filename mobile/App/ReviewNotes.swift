@@ -231,7 +231,7 @@ private struct ReviewNotes: View {
                                     String(localized: "Terminal folder changed. Reopen Changes from the terminal."))
                             }
                             try book.transfer(in: folder, to: terminal.agent)
-                            fleet.panel = .agents(host.id, terminal.id)
+                            fleet.panel = .send(host.id, terminal.id)
                         } catch { failure = error.localizedDescription }
                     } label: {
                         Label("Add to draft", systemImage: "square.and.pencil").frame(maxWidth: .infinity)

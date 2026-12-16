@@ -3,7 +3,8 @@ import Foundation
 public enum WorkspaceIssue: UInt32, Error, LocalizedError, Sendable {
     case notRepo, noAccess, changed, missing, noHistory, conflict, invalid, unavailable, launch, check
     case busy, old, offline, tooMany, inProject, broken, access
-    case repositoryChanged, unsaved, full
+    case unsaved = 18
+    case full
 
     public var errorDescription: String? {
         switch self {
@@ -24,8 +25,8 @@ public enum WorkspaceIssue: UInt32, Error, LocalizedError, Sendable {
         case .inProject: String(localized: "The destination is inside this project. Choose a different project.")
         case .broken: String(localized: "Couldn’t read this project. Check Git and folder access.")
         case .access: String(localized: "Couldn’t read this folder. Choose another or check its permissions.")
-        case .repositoryChanged: String(localized: "The GitHub repository changed. Refresh Tasks and try again.")
-        case .unsaved: String(localized: "The folder was created but couldn’t be saved. Check Workspaces before retrying.")
+        case .unsaved:
+            String(localized: "The folder was created but couldn’t be saved. Check Workspaces before retrying.")
         case .full: String(localized: "Projects is full. Forget a closed workspace first.")
         }
     }
@@ -43,7 +44,6 @@ public struct WorkspaceRequest: Sendable {
 
     struct Saved: Sendable {
         let id: ProjectID
-        let issue: String
         /// Only such a computer understands a title or tells the default
         /// branch. An earlier one refuses the whole call.
         let named: Bool
@@ -63,9 +63,9 @@ public struct WorkspaceRequest: Sendable {
         hash = GitReview.hash(Data(folder.utf8))
         self.greeting = greeting
     }
-    init(_ workspace: ProjectWorkspace, issue: String, named: Bool, greeting: Greeting) {
+    init(_ workspace: ProjectWorkspace, named: Bool, greeting: Greeting) {
         terminal = 0
-        saved = Saved(id: workspace.id, issue: issue, named: named)
+        saved = Saved(id: workspace.id, named: named)
         hash = GitReview.hash(Data(workspace.folder.utf8))
         self.greeting = greeting
     }
@@ -86,13 +86,12 @@ public struct WorkspaceRequest: Sendable {
             }
             w.u32(kind)
             w.string(saved.id.value)
-            w.string(saved.issue)
+            w.string("")
             if kind == 5 { w.string(title) }
         }
         switch selection {
         case .list: w.u32(0)
         case .existing(let key, let agent):
-            guard saved?.issue.isEmpty != false else { throw WorkspaceIssue.changed }
             guard key.count == 32 else { throw BridgeFailure.malformed }
             w.u32(1)
             w.blob(key)
@@ -391,18 +390,13 @@ extension Bridge {
         return try await call.project(workspaceReply(call))
     }
     /// Listing branches never launches a terminal. Both confirmation and
-    /// creation stay on the connection that supplied the workspace and task.
+    /// creation stay on the connection that supplied the workspace.
     /// `named` is what this connection's own list said of the computer.
     public func workspaces(
-        in workspace: ProjectWorkspace, named: Bool = false, linking task: (GitHubTask, ProjectTasks)? = nil
+        in workspace: ProjectWorkspace, named: Bool = false
     ) async throws -> WorkspaceProject {
         guard let greeting else { throw BridgeFailure.disconnected }
-        var issue = ""
-        if let (task, tasks) = task {
-            guard tasks.workspace == workspace.id, tasks.items.contains(task) else { throw WorkspaceIssue.changed }
-            issue = tasks.reference(task)
-        }
-        let call = WorkspaceRequest(workspace, issue: issue, named: named, greeting: greeting)
+        let call = WorkspaceRequest(workspace, named: named, greeting: greeting)
         return try await call.project(workspaceReply(call))
     }
     public func workspaceFolders(terminal: TerminalID, in folder: String, at location: WorkspaceLocation) async throws

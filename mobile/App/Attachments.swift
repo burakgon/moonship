@@ -71,13 +71,13 @@ struct PastedImage: Transferable {
 /// The agent protocol accepts text. Keep separate, removable references
 /// until Send, and always show the exact destination before uploading.
 struct ProjectSource: Equatable {
-    let computer: InboxTarget
+    let computer: TransferTarget
     let terminal: TerminalID
     let folder: Data
     let branch: Data?
 
     @MainActor init(_ host: Computer, _ source: Terminal) {
-        computer = InboxTarget(host)
+        computer = TransferTarget(host)
         terminal = source.id
         folder = Data(source.facts.folder.utf8)
         branch = source.workspaceBranch
@@ -98,104 +98,6 @@ struct AttachmentReference: Identifiable, Equatable {
 
     func appending(to text: String) -> String {
         text + (text.last?.isWhitespace == false ? " " : "") + quoted + " "
-    }
-}
-
-/// Only the explicit @ shortcut lists project paths. Filtering is local.
-/// Nothing here opens file contents, uploads a file or contacts an agent.
-struct ProjectMentions: View {
-    let host: Computer
-    let terminal: Terminal
-    let query: String
-    let insert: (AttachmentReference) -> Void
-
-    private struct Listing {
-        let files: ProjectFiles
-        let index: ProjectSearch
-        let source: ProjectSource
-    }
-    @State private var listing: Listing?
-    @State private var paths: [Int] = []
-    @State private var searched: String?
-    @State private var failure: String?
-    private var source: ProjectSource { ProjectSource(host, terminal) }
-
-    var body: some View {
-        Group {
-            if let failure {
-                Text(verbatim: failure).font(.footnote).foregroundStyle(.secondary)
-            } else if let listing, listing.source == source {
-                choices(listing)
-                    .task(id: query) {
-                        do {
-                            let result = try await listing.index.matches(ProjectQuery(query))
-                            guard !Task.isCancelled else { return }
-                            paths = Array(result.prefix(12))
-                            searched = query
-                        } catch {}
-                    }
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        }
-        .frame(minHeight: 44)
-        .task(id: source) {
-            let target = source
-            listing = nil
-            searched = nil
-            failure = nil
-            do {
-                guard let bridge = host.bridge, host.canInteract, host.terminals[terminal.id] === terminal else {
-                    throw ProjectFileIssue.offline
-                }
-                let files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
-                let index = try await ProjectSearch.build(files.paths, recent: terminal.recentFiles.paths(in: files.key))
-                guard !Task.isCancelled, target == source else { return }
-                listing = Listing(files: files, index: index, source: target)
-            } catch {
-                if !Task.isCancelled { failure = ProjectCopy.message(error) }
-            }
-        }
-    }
-
-    @ViewBuilder private func choices(_ listing: Listing) -> some View {
-        if searched != query {
-            ProgressView().controlSize(.small)
-        } else if paths.isEmpty {
-            Text("No matching files").font(.footnote).foregroundStyle(.secondary)
-        } else {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(paths, id: \.self) { row in
-                        let path = listing.files.paths[row]
-                        Button {
-                            add(path, from: listing)
-                        } label: {
-                            Label(ReviewSource.visible(path), systemImage: "at")
-                                .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                                .frame(maxWidth: 264).padding(.horizontal, 12).frame(height: 34)
-                                .background(.primary.opacity(0.065), in: .capsule)
-                                .frame(minHeight: 44).contentShape(.rect)
-                        }
-                        .accessibilityIdentifier("mention-" + path)
-                        .accessibilityHint("Add the path only")
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-        }
-    }
-
-    private func add(_ path: String, from listing: Listing) {
-        let files = listing.files
-        guard source == listing.source, searched == query, host.canInteract, host.terminals[terminal.id] === terminal,
-            files.matches(host.bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder),
-            files.contains(path)
-        else { return }
-        do {
-            let full = (files.root == "/" ? "" : files.root) + "/" + path
-            insert(try AttachmentReference(name: path, path: full, source: source))
-        } catch { failure = ProjectCopy.message(error) }
     }
 }
 
@@ -242,9 +144,9 @@ struct ReviewedUpload {
 }
 
 struct PreviewUploadButton: View {
+    @Environment(Fleet.self) private var fleet
     enum Source {
         case picture(Capture)
-        case movie(PageClip)
     }
 
     let source: Source
@@ -277,14 +179,14 @@ struct PreviewUploadButton: View {
                 Button("Copy path") { UIPasteboard.general.string = result.path }
                 if let target = result.upload.terminal, result.upload.canInsert(on: host) {
                     if !target.raw {
-                        Button("Add to agent draft") {
+                        Button("Send to agent") {
                             guard result.upload.canInsert(on: host) else { return }
                             if let reference = try? AttachmentReference(
                                 name: result.upload.file.name, path: result.path)
                             {
                                 target.agent.files.append(reference)
                                 if let summary = result.upload.file.screenSummary { target.agent.appendScreen(summary) }
-                                dismiss()
+                                fleet.panel = .send(host.id, target.id)
                             }
                         }
                     }
@@ -314,8 +216,6 @@ struct PreviewUploadButton: View {
                 switch source {
                 case .picture(let capture):
                     attachment = try Attachment.picture(capture)
-                case .movie(let clip):
-                    attachment = try await Attachment.read(clip.url)
                 }
                 guard host.fileSession === session else { throw BridgeFailure.disconnected }
                 pending = try ReviewedUpload(attachment, on: host, terminal: terminal)
@@ -480,36 +380,5 @@ struct DraftAttachmentButton: View {
             }
             do { try await work() } catch { if !Task.isCancelled { issue = error.localizedDescription } }
         }
-    }
-}
-
-struct DraftReferences: View {
-    @Bindable var draft: AgentDraft
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(draft.files) { file in
-                    HStack(spacing: 6) {
-                        Image(systemName: file.source == nil ? "paperclip" : "at").foregroundStyle(theme.tint)
-                        Text(verbatim: file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180)
-                        Button {
-                            draft.files.removeAll { $0.id == file.id }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(
-                                width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Remove from draft")
-                        .accessibilityHint(
-                            file.source == nil ? "The uploaded file stays on the computer." : "The file stays on the computer.")
-                    }
-                    .padding(.leading, 14).background(.quinary, in: .capsule)
-                    .contextMenu {
-                        Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
-                    }
-                }
-            }.font(.subheadline)
-        }.scrollIndicators(.hidden)
     }
 }

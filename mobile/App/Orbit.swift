@@ -58,7 +58,7 @@ struct Welcome: View {
                 .font(.system(.largeTitle, design: .rounded, weight: .bold)).tracking(-0.9)
                 .lineLimit(1).minimumScaleFactor(0.67).accessibilityAddTraits(.isHeader)
             let subtitle: LocalizedStringKey =
-                computer == nil ? "Your terminals and coding agents, wherever you are." : "Connect to your computer"
+                computer == nil ? "Add the computer your agents run on." : "Connect to your computer"
             if !compact || type < .accessibility3 {
                 Text(subtitle)
                     .font(.body).foregroundStyle(theme.muted)
@@ -76,7 +76,7 @@ struct Welcome: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 if !type.isAccessibilitySize {
-                    Image(systemName: icon).font(.title3).foregroundStyle(theme.tint)
+                    Image(systemName: icon).font(.title3).foregroundStyle(.primary)
                         .frame(width: 26).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -123,47 +123,54 @@ struct Welcome: View {
     private var actions: some View {
         VStack(spacing: 14) {
             if let computer { credentials(computer) }
-            Button {
-                if let computer {
-                    fleet.panel = .login(computer.id)
-                } else {
-                    fleet.panel = .computer(nil)
-                }
-            } label: {
-                let title: LocalizedStringKey = computer == nil ? "Add a computer" : "Sign in with SSH"
-                Group {
-                    if type.isAccessibilitySize {
-                        Text(title)
+            if computer != nil {
+                Button {
+                    if let computer {
+                        fleet.panel = .login(computer.id)
                     } else {
-                        Label(title, systemImage: computer == nil ? "plus" : "key.fill")
+                        fleet.panel = .computer(nil)
                     }
+                } label: {
+                    let title: LocalizedStringKey = computer == nil ? "Add a computer" : "Sign in with SSH"
+                    Group {
+                        if type.isAccessibilitySize {
+                            Text(title)
+                        } else {
+                            Label(title, systemImage: computer == nil ? "plus" : "key.fill")
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: 28)
+                .prominentAction().controlSize(.large)
+                .accessibilityIdentifier(computer == nil ? "add-first-computer" : "sign-in-ssh")
             }
-            .prominentAction().controlSize(.large)
-            .accessibilityIdentifier(computer == nil ? "add-first-computer" : "sign-in-ssh")
             VStack(spacing: 0) {
                 if computer != nil {
                     option("Manage computers", "laptopcomputer", "Connections and sign-in") {
                         fleet.panel = .connections
                     }
                 } else {
-                    option("Scan pairing code", "qrcode.viewfinder", "From Moonship on your computer") {
+                    option("Scan a code", "qrcode.viewfinder", "Moonship on a Mac shows one in Computers") {
                         fleet.panel = .pairing
                     }
                     .accessibilityIdentifier("welcome-pair")
                     Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    option("Find computers", "dot.radiowaves.left.and.right", "Local network or Tailscale") {
+                    option("Enter a code", "keyboard", "Paste the code the computer shows") {
+                        fleet.panel = .pairingCode
+                    }
+                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
+                    option("Find one nearby", "dot.radiowaves.left.and.right", "On this network or Tailscale") {
                         fleet.panel = .discover
                     }
+                    .accessibilityIdentifier("discover-computers")
+                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
+                    option("SSH", "network", "An address, an account and a key") {
+                        fleet.panel = .computer(nil)
+                    }
+                    .accessibilityIdentifier("add-first-computer")
                 }
-                Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                option("Remote desktop", "display", "Mac, VNC or RDP") {
-                    fleet.panel = .desktop(computer?.id)
-                }
-                .accessibilityIdentifier("welcome-desktop")
             }
             .background(.ultraThinMaterial, in: .rect(cornerRadius: 23))
             .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(.primary.opacity(0.075)) }
