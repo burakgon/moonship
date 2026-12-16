@@ -9,6 +9,9 @@ import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onAllNodesWithTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -257,6 +260,55 @@ internal class ShotsTest : ProjectClient() {
         ui.runOnUiThread {
             android.util.Log.i("ChatShots", "phase=${room.state?.phase} rows=" + room.items.takeLast(5).joinToString { "${it.kind}:${it.id}:${it.state}:${it.json.optString("end")}" })
         }
+    }
+
+    @Test fun chatWriting() {
+        home()
+        val room = chat("Skip idle frames")
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        // While it works, a message can wait in the queue.
+        ui.onNodeWithTag("chat-field").performTextInput("Also measure the visible panes")
+        ui.onNodeWithTag("chat-send").performTouchInput { longClick() }
+        ui.onNodeWithTag("chat-queue").performClick()
+        waitFor("the queue", 15_000) { room.state?.queue?.isNotEmpty() == true }
+        Thread.sleep(800)
+        capture("chat-queue-$theme")
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
+        waitFor("quiet", 30_000) { room.state?.working == false }
+        // Typed, sent once, and there.
+        ui.onNodeWithTag("chat-field").performTextInput("Look at @Fi")
+        waitFor("files of the workspace", 15_000) { ui.onAllNodesWithTag("chat-suggestions").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("chat-at-$theme")
+        ui.onNodeWithTag("chat-field").performTextReplacement("Measure the visible panes too")
+        Thread.sleep(300)
+        capture("chat-typing-$theme")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("the message", 15_000) { room.items.any { it.kind == "user" && it.text == "Measure the visible panes too" } }
+        Thread.sleep(600)
+        capture("chat-sent-$theme")
+        // The model and the mode, in a sheet.
+        ui.onNodeWithTag("chat-options").performClick()
+        Thread.sleep(700)
+        capture("chat-options-$theme")
+        ui.onNodeWithTag("option-model-sonnet").performClick()
+        waitFor("another model", 10_000) { room.state?.option("model")?.value == "sonnet" }
+        // In a tunnel: it waits in the app and says so; out of it, it goes once.
+        ui.runOnUiThread { room.host.disconnect() }
+        waitFor("no connection", 15_000) { !room.connected }
+        ui.onNodeWithTag("chat-field").performTextInput("Then run the bench again")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("waiting in the app") { room.outbox.size == 1 }
+        Thread.sleep(800)
+        capture("chat-waits-$theme")
+        ui.runOnUiThread { fleet.connect(room.host) }
+        waitFor("out of the tunnel", 40_000) { room.ready && room.outbox.isEmpty() }
+        waitFor("said once", 10_000) { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } == 1 }
+        Thread.sleep(1_500)
+        assertEquals(1, ui.runOnUiThread { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } })
+        capture("chat-came-$theme")
     }
 
     @Test fun chatLong() {

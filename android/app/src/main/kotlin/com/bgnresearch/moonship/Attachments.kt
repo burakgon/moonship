@@ -38,7 +38,7 @@ internal suspend fun stageAttachment(source: InputStream, output: OutputStream, 
 /** The document provider may give different bytes on a subsequent read.
  * Review and upload one private, capped snapshot, outside the share provider. */
 internal class Attachment private constructor(
-    val name: String, private val file: File, val size: Long, val image: Bitmap?,
+    val name: String, internal val file: File, val size: Long, val image: Bitmap?,
 ) : Closeable {
     override fun close() { file.delete() }
 

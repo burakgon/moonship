@@ -68,4 +68,23 @@
         <item quantity="one">%1$d more step</item>
         <item quantity="other">%1$d more steps</item>
     </plurals>
+    <string name="chat_agent">the agent</string>
+    <string name="chat_editing">Change the waiting message</string>
+    <string name="chat_hint_instead">Or tell it what to do instead</string>
+    <string name="chat_hint_add">Say something to add</string>
+    <string name="chat_add">Add a picture or a file</string>
+    <string name="chat_camera">Camera</string>
+    <string name="chat_stop">Stop</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_send_now">Send now</string>
+    <string name="chat_queue">Send after this turn</string>
+    <string name="chat_options">Model and mode</string>
+    <string name="chat_locked">It can\'t change while it works.</string>
+    <string name="chat_remove_file">Remove</string>
+    <string name="chat_send_waiting">Send</string>
+    <string name="chat_drop">Don\'t send</string>
+    <string name="chat_try_again">Try Again</string>
+    <string name="chat_let_go">Let It Go</string>
+    <string name="chat_waits">Waits for the connection</string>
+    <string name="chat_sending">Sending…</string>
 </resources>

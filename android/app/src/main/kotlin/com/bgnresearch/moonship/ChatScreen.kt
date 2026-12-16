@@ -60,7 +60,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // The end is followed until someone scrolls up, and again once they are back at it.
     var follow by remember(room) { mutableStateOf(true) }
     LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
-    LaunchedEffect(room.revision) { if (follow && rows.isNotEmpty()) list.scrollToItem(0) }
+    LaunchedEffect(room.revision, room.outbox.size) { if (follow && (rows.isNotEmpty() || room.outbox.isNotEmpty())) list.scrollToItem(0) }
     // Older items come before the top is reached; what is in view stays where it is.
     val nearTop by remember(rows.size) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size - 8 } }
     LaunchedEffect(nearTop, room.ready, rows.size) { if (nearTop && room.ready) room.older() }
@@ -79,6 +79,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     Modifier.fillMaxSize().testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
                 ) {
+                    // What was said and is not yet taken waits at the end, in the app.
+                    items(room.outbox.asReversed(), key = { "o" + it.key }) { outgoing -> Waiting(room, outgoing) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         ChatRowView(room, session, state, row, link, copy)
                     }

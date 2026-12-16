@@ -4,6 +4,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,7 +15,13 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ChatRefusal
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,7 +59,155 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
 
+    // Writing (CONTRACT §5, the composer).
+    private val keep = ChatKeep(host.app, host.id, chat)
+    /** What is being written, kept with the tab also when the app ends. */
+    var draft by mutableStateOf(keep.draft)
+        private set
+    /** Files chosen for the next message. */
+    val files = mutableStateListOf<ChatFile>()
+    /** Messages said and not yet taken by the chat. */
+    val outbox = mutableStateListOf<Outgoing>().apply { addAll(keep.outbox) }
+    /** Why an outgoing message was refused, in the chat's words. */
+    val refusals = mutableStateMapOf<String, String>()
+    /** A waiting message being edited, by its item id. */
+    var editing by mutableStateOf<String?>(null)
+    private val delivering = HashMap<String, Job>()
+
+    fun write(text: String) {
+        draft = text
+        keep.draft = text
+    }
+
+    /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
+    fun send(now: Boolean) {
+        val text = draft.trim()
+        if (text.isEmpty() && files.isEmpty()) return
+        val editingId = editing
+        if (editingId != null) {
+            editing = null
+            write("")
+            host.scope.launch { try { line.edit(editingId, text) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+            return
+        }
+        val outgoing = Outgoing(UUID.randomUUID().toString(), text, files.toList(), now)
+        files.clear()
+        write("")
+        outbox.add(outgoing)
+        keep.outbox = outbox.toList()
+        deliver(outgoing)
+    }
+
+    /** Goes once: its files first, each part with a key of its own, then the message with its key. */
+    private fun deliver(outgoing: Outgoing) {
+        if (delivering[outgoing.key]?.isActive == true) return
+        refusals.remove(outgoing.key)
+        delivering[outgoing.key] = host.scope.launch {
+            try {
+                val ids = outgoing.files.mapIndexed { index, file -> upload(outgoing.key + "-f" + index, file) }
+                line.send(outgoing.text, ids, outgoing.now, key = outgoing.key)
+                done(outgoing)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refusal: ChatRefusal) {
+                refusals[outgoing.key] = refusal.words
+            } catch (_: Exception) {
+                refusals[outgoing.key] = host.app.getString(R.string.chat_not_sent)
+            } finally {
+                delivering.remove(outgoing.key)
+            }
+        }
+    }
+
+    private suspend fun upload(key: String, file: ChatFile): String {
+        val id = line.ask(JSONObject().put("key", key).put("do", "file").put("name", file.name).put("type", file.type)
+            .put("bytes", file.size)).getString("file")
+        val buffer = ByteArray(1 shl 20)
+        var part = 0
+        withContext(Dispatchers.IO) { file.file.inputStream() }.use { input ->
+            while (true) {
+                val n = withContext(Dispatchers.IO) {
+                    var got = 0
+                    while (got < buffer.size) {
+                        val r = input.read(buffer, got, buffer.size - got)
+                        if (r < 0) break
+                        got += r
+                    }
+                    got
+                }
+                if (n <= 0) break
+                val data = android.util.Base64.encodeToString(buffer, 0, n, android.util.Base64.NO_WRAP)
+                line.ask(JSONObject().put("key", "$key-p$part").put("do", "part").put("file", id).put("data", data))
+                part++
+            }
+        }
+        return id
+    }
+
+    private fun done(outgoing: Outgoing) {
+        outbox.removeAll { it.key == outgoing.key }
+        keep.outbox = outbox.toList()
+        for (file in outgoing.files) file.file.delete()
+    }
+
+    /** A refused message is said again by the person, or let go. */
+    fun retry(outgoing: Outgoing) = deliver(outgoing)
+
+    fun forget(outgoing: Outgoing) {
+        delivering.remove(outgoing.key)?.cancel()
+        refusals.remove(outgoing.key)
+        done(outgoing)
+    }
+
+    fun stop() {
+        val hard = state?.can?.contains("hard") == true
+        host.scope.launch { try { line.stop(hard) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    fun drop(id: String) {
+        host.scope.launch { try { line.drop(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    fun go() {
+        host.scope.launch { try { line.go() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    fun option(id: String, value: String) {
+        host.scope.launch { try { line.option(id, value) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    /** The agent's commands for "/", asked once a connection. */
+    var commands by mutableStateOf<List<JSONObject>?>(null)
+        private set
+
+    fun readCommands() {
+        if (commands != null || !ready) return
+        host.scope.launch {
+            commands = try { line.commands() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
+        }
+    }
+
+    /** The files of the workspace for "@", read once. */
+    var paths by mutableStateOf<List<String>?>(null)
+        private set
+
+    fun readPaths(session: Session) {
+        if (paths != null) return
+        val greeting = host.profile.greeting
+        // The chat's own folder, as its hello says; the Terminal's otherwise.
+        val folder = hello?.folder?.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
+            ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
+        if (folder.isEmpty() || greeting == null) return
+        paths = emptyList()
+        host.scope.launch {
+            paths = try {
+                com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths
+            } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+        }
+    }
+
     init {
+        for (outgoing in outbox) deliver(outgoing)
         line.onChange = ::changed
         line.onEnd = { error ->
             connected = false
