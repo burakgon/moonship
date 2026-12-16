@@ -1,5 +1,5 @@
 use super::{Action, Dialog, Files, Outcome, editor::By, layout::Bounds};
-use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
+use crate::app::{menus::Command, question::Part, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
 impl Files {
@@ -58,7 +58,7 @@ impl Files {
             return;
         }
         if let Some(e) = &mut self.editor {
-            self.notice = e.replace(t).err();
+            self.notice = e.replace(t).err().map(|said| (said, std::time::Instant::now()));
         }
     }
     fn text(&mut self, t: &str, paste: bool) {
@@ -104,25 +104,19 @@ impl Files {
             e.reveal = true
         }
     }
-    fn modal_key(&mut self, k: &Key) -> Option<Action> {
-        use Action::*;
-        match (self.dialog, k.code) {
-            (_, 0x35) => Some(Cancel),
-            (Dialog::Confirm(_), 0x24 | 0x4c)
-                if self.attached
-                    && self.outside.is_none()
-                    && self.editor.as_ref().is_some_and(|e| e.doc.editable) =>
-            {
-                Some(SaveThen)
-            }
-            _ => None,
-        }
+    /// The answer to the question about what was written.
+    fn answer(&mut self, event: &Event, scale: f64) -> Option<Action> {
+        let can = self.can_save();
+        let question = self.question.as_mut()?;
+        Some(match question.input(event, self.window, scale)? {
+            Part::Cancel => Action::Cancel,
+            Part::Accept if can => Action::SaveThen,
+            Part::Accept | Part::Other => Action::Discard,
+            Part::Check => return None,
+        })
     }
     fn key(&mut self, view: View, k: &Key, b: Bounds) -> Option<Action> {
         use Action::*;
-        if self.dialog != Dialog::None {
-            return self.modal_key(k);
-        }
         if k.composing {
             if !self.previewing(){self.text(&k.text, false);}
             return None;
@@ -226,7 +220,7 @@ impl Files {
                 } else {
                     By::Character
                 };
-                self.notice = e.sideways(left, by, shift, deleting).err();
+                self.notice = e.sideways(left, by, shift, deleting).err().map(|said| (said, std::time::Instant::now()));
             }
             0x24 | 0x4c if !locked => {
                 let pos = e.field.selection().map_or(e.field.cursor, |(a, _)| a);
@@ -263,8 +257,10 @@ impl Files {
                 if !b.panel.contains(m.x, m.y) {
                     return Some(Cancel);
                 }
-                if self.dialog != Dialog::None {
-                    return None;
+                // A menu opens on the press.
+                if at == Some(More) {
+                    self.pressed = None;
+                    return Some(More);
                 }
                 if at == Some(Code) && let Some(preview) = &mut self.preview {
                     let line=preview.at_y(m.y,b);
@@ -339,6 +335,15 @@ impl Files {
             return self.opening_input(view, event, b, theme);
         }
         self.fit(b);
+        if self.dialog != Dialog::None {
+            let a = match event {
+                Event::Key(_) | Event::Mouse(_) | Event::Left => self.answer(event, scale),
+                Event::Command(n) if Command::numbered(*n) == Some(Command::CloseTerminal) => Some(Cancel),
+                _ => None,
+            };
+            view.request_frame();
+            return a.map_or(Outcome::Stay, |a| self.activate(view, a));
+        }
         let mut a = None;
         match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) => a = self.key(view, k, b),
@@ -375,11 +380,7 @@ impl Files {
                 }
             }
             Event::Command(n) => {
-                if self.dialog != Dialog::None {
-                    if Command::numbered(*n) == Some(Command::CloseTerminal) {
-                        a = Some(Cancel)
-                    }
-                } else {
+                {
                     match Command::numbered(*n) {
                         Some(Command::CloseTerminal) => a = Some(Close),
                         Some(Command::Find | Command::UseSelectionForFind) => a = Some(Find),
@@ -416,7 +417,13 @@ impl Files {
             }
             _ => {}
         }
+        if a == Some(More)
+            && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == More)
+        {
+            return Outcome::Menu(under);
+        }
         let result = a.map_or(Outcome::Stay, |a| self.activate(view, a));
+        self.wake_for_notice(view);
         view.request_frame();
         result
     }

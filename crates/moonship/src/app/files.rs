@@ -8,7 +8,12 @@ mod opening;
 mod preview;
 mod search;
 pub(super) mod syntax;
-use super::{connection::Connection, menus::Command};
+use super::{
+    connection::Connection,
+    menus::Command,
+    question::{Question, Tone, Words},
+    sidebar::Rect,
+};
 use crate::review::files::{self, Answer, Call, Catalog, Document, Issue};
 use desktop::window::View;
 use editor::Editor;
@@ -16,6 +21,10 @@ use opening::Opening;
 pub use search::Recent;
 pub(super) use search::{Search,parse};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+/// How long a word of what was just done stays in the top line.
+const NOTICE: Duration = Duration::from_secs(4);
 
 /// Files and reviews share a window's tab order, independently of Core IDs.
 pub(super) fn next_tab() -> u64 {
@@ -47,6 +56,16 @@ enum Action {
     UseDisk,
     Disk,
     Draft,
+    /// The menu of what else can be done with the file.
+    More,
+}
+
+/// What the menu of "…" offers that the file does itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Reload,
+    Preview,
+    Source,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -76,6 +95,8 @@ pub enum Outcome {
     Command(isize),
     /// Words for an Agent: the lines chosen.
     Ask(String),
+    /// The menu of "…", under it.
+    Menu(Rect),
 }
 
 pub struct Files {
@@ -93,15 +114,22 @@ pub struct Files {
     pending: Option<Pending>,
     issue: Option<Issue>,
     check_before_save: bool,
-    notice: Option<&'static str>,
+    notice: Option<(&'static str, Instant)>,
     opening: Option<Box<Opening>>,
     editor: Option<Editor>,
     preview: Option<preview::Preview>,
     outside: Option<Editor>,
     on_disk: bool,
     dialog: Dialog,
+    question: Option<Question>,
     hover: Option<Action>,
     pressed: Option<Action>,
+    /// The window's size, for a question over all of it.
+    pub window: (usize, usize),
+    /// What the button that gives chosen lines to an agent says.
+    pub asks: String,
+    /// The name of the project the file is in, where it is known.
+    pub project: Option<String>,
 }
 
 impl Files {
@@ -147,8 +175,12 @@ impl Files {
             outside: None,
             on_disk: false,
             dialog: Dialog::None,
+            question: None,
             hover: None,
             pressed: None,
+            window: (0, 0),
+            asks: "Ask an agent".into(),
+            project: None,
         }
     }
 
@@ -166,10 +198,6 @@ impl Files {
         previous.check_before_save=self.check_before_save;
         previous.shelve();
         Some(previous)
-    }
-    /// Whether it shows that it is still on its way, over the window.
-    pub fn arriving(&self) -> bool {
-        self.visible_opening().is_some()
     }
     pub fn alongside_tree(&self) -> bool {
         self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
@@ -253,7 +281,7 @@ impl Files {
         if let Some(i) = self.catalog.as_ref().and_then(|c| c.paths.binary_search(&o.path).ok()) {
             self.request(view, Job::Read(i, o.line));
         } else {
-            self.notice = Some("This file is no longer in the project.")
+            self.say("This file is no longer in the project.")
         }
     }
     fn request(&mut self, view: View, job: Job) {
@@ -391,7 +419,7 @@ impl Files {
                         return Outcome::Stay;
                     }
                     if let Err(reason) = o.insert_into(&mut next) {
-                        self.notice = Some(reason);
+                        self.say(reason);
                         return Outcome::Stay;
                     }
                     self.opening = None;
@@ -406,7 +434,7 @@ impl Files {
                 self.on_disk = false;
                 self.outside = None;
                 if rejected {
-                    self.notice = Some("Input too large while opening. Paste again.");
+                    self.say("Input too large while opening. Paste again.");
                 }
                 return Outcome::Opened(previous,line);
             }
@@ -419,7 +447,7 @@ impl Files {
                     }
                     e.saved(d);
                     if e.dirty() {
-                        self.notice = Some("New edits since saving");
+                        self.say("New edits since saving");
                         return Outcome::Stay;
                     }
                     self.notice = None;
@@ -435,22 +463,21 @@ impl Files {
                 };
                 if e.field.value == d.text || e.doc.text == d.text {
                     e.doc = d;
-                    self.notice = Some(if e.dirty() {
-                        "Your changes are still here."
-                    } else {
-                        "Up to date"
-                    });
+                    let said = if e.dirty() { "Your changes are still here." } else { "Up to date" };
+                    self.say(said);
                 } else if !e.dirty() {
                     let line = e.line(e.field.cursor);
                     self.preview=None;
                     self.editor = Some(Editor::new(d, line + 1));
-                    self.notice = Some("Updated from disk");
+                    self.say("Updated from disk");
                 } else {
+                    // What was written stays in front, with the other a
+                    // press away.
                     let line = e.line(e.field.cursor);
                     e.find = None;
                     self.preview=None;
                     self.outside = Some(Editor::new(d, line + 1));
-                    self.on_disk = true;
+                    self.on_disk = false;
                     self.notice = None;
                 }
             }
@@ -458,10 +485,24 @@ impl Files {
         }
         Outcome::Stay
     }
+    /// A word of what was just done leaves the top line by itself.
+    fn wake_for_notice(&self, view: View) {
+        if let Some((_, when)) = self.notice
+            && let Some(left) = NOTICE.checked_sub(when.elapsed())
+        {
+            view.waker().wake_after(left + Duration::from_millis(20));
+        }
+    }
     pub fn wake(&mut self, view: View, recent: &mut Recent) -> Outcome {
         if let Some(o) = &mut self.opening {
             o.wake(view);
         }
+        // The arc of a file on its way turns while it shows.
+        if self.visible_opening().is_some() && self.busy() {
+            view.waker().wake_after(super::icons::STEP);
+            view.request_frame();
+        }
+        self.wake_for_notice(view);
         if let Some(work) = &self.pending {
             let job = work.job;
             let reply = match work.rx.try_recv() {
@@ -493,6 +534,10 @@ impl Files {
                         if matches!(job, Job::Save(_)) {
                             self.check_before_save =
                                 matches!(err, Issue::Unknown | Issue::Conflict);
+                            // Changed on disk: both are shown at once.
+                            if err == Issue::Conflict {
+                                self.request(view, Job::Check);
+                            }
                         }
                     }
                     _ => self.issue = Some(Issue::Update),
@@ -504,17 +549,65 @@ impl Files {
     fn leave(&mut self, goal: Goal) -> Outcome {
         if self.dirty() {
             self.dialog = Dialog::Confirm(goal);
+            self.question = Some(self.asking());
             Outcome::Stay
         } else {
             self.proceed(goal)
         }
     }
+    /// Whether what was written can be saved, as it is asked about.
+    fn can_save(&self) -> bool {
+        self.attached && self.outside.is_none() && self.editor.as_ref().is_some_and(|e| e.doc.editable)
+    }
+    /// The question before what was written is left: saved, or lost.
+    fn asking(&self) -> Question {
+        let path = self.editor.as_ref().map_or("", |e| e.doc.path.as_str());
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let (folder, _) = path.rsplit_once('/').unwrap_or(("", ""));
+        let place = if folder.is_empty() { self.location() } else { format!("{} / {}", self.location(), folder.replace('/', " / ")) };
+        if self.can_save() {
+            let words = Words { card: "file card", cancel: "cancel", accept: "savethen" };
+            let lines = vec![(Tone::Plain, format!("In {place}. What you changed is lost if you don't save it."))];
+            return Question::new(words, format!("Save changes to “{name}”?"), lines, "Save").with_other("Don't Save", "discard");
+        }
+        let why = if !self.attached {
+            "Its Terminal changed, so it cannot be saved from here. Copy what you need first."
+        } else if self.outside.is_some() {
+            "It changed on disk since. To save yours over it, cancel and choose Keep Mine."
+        } else {
+            "It is read only, so it cannot be saved from here. Copy what you need first."
+        };
+        let words = Words { card: "file card", cancel: "cancel", accept: "discard" };
+        let lines = vec![(Tone::Lost, why.to_owned())];
+        Question::new(words, format!("Discard your changes to “{name}”?"), lines, "Discard")
+    }
+    fn say(&mut self, said: &'static str) {
+        self.notice = Some((said, Instant::now()));
+    }
     fn proceed(&mut self, goal: Goal) -> Outcome {
         self.dialog = Dialog::None;
+        self.question = None;
         match goal {
             Goal::Close => Outcome::Close,
             Goal::Command(n) => Outcome::Command(n),
         }
+    }
+    /// What the menu of "…" offers that the file does itself, and in what
+    /// words: to read it again, and Markdown read or its source.
+    pub fn items(&self) -> Vec<(&'static str, Item)> {
+        let mut items = vec![("Reload from Disk", Item::Reload)];
+        if self.markdown() {
+            items.push(if self.preview.is_some() { ("Source", Item::Source) } else { ("Preview", Item::Preview) });
+        }
+        items
+    }
+    pub fn choose(&mut self, view: View, item: Item) -> Outcome {
+        let action = match item {
+            Item::Reload => Action::Check,
+            Item::Preview => Action::Preview,
+            Item::Source => Action::Source,
+        };
+        self.activate(view, action)
     }
     fn activate(&mut self, view: View, a: Action) -> Outcome {
         use Action::*;
@@ -538,7 +631,7 @@ impl Files {
             return Outcome::Stay;
         }
         match a {
-            Close | Cancel if self.dialog != Dialog::None => self.dialog = Dialog::None,
+            Close | Cancel if self.dialog != Dialog::None => (self.dialog, self.question) = (Dialog::None, None),
             Cancel if self.current().is_some_and(|e| e.find.is_some()) => {
                 self.current_mut().unwrap().find = None;
             }
@@ -546,7 +639,8 @@ impl Files {
             Cancel if self.unsaved() => {}
             Close | Cancel => return self.leave(Goal::Close),
             Refresh => self.request(view, Job::Catalog),
-            Code => {}
+            // What the opening card copies, and what opens a menu.
+            Code | Copy | More => {}
             Preview => self.show_preview(),
             Source => self.show_source(None),
             Save => self.request(view, Job::Save(None)),
@@ -582,26 +676,16 @@ impl Files {
                 } else if let Some(e) = self.current() {
                     match e.quote() {
                         Ok(words) => return Outcome::Ask(words),
-                        Err(msg) => self.notice = Some(msg),
+                        Err(msg) => self.say(msg),
                     }
                 }
             }
             Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(goal),
             SaveThen if let Dialog::Confirm(goal) = self.dialog => {
-                self.dialog = Dialog::None;
+                (self.dialog, self.question) = (Dialog::None, None);
                 self.request(view, Job::Save(Some(goal)))
             }
             Discard | SaveThen => {}
-            Copy => {
-                if let Some(e) = self.current() {
-                    let text = e.reference();
-                    self.notice = Some(if view.set_pasteboard_text(&text).is_ok() {
-                        "Copied path and line"
-                    } else {
-                        "Couldn’t copy"
-                    })
-                }
-            }
             Draft => self.on_disk = false,
             Disk => self.on_disk = true,
             Keep | UseDisk => {
@@ -620,7 +704,7 @@ impl Files {
                         }
                     } else {
                         e.doc = d.doc;
-                        self.notice = Some("Draft kept for review.")
+                        self.say("Draft kept for review.")
                     }
                 }
             }

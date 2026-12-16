@@ -29,6 +29,8 @@ pub enum Part {
     Cancel,
     Accept,
     Check,
+    /// A third answer, at the other end: what loses what the first keeps.
+    Other,
 }
 
 /// What its parts are called where tests read them.
@@ -52,6 +54,8 @@ pub struct Question {
     accept: String,
     /// What the other answer says; none where there is only one.
     cancel: Option<String>,
+    /// A third, and what tests call it.
+    other: Option<(String, &'static str)>,
     /// What to do is not known yet, or is being done.
     pub waits: bool,
     /// The answer Return gives: none for a question that came unasked.
@@ -72,6 +76,7 @@ struct Layout {
     after: Vec<Line>,
     check: Option<Rect>,
     cancel: Option<Rect>,
+    other: Option<Rect>,
     accept: Rect,
 }
 
@@ -118,6 +123,7 @@ impl Question {
             check: None,
             accept: accept.into(),
             cancel: Some("Cancel".into()),
+            other: None,
             waits: false,
             focus: None,
             hover: None,
@@ -138,6 +144,12 @@ impl Question {
     /// The other answer, in the question's own words.
     pub fn declining(mut self, cancel: &str) -> Self {
         self.cancel = Some(cancel.into());
+        self
+    }
+
+    /// A third answer at the card's other end, as Don't Save.
+    pub fn with_other(mut self, label: &str, name: &'static str) -> Self {
+        self.other = Some((label.into(), name));
         self
     }
 
@@ -201,13 +213,14 @@ impl Question {
         let (x, y) = (card.x + px(20.), card.y);
         let buttons = y + buttons - cut;
         let label = |text: &str| ((Style::Heading.wide(text) * scale).ceil() as i32 + px(28.)).max(px(76.));
-        let half = (wide - px(8.)) / 2;
+        let half = if self.other.is_some() { (wide - 2 * px(8.)) / 3 } else { (wide - px(8.)) / 2 };
         let accept = label(&self.accept).min(if self.cancel.is_some() { half } else { wide });
         let accept = Rect { x: card.x + width - px(20.) - accept, y: buttons, width: accept, height: px(30.) };
         let cancel = self.cancel.as_deref().map(|text| {
             let width = label(text).min(half);
             Rect { x: accept.x - px(8.) - width, width, ..accept }
         });
+        let other = self.other.as_ref().map(|(text, _)| Rect { x, width: label(text).min(cancel.map_or(half, |r| r.x - px(8.) - x)), ..accept });
         let fits = |r: &Rect| r.y + r.height <= buttons;
         let place = |laid: Vec<(Tone, String, i32, bool)>| -> Vec<Line> {
             laid.into_iter().map(|(tone, text, at, more)| (tone, text, Rect { x, y: y + at, width: wide, height: px(18.) }, more)).filter(|(_, _, r, _)| fits(r)).collect()
@@ -227,6 +240,7 @@ impl Question {
             after: place(after),
             check: check.map(|at| Rect { x, y: y + at - cut, width: wide, height: px(22.) }).filter(|r| r.y > y + px(30.)),
             cancel,
+            other,
             accept,
         }
     }
@@ -234,7 +248,8 @@ impl Question {
     fn at(&self, layout: &Layout, x: f64, y: f64) -> Option<Part> {
         let check = layout.check.map(|r| (Part::Check, r));
         let cancel = layout.cancel.map(|r| (Part::Cancel, r));
-        cancel.into_iter().chain([(Part::Accept, layout.accept)]).chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+        let other = layout.other.map(|r| (Part::Other, r));
+        cancel.into_iter().chain(other).chain([(Part::Accept, layout.accept)]).chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
     }
 
     /// Whether a pixel of the window is the card's.
@@ -264,6 +279,9 @@ impl Question {
                 let mut order = vec![Part::Accept];
                 if self.cancel.is_some() {
                     order.insert(0, Part::Cancel);
+                }
+                if self.other.is_some() {
+                    order.insert(0, Part::Other);
                 }
                 if self.check.is_some() {
                     order.insert(0, Part::Check);
@@ -346,7 +364,8 @@ impl Question {
             p.text(Rect { x: r.x + p.px(24.), width: r.width - p.px(24.), ..r }, label, Style::Entry, Align::Start, c.label);
         }
         let answers = layout.cancel.zip(self.cancel.as_deref()).map(|(r, label)| (Part::Cancel, r, label));
-        for (part, r, label) in answers.into_iter().chain([(Part::Accept, layout.accept, self.accept.as_str())]) {
+        let other = layout.other.zip(self.other.as_ref()).map(|(r, (label, _))| (Part::Other, r, label.as_str()));
+        for (part, r, label) in answers.into_iter().chain(other).chain([(Part::Accept, layout.accept, self.accept.as_str())]) {
             let over = self.hover == Some(part);
             if self.focus == Some(part) {
                 let edge = p.px(2.);
@@ -373,12 +392,16 @@ impl Question {
             Some(Part::Cancel) => cancel,
             Some(Part::Accept) => accept,
             Some(Part::Check) => "check",
+            Some(Part::Other) => self.other.as_ref().map_or("other", |(_, name)| name),
             None => "none",
         };
         let name = card.split(' ').next().unwrap_or(card);
         let mut out = format!("{card} {} {focus} {}\n", layout.card, self.title);
         if let Some(r) = layout.cancel {
             out.push_str(&format!("{name} {cancel} {r}\n"));
+        }
+        if let (Some(r), Some((_, other))) = (layout.other, &self.other) {
+            out.push_str(&format!("{name} {other} {r}\n"));
         }
         out.push_str(&format!("{name} {accept} {}{}\n", layout.accept, if self.waits { " off" } else { "" }));
         if let (Some(r), Some((_, ticked))) = (layout.check, &self.check) {
@@ -482,6 +505,10 @@ mod tests {
                     assert!(r.x >= card.x && r.x + r.width <= card.x + card.width && r.y + r.height <= card.y + card.height, "{w}x{h}");
                 }
                 assert!(cancel.x + cancel.width <= layout.accept.x);
+                // A third answer keeps its distance too.
+                let three = asked(&[(Tone::Plain, "In Orbit.")]).with_other("Don't Save", "discard").lay_out(size, scale);
+                let (other, between) = (three.other.unwrap(), three.cancel.unwrap());
+                assert!(other.x >= three.card.x && other.x + other.width < between.x && between.x + between.width < three.accept.x, "{w}x{h}");
                 let above = layout.lines.iter().chain(&layout.after).map(|(_, _, r, _)| *r).chain(layout.code.iter().map(|(_, r)| *r)).chain(layout.block);
                 assert!(above.into_iter().all(|r| r.y + r.height <= cancel.y), "{w}x{h}");
             }

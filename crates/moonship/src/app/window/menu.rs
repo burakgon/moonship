@@ -54,6 +54,8 @@ enum Offer {
     Secure(bool),
     /// A setting, and its value as the file says it.
     Setting(&'static str, String),
+    /// What the file in front does of itself.
+    File(crate::app::files::Item),
 }
 
 #[derive(Default)]
@@ -158,6 +160,26 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// What else can be done with the file in front: its path, its folder,
+    /// reading it again, and Markdown read or its source.
+    pub(super) fn more_menu(&mut self, view: View, under: Rect) {
+        let mut menu = Menu::new();
+        let Some(file) = self.files.as_deref() else { return };
+        let items = file.items();
+        if let Some((_, full)) = file.places() {
+            menu.add("Copy Path", Offer::Copy(full.clone()));
+            menu.add(items[0].0, Offer::File(items[0].1));
+            if !self.connection.remote() {
+                menu.add(REVEAL, Offer::Reveal(full));
+            }
+        }
+        menu.rule();
+        for &(title, item) in &items[1..] {
+            menu.add(title, Offer::File(item));
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     /// What a control of the settings card chooses from.
@@ -463,6 +485,11 @@ impl Viewer {
             }
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
+            Offer::File(item) => {
+                if let Some(file) = &mut self.files {
+                    file.choose(view, item);
+                }
+            }
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));
