@@ -1475,7 +1475,7 @@ impl Viewer {
                 // of the switcher or the card that names a Terminal.
                 Some(Command::Settings) => {
                     self.put_away_hook(view);
-                    self.renaming = None;
+                    self.keep_name(view);
                     self.toggle_settings(view);
                 }
                 // While a card is typed in, Select All is the card's, as in
@@ -2039,14 +2039,15 @@ impl Viewer {
 
     /// Puts the cards away: a question, except the one about quitting, and
     /// what the user opened. Whether one of them was in front, or the one
-    /// about a hook. Search answers its own keys (`finding_input`).
+    /// about a hook. A name being written is kept, as after a click beside
+    /// it. Search answers its own keys (`finding_input`).
     fn put_away_cards(&mut self, view: View) -> bool {
         let in_front = self.hooking.is_some() || self.renaming.is_some() || self.screen.is_some();
         if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
             self.confirmation = None;
         }
         self.put_away_hook(view);
-        self.renaming = None;
+        self.keep_name(view);
         self.close_settings(view, true);
         if in_front {
             view.request_frame();
@@ -2927,7 +2928,8 @@ impl Viewer {
 
     /// The name as it is written by now is the new one.
     fn keep_name(&mut self, view: View) {
-        match self.renaming.take().and_then(|name| name.given()) {
+        let Some(renaming) = self.renaming.take() else { return };
+        match renaming.given() {
             Some((Named::Tab(id), name)) => {
                 let _ = self.requests.send((Request::Rename { id, name }, None));
             }
