@@ -1,4 +1,4 @@
-use super::{Action, Dialog, Files, Job, Outcome, layout::Bounds};
+use super::{Action, Dialog, Files, Job, Outcome, editor::By, layout::Bounds};
 use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
@@ -263,8 +263,14 @@ impl Files {
                     return None;
                 }
                 let left = matches!(k.code, 0x7b | 0x73 | 0x33);
-                let edge = cmd || matches!(k.code, 0x73 | 0x77);
-                self.notice = e.sideways(left, word, edge, shift, deleting).err();
+                let by = if cmd || matches!(k.code, 0x73 | 0x77) {
+                    if ctrl { By::Line } else { By::Edge }
+                } else if word {
+                    By::Word
+                } else {
+                    By::Character
+                };
+                self.notice = e.sideways(left, by, shift, deleting).err();
             }
             0x24 | 0x4c if !locked => {
                 let pos = e.field.selection().map_or(e.field.cursor, |(a, _)| a);

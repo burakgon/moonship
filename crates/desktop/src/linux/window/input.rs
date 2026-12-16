@@ -837,16 +837,14 @@ extern "C" fn preedit_end(_: Ptr, _: Ptr) {
 }
 
 /// Matches AppKit's `StandardKeyBinding.dict` Command keys that neither
-/// `performKeyEquivalent:` nor menus take, so synthetic Command arrows,
-/// Space, and `.` do not leak to `keyDown:`.
+/// `performKeyEquivalent:` nor menus take, so synthetic Command with Space
+/// or `.` does not leak to `keyDown:`.
 fn standard_command_binding(key: &Key) -> bool {
     let held = key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND);
     if held & COMMAND == 0 {
         return false;
     }
     match key.code {
-        LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY => held & !SHIFT == COMMAND,
-        DELETE_KEY => held == COMMAND,
         SPACE_KEY => held == COMMAND || held == COMMAND | CONTROL || held == COMMAND | OPTION,
         _ => held == COMMAND && key.base == ".",
     }

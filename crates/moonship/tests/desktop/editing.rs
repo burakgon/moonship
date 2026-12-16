@@ -381,6 +381,14 @@ fn a_word_is_one_undo(app: &mut App) {
     assert_eq!(said(app), "on|");
     press(app, PRIMARY, UNDO);
     assert_eq!(said(app), "one two|");
+    // Going elsewhere and back begins another.
+    type_letters(app, "er");
+    press(app, 0, LEFT);
+    press(app, 0, RIGHT);
+    type_letters(app, "s");
+    assert_eq!(said(app), "one twoers|");
+    press(app, PRIMARY, UNDO);
+    assert_eq!(said(app), "one twoer|");
 }
 
 #[test]
@@ -395,6 +403,24 @@ fn an_undo_takes_back_a_word_or_all_that_delete_took() {
 }
 
 #[test]
+fn an_undo_after_saving_stops_at_what_was_saved() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("select-all");
+    type_letters(&mut app, "one");
+    press(&mut app, PRIMARY, (0x01, "s"));
+    until(|| {
+        let scene = app.scene();
+        !scene.contains("files-busy") && scene.lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" false"))
+    });
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "one");
+    type_letters(&mut app, "s");
+    assert_eq!(said(&mut app), "ones|");
+    press(&mut app, PRIMARY, UNDO);
+    assert_eq!(said(&mut app), "one|");
+}
+
+#[test]
 fn home_in_a_file_goes_to_the_first_word_and_then_before_the_indentation() {
     let host = Client::new();
     let mut app = start_with(&host, "fn main() {\n    let moon = 1;\n}\n");
@@ -403,6 +429,14 @@ fn home_in_a_file_goes_to_the_first_word_and_then_before_the_indentation() {
         press(&mut app, 0, HOME);
         let text = said(&mut app);
         assert!(text.contains(&format!("{{\n{want} moon = 1;\n}}")), "{text}");
+    }
+    // ⌃A goes before the indentation at once, as in other editors.
+    #[cfg(target_os = "macos")]
+    {
+        press(&mut app, COMMAND, RIGHT);
+        press(&mut app, CONTROL, (0x00, "a"));
+        let text = said(&mut app);
+        assert!(text.contains("{\n|    let moon = 1;\n}"), "{text}");
     }
 }
 

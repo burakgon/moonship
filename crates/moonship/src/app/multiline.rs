@@ -367,6 +367,7 @@ impl Editor {
         let at = l.pos(i.min(l.rows.len() - 1), m.x - a.r.x as f64);
         drop(l);
         self.changed();
+        self.run.end();
         self.field.dragging = true;
         match (drag, m.clicks) {
             (false, 2) => self.field.select_word_at(at),
@@ -394,6 +395,7 @@ impl Editor {
         };
         drop(l);
         self.column = Some(x);
+        self.run.end();
         self.field.set_cursor(at, extend);
     }
     pub fn key(&mut self, view: View, key: &Key, rect: Rect, scale: f64) -> bool {
@@ -460,9 +462,10 @@ impl Editor {
             if deleting && self.delete_selection() {
                 return true;
             }
-            let edge = (cmd || matches!(key.code, 0x73 | 0x77))
+            let by_line = cmd || matches!(key.code, 0x73 | 0x77);
+            let edge = by_line
                 .then(|| self.edge(left, ctrl, deleting, rect, scale))
-                // From a line's edge, deleting joins it to the next.
+                // From a line's edge, deleting takes the break after it.
                 .filter(|&to| to != self.field.cursor || !deleting);
             let f = &mut self.field;
             let to = if matches!(key.code, 0x7e | 0x7d)
@@ -471,7 +474,7 @@ impl Editor {
                 if left { 0 } else { f.value.len() }
             } else if let Some(to) = edge {
                 to
-            } else if word {
+            } else if word && !by_line {
                 let mut probe = f.clone();
                 if left {
                     probe.move_left(false, true, false)
@@ -499,6 +502,7 @@ impl Editor {
                 self.remember(before, cut, "");
             } else {
                 f.set_cursor(to, shift);
+                self.run.end();
             }
             return true;
         }

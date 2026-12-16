@@ -12656,11 +12656,13 @@ fn command_line_editing_keys_are_taken_as_key_equivalents_and_menu_keys_left() {
     assert_eq!(equivalent(&mut app, 0x33, COMMAND, back), "ok taken");
     assert_eq!(equivalent(&mut app, 0x75, COMMAND | FUNCTION, forward), "ok taken");
     wait_until_sent(&ms, &id, "^A^E^U^K");
-    // It takes those that only text answers too, and none of them goes to
-    // the program.
+    // It takes those that only text answers too. On a Mac none of them goes
+    // to the program; on Linux each does, as Super with any other arrow.
     assert_eq!(equivalent(&mut app, 0x7b, COMMAND | SHIFT | ARROWS, left), "ok taken");
     assert_eq!(equivalent(&mut app, 0x7c, COMMAND | SHIFT | ARROWS, right), "ok taken");
-    assert_eq!(equivalent(&mut app, 0x7e, COMMAND | ARROWS, ["\u{f700}"; 3]), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x7e, COMMAND | ARROWS, UP), "ok taken");
+    let passed = if cfg!(target_os = "linux") { "^[[1;10D^[[1;10C^[[1;9A" } else { "" };
+    wait_until_sent(&ms, &id, &format!("^A^E^U^K{passed}"));
     // Menu shortcuts, modified variants, non-Command keys, and unbound Command
     // keys are left to the menus and AppKit.
     assert_eq!(equivalent(&mut app, 0x11, COMMAND, ["t", "t", "T"]), "ok left");
@@ -12690,17 +12692,16 @@ fn command_line_editing_keys_are_taken_as_key_equivalents_and_menu_keys_left() {
         key(&mut app, "down", 0x33, OPTION, back);
         key(&mut app, "down", 0x75, OPTION | FUNCTION, forward);
     }
-    wait_until_sent(&ms, &id, "^A^E^U^K^A^E^U^K^[b^[f^[^?^[d^A^E^U^K^[b^[f^[^?^[d");
-    // A StandardKeyBinding.dict Command key that neither the view nor any menu
-    // takes (⌘↑, bound to moveToBeginningOfDocument:) does not fall through to
-    // keyDown: even when a program asked for kitty keyboard flags.
+    wait_until_sent(&ms, &id, &format!("^A^E^U^K{passed}^A^E^U^K^[b^[f^[^?^[d^A^E^U^K^[b^[f^[^?^[d"));
+    // On a Mac ⌘↑ does not reach a program that asked for kitty keyboard
+    // flags either.
     let kitty = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
     ms.wait_for_screen(&kitty, |rows| rows[0] == "ready");
     let mut kapp = AppWindow::open(&ms, &kitty);
     kapp.frame(&ms);
     key(&mut kapp, "down", 0x7e, COMMAND | ARROWS, UP);
     key(&mut kapp, "down", 0x7b, COMMAND | ARROWS, left);
-    wait_until_sent(&ms, &kitty, "^A");
+    wait_until_sent(&ms, &kitty, if cfg!(target_os = "linux") { "^[[1;9A^A" } else { "^A" });
 }
 
 #[test]

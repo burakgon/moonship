@@ -78,6 +78,18 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
     (rows, lines)
 }
 
+/// How far a key moves or deletes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    Character,
+    Word,
+    /// To the edge of the line. Its start is its first word, and from there
+    /// before its indentation.
+    Edge,
+    /// To the edge of the line, the indentation with it.
+    Line,
+}
+
 #[derive(Debug)]
 struct Edit {
     start: usize,
@@ -249,7 +261,14 @@ impl Editor {
     pub fn scroll(&mut self, delta: f64, page: f64) {
         self.top = (self.top + delta).clamp(0., (self.rows.len() as f64 - page.max(1.)).max(0.));
     }
+    /// The file was saved as `doc`. An Undo after it does not go past it
+    /// with what is typed next.
+    pub fn saved(&mut self, doc: Document) {
+        self.doc = doc;
+        self.run.end();
+    }
     pub fn move_to(&mut self, to: usize, extend: bool) {
+        self.run.end();
         self.field.clear_composing();
         self.field.set_cursor(to, extend);
         self.preferred = None;
@@ -379,8 +398,7 @@ impl Editor {
     pub fn sideways(
         &mut self,
         left: bool,
-        word: bool,
-        edge: bool,
+        by: By,
         extend: bool,
         delete: bool,
     ) -> Result<(), &'static str> {
@@ -391,12 +409,14 @@ impl Editor {
         let idx = self.row(self.field.cursor);
         let row = self.rows[idx];
         let from = self.field.cursor;
-        // Deleting to the edge it is at already joins it to the next line.
-        let edge = edge.then(|| self.edge(row.line, left, delete)).filter(|&to| to != from || !delete);
+        let edge = matches!(by, By::Edge | By::Line)
+            .then(|| self.edge(row.line, left, delete || by == By::Line))
+            // From the line's edge, deleting takes the break after it.
+            .filter(|&to| to != from || !delete);
         let f = &mut self.field;
         let to = if let Some(to) = edge {
             to
-        } else if word {
+        } else if by == By::Word {
             if left {
                 f.move_left(true, true, false)
             } else {
@@ -434,9 +454,10 @@ impl Editor {
         self.move_to(to, extend);
         Ok(())
     }
-    /// Where a line begins or ends, as it is written. Going to its start
-    /// goes to its first word, and from there before its indentation.
-    fn edge(&self, line: usize, left: bool, delete: bool) -> usize {
+    /// Where a line begins or ends, as it is written. Its start is `whole`
+    /// before its indentation, else its first word, unless the cursor is
+    /// there.
+    fn edge(&self, line: usize, left: bool, whole: bool) -> usize {
         let end = self.lines.get(line + 1).map_or(self.field.value.len(), |&next| next - 1);
         if !left {
             return end;
@@ -444,7 +465,7 @@ impl Editor {
         let start = self.lines[line];
         let text = &self.field.value[start..end];
         let word = end - text.trim_start_matches([' ', '\t']).len();
-        if delete || self.field.cursor == word || word == end { start } else { word }
+        if whole || self.field.cursor == word || word == end { start } else { word }
     }
 
     pub fn search(&mut self) {
@@ -592,7 +613,7 @@ mod tests {
             "",
             "",
         ] {
-            e.sideways(true, false, false, false, true).unwrap();
+            e.sideways(true, By::Character, false, true).unwrap();
             assert_eq!(e.field.value, expected)
         }
         while e.undoable() {
@@ -600,7 +621,7 @@ mod tests {
         }
         assert_eq!(e.field.value, e.doc.text);
         e.goto(1);
-        e.sideways(false, false, false, false, true).unwrap();
+        e.sideways(false, By::Character, false, true).unwrap();
         assert_eq!(e.field.value, "d\u{308}ür\n😃")
     }
     #[test]

@@ -492,7 +492,7 @@ impl Files {
                         self.issue = Some(Issue::Unknown);
                         return Outcome::Stay;
                     }
-                    e.doc = d;
+                    e.saved(d);
                     if e.dirty() {
                         self.notice = Some("New edits since saving");
                         return Outcome::Stay;
