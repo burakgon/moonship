@@ -1172,13 +1172,36 @@ mod tests {
         }
     }
 
-    fn talk(name: &str) -> Talk {
+    /// A conversation with a journal in a folder of its own, which goes
+    /// with it.
+    struct Tried(Talk, std::path::PathBuf);
+
+    impl std::ops::Deref for Tried {
+        type Target = Talk;
+        fn deref(&self) -> &Talk {
+            &self.0
+        }
+    }
+
+    impl std::ops::DerefMut for Tried {
+        fn deref_mut(&mut self) -> &mut Talk {
+            &mut self.0
+        }
+    }
+
+    impl Drop for Tried {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    fn talk(name: &str) -> Tried {
         let dir = std::env::temp_dir().join(format!("ms-talk-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test")).unwrap();
         let mut talk = Talk::with("0123456789abcdef0123456789abcdef", J::obj().with("agent", "test"), journal, Vec::new());
         talk.told.set("can", J::Arr(vec![J::from("steer")]));
-        talk
+        Tried(talk, dir)
     }
 
     fn request(text: &str) -> J {
