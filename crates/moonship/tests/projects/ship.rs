@@ -75,3 +75,29 @@ echo done
         assert!(!host.0.join("server.git/refs/heads/main").exists(), "{messages}");
     }
 }
+
+#[test]
+fn commit_staged_files_on_a_saved_workspace_without_a_terminal() {
+    let (there, here) = (Host::new(), Host::new());
+    let repo = there.repo();
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.invalid"]);
+    let card = there.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&card, "id");
+    here.bridge_to(&there);
+    let preview = || here.ok(&["--on", "studio", "projects", "commit", id]);
+    std::fs::write(repo.join("notes"), "one\n").unwrap();
+    git(&repo, &["add", "notes"]);
+    let first = preview();
+    assert!(first.contains(r#""paths":["notes"]"#));
+    std::fs::write(repo.join("notes"), "two\n").unwrap();
+    git(&repo, &["add", "notes"]);
+    here.fails(&["--on", "studio", "projects", "commit", id, field(&first, "key"), "Notes"]);
+    let current = preview();
+    std::fs::write(repo.join("notes"), "three\n").unwrap();
+    let args = ["--on", "studio", "projects", "commit", id, field(&current, "key"), "Notes"];
+    assert_eq!(field(&here.ok(&args), "message"), "Committed on main.");
+    here.fails(&args);
+    assert!(there.ok(&["layout"]).is_empty());
+    git(&repo, &["diff", "--cached", "--exit-code"]);
+}

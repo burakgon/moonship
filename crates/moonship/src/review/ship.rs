@@ -1,4 +1,4 @@
-//! Confirmation receipts for Changes. Only the local host runs Git.
+//! Confirmation receipts for Changes. Only the computer with the folder runs Git.
 use super::{LIMIT, Result, capture};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -41,7 +41,7 @@ impl Commit {
     /// Bind a Bridge confirmation to the same state as the native
     /// preview. Length-prefix variable fields and use fixed-width integers
     /// so no configuration or hook metadata needs to cross the wire.
-    pub(super) fn fingerprint(&self) -> [u8; 32] {
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
         fn string(out: &mut Vec<u8>, text: &str) {
             out.extend((text.len() as u64).to_le_bytes());
             out.extend(text.as_bytes());
