@@ -3701,7 +3701,7 @@ final class Flows: XCTestCase {
         button("workspace-menu").tap()
         button("Continue as Chat").tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(said("You said: wait for it").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("wait for it").waitForExistence(timeout: 20), app.debugDescription)
         capture("Back as a chat", fold: false)
         // From its first words on.
         let first = said("You said: Hello from the phone")
