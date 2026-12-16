@@ -1079,12 +1079,6 @@ impl App {
             says: says.trim().to_owned(),
         })
     }
-    /// What the map of computers shows, without the list behind it: both
-    /// name the computers.
-    fn map(&mut self) -> String {
-        let scene = self.scene();
-        scene.find("map card ").map(|at| scene[at..].to_owned()).unwrap_or_else(|| panic!("no map: {scene}"))
-    }
     fn center_of(&mut self, what: &str) -> (i32, i32) {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
