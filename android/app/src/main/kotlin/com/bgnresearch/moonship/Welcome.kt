@@ -241,6 +241,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         }
         Field(label, t(R.string.name), Modifier.testTag("manage-name").onFocusChanged { if (!it.isFocused) keep() },
             submit = ::keep) { label = it }
+        val latest by androidx.compose.runtime.rememberUpdatedState(::keep)
+        androidx.compose.runtime.DisposableEffect(host) { onDispose { latest() } }
         Section(t(R.string.connection))
         Group {
             Toggle(t(R.string.connect_on_launch), p.automatic, Modifier.testTag("manage-launch"), icon = G.Plug) { host.change(p.copy(automatic = it)) }
@@ -268,13 +270,6 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                         enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
                     if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else Detail(t(R.string.route_direct), icon = G.Radio)
-                if (p.supportsStandby && host.online && host.hasLogin) {
-                    Rule()
-                    val title = if (p.usesStandby) t(R.string.standby_status, t(host.standby.state.label))
-                        else t(R.string.standby_enable)
-                    Toggle(title, p.usesStandby, subtitle = t(R.string.standby_explanation), icon = G.Network,
-                        modifier = Modifier.testTag("manage-standby")) { host.change(p.copy(standby = it)) }
-                }
                 if (p.access != null && p.canEnroll) {
                     Rule()
                     Detail(t(R.string.revoke), Modifier.testTag("manage-revoke"), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH && !host.revoking,

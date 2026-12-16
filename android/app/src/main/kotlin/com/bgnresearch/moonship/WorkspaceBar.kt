@@ -296,7 +296,7 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         }
         Choice(G.Globe, R.string.browser, "workspace-browser") { go(BrowserPage(host)) }
         if (host.canReadVideo) Choice(G.Monitor, R.string.space_screens, "workspace-screens") { go(LivePage(host)) }
-        if (host.ships.supported == false && !target.session.raw) Choice(G.Diff, R.string.changes, "workspace-review") {
+        if (host.ships.supported != true && !target.session.raw) Choice(G.Diff, R.string.changes, "workspace-review") {
             dismiss(); state.openChanges()
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }

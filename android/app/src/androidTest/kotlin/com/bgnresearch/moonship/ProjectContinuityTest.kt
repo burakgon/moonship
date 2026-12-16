@@ -98,24 +98,6 @@ internal class ProjectContinuityTest : ProjectClient() {
     }
 
 
-    private fun chooseOtherComputer(computer: Computer, id: Int) {
-        press("workspace-projects")
-        press("project-search")
-        ui.onNodeWithTag("project-query").performTextReplacement("Build")
-        val target = "project-session-${computer.id}-$id"
-        ui.onNodeWithTag("project-list").performScrollToNode(hasTestTag(target))
-        ui.onNodeWithTag(target).assert(hasText("Build")).assertIsNotSelected()
-        capture("choose-${if (computer.profile.directOnly) "direct" else "ssh"}")
-        press(target)
-        waitFor("matched terminal and computer") {
-            fleet.panel == null && host === computer && session.id == id && session.view?.inputEnabled == true
-        }
-        waitFor("search keyboard leaves the reading area", 4_000) {
-            session.view?.let(ViewCompat::getRootWindowInsets)?.isVisible(WindowInsetsCompat.Type.ime()) == false
-        }
-    }
-
-
     @Test fun anEarlierRowIsStillVisibleAfterReadingASiblingTab() {
         assumeTrue(options.getString("projects") == "yes")
         loginDirect()
