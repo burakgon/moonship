@@ -825,13 +825,9 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         }
         out.extend((!crc).to_be_bytes());
     }
-    let mut raw = vec![];
-    for _ in 0..height {
-        raw.push(0);
-        for _ in 0..width {
-            raw.extend([0x4f, 0x7d, 0xff]);
-        }
-    }
+    // Each row: no filter, then its pixels.
+    let row: Vec<u8> = std::iter::once(0).chain([0x4f, 0x7d, 0xff].repeat(width as usize)).collect();
+    let raw = row.repeat(height as usize);
     // Stored, not squeezed: a zlib stream of blocks of at most 65535.
     let mut z = vec![0x78, 0x01];
     let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
