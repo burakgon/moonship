@@ -97,7 +97,7 @@ const HIDE_SIDEBAR: &str = "Hide Sidebar";
 const SHOW_SIDEBAR: &str = "Show Sidebar";
 
 /// The window's size when it first opens, in points.
-const APP_SIZE: (f64, f64) = (1100.0, 700.0);
+const APP_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// Moonship's bundle identifier: `UNUserNotificationCenter` is only touched
 /// when running inside a `.app` bundle with this identifier.
@@ -2683,6 +2683,11 @@ impl Viewer {
     fn open_agent(&mut self, view: View, agent: agents::Agent) {
         let Some(bar) = &self.bar else { return };
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        self.open_agent_in(view, workspace, agent);
+    }
+
+    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent) {
+        let Some(bar) = &self.bar else { return };
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
         // Another computer of before 0.17 looks for an agent outside its
         // PATH only when it is asked by folder.

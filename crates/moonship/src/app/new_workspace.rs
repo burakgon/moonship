@@ -146,6 +146,8 @@ pub struct NewWorkspace {
     agents: Vec<String>,
     tasks: bool,
     known: Known,
+    /// Whether the computer did not answer when last looked at.
+    lost: bool,
     branches: Option<Picker>,
     /// What became of the last try.
     says: Option<String>,
@@ -185,6 +187,7 @@ impl NewWorkspace {
             .or_else(|| agents.first().cloned())
             .unwrap_or_default();
         let mut card = Self {
+            lost: connection.disconnected(),
             connection,
             place: if here { Place::Here } else { Place::Fresh },
             source,
@@ -246,8 +249,14 @@ impl NewWorkspace {
         self.known = if reading.is_ok() { Known::Reading(rx) } else { Known::Failed(Issue::Busy) };
     }
 
-    /// Takes what the computer told of its branches.
-    pub fn wake(&mut self) -> bool {
+    /// Takes what the computer told of its branches. One that was lost is
+    /// asked again once it is back.
+    pub fn wake(&mut self, view: View) -> bool {
+        let lost = self.connection.disconnected();
+        if std::mem::replace(&mut self.lost, lost) && !lost && !matches!(self.known, Known::Read(_)) {
+            self.read(view);
+            return true;
+        }
         let Known::Reading(answer) = &self.known else { return false };
         self.known = match answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,

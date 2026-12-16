@@ -108,6 +108,8 @@ impl Viewer {
                             || bar.button_at(m.x, m.y).is_some_and(|button| !matches!(button, Button::Close(_)))
                     })
             }
+            // The wheel turns the list, the files or a Terminal.
+            Event::Scroll(s) => !matches!(self.target(s.x, s.y), Some(Pressed::Pane(_))),
             Event::Command(n) => matches!(
                 Command::numbered(*n),
                 Some(

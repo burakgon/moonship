@@ -25,6 +25,8 @@ mod reading;
 mod return_to_work;
 #[path = "search.rs"]
 mod search;
+#[path = "servers.rs"]
+mod servers;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "upkeep.rs"]
@@ -141,61 +143,55 @@ fn keeps_the_draft(host: &Client, app: &mut App) {
 }
 
 #[test]
-fn open_folder_still_works_after_closing_the_last_terminal_on_another_computer() {
+fn a_folder_still_opens_after_the_last_terminal_of_another_computer_was_closed() {
     let pair = Pair::new();
     let terminal = terminal_in(&pair.there, "Orbit", "Notes");
     std::fs::create_dir(pair.there.0.join("Atlas")).unwrap();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1240 700");
-    until(|| app.scene().contains("project-row Orbit "));
+    until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
     pair.there.ok(&["close", &terminal]);
-    until(|| !app.scene().contains("pane 1 ") && app.scene().contains("project-row Orbit "));
-    app.click("button nav-open-folder");
-    assert!(app.scene().contains("workspaces 0 "), "{}", app.scene());
-    until(|| app.scene().contains("workspace openfolder "));
-    assert!(!app.scene().contains("workspace here "));
+    until(|| !app.scene().contains("\npane ") && app.row("studio.Orbit").is_some());
+    app.click("button start-folder");
+    see(&mut app, "folders studio ");
     app.ask("commit Atlas");
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("workspace up ") && app.scene().contains("workspace openfolder "));
-    app.click("workspace openfolder");
-    until(|| app.scene().contains("pane 2 ") && app.scene().contains("project-row Atlas "));
+    app.pick("Atlas");
+    until(|| app.scene().lines().any(|line| line.starts_with("folders studio ") && line.ends_with("/Atlas")));
+    app.click("button pick-done");
+    until(|| app.row("studio.Atlas").is_some_and(|row| row.front && row.terminal == "2") && app.scene().contains("\npane 2 "));
     assert_terminal_folder(&pair.there, "2", "Atlas");
     assert!(!pair.here.ok(&["layout"]).contains("tab "));
 }
 
 #[test]
-fn relaunch_after_explicitly_closing_all_work_does_not_invent_a_home_project() {
+fn a_start_after_everything_was_closed_opens_nothing_and_leads_to_the_work_there_was() {
     let host = Client::new();
     let id = terminal_in(&host, "Orbit", "Closed");
     host.ok(&["close", &id]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1100 680");
-    until(|| app.scene().contains("project-row Orbit "));
+    until(|| app.row("local.Orbit").is_some());
+    // Long enough for a shell that nobody asked for to appear.
+    std::thread::sleep(std::time::Duration::from_millis(400));
     let scene = app.scene();
-    assert!(
-        !scene.contains("pane ") && scene.contains("empty new-workspace ") && scene.contains("empty open-folder "),
-        "{scene}"
-    );
-    // The form knows the only project. Escape leaves the window as it was.
-    app.click("empty new-workspace");
-    until(|| app.scene().contains("workspace-project Orbit"));
-    send_key(&mut app, 0x35, 0);
-    assert!(app.scene().contains("empty open-folder "));
-    app.click("empty open-folder");
-    until(|| app.scene().contains("workspace openfolder "));
-    send_key(&mut app, 0x35, 0);
-    // Without the Sidebar the saved workspaces are a step away.
-    app.ask("resize 389 620");
-    let narrow = app.scene();
-    assert!(
-        !narrow.contains("project-row ") && narrow.contains("empty new-workspace ") && narrow.contains(" Quick open\n"),
-        "{narrow}"
-    );
-    app.click("empty board");
-    until(|| app.scene().contains("board-card Orbit "));
-    app.click("board-card Orbit");
-    app.click("board open");
-    until(|| app.scene().contains("pane 2 "));
+    assert!(!scene.contains("\npane ") && !host.ok(&["layout"]).contains("tab "), "{scene}");
+    // The card knows the only project, also where there is no room for the
+    // list beside the work. Escape leaves the window as it was.
+    for size in ["1100 680", "389 620"] {
+        app.ask(&format!("resize {size}"));
+        app.click("button start-workspace");
+        until(|| app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")));
+        send_key(&mut app, 0x35, 0);
+        app.click("button start-folder");
+        see(&mut app, "folders local ");
+        send_key(&mut app, 0x35, 0);
+        assert!(app.scene().contains("\nbutton start-folder "), "{}", app.scene());
+    }
+    assert!(app.row("local.Orbit").is_none(), "{}", app.scene());
+    app.click("button sidebar");
+    app.click("workspace local.Orbit");
+    see(&mut app, "\npane 2 ");
+    assert_terminal_folder(&host, "2", "Orbit");
     assert_eq!(host.ok(&["projects", "list"]).matches("\"project\":").count(), 1);
 }
 

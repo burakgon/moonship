@@ -32,7 +32,7 @@ exec cat
     assert!(command(&["open", "--", "cat"]).output().unwrap().status.success());
     let mut app = App::launch(&mut command(&["app", "--control"]));
     app.ask("resize 1100 700");
-    until(|| app.scene().contains("project-row Atlas ") && app.scene().contains("pane 1 "));
+    until(|| app.row("local.Atlas").is_some() && app.scene().contains("\npane 1 "));
     app
 }
 
@@ -42,36 +42,26 @@ fn started(host: &Client) {
 }
 
 #[test]
-fn an_agent_tab_starts_with_the_shell_exports_in_the_openers_folder() {
+fn an_agent_from_the_plus_starts_with_the_shells_exports_in_the_workspaces_folder() {
     let host = Client::new();
     let mut app = window(&host, "bin");
-    app.ask("agent-tab");
-    until(|| app.scene().contains("inbox choose codex "));
-    app.click("inbox choose codex");
-    app.click("inbox starttab");
-    until(|| app.scene().contains("pane 2 "));
+    app.add_tab("Codex");
+    see(&mut app, "\npane 2 ");
     started(&host);
 }
 
 #[test]
-fn an_interactive_helper_gets_the_profile_without_a_shell_on_the_pty() {
-    let host = Client::new();
-    let mut app = window(&host, "bin");
-    app.right_click("button 1.new-helper");
-    app.ask("context-choose Codex");
-    until(|| app.scene().contains("popup 2 "));
-    started(&host);
-}
-
-#[test]
-fn open_with_offers_an_agent_installed_only_in_nvm() {
+fn a_new_workspace_offers_an_agent_installed_only_in_nvm() {
     let host = Client::new();
     let mut app = window(&host, ".nvm/versions/node/v22.10.0/bin");
-    app.click("button nav-new-workspace");
-    until(|| app.scene().contains("workspace-shared "));
-    app.click("workspace program");
-    app.click("workspace use 1");
-    app.click("workspace create");
-    until(|| app.scene().contains("pane 2 "));
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace card ");
+    until(|| {
+        app.click("chip agent");
+        app.menu().contains(&"Codex".to_owned())
+    });
+    app.choose("Codex");
+    app.click("button start");
+    see(&mut app, "\npane 2 ");
     started(&host);
 }

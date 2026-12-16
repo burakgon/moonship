@@ -192,7 +192,8 @@ impl Viewer {
             }
             _ => return false,
         }
-        self.offer(view, menu);
+        let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
+        self.offer_at(view, menu, under);
         true
     }
 

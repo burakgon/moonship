@@ -14,13 +14,21 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The map of Bridges and incoming connections. Open it from the Sidebar or the View menu.
+The card that lists this computer, the others it is connected to and the phones paired with it. Open it from the foot of the Sidebar.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
 
 **Workspace**
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+
+**Task**
+What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it.
+_Avoid_: prompt, issue, ticket
+
+**Next step**
+What the Changes panel offers on its button: commit, push, open a pull request, view it, or delete the workspace.
+_Avoid_: action, workflow
 
 **Forget** (a workspace)
 Take a closed workspace off the list. Its folder, branch and files stay.
@@ -31,36 +39,40 @@ Close its Terminals and take it off the list. If Moonship made its folder, the f
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left groups Projects by computer. A project with one workspace takes one row. Terminal List shows every Terminal on the computer with its Splits and Helpers. Users can fold each computer and each branch.
+The list on the left. Each computer has a heading, and its workspaces stand under it, those of one Project together. A row shows the workspace’s name and what its agent last said or asks. Helpers at work hang under the row of their opener. Users can fold a computer.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
-The part of the window between the Sidebar and the optional right panel. It shows the active workspace’s tabs and panes, a file or a tool.
+The card between the Sidebar and the optional right panel. It shows the tabs and Panes of the workspace in front, its files and its changes.
+
+**Right panel**:
+Changes or Files of the workspace in front, beside the Main area.
+_Avoid_: inspector, drawer
+
+**Search**:
+The one field that finds workspaces, tabs, files, commands and development servers on every connected computer.
+_Avoid_: quick open, command palette, switcher
 _Avoid_: canvas, viewport, stage
 
 **Tab**:
-A way to select a Terminal or browser in the active workspace. A standalone Terminal fills the Main area. In a Split, each visible Pane’s header serves as its tab.
+A way to select a Terminal, a Split, a browser page or a file in the workspace in front.
 _Avoid_: window, page
 
 **Pane**:
-A Terminal that belongs to a Split. Dragging a Pane out to the Sidebar makes it a Tab again.
+A Terminal that belongs to a Split. Dragging a Pane out to the tabs makes it a Tab again.
 _Avoid_: block, split (for a single Terminal)
 
 **Split**:
-A group of Terminals shown side by side. Several Splits can exist at once; selecting any of their Terminals shows the whole Split in the Main area. A Split appears in Terminal List as one joined group.
+A group of Terminals shown side by side. Several Splits can exist at once. Each has one Tab.
 _Avoid_: layout, window, workspace, folder
 
 **Pin**:
-A mark that raises a Terminal’s project and workspace in the Sidebar. The pin opens that Terminal directly. Pinning a Helper keeps it with its opener.
+A mark that keeps a workspace at the top of its computer’s list.
 _Avoid_: favorite, star
 
 **Name**:
 What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back.
 _Avoid_: label, alias, title (for the user's word)
-
-**Attention strip**:
-The band at the top of the Sidebar that points to every Agent that is Blocked, Done or in error, until the user looks at it. Rows never leave their place in the list; the strip only points to them.
-_Avoid_: inbox, notification center, queue
 
 **Find bar**:
 The bar over the Terminal keys go to that finds text in its screen and scrollback, the newest first. While it is open, keys go to it and never to the program.
@@ -101,7 +113,7 @@ A Status guessed for a program that sends attention signals, such as a bell or a
 _Avoid_: detected status, heuristic status
 
 **Helper**:
-A Terminal linked to the Terminal that opened it. It appears under its opener in the Sidebar and in the opener’s header. Selecting it shows a card over the Main area where the user can read and type. A Helper can open its own Helpers.
+A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
 
 **Consultation**:
@@ -131,7 +143,7 @@ The moment a running Core or Keeper passes every Terminal, intact, to a process 
 _Avoid_: restart, reload, migration
 
 **Update**:
-A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. Offered at the Sidebar's head; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
+A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. Offered at the Sidebar's foot; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
 _Avoid_: upgrade, patch, OTA
 
 **Restore**:
