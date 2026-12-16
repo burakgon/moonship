@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -38,12 +39,12 @@ internal class ChatKeep(context: Context, computer: String, chat: String) {
 
     var draft: String
         get() = file.getString("draft.$id", "").orEmpty()
-        set(value) { file.edit().putString("draft.$id", value).apply() }
+        set(value) { file.edit { putString("draft.$id", value) } }
 
     var outbox: List<Outgoing>
         get() = try {
             val array = JSONArray(file.getString("outbox.$id", "[]"))
             (0 until array.length()).map { Outgoing.of(array.getJSONObject(it)) }
         } catch (_: Exception) { emptyList() }
-        set(value) { file.edit().putString("outbox.$id", JSONArray().apply { value.forEach { put(it.json()) } }.toString()).apply() }
+        set(value) { file.edit { putString("outbox.$id", JSONArray().apply { value.forEach { put(it.json()) } }.toString()) } }
 }

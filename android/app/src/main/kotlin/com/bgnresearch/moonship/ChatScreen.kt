@@ -285,7 +285,7 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
     if (item.state == "stopped") return t(R.string.chat_stopped) to ink.quiet
     if (item.state == "refused") return t(R.string.chat_refused) to ink.quiet
-    Regex("(\\d+) passed").find(item.out)?.let { return t(R.string.chat_passed, it.groupValues[1].toInt()) to ink.quiet }
+    Regex("(\\d+) passed").find(item.out)?.let { val n = it.groupValues[1].toInt(); return pluralStringResource(R.plurals.chat_passed, n, n) to ink.quiet }
     if (json.optString("verb") == "search" && item.out.isNotBlank()) {
         val count = item.out.lines().count { it.isNotBlank() }
         return pluralStringResource(R.plurals.chat_results, count, count) to ink.quiet
