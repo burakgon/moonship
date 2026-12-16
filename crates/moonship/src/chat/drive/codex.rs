@@ -490,8 +490,14 @@ impl Codex {
         self.working = false;
         self.stopping = false;
         self.turn = None;
-        for (_, ask) in std::mem::take(&mut self.asks) {
-            self.events.push(Event::Set(ask.item.with("state", "gone")));
+        // A request open when the turn is done stays, for work in the
+        // background; a turn stopped or failed declines what it asked, so
+        // that nothing waits.
+        if how != "done" {
+            for (_, ask) in std::mem::take(&mut self.asks) {
+                self.reply(&ask.request, J::obj().with("decision", "decline"));
+                self.events.push(Event::Set(ask.item.with("state", "gone")));
+            }
         }
         self.events.push(Event::Ended(how));
     }

@@ -133,6 +133,8 @@ pub struct Host {
     exe: Option<(PathBuf, u64)>,
     /// What keeps the computer from sleeping while a turn runs.
     awake: Option<std::process::Child>,
+    /// This program's end of what that reads, on Linux.
+    awake_pipe: Option<std::os::unix::net::UnixStream>,
     /// The Terminal's own mode, kept while the chat reads its keys.
     raw: Option<sys::RawMode>,
     /// While the form is Terminal: the agent's own program, in front.
@@ -178,6 +180,7 @@ impl Host {
             rested: false,
             exe,
             awake: None,
+            awake_pipe: None,
             raw,
             front: None,
             going: None,
@@ -400,6 +403,7 @@ impl Host {
     /// its lid is closed on battery.
     fn awake(&mut self, on: bool) {
         if !on {
+            self.awake_pipe = None;
             if let Some(mut child) = self.awake.take() {
                 let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
                 let _ = child.kill();
@@ -417,12 +421,23 @@ impl Host {
             c.args(["-i", "-w", &me]);
             c
         } else {
-            let Some(inhibit) = ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().find(|p| Path::new(p).exists()) else { return };
+            let on_path = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("systemd-inhibit")).find(|p| p.is_file()));
+            let Some(inhibit) = on_path.or_else(|| ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().map(PathBuf::from).find(|p| p.exists())) else { return };
             let mut c = std::process::Command::new(inhibit);
-            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "sleep", "infinity"]);
+            // It holds while `cat` reads from this program: when the program
+            // ends, however it ends, its end of the pipe closes, and so does
+            // the hold (caffeinate -w does the same on macOS).
+            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "cat"]);
             c
         };
-        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+        let stdin = if cfg!(target_os = "macos") {
+            std::process::Stdio::null()
+        } else {
+            let Ok((ours, theirs)) = std::os::unix::net::UnixStream::pair() else { return };
+            self.awake_pipe = Some(ours);
+            std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs))
+        };
+        command.stdin(stdin).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
         self.awake = command.spawn().ok();
     }
 
@@ -456,7 +471,8 @@ impl Host {
             }
         }
         let working = self.talk.working();
-        if working || self.driver.busy() {
+        // A card that waits keeps the agent: it is asked of a person.
+        if working || self.driver.busy() || !self.talk.asks().is_empty() {
             self.quiet_since = None;
             self.rested = false;
         } else if self.quiet_since.is_none() {
@@ -672,6 +688,7 @@ impl Drop for Host {
         self.come_back();
         self.awake(false);
         self.driver.end();
+        self.talk.forget_unsent();
         let _ = std::fs::remove_file(&self.path);
     }
 }

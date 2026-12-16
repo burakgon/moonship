@@ -89,6 +89,19 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     Some(Ok(program))
 }
 
+/// Lets go of conversations whose tab closed more than 30 days ago, once
+/// now and then every day: the Core's, which knows the layout kept for a
+/// reboot (`restore`), with every tab that may come back.
+pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
+    let _ = std::thread::Builder::new().name("chat-sweep".into()).spawn(move || {
+        loop {
+            let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+            journal::sweep(&saved);
+            std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+        }
+    });
+}
+
 /// Whether the peer of socket `fd` speaks for a program in one of this
 /// computer's Terminals (`host::inside`), by this computer's Keeper. A peer
 /// that cannot be told counts as inside.

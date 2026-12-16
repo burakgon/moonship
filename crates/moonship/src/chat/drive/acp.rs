@@ -271,6 +271,7 @@ impl Acp {
                     _ if self.stopping => "stopped",
                     _ => "failed",
                 };
+                let answered = error.is_none();
                 if let Some(error) = error {
                     self.note("bad", &error);
                 } else if how == "failed" {
@@ -281,6 +282,10 @@ impl Acp {
                         _ => "The turn failed.",
                     };
                     self.note("bad", reason);
+                }
+                // An answer to the prompt says it was read; an error, not.
+                if answered {
+                    self.heard();
                 }
                 self.end(how);
             }
@@ -300,14 +305,18 @@ impl Acp {
     }
 
     fn update(&mut self, update: J) {
-        self.heard();
+        // Only its words, thoughts and steps say it read the prompt; what it
+        // tells of its commands, modes or usage may come before (rule 1).
+        if matches!(update.str("sessionUpdate"), Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")) {
+            self.heard();
+        }
         match update.str("sessionUpdate").unwrap_or_default() {
             kind @ ("agent_message_chunk" | "agent_thought_chunk") => {
                 let text = update.get("content").and_then(|c| c.str("text")).unwrap_or_default().to_owned();
                 let thought = kind == "agent_thought_chunk";
                 if self.parts == 0 || (if thought { self.thought.is_none() } else { self.text.is_none() }) {
                     self.parts += 1;
-                    let id = format!("{}-{}-{}", if thought { "th" } else { "tx" }, &self.session[..8.min(self.session.len())], self.parts);
+                    let id = format!("{}-{}-{}", if thought { "th" } else { "tx" }, self.session.chars().filter(char::is_ascii_alphanumeric).take(8).collect::<String>(), self.parts);
                     self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", if thought { "thought" } else { "text" }).with("text", "").with("open", true)));
                     let open = if thought { &mut self.thought } else { &mut self.text };
                     *open = Some((id, String::new()));
@@ -385,7 +394,7 @@ impl Acp {
                         J::obj().with("text", e.str("content").unwrap_or_default()).with("state", state)
                     })
                     .collect();
-                self.events.push(Event::Set(J::obj().with("id", format!("plan-{}", &self.session[..8.min(self.session.len())])).with("kind", "plan").with("steps", J::Arr(steps))));
+                self.events.push(Event::Set(J::obj().with("id", format!("plan-{}", self.session.chars().filter(char::is_ascii_alphanumeric).take(8).collect::<String>())).with("kind", "plan").with("steps", J::Arr(steps))));
             }
             "current_mode_update" => {
                 self.mode = update.str("currentModeId").map(str::to_owned);

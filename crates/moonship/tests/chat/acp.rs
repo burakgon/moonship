@@ -67,6 +67,11 @@ fn a_lost_acp_agent_is_said_and_its_message_is_unsure() {
     let id = send(&mut client, "unsure of it");
     let lost = quiet(&mut client);
     assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure""#), "{lost}");
+    // What it tells of its commands or mode does not say it read a message.
+    client.ask(r#"{"do":"go"}"#);
+    let told = send(&mut client, "commands then gone");
+    let lost = quiet(&mut client);
+    assert!(lost.contains(&format!(r#""id":"{told}","kind":"user""#)) && lost.contains(r#""state":"unsure""#) && !lost.contains(r#""state":"sent""#), "{lost}");
     assert!(lost.contains("Antigravity ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
     client.ask(r#"{"do":"go"}"#);
     send(&mut client, "after that");

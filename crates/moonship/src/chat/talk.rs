@@ -76,6 +76,8 @@ struct Upload {
     bytes: u64,
     got: u64,
     path: std::path::PathBuf,
+    /// A message took it: it is the conversation's from then on.
+    sent: bool,
 }
 
 #[derive(Debug)]
@@ -547,7 +549,10 @@ impl Talk {
                     item.set("state", if end == "failed" || end == "unknown" { "failed" } else { "stopped" });
                     true
                 }
-                Some("ask") if item.str("state") == Some("open") => {
+                // A request still open when the turn is done belongs to work
+                // in the background: its card stays, and is answered like
+                // any other; it goes when the agent cancels it or ends.
+                Some("ask") if item.str("state") == Some("open") && end != "done" => {
                     item.set("state", "gone");
                     true
                 }
@@ -590,7 +595,7 @@ impl Talk {
             .collect()
     }
 
-    fn asks(&self) -> Vec<String> {
+    pub fn asks(&self) -> Vec<String> {
         self.entries
             .iter()
             .filter(|e| e.kind == "ask" && e.item.as_ref().and_then(|i| i.str("state")) == Some("open"))
@@ -987,10 +992,11 @@ impl Talk {
         }
         let mut files = Vec::new();
         for id in ids {
-            let upload = id.as_str().and_then(|id| self.uploads.iter().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
+            let upload = id.as_str().and_then(|id| self.uploads.iter_mut().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
             if upload.got < upload.bytes {
                 return Err(format!("{} is not uploaded whole.", upload.name));
             }
+            upload.sent = true;
             files.push(
                 J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string()),
             );
@@ -1097,6 +1103,14 @@ impl Talk {
         Ok(J::obj())
     }
 
+    /// The program ends: files uploaded for a message that never went are
+    /// let go.
+    pub fn forget_unsent(&mut self) {
+        for upload in self.uploads.drain(..).filter(|u| !u.sent) {
+            let _ = std::fs::remove_file(&upload.path);
+        }
+    }
+
     /// The model, effort or mode the person chose, kept in the journal's
     /// head: a renewal goes on with all three, a reboot with the first two.
     fn chosen(&mut self, id: &'static str, value: &J) {
@@ -1178,7 +1192,7 @@ impl Talk {
         let path = folder.join(format!("{id}-{name}"));
         std::fs::File::create(&path).map_err(io)?;
         let kind = request.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
-        self.uploads.push(Upload { id: id.clone(), name, kind, bytes: bytes as u64, got: 0, path });
+        self.uploads.push(Upload { id: id.clone(), name, kind, bytes: bytes as u64, got: 0, path, sent: false });
         Ok(J::obj().with("file", id))
     }
 

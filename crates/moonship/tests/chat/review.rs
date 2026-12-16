@@ -270,9 +270,10 @@ fn a_plain_ampersand_or_nohup_never_answers_a_card() {
     }
 }
 
-/// An agent that floods its output: does the one loop still answer?
+/// F7: an agent that floods its output: the one loop still answers every
+/// window within 100 ms, and the program holds under 60 MB.
 #[test]
-fn review_a_flooding_agent_and_the_one_loop() {
+fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
     let ms = Moonship::with_agents();
     let flood = STAND_IN.replace("    if ($word eq 'die') { exit 3 }", "    if ($word eq 'die') { exit 3 }\n    if ($word eq 'flood') { my $l = '{\"type\":\"system\",\"subtype\":\"noise\",\"pad\":\"' . ('x' x 4000) . '\"}' . \"\\n\"; print $l while 1 }");
     assert_ne!(flood, STAND_IN);
@@ -287,22 +288,92 @@ fn review_a_flooding_agent_and_the_one_loop() {
     logged(&ms, "turn flood now");
     let program = log(&ms).lines().rev().find_map(|l| l.strip_prefix("parent ")).unwrap().to_owned();
     for round in 0..4 {
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_millis(1000));
         let began = Instant::now();
         let mut socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
         socket.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
         socket.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":0}\n").unwrap();
-        let mut reader = BufReader::new(socket);
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
         let mut line = String::new();
-        let answered = loop {
+        while !line.starts_with(r#"{"ready":true"#) {
             line.clear();
-            match reader.read_line(&mut line) {
-                Ok(n) if n > 0 && line.starts_with(r#"{"ready":true"#) => break true,
-                Ok(n) if n > 0 => continue,
-                _ => break false,
-            }
-        };
-        let rss = Command::new("ps").args(["-o", "rss=", "-p", &program]).output().unwrap();
-        eprintln!("round {round}: hello answered {answered} after {:?}; program RSS {} KB", began.elapsed(), String::from_utf8_lossy(&rss.stdout).trim());
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        let hello = began.elapsed();
+        let asked = Instant::now();
+        socket.write_all(format!("{{\"key\":\"c{round}\",\"do\":\"commands\"}}\n").as_bytes()).unwrap();
+        while !line.contains(&format!(r#""re":"c{round}""#)) {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        let answer = asked.elapsed();
+        let rss: u64 = String::from_utf8_lossy(&Command::new("ps").args(["-o", "rss=", "-p", &program]).output().unwrap().stdout).trim().parse().unwrap();
+        eprintln!("round {round}: hello {hello:?}, a request {answer:?}, {rss} KB");
+        assert!(hello < Duration::from_millis(100) && answer < Duration::from_millis(100), "round {round}: hello {hello:?}, a request {answer:?}");
+        assert!(rss < 60 << 10, "{rss} KB");
     }
+    client.ask(r#"{"do":"stop","hard":true}"#);
+}
+
+/// Asks every 5 ms, on a socket of its own, until told to stop: the longest
+/// a request waited.
+fn longest_wait(ms: &Moonship, id: &str, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<Duration> {
+    let socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
+    std::thread::spawn(move || {
+        let mut socket = socket;
+        socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        socket.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":0}\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        let mut line = String::new();
+        while !line.starts_with(r#"{"ready":true"#) {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        let mut longest = Duration::ZERO;
+        let mut n = 0;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            n += 1;
+            let asked = Instant::now();
+            socket.write_all(format!("{{\"key\":\"w{n}\",\"do\":\"commands\"}}\n").as_bytes()).unwrap();
+            while !line.contains(&format!(r#""re":"w{n}""#)) {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+            }
+            longest = longest.max(asked.elapsed());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        longest
+    })
+}
+
+/// F13: nothing waits in the one loop: through a hard stop of an agent that
+/// takes no notice, a rest, and a change of form and back, every request is
+/// answered at once.
+#[test]
+fn the_loop_waits_for_nothing_at_a_hard_stop_a_rest_and_a_change_of_form() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let (id, mut client, _) = chat_quiet(&ms, 1500);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let measuring = longest_wait(&ms, &id, stop.clone());
+    // A hard stop: TERM, two seconds, KILL.
+    send(&mut client, "hang on");
+    logged(&ms, "took ");
+    client.ask(r#"{"do":"stop"}"#);
+    client.until(|l| l.contains(r#""hard""#));
+    client.ask(r#"{"do":"stop","hard":true}"#);
+    std::thread::sleep(Duration::from_millis(2500));
+    // A rest.
+    send(&mut client, "something");
+    quiet(&mut client);
+    std::thread::sleep(Duration::from_millis(2500));
+    // A change of form and back.
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.ok(&["chat", "form", &id, "chat"]);
+    client.until(|l| l.contains(r#""form":"chat""#));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest = measuring.join().unwrap();
+    eprintln!("the longest a request waited: {longest:?}");
+    assert!(longest < Duration::from_millis(250), "{longest:?}");
 }

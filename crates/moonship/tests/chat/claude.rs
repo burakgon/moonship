@@ -342,3 +342,27 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A request of work in the background, still open when the main turn is
+/// done, keeps its card: the chat says it waits, and the answer goes to
+/// Claude like any other (review F14).
+#[test]
+fn a_request_still_open_when_the_turn_is_done_keeps_its_card_and_is_answered() {
+    let (ms, terminal, mut client) = claude_chat();
+    send(&mut client, "behind the scenes");
+    let lines = client.until(|l| l.contains(r#""end":"done""#));
+    let all = lines.join("\n") + &client.until(|l| l.contains(r#""phase":"asking""#)).join("\n");
+    let card = all.lines().find(|l| l.contains(r#""kind":"ask""#)).unwrap().to_owned();
+    let ask = field(&card, "id").unwrap();
+    // Done, and still asking: the row says what is asked.
+    let row = format!("{terminal}\tblocked\tpermission\tclaude\tRun npm run lint?");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains(&row) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let answered = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    assert!(answered.contains(r#""ok":true"#), "{answered}");
+    let log = logged(&ms, "answer behind ");
+    assert!(log.contains(r#""behavior":"allow""#), "{log}");
+}

@@ -23,6 +23,47 @@ pub fn path(chat: &str) -> Option<PathBuf> {
     Some(folder()?.join(format!("{chat}.jsonl")))
 }
 
+/// How long a conversation is kept after its tab closed.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Lets go of conversations whose tab closed more than 30 days ago, with
+/// their files: never one a program holds (its lock), nor one `saved` names
+/// (the layout kept for a reboot, which may not be brought back yet). The
+/// last line written is when its tab last had it.
+pub fn sweep(saved: &[u8]) {
+    // Programs in Terminals are not told `MOONSHIP_RESTORE`: theirs is the
+    // user's state folder, wherever this program's is.
+    let mut folders: Vec<PathBuf> = folder().into_iter().collect();
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    if let Some(theirs) = state.map(|s| s.join("moonship").join("chats")).filter(|f| !folders.contains(f)) {
+        folders.push(theirs);
+    }
+    for folder in folders {
+        sweep_in(&folder, saved);
+    }
+}
+
+fn sweep_in(folder: &Path, saved: &[u8]) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        if !old || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
+            continue;
+        }
+        // In use: a program has it open.
+        let Ok(file) = File::open(entry.path()) else { continue };
+        if !crate::sys::try_lock(&file).unwrap_or(false) {
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(folder.join(chat));
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 /// A chat's id: 32 hexadecimal digits in lower case.
 pub fn valid(chat: &str) -> bool {
     chat.len() == 32 && chat.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

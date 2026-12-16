@@ -209,3 +209,73 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     let started = log(&ms).lines().rev().find(|l| l.starts_with("argv ")).unwrap().to_owned();
     assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{started}");
 }
+
+/// Linux: what keeps the computer awake while a turn runs lives only as
+/// long as the program does. A chat closed in the middle of a turn leaves
+/// no hold behind (review F10).
+#[test]
+#[cfg(target_os = "linux")]
+fn a_chat_closed_in_a_turn_leaves_nothing_keeping_the_computer_awake() {
+    let ms = stand_in();
+    write_program(&ms.dir.join("bin/systemd-inhibit"), b"#!/bin/sh\necho $$ > \"$HOME/inhibit.pid\"\nshift 4\nexec \"$@\"\n");
+    let (id, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "hang on");
+    logged(&ms, "took ");
+    let pid_file = ms.dir.join("home/inhibit.pid");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !pid_file.exists() {
+        assert!(Instant::now() < deadline, "nothing kept it awake");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let hold = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    assert!(alive(&hold));
+    drop(client);
+    ms.ok(&["close", &id]);
+    gone_within(&hold, 5);
+}
+
+/// A conversation is let go 30 days after its tab closed, with its files;
+/// never while a program has it, nor while the layout kept for a reboot
+/// names its tab (review F13).
+#[test]
+fn a_conversation_goes_thirty_days_after_its_tab_closed_and_never_while_its_tab_stands() {
+    let ms = Moonship::new();
+    let chats = ms.dir.join("home/.local/state/moonship/chats");
+    let journal_of = |terminal: &str| {
+        let (_, first) = Client::hello(&ms, terminal, r#"{"hello":1,"app":"t","last":0}"#);
+        let chat = field(&first[0], "chat").unwrap();
+        (chat.clone(), chats.join(format!("{chat}.jsonl")))
+    };
+    let script = r#"{"after":0,"set":[{"id":"i1","kind":"text","text":"Hello"}]}"#;
+    let closed = super::play(&ms, script);
+    let (closed_chat, closed_journal) = journal_of(&closed);
+    std::fs::create_dir_all(chats.join(&closed_chat)).unwrap();
+    std::fs::write(chats.join(&closed_chat).join("f1-notes.txt"), "kept with it").unwrap();
+    ms.ok(&["close", &closed]);
+    let standing = super::play(&ms, script);
+    let (_, standing_journal) = journal_of(&standing);
+    let saved = super::play(&ms, script);
+    let (_, saved_journal) = journal_of(&saved);
+    let recent = super::play(&ms, script);
+    let (_, recent_journal) = journal_of(&recent);
+    ms.ok(&["close", &recent]);
+    let month_ago = std::time::SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+    for journal in [&closed_journal, &standing_journal, &saved_journal] {
+        std::fs::File::options().append(true).open(journal).unwrap().set_modified(month_ago).unwrap();
+    }
+    // The Core sweeps as it starts: the one with a program and the closed one,
+    // then after a reboot the one the kept layout names.
+    ms.crash_core();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while closed_journal.exists() {
+        assert!(Instant::now() < deadline, "the closed one stayed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!chats.join(&closed_chat).exists());
+    assert!(standing_journal.exists() && recent_journal.exists());
+    ms.reboot();
+    std::fs::File::options().append(true).open(&saved_journal).unwrap().set_modified(month_ago).unwrap();
+    ms.ok(&["layout"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(saved_journal.exists() && standing_journal.exists(), "a tab of the kept layout lost its conversation");
+}

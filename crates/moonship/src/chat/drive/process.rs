@@ -29,9 +29,10 @@ const LINE_MAX: usize = 64 << 20;
 const ERR_KEPT: usize = 4096;
 /// How long an agent has to leave once told to, before it is killed.
 pub const GRACE: Duration = Duration::from_secs(2);
-/// How much of an agent's output is read at one wake: then the clients and
+/// How much of an agent's output is read at one wake (a quarter of a
+/// megabyte, a few milliseconds of work): then the clients and
 /// the timers have their turn, and a full pipe holds the agent back.
-const READ_MAX: usize = 1 << 20;
+const READ_MAX: usize = 256 << 10;
 
 /// An agent told to go: TERM went at once, KILL goes at `until`. Kept here,
 /// so that the program's loop never waits for one to leave.
