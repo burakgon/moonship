@@ -297,7 +297,12 @@ impl Bar {
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {
-            return message.to_owned();
+            // What an agent asks is a sentence, however it writes it.
+            let mut rest = message.chars();
+            return match rest.next() {
+                Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
+                _ => message.to_owned(),
+            };
         }
         match (facts.attention_status(), facts.attention_kind()) {
             // A bell says no more than that.
