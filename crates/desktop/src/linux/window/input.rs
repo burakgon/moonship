@@ -191,7 +191,8 @@ const SCHEME_LIGHT: i32 = 3;
 thread_local! {
     /// What the desktop asks for, read while no Theme here overrides it.
     static SYSTEM_DARK: Cell<Option<bool>> = const { Cell::new(None) };
-    static FORCED: Cell<bool> = const { Cell::new(false) };
+    /// The look a Theme here fixes, dark or not.
+    static FORCED: Cell<Option<bool>> = const { Cell::new(None) };
     static WATCHED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -234,8 +235,37 @@ unsafe fn system_dark(settings: Ptr) -> bool {
     }
 }
 
+/// Asks GTK for a light or a dark look of its own parts, if it was not.
+unsafe fn force(settings: Ptr, dark: bool) {
+    let mut v = Value { kind: 0, data: [0; 2] };
+    unsafe {
+        if has_setting(settings, COLOR_SCHEME) {
+            let wanted = if dark { SCHEME_DARK } else { SCHEME_LIGHT };
+            g_object_get_property(settings, COLOR_SCHEME.as_ptr(), &mut v);
+            if g_value_get_enum(&v) != wanted {
+                g_value_set_enum(&mut v, wanted);
+                g_object_set_property(settings, COLOR_SCHEME.as_ptr(), &v);
+            }
+        } else {
+            g_value_init(&mut v, G_TYPE_BOOLEAN);
+            g_object_get_property(settings, PREFER_DARK.as_ptr(), &mut v);
+            if (g_value_get_boolean(&v) != 0) != dark {
+                g_value_set_boolean(&mut v, dark as i32);
+                g_object_set_property(settings, PREFER_DARK.as_ptr(), &v);
+            }
+        }
+        g_value_unset(&mut v);
+    }
+}
+
 extern "C" fn system_theme_changed(settings: Ptr, _: Ptr, _: Ptr) {
-    if FORCED.get() || current().is_none() {
+    // Chromium shares these settings, and puts in what the desktop prefers
+    // as its first page opens: a Theme here goes before that.
+    if let Some(dark) = FORCED.get() {
+        // SAFETY: the settings this signal is of.
+        return unsafe { force(settings, dark) };
+    }
+    if current().is_none() {
         return;
     }
     let now = unsafe { system_dark(settings) };
@@ -270,7 +300,7 @@ fn settings() -> Ptr {
 /// Whether the desktop is dark, whatever Theme the window was given.
 pub(super) fn dark() -> bool {
     let settings = settings();
-    if !settings.is_null() && !FORCED.get() {
+    if !settings.is_null() && FORCED.get().is_none() {
         SYSTEM_DARK.set(Some(unsafe { system_dark(settings) }));
     }
     SYSTEM_DARK.get().unwrap_or(false)
@@ -283,29 +313,19 @@ pub(super) fn appearance(dark: Option<bool>) {
     if settings.is_null() {
         return;
     }
-    let mut v = Value { kind: 0, data: [0; 2] };
     unsafe {
-        if !FORCED.get() {
+        if FORCED.get().is_none() {
             SYSTEM_DARK.set(Some(system_dark(settings)));
         }
         match dark {
             Some(dark) => {
-                FORCED.set(true);
-                if has_setting(settings, COLOR_SCHEME) {
-                    g_object_get_property(settings, COLOR_SCHEME.as_ptr(), &mut v);
-                    g_value_set_enum(&mut v, if dark { SCHEME_DARK } else { SCHEME_LIGHT });
-                    g_object_set_property(settings, COLOR_SCHEME.as_ptr(), &v);
-                } else {
-                    g_value_init(&mut v, G_TYPE_BOOLEAN);
-                    g_value_set_boolean(&mut v, dark as i32);
-                    g_object_set_property(settings, PREFER_DARK.as_ptr(), &v);
-                }
-                g_value_unset(&mut v);
+                FORCED.set(Some(dark));
+                force(settings, dark);
             }
-            None if FORCED.get() => {
+            None if FORCED.get().is_some() => {
                 let property = if has_setting(settings, COLOR_SCHEME) { COLOR_SCHEME } else { PREFER_DARK };
+                FORCED.set(None);
                 gtk_settings_reset_property(settings, property.as_ptr());
-                FORCED.set(false);
                 let now = system_dark(settings);
                 if SYSTEM_DARK.replace(Some(now)) != Some(now) {
                     emit(Event::Appearance);

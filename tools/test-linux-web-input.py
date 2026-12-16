@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import runpy
 import select
+import shutil
 import socket
 import subprocess as sp
 import sys
@@ -102,7 +103,7 @@ def exercise(cli, home, server, listener):
                XDG_RUNTIME_DIR=str(home), GDK_BACKEND="x11", GDK_SCALE="1", SHELL="/bin/sh")
     env.pop("MOONSHIP_TERMINAL", None)
     env.pop("WAYLAND_DISPLAY", None)
-    (home / "settings").write_text("updates = off\n")
+    (home / "settings").write_text("theme = dark\nupdates = off\n")
     path = str(home / "client.sock")
     url = f"http://127.0.0.1:{server.server_port}/input"
     listener.bind(path)
@@ -132,6 +133,11 @@ def exercise(cli, home, server, listener):
         assert not code, err
         return json.loads(data) if data else None
 
+    def bar():
+        """How bright the header bar's empty left end is, from 0 to 1."""
+        return float(out("import", "-silent", "-window", win, "-crop", "40x8+40+18", "-resize", "1x1!",
+                         "-format", "%[fx:intensity]", "info:"))
+
     def window():
         try:
             return xdo("search", "--onlyvisible", "--pid", app.pid).splitlines()[0]
@@ -153,6 +159,9 @@ def exercise(cli, home, server, listener):
             win = retry(window)
             xdo("windowfocus", "--sync", win)
             assert "libcef.so" not in Path(f"/proc/{app.pid}/maps").read_text()
+            looks = shutil.which("import")
+            if looks:
+                retry(lambda: bar() < .4)
 
             # GTK can resize the grid while mapping the window. Resolve the
             # link in its current position, then observe the visible title
@@ -185,6 +194,11 @@ def exercise(cli, home, server, listener):
             retry(lambda: rect("browser-pane", page))
             time.sleep(1.5)
             check_sandbox(app.pid)
+            # Chromium shares GTK's settings with the window. The desktop of
+            # this display asks for light, the window's Theme for dark.
+            if looks:
+                assert bar() < .4, f"the header bar turned light with the first page: {bar():.2f}"
+                print("The header bar kept the window's Theme")
             if len(sys.argv) == 3:
                 out("magick", "import", "-window", win, str(Path(sys.argv[2]).absolute()))
             # GTK draws a frame and a title bar outside the content. The
