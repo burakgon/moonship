@@ -1579,7 +1579,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       [words addObject:@"picking"];
     if (page.capture.recording)
       [words addObject:@"recording"];
-    else if (page.capture.busy)
+    if (page.capture.busy)
       [words addObject:@"busy"];
     if (page.capture.draft)
       [words addObject:@"draft"];
