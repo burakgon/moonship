@@ -391,7 +391,11 @@ impl Codex {
                 let command = params.str("command").unwrap_or_default().to_owned();
                 item.set("of", "allow");
                 item.set("title", "Run this command?");
-                item.set("code", command.as_str());
+                if command.is_empty() {
+                    item.set("partial", super::PARTIAL);
+                } else {
+                    item.set("code", command.as_str());
+                }
                 if let Some(why) = params.str("reason") {
                     item.set("why", why);
                 }
@@ -410,8 +414,10 @@ impl Codex {
                 if let Some(what) = change.str("what") {
                     item.set("what", what);
                 }
-                if let Some(diff) = change.str("diff").filter(|d| !d.is_empty()) {
-                    item.set("code", diff);
+                match change.str("diff").filter(|d| !d.is_empty()) {
+                    Some(diff) => item.set("code", diff),
+                    // Codex names the change by its item only.
+                    None => item.set("partial", super::PARTIAL),
                 }
                 if let Some(why) = params.str("reason") {
                     item.set("why", why);

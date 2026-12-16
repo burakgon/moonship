@@ -184,11 +184,14 @@ fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
     watcher.until(|l| l.contains(r#""asks":["i4"]"#));
     let exe = ms.dir.join("moonship");
     let exe = exe.to_str().unwrap();
-    // An agent in another Terminal tries to answer the card for the person.
-    let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?")]);
-    ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("exit ")));
+    // An agent in another Terminal tries to answer the card for the person:
+    // the command says no by itself, and the chat, asked without the
+    // Terminal's environment, says no as well.
+    let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?; env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i4 allow; echo done $?")]);
+    ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("done ")));
     let screen = ms.ok(&["read", &agent]);
-    assert!(screen.contains("may read, send and stop") && screen.contains("exit 1"), "{screen}");
+    assert!(screen.contains("Only a person answers this, in a window or on a phone.") && screen.contains("exit 1"), "{screen}");
+    assert!(screen.contains("may read, send and stop") && screen.contains("done 1"), "{screen}");
     // It may send a message, which says who sent it.
     let sender = ms.open(&["sh", "-c", &format!("'{exe}' chat send {id} 'from a program'; echo exit $?")]);
     ms.wait_for_screen(&sender, |rows| rows.iter().any(|r| r.starts_with("exit ")));
@@ -226,6 +229,34 @@ fn a_window_that_stayed_open_across_an_update_still_answers() {
     ms.install_update();
     let answer = window.ask(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
     assert!(answer.contains(r#""ok":true"#), "{answer}");
+}
+
+#[test]
+fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    // From a Terminal, both leave their parents before they speak.
+    let (exe, out) = (ms.dir.join("moonship"), ms.dir.join("orphan"));
+    let (exe, out) = (exe.display(), out.display());
+    let lines = r#"'{"hello":1,"app":"x","last":0}' '{"key":"k1","do":"answer","ask":"i4","choice":"allow"}'"#;
+    let script = format!(
+        "({exe} chat answer {id} i4 allow > {out}.answer 2>&1 &); ({{ printf '%s\\n' {lines}; sleep 3; }} | {exe} chat connect {id} > {out}.connect 2>&1 &); sleep 5"
+    );
+    ms.open(&["sh", "-c", &script]);
+    let read = |name: &str| std::fs::read_to_string(format!("{out}.{name}")).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !read("answer").contains("Only a person answers this") || !read("connect").contains(r#""re":"k1""#) {
+        assert!(Instant::now() < deadline, "{} {}", read("answer"), read("connect"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let connect = read("connect");
+    let answer = connect.lines().find(|l| l.contains(r#""re":"k1""#)).unwrap();
+    assert!(answer.contains("may read, send and stop"), "{answer}");
+    // The card waits for a person still.
+    let held = ms.ok(&["chat", "read", &id, "--json"]);
+    assert!(held.contains(r#""state":"open""#) && !held.contains(r#""state":"answered""#), "{held}");
 }
 
 #[test]

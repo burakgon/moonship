@@ -9,6 +9,9 @@ pub mod codex;
 pub mod pi;
 pub mod process;
 
+/// What a card says when the agent gave only part of what it asks to do.
+pub const PARTIAL: &str = "The agent does not say more.";
+
 use super::js::J;
 use std::os::fd::RawFd;
 use std::time::Instant;

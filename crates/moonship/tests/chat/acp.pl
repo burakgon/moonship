@@ -60,6 +60,15 @@ while (defined(my $in = take())) {
             update({ sessionUpdate => 'tool_call', toolCallId => 'call_2', title => 'src/a.rs', kind => 'edit', status => 'completed', content => [{ type => 'diff', path => "$ENV{PWD}/src/a.rs", oldText => "a\n", newText => "b\nc\n" }] }) if $ok;
             chunk('Finished.');
             out({ id => $id, result => { stopReason => 'end_turn' } });
+        } elsif ($word eq 'titled') {
+            # A command named only in the call's title, as an agent may.
+            my $outcome = permission({ toolCallId => 'call_t', title => 'cargo bench --quick', kind => 'execute', status => 'pending' });
+            chunk('Finished.');
+            out({ id => $id, result => { stopReason => 'end_turn' } });
+        } elsif ($word eq 'edits') {
+            my $outcome = permission({ toolCallId => 'call_e', title => 'src/a.rs', kind => 'edit', status => 'pending', content => [{ type => 'diff', path => "$ENV{PWD}/src/a.rs", oldText => "a\n", newText => "b\n" }] });
+            chunk('Finished.');
+            out({ id => $id, result => { stopReason => 'end_turn' } });
         } elsif ($word eq 'wait') {
             chunk('Working');
             my $call = { toolCallId => 'call_w', title => 'sleep 60', kind => 'execute', status => 'pending', rawInput => { command => 'sleep 60' } };

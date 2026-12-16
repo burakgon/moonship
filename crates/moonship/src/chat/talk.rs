@@ -1096,9 +1096,19 @@ impl Talk {
     }
 }
 
-/// An item as a client is sent it: the end of a command's output, and a
-/// diff of at most 64 KB. `{"do":"item"}` gives it whole.
+/// An item as a client is sent it: the end of a command's output, a diff
+/// of at most 64 KB, and of a card what it asks to do as its beginning,
+/// with `"cut":true`, past 64 KB. `{"do":"item"}` gives it whole.
 pub fn wire(item: &J) -> J {
+    if item.str("kind") == Some("ask") {
+        let Some(code) = item.str("code").filter(|code| code.len() > DIFF_SHOWN) else { return item.clone() };
+        let mut end = DIFF_SHOWN;
+        while !code.is_char_boundary(end) {
+            end -= 1;
+        }
+        let begun = code[..end].to_owned();
+        return item.clone().with("code", begun).with("cut", true);
+    }
     if item.str("kind") != Some("step") {
         return item.clone();
     }
@@ -1358,5 +1368,19 @@ mod tests {
         assert_eq!(item.str("out").unwrap().len(), OUT_SHOWN);
         assert_eq!(item.num("cut"), Some(6000.0 - OUT_SHOWN as f64));
         assert_eq!(t.item("i2").unwrap().str("out").unwrap().len(), 6000);
+    }
+
+    #[test]
+    fn a_card_goes_whole_and_one_too_long_goes_as_its_beginning_cut() {
+        let short = request(r#"{"id":"i1","kind":"ask","of":"allow","title":"Run this command?","code":"cargo bench","state":"open"}"#);
+        assert_eq!(wire(&short), short);
+        let long = "x".repeat(DIFF_SHOWN + 10);
+        let card = short.clone().with("code", long.as_str());
+        let sent = wire(&card);
+        assert_eq!(sent.str("code").map(str::len), Some(DIFF_SHOWN));
+        assert_eq!(sent.get("cut"), Some(&J::Bool(true)));
+        let mut t = talk("whole");
+        t.put(card.clone());
+        assert_eq!(t.item("i1").and_then(|i| i.str("code").map(str::len)), Some(long.len()));
     }
 }

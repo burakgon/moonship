@@ -458,6 +458,19 @@ impl Host {
                 }
                 continue;
             };
+            // A client that speaks for a program in a Terminal says so, as
+            // `moonship chat connect` does there: from then on it may only
+            // read, send and stop. Nothing makes one a person's again.
+            let mut who = who;
+            if value.flag("inside") {
+                if let Some(client) = self.clients.get_mut(&fd) {
+                    client.who.inside = true;
+                }
+                who.inside = true;
+                if value.get("hello").is_none() && value.get("do").is_none() {
+                    continue;
+                }
+            }
             if ready {
                 let answer = if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     self.form(&value)

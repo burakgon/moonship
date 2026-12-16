@@ -678,22 +678,14 @@ impl Claude {
                 "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
                 "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
                 "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), edit_preview(&input), input.str("file_path").map(|p| self.relative(p))),
-                "Write" => ("Write this file?".to_owned(), None, input.str("file_path").map(|p| self.relative(p))),
-                "NotebookEdit" => ("Edit this notebook?".to_owned(), None, input.str("notebook_path").map(|p| self.relative(p))),
+                "Write" => ("Write this file?".to_owned(), input.str("content").map(str::to_owned), input.str("file_path").map(|p| self.relative(p))),
+                "NotebookEdit" => ("Edit this notebook?".to_owned(), input.str("new_source").map(str::to_owned), input.str("notebook_path").map(|p| self.relative(p))),
                 "WebFetch" => ("Fetch this page?".to_owned(), None, input.str("url").map(str::to_owned)),
                 "WebSearch" => ("Search the web?".to_owned(), None, input.str("query").map(str::to_owned)),
                 _ => {
+                    // Whatever the tool is given, whole.
                     let name = request.str("display_name").unwrap_or(&tool).to_owned();
-                    let mut shown = input.text();
-                    if shown.len() > 2000 {
-                        let mut end = 2000;
-                        while !shown.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        shown.truncate(end);
-                        shown.push('…');
-                    }
-                    (format!("Allow {name}?"), Some(shown), None)
+                    (format!("Allow {name}?"), Some(input.text()), None)
                 }
             };
             item.set("title", title);

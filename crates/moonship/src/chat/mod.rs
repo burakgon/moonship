@@ -132,10 +132,16 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
-        ["form", id, form @ ("terminal" | "chat")] => simple(id, J::obj().with("do", "form").with("form", *form)),
+        ["form", id, form @ ("terminal" | "chat")] => {
+            person()?;
+            simple(id, J::obj().with("do", "form").with("form", *form))
+        }
         ["continue", id] => continue_as_chat(id),
         ["connect", id] => relay(id).map(|()| 0),
-        ["answer", id, ask, choice] => answer(id, ask, choice),
+        ["answer", id, ask, choice] => {
+            person()?;
+            answer(id, ask, choice)
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -407,11 +413,25 @@ pub fn bridge(mut channel: UnixStream, terminal: u32) {
     });
 }
 
+/// Whether this command runs in a Terminal, or below an agent of a chat:
+/// both say so in what every process they start inherits.
+fn in_terminal() -> bool {
+    std::env::var_os("MOONSHIP_TERMINAL").is_some() || std::env::var_os(drive::process::MARK).is_some()
+}
+
+/// Answers, a change of form: a person's, never a program's in a Terminal.
+fn person() -> Result<(), String> {
+    if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
+}
+
 /// `moonship chat connect ID`: the chat's lines on standard input and output,
 /// for a script that speaks them itself, as `nc -U` would, here or over a
-/// Bridge.
+/// Bridge. In a Terminal it tells the chat so first.
 fn relay(id: &str) -> Result<(), String> {
-    let stream = stream(id)?;
+    let mut stream = stream(id)?;
+    if in_terminal() {
+        stream.write_all(b"{\"inside\":true}\n").map_err(|e| e.to_string())?;
+    }
     let (mut from, mut to) = (stream.try_clone().map_err(|e| e.to_string())?, stream);
     let up = std::thread::spawn(move || {
         pump(&mut std::io::stdin().lock(), &mut to);
