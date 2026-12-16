@@ -1,5 +1,30 @@
 # Moonship release notes
 
+## 0.16.0 · 2026-12-16
+
+### Start a task from one button
+
+- Choose New workspace in the sidebar, type a name and press Return. The task gets its own branch, folder and terminal. You don’t have to wait while Moonship reads the branches.
+- Change the project, the starting point or the program in the same form. A new workspace starts from the project’s default branch, such as main, whatever is checked out. Use the + on a workspace to go on from its branch.
+- Work on the same files in separate terminals. Choose This folder under Start from. That also works in a folder without Git.
+- A workspace keeps the name you type. In 0.15, the sidebar showed the branch made from it, such as ms/better-search.
+- Press Escape while a workspace is being made and carry on with something else. The button then says Creating…, or Not created if it failed. Choose it to see the form again.
+- The new terminal has the size of your window from the start, and what you type early goes there.
+
+### Find your way
+
+- Quick open also finds commands. Type “new workspace” or “theme”, for example. Terminals and projects still come first.
+- In a narrow window, a button names the project in front. The one beside it makes a new workspace.
+- In the sidebar, terminals stand under the workspace they belong to. An agent’s name no longer shortens the title of its work.
+- The Board calls the main folder of a project by the project’s name. Before, every project had a card called “main”.
+
+### Updating
+
+- This is a desktop update. Keep using 0.15.8 on iPhone, iPad and Android.
+- Update Moonship on your other computers too. Until then, new workspaces there start from the branch that is checked out, go by their branch and can’t share a folder.
+- If you go back to 0.15, workspaces go by their branches again and those that share a folder aren’t listed. Their terminals keep running in the folder’s own workspace.
+- Coming from 0.15.8? Read about 0.15.9 and 0.15.10 below. Tools now leave your open file or review as it was, and the text keys you know work in every field.
+
 ## 0.15.10 · 2026-12-16
 
 ### Type as you do everywhere

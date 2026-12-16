@@ -8,6 +8,10 @@ use crate::app::{
     renderer::Align,
 };
 
+/// What the button for a new workspace says where its whole label has no
+/// room.
+pub(super) const SHORT: &str = "Workspace";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Agents,
@@ -250,8 +254,10 @@ impl Bar {
                 let dropdown = Rect { x: to - px(29.), y: px(72.), width: px(29.), height: px(30.) };
                 push(NewWorkspace, Rect { x: start, width: dropdown.x - start, ..dropdown });
                 push(Workspaces, dropdown);
-                push(AddFolder, Rect { x: to - px(65.), width: px(65.), ..button(1) });
-                push(TerminalList, Rect { x: to - px(93.), ..button(1) });
+                // A narrow list leaves the word away.
+                let open = px(if side >= px(240.) { 65. } else { 26. });
+                push(AddFolder, Rect { x: to - open, width: open, ..button(1) });
+                push(TerminalList, Rect { x: to - open - px(28.), ..button(1) });
             } else {
                 push(AddFolder, button(1));
                 push(NewWorkspace, button(2));
@@ -311,8 +317,9 @@ impl Bar {
             p.fill(rail, 0., tint(c.window, 255));
             p.fill(Rect { x: rail.width - line, width: line, ..rail }, 0., c.rule);
             let start = rail.width + px(12.);
+            let end = self.side() - px(if self.side() >= px(240.) { 105. } else { 66. });
             p.text(
-                Rect { x: start, y: self.list_top() - px(30.), width: self.side() - px(105.) - start, height: px(26.) },
+                Rect { x: start, y: self.list_top() - px(30.), width: end - start, height: px(26.) },
                 if self.project_mode() { "Projects" } else { "Terminals" },
                 Style::Caption,
                 Align::Start,
@@ -346,7 +353,9 @@ impl Bar {
                 let (icon, label) = self.creation();
                 let (mark, ink) = self.creation_inks(theme);
                 p.icon(Rect { x: r.x + px(4.), width: px(24.), ..r }, icon, mark);
-                p.text(Rect { x: r.x + px(31.), width: r.width - px(33.), ..r }, label, Style::Title, Align::Start, ink);
+                let text = Rect { x: r.x + px(31.), width: r.width - px(33.), ..r };
+                let label = if label == tool.label() && self.create > text.width { SHORT } else { label };
+                p.text(text, label, Style::Title, Align::Start, ink);
                 continue;
             }
             let active = if matches!(tool,Tool::Files|Tool::Servers|Tool::Ports|Tool::Changes) && self.inspector().is_some()
@@ -378,7 +387,7 @@ impl Bar {
                 p.find(r, "Quick open", key, ink);
                 continue;
             }
-            if actions && tool == Tool::AddFolder {
+            if actions && tool == Tool::AddFolder && r.width > px(26.) {
                 p.icon(Rect { width: px(24.), ..r }, tool.icon(), ink);
                 p.text(Rect { x: r.x + px(25.), width: r.width - px(25.), ..r }, "Open", Style::Caption, Align::Start, ink);
                 continue;
@@ -460,6 +469,46 @@ impl Bar {
             "error" => "Review the error",
             "idle" => "Stopped",
             _ => message,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{glyphs::Glyphs, sidebar::Shared};
+    use desktop::font::Font;
+
+    #[test]
+    fn the_head_of_the_list_is_written_whole_at_every_width() {
+        for scale in [1., 2.] {
+            let mut glyphs = Glyphs::new(Font::monospaced(13.).expect("monospaced font"), scale);
+            let mut bar = Bar::new(Shared::default());
+            bar.projects.preview([(1, 1, "/Code/Orbit".to_owned())].into_iter());
+            bar.projects.ready = true;
+            for width in 220..=360 {
+                bar.width = width as f64;
+                bar.lay_out(((1200. * scale) as usize, (760. * scale) as usize), scale);
+                bar.measure(&mut glyphs);
+                let mut marks = Vec::new();
+                bar.navigation_marks(&Theme::named("dark").unwrap(), &mut marks);
+                let mut said = Vec::new();
+                for mark in &marks {
+                    if let Mark::Label { text, style, x, y, width: room, .. } = mark
+                        && *x < bar.side()
+                        && *y < bar.list_top()
+                    {
+                        said.push(text.as_ref());
+                        assert!(glyphs.measured(text, *style) <= i32::from(*room), "{text} is cut at {width} points");
+                    }
+                }
+                // All of it at the width a list starts with.
+                if width == 260 {
+                    for label in ["Projects", "Quick open", "New workspace", "Open"] {
+                        assert!(said.contains(&label), "{said:?}");
+                    }
+                }
+            }
         }
     }
 }

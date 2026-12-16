@@ -552,6 +552,10 @@ pub struct Bar {
     /// How wide each Status's name is written, in pixels: idle, working,
     /// blocked, done, error.
     words: [i32; 5],
+    /// And the button for a new workspace, in full.
+    create: i32,
+    /// How wide a letter is on average where a row tells what an agent does.
+    letter: f64,
     /// A notice uses the slot that normally shows the installed release.
     update: Option<(&'static str, String, bool)>,
 }
@@ -617,6 +621,8 @@ impl Bar {
             numbered: HashSet::new(),
             measured: false,
             words: [0; 5],
+            create: 0,
+            letter: 6.1,
             update: None,
         }
     }
@@ -660,6 +666,8 @@ impl Bar {
             for (word, name) in self.words.iter_mut().zip(STATUS_LABELS) {
                 *word = (glyphs.width(name, Style::Note) * self.scale).ceil() as i32;
             }
+            self.create = (glyphs.width(Tool::NewWorkspace.label(), Style::Title) * self.scale).ceil() as i32;
+            self.letter = activity::letter(glyphs);
         }
         let facts = &self.facts;
         self.folders.retain(|id, _| facts.get(id).is_some_and(|facts| !facts.folder.is_empty()));

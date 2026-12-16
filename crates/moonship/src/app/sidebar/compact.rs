@@ -108,7 +108,7 @@ impl Bar {
         }
         p.icon(Rect { width: p.px(27.), ..at }, icon, mark);
         let text = Rect { x: at.x + p.px(26.), width: at.width - p.px(28.), ..at };
-        let label = if label == Tool::NewWorkspace.label() { "Workspace" } else { label };
+        let label = if label == Tool::NewWorkspace.label() { super::navigation::SHORT } else { label };
         p.text(text, label, Style::Message, Align::Start, ink);
     }
 

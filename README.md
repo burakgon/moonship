@@ -174,7 +174,7 @@ default branch. Files you haven’t committed stay where they are. Before you
 create it, you can take another project, another starting branch or an
 installed agent. The form shows the new branch and folder.
 
-![One project with three workspaces](docs/images/workspaces.png)
+![The form for a new workspace, beside a project that has three](docs/images/workspaces.png)
 
 - Choose the **+** on a workspace to go on from its branch.
 - To work on the same files in separate terminals, choose **This folder**

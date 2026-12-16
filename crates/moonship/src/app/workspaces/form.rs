@@ -54,6 +54,7 @@ impl Workspaces {
             Err(_) if self.title.value.trim().is_empty() => ("Use a few words to name this task.".into(), false),
             Err(issue) => (issue.message().into(), true),
             Ok(_) if sharing => ("Separate terminals, shared files.".into(), false),
+            Ok(_) if self.project.is_none() && !reading => (String::new(), false),
             Ok(_) => (format!("New branch  ·  ms/{name}"), false),
         };
         let ink = |wrong| if wrong { c.status[4] } else { c.secondary };
@@ -94,7 +95,9 @@ impl Workspaces {
             .or_else(|| program.is_none().then_some(Issue::Unavailable))
             .or_else(|| (!sharing && matches!(start, Some(None))).then_some(Issue::Changed));
         let task = source.and_then(|source| source.task.as_ref());
+        let older = format!("Without Git, this needs a newer Moonship on {}.", visible(self.connection.name()));
         let words = match (issue, task) {
+            (Some(Issue::Old), _) if self.connection.remote() && source.is_some_and(|source| !source.git) => &older,
             (Some(Issue::Changed), _) if matches!(start, Some(None)) => {
                 "This branch is no longer available. Choose another."
             }

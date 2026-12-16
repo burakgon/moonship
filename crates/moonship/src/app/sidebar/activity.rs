@@ -2,6 +2,7 @@
 //! only a title. Its status, question and agent come from reported facts.
 use super::*;
 use crate::app::card::Paint;
+use crate::app::glyphs::Glyphs;
 use crate::app::projects::{cells, project_name};
 
 #[derive(PartialEq, Eq)]
@@ -127,7 +128,8 @@ impl Bar {
             ("done", _) => "Done",
             _ => "Idle",
         };
-        if !tab.title.eq_ignore_ascii_case(app) {
+        // "Claude Code" and "Codex review" say it already.
+        if !tab.title.split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case(app)) {
             tab.agent = app.to_owned();
         }
         let message = self
@@ -170,6 +172,23 @@ pub(super) fn status_icon(
     }
 }
 
+/// How a Terminal's row is drawn under the row it belongs to.
+pub(super) struct Look {
+    /// Where its icon stands, further in than the one of that row.
+    pub lead: f64,
+    /// How wide a letter of its second line is on average.
+    pub letter: f64,
+    pub selected: bool,
+    pub hover: bool,
+    pub spin: u8,
+}
+
+/// The fonts of Linux are wider than the one of the Mac, or narrower.
+pub(super) fn letter(glyphs: &mut Glyphs) -> f64 {
+    let typical = "Needs approval";
+    glyphs.width(typical, Style::Note) / typical.len() as f64
+}
+
 impl TabSummary {
     pub fn height(&self) -> f64 {
         if self.detail.is_empty() { 25. } else { 41. }
@@ -183,9 +202,8 @@ impl TabSummary {
             .join(" · ")
     }
 
-    /// Its icon stands `lead` from the left, further in than the icon of
-    /// the workspace it belongs to.
-    pub fn draw(&self, r: Rect, lead: f64, theme: &Theme, p: &mut Paint<'_, '_>, (selected, hover): (bool, bool), spin: u8) {
+    pub fn draw(&self, r: Rect, look: &Look, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let Look { lead, letter, selected, hover, spin } = *look;
         let c = &theme.chrome;
         let scale = p.scale;
         let px = |n: f64| (n * scale).round() as i32;
@@ -209,12 +227,12 @@ impl TabSummary {
         p.icon(slot, icon, ink);
         // The agent is named where neither what it does nor its title has
         // to be cut for that.
-        let width = px(6.5 * cells(&self.agent) as f64 + 8.);
-        let fits = |line: Rect, text: &str, cell: f64| px(cell * cells(text) as f64) + width <= line.width;
-        let line = if fits(below, &self.detail, 6.1) {
+        let width = px(letter * 1.07 * cells(&self.agent) as f64 + 8.);
+        let fits = |line: Rect, text: &str, letter: f64| px(letter * cells(text) as f64) + width <= line.width;
+        let line = if fits(below, &self.detail, letter) {
             Some(&mut below)
         } else {
-            Some(&mut title).filter(|line| fits(**line, &self.title, 6.9))
+            Some(&mut title).filter(|line| fits(**line, &self.title, letter * 1.13))
         };
         if let Some(line) = line.filter(|_| !self.agent.is_empty()) {
             line.width -= width;
@@ -280,14 +298,14 @@ pub(super) fn project_caption(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::glyphs::Glyphs;
     use desktop::font::Font;
 
     #[test]
     fn an_agent_is_named_where_nothing_is_cut_for_it() {
         let mut glyphs = Glyphs::new(Font::monospaced(13.).expect("monospaced font"), 1.);
-        // What is drawn, from the top: each text with its line, and whether
-        // it is cut.
+        let letter = letter(&mut glyphs);
+        // What is drawn: each text, whether it is on the second line, and
+        // whether it is cut.
         let mut drawn = |title: &str, agent: &str, detail: &str, lead: f64| {
             let tab = TabSummary {
                 id: 1,
@@ -300,40 +318,40 @@ mod tests {
             };
             let mut marks = Vec::new();
             let r = Rect { x: 0, y: 0, width: 200, height: 41 };
-            tab.draw(r, lead, &Theme::named("dark").unwrap(), &mut Paint { marks: &mut marks, scale: 1. }, (false, false), 0);
-            let mut texts: Vec<_> = marks
+            let look = Look { lead, letter, selected: false, hover: false, spin: 0 };
+            tab.draw(r, &look, &Theme::named("dark").unwrap(), &mut Paint { marks: &mut marks, scale: 1. });
+            marks
                 .iter()
                 .filter_map(|mark| match mark {
                     Mark::Label { text, style, x, y, width, .. } => {
                         let width = i32::from(*width);
                         assert!(x + width <= r.width);
-                        Some((*y > 22, *x, text.to_string(), glyphs.measured(text, *style) > width))
+                        Some((text.to_string(), *y > 22, glyphs.measured(text, *style) > width))
                     }
                     _ => None,
                 })
-                .collect();
-            texts.sort();
-            texts.into_iter().map(|(below, _, text, cut)| (below, text, cut)).collect::<Vec<_>>()
+                .collect::<Vec<_>>()
         };
-        let whole = |below: bool, text: &str| (below, text.to_owned(), false);
         let long = "Which database should the tests use?";
-        let cut = (true, long.to_owned(), true);
-        assert_eq!(drawn("Skip idle frames", "Claude", "Needs approval", 44.), [
-            whole(false, "Skip idle frames"),
-            whole(true, "Needs approval"),
-            whole(true, "Claude"),
-        ]);
-        assert_eq!(drawn("Login", "Claude", long, 44.), [whole(false, "Login"), whole(false, "Claude"), cut.clone()]);
-        assert_eq!(drawn("Skip idle frames", "Claude", long, 44.), [whole(false, "Skip idle frames"), cut]);
-
         for agent in ["Claude", "Codex", "OpenCode", "Pi", "Antigravity", "Chat", "Agent"] {
-            for detail in ["Running", "Needs approval", "Needs input", "Sign in", "Done", "Error", "Exited", "Idle"] {
-                for lead in [24.5, 36., 44.] {
-                    let texts = drawn("Login", agent, detail, lead);
-                    assert_eq!(texts.len(), 3, "{texts:?}");
-                    assert!(texts.iter().all(|(_, _, cut)| !cut), "{texts:?}");
+            for detail in ["Running", "Needs approval", "Needs input", "Sign in", "Done", "Error", "Exited", "Idle", long] {
+                for title in ["Login", "Skip idle frames"] {
+                    for lead in [24.5, 36., 44.] {
+                        let texts = drawn(title, agent, detail, lead);
+                        let Some(named) = texts.iter().find(|(text, ..)| text == agent) else {
+                            assert!(title != "Login" && detail.len() > 7, "{agent} is missing: {texts:?}");
+                            continue;
+                        };
+                        assert!(texts.iter().all(|(_, below, cut)| *below != named.1 || !cut), "{texts:?}");
+                    }
                 }
             }
+        }
+        if cfg!(target_os = "macos") {
+            let place = |texts: Vec<(String, bool, bool)>| texts.into_iter().find(|(text, ..)| text == "Claude").map(|(_, below, _)| below);
+            assert_eq!(place(drawn("Skip idle frames", "Claude", "Needs approval", 44.)), Some(true));
+            assert_eq!(place(drawn("Login", "Claude", long, 44.)), Some(false));
+            assert_eq!(place(drawn("Skip idle frames", "Claude", long, 44.)), None);
         }
     }
 }

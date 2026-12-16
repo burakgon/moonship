@@ -380,9 +380,14 @@ impl Bar {
                 continue;
             }
             if let Kind::Terminal(id) = row.kind {
-                let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-                let lit = (self.selection() == Some(id), hover);
-                self.tab_summary(id).draw(r, lead, theme, &mut p, lit, self.spin);
+                let look = super::activity::Look {
+                    lead,
+                    letter: self.letter,
+                    selected: self.selection() == Some(id),
+                    hover: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+                    spin: self.spin,
+                };
+                self.tab_summary(id).draw(r, &look, theme, &mut p);
                 continue;
             }
             let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
