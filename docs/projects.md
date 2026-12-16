@@ -73,35 +73,56 @@ If you also edited a file, saving the file leaves the reply unsent.
 
 ## Start a workspace
 
-On desktop, hover over a Git project or workspace in Projects and choose
-**New workspace**. You can also select a card on the Workspace board and
-choose **New workspace**. A project starts from its saved main checkout
-when available. A workspace starts from its own checkout. Both work after
-you close the last Terminal or change a shell’s directory.
+A workspace gives a task its own name and Terminals. In a Git repository it
+usually gets its own branch and folder as well.
 
-Check the computer, name and **Start from** branch. **Open with** offers a
-Terminal or an installed interactive agent on that computer. You can type
-over the suggested name and see the branch and destination before starting.
-Press ⌘Return on Mac or Ctrl+Enter on Linux to create and open the workspace.
-Escape before submitting leaves the project untouched. For an empty Git
-repository, make the first commit and choose **Refresh**. Folders without
-Git can still open Terminals and appear on the board.
+On desktop, choose **New workspace** in the Sidebar. The form opens for the
+project of the Terminal in front, or else for the one you used last. Use the
+**+** on another project to start there. You also find **New workspace** on the
+Workspace board, in the File menu, behind the **+** beside the tabs and in
+Quick open.
+
+- **Workspace name.** Type over the suggestion. The line under it shows the
+  branch the workspace gets, and the form shows its folder.
+- **Project.** Take another project, or choose **Open folder…** to add one on
+  the same computer. The name and the program you chose stay.
+- **Start from.** A new workspace starts from the project’s default branch.
+  That is the branch the repository was cloned at, or else `main`, `master` or
+  the one checked out in the project’s folder.
+  If the copy from `origin` has all the local commits and newer ones, the
+  workspace starts from that copy. Moonship doesn’t fetch. Run `git fetch`
+  first if you need the latest commits. The **+** on a workspace with a branch
+  of its own goes on from that branch.
+- **This folder.** Choose it under **Start from** for a task with its own
+  Terminals and the same files. It makes no branch, and edits land in the
+  folder. It is the only choice in a folder without Git, or before a
+  repository’s first commit.
+- **Open with.** Choose a Terminal or an installed interactive agent on that
+  computer. The form suggests the one you chose last in this window.
+
+Press Return in the name, ⌘Return on Mac or Ctrl+Enter on Linux anywhere in
+the form, or choose **Create workspace**. You can do that while Moonship still
+reads the branches. Escape goes back one step and, before you create anything,
+leaves the project untouched. Once the workspace is being made, Escape only
+puts the form away. The button then says **Creating…**, or **Not created** if
+it failed. Choose it to see the form again.
 
 ```sh
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Improve search"
+moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship --on studio projects bases WORKSPACE
 moonship --on studio projects create WORKSPACE "Index cleanup" --base KEY --agent codex --link 'owner/repo#12'
 ```
 
-`bases` lists the available starting points and interactive agents. Use a
-`key` from this computer’s report in place of `KEY`. If the branch moves,
-read the list again and review the new starting point. The desktop form
-keeps the name, branch and program you chose when you refresh. If the
-branch or program is gone, choose a replacement. Without `--base`,
-Moonship uses the selected checkout’s current commit. Without `--agent`,
-it opens a shell. A successful `create` returns the new Terminal number in
-`terminal`.
+`share` starts a workspace in the same folder. `bases` lists the available
+starting points and interactive agents. Use a `key` from this computer’s
+report in place of `KEY`. If the branch moves, read the list again and review
+the new starting point. The desktop form keeps the name, branch and program
+you chose when you refresh. If the branch or program is gone, choose a
+replacement. Without `--base`, `create` uses the selected checkout’s current
+commit. Without `--agent`, both open a shell. Both return the new Terminal
+number in `terminal`.
 
 Moonship creates a branch such as `ms/improve-search` and a separate worktree
 under `~/Moonship Workspaces` on the selected computer. Your uncommitted edits
@@ -109,6 +130,10 @@ stay in the original checkout. Moonship keeps existing branches, folders and
 saved cards. If opening the Terminal fails after creation, open the saved
 workspace again from Projects. After a lost connection, check Projects and
 `git worktree list` before retrying.
+
+A connected computer with an earlier Moonship starts from the branch of the
+selected checkout, calls the workspace by its new branch and can’t share a
+folder. Update Moonship there for the rest.
 
 ## Board and GitHub Tasks
 
@@ -287,6 +312,12 @@ Workspace IDs, bot IDs, receipts and Terminal numbers belong to that host.
 
 The Core writes private files beside Restore in `$XDG_STATE_HOME/moonship`
 or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
-and 64 bots within 1 MiB. A separate file per bot retains the most recent
-64 turns within 256 KiB. The user account and connected clients can read
-these instructions and messages. Keep secrets out of them.
+and 64 bots within 1 MiB. `restore.projects.names` holds the names you gave
+workspaces, and the workspaces that share a folder, with their bots. A separate
+file per bot retains the most recent 64 turns within 256 KiB. The user account
+and connected clients can read these instructions and messages. Keep secrets
+out of them.
+
+Versions before 0.16 don’t read `restore.projects.names`. If you go back to
+one, it calls a workspace by its branch and leaves out those that share a
+folder. Their open Terminals then belong to the folder’s own workspace.

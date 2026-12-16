@@ -49,6 +49,7 @@ one project heading. The computer’s name stays with the project.
 - **Find your way back.** Search **Quick open** with ⌘P on Mac or
   Ctrl+Shift+O on Linux. Type a computer and folder, branch or terminal name.
   If an agent is waiting, you can also search for words in its question.
+  Type a command such as `new workspace` or `theme` to run it from there.
   When two terminals share an automatic title in a workspace or split,
   the sidebar and tabs show their numbers. Type `#12` in Quick open
   to find terminal 12. In a split, the short mark on the active header
@@ -167,24 +168,28 @@ Moonship refreshes its installed skill on app updates and at launch. It preserve
 
 ### Work on two tasks at once
 
-Click the stacked layers beside **Projects** or choose **Project → Workspaces**
-(⌥⌘J on Mac, Ctrl+Alt+Shift+J on Linux). Find a branch, folder or
-terminal on the active computer. Choose **Switch** for a running
-terminal or **Open** for a folder. The **…** menu lists all sessions
-in that checkout and lets you start another one.
+Choose **New workspace** in the Sidebar, type a name and press Return. The
+task gets its own branch, folder and terminal, starting from the project’s
+default branch. Files you haven’t committed stay where they are. Before you
+create it, you can take another project, another starting branch or an
+installed agent. The form shows the new branch and folder.
 
 ![One project with three workspaces](docs/images/workspaces.png)
 
-Choose **New workspace**, name the task, and check the starting branch.
-Moonship shows the new branch and folder before you create them. Choose
-a terminal or an installed agent. Git creates a worktree from the selected
-commit in `~/Moonship Workspaces` on that computer. Files you haven’t
-committed stay in the original checkout. Closing the terminal keeps the
-folder and branch.
+- Choose the **+** on a workspace to go on from its branch.
+- To work on the same files in separate terminals, choose **This folder**
+  under **Start from**. That works without Git too.
+- Git creates the worktree in `~/Moonship Workspaces` on that computer.
+  Closing the terminal keeps the folder and branch.
+- The arrow beside **New workspace** lists the branches, folders and
+  terminals of the project in front (⌥⌘J on Mac, Ctrl+Alt+Shift+J on
+  Linux). Choose **Switch** for a running terminal or **Open** for a
+  folder. The **…** menu lists all sessions in that checkout.
+- For a different project, use **Open folder** (⌥⌘O on Mac,
+  Ctrl+Alt+Shift+O on Linux). Start at Home or the current terminal.
 
-For a different project, use **Open Folder** (⌥⌘O on Mac,
-Ctrl+Alt+Shift+O on Linux). Start at Home or the current terminal.
-Update Moonship on the host computer to use this over a remote connection.
+[More about workspaces](docs/projects.md#start-a-workspace). Update Moonship
+on the host computer to use all of this over a remote connection.
 
 ### Open a project file
 
@@ -380,9 +385,9 @@ own account and may incur charges. Send only the context it needs.
 
 ## Find a terminal or a command
 
-Press **⇧⌘P** on Mac or **Ctrl+Shift+P** on Linux to open the command palette. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. ⌘↑ and ⌘↓ go to the first and last, as Ctrl+Home and Ctrl+End do on Linux. Escape dismisses the palette.
+**⌘P** on macOS or **Ctrl+Shift+O** on Linux opens **Quick open**. It searches terminals and saved workspaces across connected computers, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Commands such as `new workspace` come after the places that match. Search for `browser` to find open browser panes.
 
-**⌘P** on macOS or **Ctrl+Shift+O** on Linux searches terminals and saved workspaces across connected computers, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Search for `browser` to find open browser panes.
+Press **⇧⌘P** on Mac or **Ctrl+Shift+P** on Linux to search only commands in the command palette. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. ⌘↑ and ⌘↓ go to the first and last, as Ctrl+Home and Ctrl+End do on Linux. Escape dismisses the palette.
 
 **⌘J** on macOS or **Ctrl+Shift+J** on Linux goes to the next unread request. Questions, approval requests and errors take priority over completed work. Choose **View → Show Terminal List**, then **View all** under **Attention** for unread terminals on the active computer. [More ways to find a terminal](docs/bridges.md#find-a-terminal).
 

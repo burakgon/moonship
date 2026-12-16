@@ -20,7 +20,7 @@ The map of Bridges and incoming connections. Open it from the Sidebar or the Vie
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
 
 **Workspace**
-The saved folder where a task starts, together with its Terminals, board position and optional GitHub link. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+A task’s saved place on one computer: its name, the folder it starts in, its Terminals, board position and optional GitHub link. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Workspace board**
 The workspace cards on one computer, arranged by progress. Moving a card changes the local stage for all viewers of that computer.

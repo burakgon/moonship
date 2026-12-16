@@ -394,7 +394,7 @@ impl Workspaces {
             // The form has a row for the project.
             self.source.as_ref().and_then(|source| source.task.as_ref()).map(|task| task.link.clone())
         } else if let Some(source) = &self.source {
-            Some(visible(&source.label)).filter(|_| self.page != Page::Projects)
+            (self.page != Page::Projects).then(|| visible(&source.label))
         } else {
             project.map(|p| visible(&p.name))
         };

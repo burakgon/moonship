@@ -6591,9 +6591,13 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     command_p(&mut app);
     let shown = until(&mut app, &|shown| shown.is_some());
     assert_eq!(shown, Some((String::new(), vec![shell.clone(), dev.clone(), login.clone(), docs.clone()], Some(shell.clone()))));
-    // What is typed narrows them, and goes to no program.
+    // What is typed narrows them, and goes to no program. Commands with the
+    // same letters come after.
+    let only = |ids: &[String], id: &str| {
+        ids.first().is_some_and(|first| first == id) && ids[1..].iter().all(|id| id.starts_with("command-"))
+    };
     typed(&mut app, "dev");
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "dev" && *ids == [dev.clone()] && *chosen == Some(dev.clone())));
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "dev" && only(ids, &dev) && *chosen == Some(dev.clone())));
     // Return shows the one chosen and puts the switcher away.
     key(&mut app, "down", 0x24, 0, RETURN);
     focus(&ms, &dev);
@@ -6621,7 +6625,7 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     command_p(&mut app);
     typed(&mut app, "log");
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, ids, _)| *ids == [login.clone()]));
+    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, ids, _)| only(ids, &login)));
     let described = app.describe();
     app.click_at(described.center("choice", &login));
     focus(&ms, &login);
