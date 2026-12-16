@@ -106,11 +106,10 @@ impl Files {
     }
     /// The answer to the question about what was written.
     fn answer(&mut self, event: &Event, scale: f64) -> Option<Action> {
-        let can = self.can_save();
-        let question = self.question.as_mut()?;
+        let (question, saves) = self.question.as_mut()?;
         Some(match question.input(event, self.window, scale)? {
             Part::Cancel => Action::Cancel,
-            Part::Accept if can => Action::SaveThen,
+            Part::Accept if *saves => Action::SaveThen,
             Part::Accept | Part::Other => Action::Discard,
             Part::Check => return None,
         })
@@ -426,5 +425,39 @@ impl Files {
         self.wake_for_notice(view);
         view.request_frame();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Goal, editor::Editor};
+    use super::*;
+    use crate::{app::connection::Connection, review::files::Document};
+
+    fn key(code: u16) -> Event {
+        Event::Key(Key { kind: Some(KeyKind::Down), code, ..Default::default() })
+    }
+
+    #[test]
+    fn save_changes_means_save_though_the_file_can_no_longer_be_saved_by_the_time_it_is_answered() {
+        let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+        let doc = Document { path: "src/render.rs".into(), text: "one\n".into(), revision: [5; 32], crlf: false, editable: true };
+        let mut editor = Editor::new(doc, 1);
+        editor.field.value = "one, changed\n".into();
+        file.editor = Some(editor);
+        file.window = (1280, 800);
+        assert!(matches!(file.leave(Goal::Close), Outcome::Stay));
+        // Its Terminal goes while the question shows: Return still saves,
+        // which keeps what was written when it cannot.
+        file.attached = false;
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::SaveThen));
+        assert_eq!(file.answer(&key(0x35), 1.), Some(Action::Cancel));
+        // Asked when it could not be saved, the question offers to discard,
+        // and Return gives no answer that loses it.
+        file.question = None;
+        assert!(matches!(file.leave(Goal::Close), Outcome::Stay));
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::Cancel));
+        file.answer(&key(0x30), 1.);
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::Discard));
     }
 }

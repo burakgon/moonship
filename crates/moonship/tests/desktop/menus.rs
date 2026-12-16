@@ -16,14 +16,14 @@ fn a_tab_is_renamed_from_its_menu_with_a_file_or_a_review_in_front() {
     assert!(!app.scene().contains("rename card "));
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
-    see(&mut app, "change refresh ");
+    see(&mut app, "\nchanges ");
     app.right_click("tab 2");
     app.choose("Rename…");
     see(&mut app, "rename card ");
     app.ask("commit Not this");
-    assert!(!app.scene().contains("change refresh "), "{}", app.scene());
+    assert!(!app.scene().contains("\nchanges "), "{}", app.scene());
     send_key(&mut app, 0x35, 0);
-    see(&mut app, "change refresh ");
+    see(&mut app, "\nchanges ");
     assert!(app.scene().lines().any(|line| line.starts_with("tab 2 ") && line.ends_with(" Logs")), "{}", app.scene());
 }
 
@@ -182,7 +182,7 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     app.click("file cancel");
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
-    see(&mut app, "change refresh ");
+    see(&mut app, "\nchanges ");
     assert_eq!(app.menu_of("review-tab changes"), ["Close"]);
     app.choose("Close");
     assert!(!app.scene().contains("review-tab changes "), "{}", app.scene());

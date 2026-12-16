@@ -591,7 +591,7 @@ impl Request {
             41 => Request::Models { agent: r.str()? },
             43 => Request::DevelopmentServers,
             Self::REVIEW_TAG => Request::Review(crate::review::Call::read(&mut r)?),
-            Self::PROJECTS_TAG if r.0.len() < crate::projects::REQUEST_LIMIT => Request::Projects(crate::projects::Call(r.strs()?)),
+            Self::PROJECTS_TAG if r.0.len() < crate::projects::FILES_LIMIT => Request::Projects(crate::projects::Call::read(&mut r)?),
             Self::WORKSPACE_TAG => Request::Workspace(crate::review::workspaces::Call::read(&mut r)?),
             Self::RECORD_TAG if r.0.len() < crate::review::record::REQUEST_LIMIT => Request::Record(Box::new(crate::review::record::Call::read(&mut r)?)),
             Self::DOCUMENT_TAG => Request::Document(Box::new(crate::review::files::Call::read(&mut r)?)),

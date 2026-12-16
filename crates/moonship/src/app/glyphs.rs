@@ -129,6 +129,16 @@ pub enum Style {
     Task,
     /// The letters on a tile as small as an icon.
     Chip,
+    /// In the panel: a branch, what all files come to, a file's letter and
+    /// its lines, how long ago a commit was made, and that there is nothing.
+    /// And the lines in the strip while it is closed.
+    Pill,
+    Branch,
+    Total,
+    Letter,
+    Count,
+    Age,
+    Quiet,
 }
 
 thread_local! {
@@ -139,17 +149,17 @@ impl Style {
     /// Its font without a scale, for what needs a text's size before it is
     /// drawn.
     pub(super) fn face<T>(self, with: impl FnOnce(Option<&Font>) -> T) -> T {
-        FACES.with_borrow_mut(|faces| {
-            let face = faces.entry(self).or_insert_with(|| {
-                let (size, weight) = self.font();
-                match self {
-                    Style::Code | Style::Diff => Font::monospaced(size),
-                    _ => Font::system(size, weight),
-                }
-                .ok()
-            });
-            with(face.as_ref())
-        })
+        FACES.with_borrow_mut(|faces| with(faces.entry(self).or_insert_with(|| self.make()).as_ref()))
+    }
+
+    fn make(self) -> Option<Font> {
+        let (size, weight) = self.font();
+        match self {
+            Style::Code | Style::Diff => Font::monospaced(size).ok(),
+            Style::Letter => Font::letter(size).ok(),
+            Style::Pill | Style::Total | Style::Count | Style::Age => Font::figures(size, weight).ok(),
+            _ => Font::system(size, weight).ok(),
+        }
     }
 
     /// How wide it draws a line of text, in points.
@@ -163,7 +173,7 @@ impl Style {
 }
 
 impl Style {
-    const ALL: [Style; 18] = [
+    const ALL: [Style; 25] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -182,6 +192,13 @@ impl Style {
         Style::Strong,
         Style::Task,
         Style::Chip,
+        Style::Pill,
+        Style::Branch,
+        Style::Total,
+        Style::Letter,
+        Style::Count,
+        Style::Age,
+        Style::Quiet,
     ];
 
     /// Its size in points, and its weight.
@@ -205,6 +222,12 @@ impl Style {
             Style::Strong => (14., 0.32),
             Style::Task => (15., 0.0),
             Style::Chip => (8.5, 0.35),
+            Style::Pill | Style::Branch => (12.0, 0.23),
+            Style::Total => (11.5, 0.3),
+            Style::Letter => (11.0, 0.3),
+            Style::Count => (11.0, 0.23),
+            Style::Age => (11.0, 0.0),
+            Style::Quiet => (13.0, 0.0),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;
@@ -482,10 +505,7 @@ impl Glyphs {
     fn ui_font(&mut self, style: Style) -> Option<Font> {
         let index = Style::ALL.iter().position(|&s| s == style)?;
         if self.ui[index].is_none() {
-            let (size, weight) = style.font();
-
-            let font = if matches!(style, Style::Code | Style::Diff) { Font::monospaced(size) } else { Font::system(size, weight) };
-            self.ui[index] = Some(font.ok()?);
+            self.ui[index] = Some(style.make()?);
         }
         self.ui[index].clone()
     }

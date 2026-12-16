@@ -22,6 +22,7 @@ impl Viewer {
     }
 
     pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
+        self.unveil();
         if self.return_to_file(view, id, &path, line) {
             return;
         }

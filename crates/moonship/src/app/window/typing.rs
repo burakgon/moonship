@@ -50,7 +50,6 @@ impl Viewer {
     /// Whether text has the keyboard. It asks what is in front in the order
     /// [`Viewer::handle`] gives it a key.
     fn typing(&self) -> bool {
-        let scale = self.glyphs.scale;
         if self.confirmation.is_some() || self.notes.is_some() || self.opening() || self.hooking.is_some() {
             return false;
         }
@@ -63,11 +62,14 @@ impl Viewer {
         if !self.blocking_dialog() && self.explorer.searching() {
             return true;
         }
+        if self.writing_message() && !self.tool_in_front() {
+            return true;
+        }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
         }
         if let Some(changes) = &self.changes {
-            return changes.typing(self.review_surface(), scale, &self.theme);
+            return changes.typing();
         }
         if let Some(computers) = &self.computers {
             return computers.typing();

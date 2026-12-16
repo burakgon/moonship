@@ -11,7 +11,7 @@ fn a_click_on_a_notification_shows_its_terminal_whatever_is_in_front() {
         }
         let shown = match cover {
             "the file" => "files-lines ",
-            "review-changes" => "change refresh ",
+            "review-changes" => "\nchanges 1 ",
             "settings" => "setting card ",
             "computers" => "computers card ",
             "command 44" => "rename card ",
