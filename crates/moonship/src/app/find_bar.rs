@@ -18,6 +18,7 @@ mod size {
     /// Its width at most, and its height.
     pub const WIDTH: f64 = 280.0;
     pub const HEIGHT: f64 = 30.0;
+    pub const RADIUS: f64 = 10.0;
     /// Its gap from the Pane's edges, and its text's from its own.
     pub const GAP: f64 = 8.0;
     pub const PAD: f64 = 12.0;
@@ -121,7 +122,7 @@ impl FindBar {
     /// where there is one.
     pub fn draw(&self, says: Says, composing: (&str, usize), theme: &Theme, glyphs: &mut Glyphs, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let chrome = &theme.chrome;
-        card::frame(self.rect, self.scale, theme, marks);
+        card::small(self.rect, size::RADIUS, self.scale, theme, marks);
         let place = self.place(glyphs, &says);
         let (start, end) = (self.rect.x + self.px(size::PAD), self.rect.x + self.rect.width - self.px(size::PAD));
         let y = self.rect.y + self.px(size::BASE);
@@ -169,7 +170,7 @@ mod tests {
     /// What a bar draws besides its frame, and its caret's place.
     fn drawn(bar: &FindBar, says: Says, composing: (&str, usize), theme: &theme::Theme, glyphs: &mut Glyphs) -> (Drawn, Option<Rect>) {
         let mut marks = Vec::new();
-        card::frame(bar.rect, bar.scale, theme, &mut marks);
+        card::small(bar.rect, size::RADIUS, bar.scale, theme, &mut marks);
         let frame = marks.len();
         marks.clear();
         let caret = bar.draw(says, composing, theme, glyphs, &mut marks);
