@@ -12,7 +12,7 @@
 ### Say what you want done
 
 - Choose New workspace or press ⌘N, write the task and press Return. The agent starts on a branch of its own with your words as its first message. The workspace takes its name from them.
-- The card closes at once. Start several and go on with your work while the rows say Starting….
+- The card closes at once. A row says Starting… until the workspace is there. Meanwhile you can go on with your work, or start the next one.
 - The project, the agent and the starting point are chosen already. Change them on the card. A new branch starts from the latest commit on your Git server.
 - If something goes wrong, the row tells you why. Choose it and the card comes back with everything you wrote.
 
