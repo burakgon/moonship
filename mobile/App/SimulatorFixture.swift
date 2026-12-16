@@ -7,6 +7,10 @@
     extension Fleet {
         func openFixtureIfRequested() throws -> Bool {
             guard ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") else { return false }
+            let arguments = ProcessInfo.processInfo.arguments
+            if let at = arguments.firstIndex(of: "-MoonshipTestTheme"), at + 1 < arguments.count {
+                Preferences.shared.choice = arguments[at + 1]
+            }
             if ProcessInfo.processInfo.arguments.contains("-MoonshipBlank") {
                 started = true
                 return true
@@ -99,6 +103,7 @@
                 peer.connect(credential: try Credential.importing(other.key))
             }
             show(host)
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestList") { compactColumn = .sidebar }
             host.connect(credential: login)
             return true
         }

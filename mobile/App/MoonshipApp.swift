@@ -88,7 +88,7 @@ struct WindowRoot: View {
     @ViewBuilder private var workspace: some View {
         if horizontal == .compact {
             NavigationStack {
-                TerminalList()
+                WorkspaceList()
                     .navigationDestination(
                         isPresented: Binding(
                             get: { fleet.compactColumn == .detail },
@@ -100,7 +100,7 @@ struct WindowRoot: View {
             }
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
-                TerminalList(narrow: sidebarWidth < 244)
+                WorkspaceList(narrow: sidebarWidth < 244)
                     .navigationSplitViewColumnWidth(
                         min: min(224, sidebarWidth), ideal: sidebarWidth,
                         max: sidebarWidth < 260 ? sidebarWidth : 350)
@@ -329,8 +329,6 @@ struct PanelContent: View {
             }
         case .files(let h, let id):
             if let c = host(h), let t = c.terminals[id] { FilesView(host: c, terminal: t) } else { unavailable }
-        case .workspaces(let h, let id):
-            if let c = host(h), let t = c.terminals[id] { WorkspacesView(host: c, terminal: t) } else { unavailable }
         case .newWorkspace(let h, let item):
             if let c = host(h) {
                 NewWorkspaceSheet(host: c, workspace: item)

@@ -19,6 +19,29 @@ enum StatusInk: CaseIterable {
     }
 }
 
+/// The colours of the screens around the terminal, from the mock-up
+/// (`yeni/mock/base.css`): OLED and dark share the dark values.
+enum Ink {
+    static let secondary = Color.adaptive(light: 0x646876, dark: 0x8e8e93)
+    static let tertiary = Color.adaptive(light: 0x9a9dab, dark: 0x6c6c73)
+    static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
+    static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
+    static let field = Color.adaptive(light: 0xdcdde1, dark: 0x1c1c1e)
+    static let chip = Color.adaptive(light: 0xe4e5ea, dark: 0x1c1c1f)
+    static let card = Color.adaptive(light: 0xffffff, dark: 0x161618)
+    static let rule = Color.adaptive(light: 0xe4e5e9, dark: 0x262628)
+    static let edge = Color.adaptive(light: 0xd8d9de, dark: 0x3a3a3d)
+    static let button = Color.adaptive(light: 0x1d1d1f, dark: 0xe8e8ed)
+    static let buttonLabel = Color.adaptive(light: 0xffffff, dark: 0x000000)
+    static let working = Color.adaptive(light: 0x2f62f0, dark: 0x4f7dff)
+    static let waiting = Color.adaptive(light: 0xe07b00, dark: 0xff9f0a)
+    static let waitingText = Color.adaptive(light: 0xc96e00, dark: 0xff9f0a)
+    static let done = Color.adaptive(light: 0x1f9d44, dark: 0x30d158)
+    static let failed = Color.adaptive(light: 0xe0342b, dark: 0xff453a)
+    static let added = done
+    static let removed = failed
+}
+
 // SwiftUI can resolve a cached color on a render worker, including
 // during a Canvas interaction. Only dictionary access belongs to the
 // main actor. The provider captures two immutable values.

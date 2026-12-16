@@ -18,7 +18,6 @@ enum Panel: Identifiable {
     case patch(UUID, TerminalID, InspectorPatch)
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)
-    case workspaces(UUID, TerminalID)
     case newWorkspace(UUID, ProjectWorkspace?)
     case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
@@ -44,7 +43,7 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .compose, .live, .workspaces: true
+        case .compose, .live: true
         default: false
         }
     }
