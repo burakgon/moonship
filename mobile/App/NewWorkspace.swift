@@ -20,6 +20,8 @@ final class StartDraft {
     var row: ProjectWorkspace?
     /// nil: not chosen yet; "": Terminal.
     var agent: String?
+    /// nil: as last time; true: the agent as a chat.
+    var chat: Bool?
     var place = StartPlace.main
     var problem: String?
 }
@@ -31,10 +33,17 @@ struct StartOrder {
     let row: ProjectWorkspace?
     let words: String
     let agent: String
+    /// The agent as a chat, where the computer can.
+    var chat = false
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
     var task: Bool { tasks && !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What the computer is told to start: `chat:claude` for a chat.
+    var program: String { Self.program(agent, chat: chat) }
+    static func program(_ agent: String, chat: Bool) -> String {
+        chat && !agent.isEmpty ? "chat:" + AgentName.chatName(agent) : agent
+    }
 
     /// What it is called before the computer says so: the same rule names
     /// it there.
@@ -124,6 +133,12 @@ enum WorkspaceTitle {
 }
 
 extension Fleet {
+    /// Whether a computer's last new workspace with a chat agent was a chat.
+    /// Terminal for everybody until it is chosen.
+    func lastChat(on host: Computer) -> Bool {
+        UserDefaults.standard.string(forKey: "workspace-form-" + host.id.uuidString) == "chat"
+    }
+
     /// The agent a computer's last new workspace was opened with ("": Terminal).
     func lastAgent(on host: Computer) -> String {
         UserDefaults.standard.string(forKey: "workspace-agent-" + host.id.uuidString)
@@ -201,7 +216,7 @@ extension Fleet {
         guard let key else { return try await share(order, on: host, bridge: bridge) }
         return try await attempt(order, on: host) { name in
             try await bridge.start(
-                from: order.source, name: name, base: key, latest: order.tasks, agent: order.agent,
+                from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
                 task: order.task ? order.words : nil)
         }
     }
@@ -209,7 +224,7 @@ extension Fleet {
     private func share(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
         try await attempt(order, on: host) { name in
             try await bridge.start(
-                from: order.source, name: name, base: nil, latest: false, agent: order.agent,
+                from: order.source, name: name, base: nil, latest: false, agent: order.program,
                 task: order.task ? order.words : nil)
         }
     }
@@ -264,6 +279,8 @@ struct NewWorkspaceSheet: View {
     }
     private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
     private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
+    private var chat: Bool { computer.canChat(agent) && (draft.chat ?? fleet.lastChat(on: computer)) }
+
     private var agent: String {
         let chosen = draft.agent ?? fleet.lastAgent(on: computer)
         return chosen.isEmpty || computer.installedAgents.contains(chosen) ? chosen : ""
@@ -298,6 +315,15 @@ struct NewWorkspaceSheet: View {
                 projectChip
                 agentChip
                 branchChip
+            }
+            // Chat or Terminal, where the computer can talk with this agent; remembered.
+            if computer.canChat(agent) {
+                Picker("Form", selection: Binding(get: { chat }, set: { draft.chat = $0 })) {
+                    Text("Chat").tag(true)
+                    Text("Terminal").tag(false)
+                }
+                .pickerStyle(.segmented).padding(.top, 12)
+                .accessibilityIdentifier("new-workspace-form")
             }
             Button(action: start) {
                 Text("Start").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
@@ -354,9 +380,13 @@ struct NewWorkspaceSheet: View {
 
     private func start() {
         guard let source, computer.canInteract else { return }
-        let order = StartOrder(
+        var order = StartOrder(
             computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
             place: git ? draft.place : .folder, tasks: tasks)
+        if computer.canChat(agent) {
+            order.chat = chat
+            UserDefaults.standard.set(chat ? "chat" : "terminal", forKey: "workspace-form-" + computer.id.uuidString)
+        }
         draft.words = ""
         draft.problem = nil
         fleet.panel = nil

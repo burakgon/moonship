@@ -50,7 +50,8 @@ struct KeyBarTests {
             return try JSONDecoder().decode(KeyBarLayout.self, from: JSONSerialization.data(withJSONObject: saved))
                 .validated()
         }
-        let came = ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { StripKey.code($0) }
+        let came =
+            ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { StripKey.code($0) }
             + [.modifier(2), .modifier(1)]).map(\.id)
         let now = try read(came)
         #expect(now.keys(leftSide: true) == KeyBarLayout.standard.keys(leftSide: true) && now.symbols)

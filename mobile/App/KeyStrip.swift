@@ -106,7 +106,8 @@ struct KeyStrip: View {
     /// with the keyboard down.
     private var arrowKeys: some View {
         GeometryReader { proxy in
-            if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 140, height: 100)), hinge.horizontal {
+            if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 140, height: 100)), hinge.horizontal
+            {
                 HStack(spacing: 0) {
                     HStack(spacing: KeyBandMetrics.gap) {
                         closeArrows
