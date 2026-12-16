@@ -575,31 +575,41 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
 }
 
 #[test]
-fn the_new_workspace_card_shows_the_form_as_a_chip_that_switches() {
+fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let host = Client::new();
     with_claude(&host);
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
     see(&mut app, "new-workspace card ");
-    // Claude Code can be both here: the chip says Terminal, as everybody
-    // starts; a press makes it Chat, no menu, and the settings follow.
+    // Claude Code can be both here: its chip says what it is, in a
+    // Terminal as everybody starts, and its menu has the choice.
+    let agent = |app: &mut App| app.scene().lines().find(|l| l.starts_with("chip agent ")).map(|l| l.splitn(7, ' ').nth(6).unwrap().to_owned());
+    see(&mut app, "\nchip agent ");
+    assert_eq!(agent(&mut app).as_deref(), Some("Claude Code"));
     let shown = app.scene();
-    assert!(shown.lines().any(|l| l.starts_with("chip agent ") && l.ends_with(" Claude Code")), "{shown}");
+    assert!(!shown.contains("\nchip form "), "{shown}");
     // One calm row beside Start at 1280.
     let tops: Vec<i32> = shown.lines().filter(|l| l.starts_with("chip ") || l.starts_with("button start ")).map(|l| l.split(' ').nth(3).unwrap().parse::<i32>().unwrap()).collect();
-    assert!(tops.len() == 5 && tops.iter().max().unwrap() - tops.iter().min().unwrap() <= 4, "{shown}");
-    assert!(shown.lines().any(|l| l.starts_with("chip form ") && l.ends_with(" Terminal")), "{shown}");
-    app.click("chip form");
-    see(&mut app, " Chat\n");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
-    assert!(app.scene().lines().any(|l| l.starts_with("chip form ") && l.ends_with(" Chat")));
-    // The agent's menu has the agents alone.
+    assert!(tops.len() == 4 && tops.iter().max().unwrap() - tops.iter().min().unwrap() <= 4, "{shown}");
+    let holds = |app: &mut App| -> Vec<String> {
+        let scene = app.scene();
+        scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+    };
     app.click("chip agent");
-    let menu = app.menu();
-    assert!(!menu.iter().any(|m| m == "As a Chat"), "{menu:?}");
-    app.choose("Terminal");
-    assert!(!app.scene().contains("\nchip form "), "{}", app.scene());
+    assert_eq!(app.menu(), ["Claude Code", "Terminal only", "As a Chat", "In a Terminal"]);
+    assert_eq!(holds(&mut app), ["Claude Code", "In a Terminal"]);
+    app.choose("As a Chat");
+    until(|| agent(&mut app).as_deref() == Some("Claude Code as a Chat"));
+    // The settings follow: the next card, and the "+", open it as a chat.
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    app.click("chip agent");
+    assert_eq!(holds(&mut app), ["Claude Code", "As a Chat"]);
+    // A Terminal alone has no form to choose.
+    app.choose("Terminal only");
+    until(|| agent(&mut app).as_deref() == Some("Terminal"));
+    app.click("chip agent");
+    assert_eq!(app.menu(), ["Claude Code", "Terminal only"]);
 }
 
 #[test]

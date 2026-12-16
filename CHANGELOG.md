@@ -11,6 +11,10 @@
 - Nothing runs that you didn’t tick. When the project’s file says something else later, the line is unticked again.
 - `moonship projects setup` shows and changes it.
 
+### Start the agent the way you want it
+
+- The agent’s menu on the New workspace card has As a Chat and In a Terminal, and its chip says which, such as “Claude Code as a Chat”. No chip of its own any more.
+
 ## 0.18.1 · 2026-12-17
 
 ### Your conversation as a chat

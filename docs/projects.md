@@ -29,7 +29,9 @@ in the list. The **+** beside a computer does the same there.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
-  Choose **Terminal** for a shell. Then the field is the name.
+  Choose **Terminal only** for a shell. Then the field is the name. Where
+  the agent can also be a chat, its menu has **As a Chat** and **In a
+  Terminal**, and the chip says which, such as “Claude Code as a Chat”.
 - **Where it starts.** A new branch starts from the latest commit of the
   project’s main branch on your Git server. If the server doesn’t answer
   within three seconds, it starts from the copy on this computer. Choose

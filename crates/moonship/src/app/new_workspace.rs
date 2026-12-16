@@ -106,9 +106,6 @@ pub enum Part {
     Agent,
     Place,
     Start,
-    /// A chat or a Terminal, for an agent that can be both: a press
-    /// switches it.
-    Form,
     /// The line of the project's setup, under the chips: a press ticks it.
     Setup,
     /// Its "Edit…", and the field that opens in its place.
@@ -125,6 +122,8 @@ pub enum Change {
     Place(Place),
     /// The list of all branches.
     Branches,
+    /// As a chat, or in a Terminal, for an agent that can be both.
+    Form(bool),
 }
 
 /// A line of one of its menus: what it says, whether it holds now, and what
@@ -139,8 +138,6 @@ pub enum Outcome {
     Close,
     Start,
     Menu(Part, Rect),
-    /// The form was switched: the settings follow it.
-    Form(bool),
 }
 
 enum Known {
@@ -293,20 +290,15 @@ impl NewWorkspace {
         self
     }
 
-    /// Whether the agent chosen can be a chat here: only then is its form
-    /// a chip.
+    /// Whether the agent chosen can be a chat here: only then does its
+    /// menu offer the form.
     fn can_chat(&self) -> bool {
         !self.agent.is_empty() && self.chat_agents.contains(&self.agent)
     }
 
     /// The chips, in their order.
     fn parts(&self) -> Vec<Part> {
-        let mut parts = vec![Part::Project, Part::Agent];
-        if self.can_chat() {
-            parts.push(Part::Form);
-        }
-        parts.push(Part::Place);
-        parts
+        vec![Part::Project, Part::Agent, Part::Place]
     }
 
     pub fn order(&self) -> Order {
@@ -617,9 +609,14 @@ impl NewWorkspace {
                 lines
             }
             Part::Agent => {
-                let offer = |name: &str| Line::Choice(title(name).into(), self.agent == name, Change::Agent(name.into()));
-                let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name)).collect();
-                lines.extend([Line::Rule, offer("")]);
+                let offer = |name: &str, says: &str| Line::Choice(says.into(), self.agent == name, Change::Agent(name.into()));
+                let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name, title(name))).collect();
+                lines.push(offer("", "Terminal only"));
+                // How it opens, where it can be both.
+                if self.can_chat() {
+                    let chat = self.chat;
+                    lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
+                }
                 lines
             }
             Part::Place if self.branching() => {
@@ -679,6 +676,7 @@ impl NewWorkspace {
                 self.branches = Some(Picker::on(at.unwrap_or(0)));
             }
             Change::Folder => {}
+            Change::Form(chat) => self.chat = chat,
         }
     }
 
@@ -789,10 +787,9 @@ impl NewWorkspace {
         Form { card, words, chips, start, setup, edit, note, short }
     }
 
-    /// Whether a chip opens a menu. The form's switches, with two to
-    /// choose from.
+    /// Whether a chip opens a menu.
     fn opens(&self, part: Part) -> bool {
-        part != Part::Form && (part != Part::Place || self.branching())
+        part != Part::Place || self.branching()
     }
 
     /// What a chip says; the branch's in fewer words where `short`.
@@ -813,10 +810,9 @@ impl NewWorkspace {
     fn label(&self, part: Part) -> String {
         match part {
             Part::Project => visible(&self.source.project),
+            Part::Agent if self.order().chat => format!("{} as a Chat", title(&self.agent)),
             Part::Agent => title(&self.agent).into(),
             Part::Place => visible(&self.where_to()),
-            Part::Form if self.chat => "Chat".into(),
-            Part::Form => "Terminal".into(),
             Part::Words | Part::Start | Part::Setup | Part::Edit => String::new(),
         }
     }
@@ -827,7 +823,7 @@ impl NewWorkspace {
 
     /// The part at a pixel. A chip with nothing to choose only says something.
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
-        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && (self.opens(*part) || *part == Part::Form)).map(|(part, _)| *part);
+        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
         let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
         let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
         chip.or(line)
@@ -964,11 +960,6 @@ impl NewWorkspace {
                 self.edit_setup();
                 Outcome::Stay
             }
-            Part::Form => {
-                self.held = None;
-                self.chat = !self.chat;
-                Outcome::Form(self.chat)
-            }
             part => {
                 self.held = None;
                 let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
@@ -1043,9 +1034,9 @@ impl NewWorkspace {
     /// The focus goes to the next part, or with Shift to the one before.
     fn tab(&mut self, back: bool) {
         let line = self.setup_line().is_some();
-        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Form, Part::Place, Part::Start, Part::Setup]
+        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup]
             .into_iter()
-            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) || *part == Part::Form && self.can_chat() })
+            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) })
             .collect();
         let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
         let by = if back { order.len() - 1 } else { 1 };
@@ -1096,7 +1087,7 @@ impl NewWorkspace {
         let writing = self.focus == Part::Words;
         let caret = self.words.draw_focused(&mut p, form.words, theme, &self.hint(), writing);
         for (part, r) in form.chips {
-            let lit = (self.opens(part) || part == Part::Form) && (self.hover == Some(part) || self.held == Some(part));
+            let lit = self.opens(part) && (self.hover == Some(part) || self.held == Some(part));
             if self.focus == part {
                 card::ring(&mut p, r, 9., theme);
             }
@@ -1114,8 +1105,6 @@ impl NewWorkspace {
                 let icon = match part {
                     Part::Agent if self.agent.is_empty() => Icon::Prompt,
                     Part::Agent => Icon::Agent,
-                    Part::Form if self.chat => Icon::Chat,
-                    Part::Form => Icon::Prompt,
                     _ if self.branching() && self.place != Place::Folder => Icon::Branch,
                     _ => Icon::Folder,
                 };
@@ -1196,8 +1185,6 @@ impl NewWorkspace {
         Some(match part {
             Part::Project => self.source.folder.clone(),
             Part::Agent => return None,
-            Part::Form if self.chat => format!("{} opens as a chat. Press to open it in a Terminal", title(&self.agent)),
-            Part::Form => format!("{} opens in a Terminal. Press to open it as a chat", title(&self.agent)),
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
@@ -1223,7 +1210,6 @@ impl NewWorkspace {
             let name = match part {
                 Part::Project => "project",
                 Part::Agent => "agent",
-                Part::Form => "form",
                 _ => "place",
             };
             let focus = if self.focus == part { " focus" } else { "" };
@@ -1320,21 +1306,37 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_that_can_be_a_chat_has_its_form_as_a_chip_that_switches() {
+    fn an_agent_that_can_be_a_chat_says_its_form_in_its_chip_and_menu() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into(), "codex".into()];
         card.chat_agents = vec!["claude".into()];
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let says = |card: &NewWorkspace| -> Vec<String> {
+            let lines = card.menu(Part::Agent, &bar).into_iter();
+            lines
+                .map(|line| match line {
+                    Line::Choice(title, holds, Change::Form(chat)) => format!("{}{title} ({})", if holds { "✓ " } else { "" }, if chat { "chat" } else { "terminal" }),
+                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
+                    Line::Rule => "—".into(),
+                })
+                .collect()
+        };
         card.agent = "codex".into();
-        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
+        assert_eq!(says(&card), ["Claude Code", "✓ Codex", "Terminal only"]);
+        assert_eq!(card.label(Part::Agent), "Codex");
         card.agent = "claude".into();
-        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Form, Part::Place]);
-        assert_eq!((card.label(Part::Form), card.order().chat), ("Terminal".to_owned(), false));
-        let form = card.form((1280, 800), 2.);
-        assert!(matches!(card.press(Part::Form, &form), Outcome::Form(true)));
-        assert_eq!((card.label(Part::Form), card.order().chat), ("Chat".to_owned(), true));
+        // No chip of its own: the agent's menu has the choice.
+        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
+        assert_eq!(says(&card), ["✓ Claude Code", "Codex", "Terminal only", "—", "As a Chat (chat)", "✓ In a Terminal (terminal)"]);
+        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code".to_owned(), false));
+        card.chat = true;
+        assert_eq!(says(&card)[4..], ["✓ As a Chat (chat)", "In a Terminal (terminal)"]);
+        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code as a Chat".to_owned(), true));
         // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
         assert!(!card.order().chat);
+        assert_eq!(card.label(Part::Agent), "Terminal");
+        assert_eq!(says(&card), ["Claude Code", "Codex", "✓ Terminal only"]);
     }
 
     #[test]

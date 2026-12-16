@@ -182,7 +182,7 @@ fn what_is_typed_meanwhile_is_for_the_new_terminal_and_never_for_the_old_one() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    pick(&mut app, "agent", "Terminal");
+    pick(&mut app, "agent", "Terminal only");
     assert!(app.scene().contains("Name this workspace"));
     app.ask("commit Typed ahead");
     until(|| chip(&mut app, "place") == "New branch from main");
@@ -401,17 +401,16 @@ fn the_keyboard_alone_is_enough() {
     app.ask("command 81");
     see(&mut app, "new-workspace card ");
     let focus = |app: &mut App, name: &str| app.scene().lines().any(|line| line.starts_with(&format!("chip {name} ")) && line.contains(" focus "));
-    // Claude Code can be a chat here: its form is a chip of its own.
-    for name in ["project", "agent", "form", "place"] {
+    // Claude Code can be a chat here: its menu has the form.
+    for name in ["project", "agent", "place"] {
         app.ask("key down 30 0 09 09 09");
         assert!(focus(&mut app, name), "{name}: {}", app.scene());
     }
-    app.ask("key down 30 20000 19 09 19");
-    assert!(focus(&mut app, "form"));
+    assert!(!app.scene().contains("\nchip form "), "{}", app.scene());
     app.ask("key down 30 20000 19 09 19");
     assert!(focus(&mut app, "agent"));
     app.ask("key down 31 0 20 20 20");
-    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal"]);
+    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal only", "As a Chat", "In a Terminal"]);
     app.choose("Codex");
     // After a choice, what is typed is the task again.
     app.ask("commit Say it");

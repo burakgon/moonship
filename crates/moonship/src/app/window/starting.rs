@@ -300,8 +300,6 @@ impl Viewer {
             new_workspace::Outcome::Close => self.put_card_away(view),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
-            // What was chosen last stands there next time.
-            new_workspace::Outcome::Form(chat) => self.set_open_as(view, chat),
         }
         true
     }
@@ -347,6 +345,10 @@ impl Viewer {
     pub(super) fn change_card(&mut self, view: View, change: Change) {
         if matches!(change, Change::Folder) {
             return self.want_folder(view, Wanted::Card);
+        }
+        // What was chosen last stands there next time, and behind the "+".
+        if let Change::Form(chat) = change {
+            self.set_open_as(view, chat);
         }
         if let Some(card) = &mut self.starting.card {
             card.change(view, change);
