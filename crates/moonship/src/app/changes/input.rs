@@ -8,6 +8,7 @@ const TOO_LONG: &str = "A note holds up to 16 KB.";
 impl Changes {
     /// Draws it, with a caret where it has the keys.
     pub fn draw(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) {
+        self.room = Some((area, scale));
         let g = self.geometry(area, scale);
         self.fit(&g);
         let scene = self.scene(&g, theme, keys, false);

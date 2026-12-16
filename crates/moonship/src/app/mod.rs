@@ -15,6 +15,7 @@ mod folders;
 mod new_workspace;
 mod starts;
 mod projects;
+mod pull_request;
 mod files;
 mod chat;
 mod question;

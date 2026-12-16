@@ -83,6 +83,12 @@ impl Find {
         self.results.hits.get(self.results.focused?)
     }
 
+    /// Whether another file is in view than the one it goes through.
+    pub fn stale(&self, file: Option<&File>) -> bool {
+        let here = self.current().map(|hit| &self.results.files[hit.file]).or(self.results.files.first());
+        !self.field.value.is_empty() && here != file
+    }
+
     /// The matches in a line of a file, in their order.
     pub fn row(&self, file: &File, line: usize) -> &[Hit] {
         let hits = &self.results.hits;

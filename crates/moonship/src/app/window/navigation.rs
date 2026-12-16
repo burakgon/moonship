@@ -73,6 +73,7 @@ impl Viewer {
     /// a question. A file or a review is a place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
         self.starting.in_front()
+            || self.pull_request.is_some()
             || self.computers.is_some()
             || self.screen.is_some()
             || self.finding.is_some()

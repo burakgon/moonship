@@ -8,7 +8,7 @@ mod scene;
 mod state;
 #[cfg(test)]
 mod tests;
-use super::{changes::{Shown, Told}, connection::Connection, menus::Command, multiline::Editor, projects::request, sidebar::Rect, theme::Theme};
+use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::{older, request}, sidebar::Rect, theme::Theme};
 use crate::{projects, review};
 pub use clock::Pulse;
 use clock::{Clock, Look, Sight};
@@ -16,8 +16,8 @@ use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View
 use form::Form;
 use scene::{Action, Scene};
 pub use scene::Look as Seeing;
-pub use state::Step;
-use state::{Checks, Place, Plan, Preview, Pull, Seen, Standing, State};
+pub use state::{Pull, Step};
+use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -98,6 +98,8 @@ struct Work {
     form: Option<Form>,
     draft: Option<Editor>,
     plan: Option<Plan>,
+    /// What was written for a pull request that is not open yet.
+    request: Option<Draft>,
     scroll: f64,
 }
 
@@ -124,6 +126,7 @@ impl Work {
             form: None,
             draft: None,
             plan: None,
+            request: None,
             scroll: 0.,
         }
     }
@@ -236,12 +239,13 @@ impl Work {
         let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
         let (terminal, folder) = (front.terminal, front.folder.clone());
         // The id of an older computer's workspace is this window's own.
-        let older = self.older || !projects::valid_id(&id);
+        let before = self.older || !projects::valid_id(&id);
         let reading = std::thread::Builder::new().name("shipping".into()).spawn(move || {
-            let told = if older { Err(projects::UNKNOWN.into()) } else { ask(&connection, &id, look) };
+            let unknown = older(&connection);
+            let told = if before { Err(unknown.clone()) } else { ask(&connection, &id, look) };
             let answer = match told {
                 Ok(state) => Ok(Answer { state, older: false }),
-                Err(reason) if reason == projects::UNKNOWN => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                Err(reason) if reason == unknown => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
                 Err(reason) => Err(reason),
             };
             if tx.send(answer).is_ok() {
@@ -561,6 +565,38 @@ impl Shipping {
         self.works.iter().any(|work| work.doing().is_some())
     }
 
+    /// Where a pull request of the workspace in front would go, and what was
+    /// written for it before.
+    pub fn request(&mut self) -> Option<(Connection, String, Way, Option<Draft>)> {
+        let work = self.work_mut().filter(|work| !work.offline())?;
+        let state = work.state.as_ref()?;
+        let way = Way { repo: state.repo.clone(), branch: state.branch.clone(), base: state.base.clone() };
+        Some((work.connection.clone(), work.id.clone(), way, work.request.take()))
+    }
+
+    /// The card is closed: the pull request is open, or could not be opened,
+    /// or stays as it was written.
+    pub fn requested(&mut self, connection: &Connection, id: &str, outcome: Option<Result<Pull, String>>, kept: Option<Draft>) {
+        let Some(work) = self.works.iter_mut().find(|work| work.connection.same(connection) && work.id == id) else { return };
+        work.request = kept;
+        match outcome {
+            Some(Ok(pull)) => {
+                work.request = None;
+                let Some(mut state) = work.here.clone() else { return };
+                (state.pull, state.next, state.checked) = (Some(pull), Some(Step::View), true);
+                state.reason.clear();
+                work.take(Look::There, Ok(Answer { state, older: false }));
+                // It knows the checks, and what else began with it.
+                work.clock.again(Look::There);
+            }
+            Some(Err(reason)) => {
+                work.fail(reason);
+                work.clock.again(Look::There);
+            }
+            None => {}
+        }
+    }
+
     /// For the diff in the card: whether there is something new to read.
     pub fn told(&self) -> Told {
         let work = self.work();
@@ -747,7 +783,7 @@ impl Shipping {
             form.edited();
         }
         if !fits {
-            form.problem = Some("A commit message holds up to 16 KB.".into());
+            form.problem = Some("A commit message holds up to 24 KB.".into());
         }
     }
 

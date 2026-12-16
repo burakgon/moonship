@@ -650,7 +650,7 @@ impl NewWorkspace {
         for (part, r) in form.chips {
             let lit = self.opens(part) && (self.hover == Some(part) || self.held == Some(part));
             if self.focus == part {
-                ring(&mut p, r, theme);
+                card::ring(&mut p, r, 9., theme);
             }
             p.fill(r, 9., tint(c.label, if lit { 0x20 } else { 0x12 }));
             let mut x = r.x + p.px(10.);
@@ -682,7 +682,7 @@ impl NewWorkspace {
         let ready = self.ready();
         let faint = if !ready { 0x50 } else if self.hover == Some(Part::Start) { 0xdd } else { 0xff };
         if self.focus == Part::Start {
-            ring(&mut p, form.start, theme);
+            card::ring(&mut p, form.start, 9., theme);
         }
         p.fill(form.start, 9., tint(c.label, faint));
         let name = Rect { x: form.start.x + p.px(14.), ..form.start };
@@ -736,15 +736,6 @@ impl NewWorkspace {
         }
         out
     }
-}
-
-fn ring(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
-    // Four thin edges would leave the corners open: a larger shape behind
-    // does not, and the chip is drawn over it.
-    let edge = p.px(2.);
-    let around = Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge };
-    p.fill(around, 11., tint(theme.accent(), 0xc0));
-    p.fill(r, 9., tint(theme.chrome.card, 0xff));
 }
 
 /// What is said of most of them says nothing.

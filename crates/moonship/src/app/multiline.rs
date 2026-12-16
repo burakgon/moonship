@@ -19,17 +19,21 @@ use std::{
 };
 
 /// How its text looks: the letters, how far apart the lines are and how far
-/// they keep from the edges of the field, in points.
+/// they keep from the edges of the field, in points. And how much it holds,
+/// in bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Look {
     style: Style,
     line: f64,
     inset: (f64, f64),
+    most: usize,
 }
 
-const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.) };
-const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.) };
-const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.) };
+const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.), most: crate::consult::QUESTION };
+const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.), ..MESSAGE };
+const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.), most: crate::projects::TEXT };
+const TITLE: Look = Look { style: Style::Headline, line: 22., inset: (4., 2.), most: 512 };
+const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -230,6 +234,13 @@ impl Editor {
     pub fn commit(text: String) -> Self {
         Self { look: COMMIT, ..Self::new(text) }
     }
+    /// The title of a pull request, and what it says.
+    pub fn title(text: String) -> Self {
+        Self { look: TITLE, ..Self::new(text) }
+    }
+    pub fn body(text: String) -> Self {
+        Self { look: BODY, ..Self::new(text) }
+    }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)
     }
@@ -313,7 +324,7 @@ impl Editor {
             return true;
         }
         let (at, end) = self.field.selection().unwrap_or((self.field.cursor, self.field.cursor));
-        if self.field.value.len() - (end - at) + s.len() > crate::consult::QUESTION {
+        if self.field.value.len() - (end - at) + s.len() > self.look.most {
             return false;
         }
         let before = self.field.clone();

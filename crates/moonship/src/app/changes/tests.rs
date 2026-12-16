@@ -35,7 +35,7 @@ fn empty() -> Changes {
 
 fn sample() -> Changes {
     let mut ui = empty();
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 1, FIRST));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 1, FIRST));
     ui
 }
 
@@ -63,19 +63,19 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     note(&mut ui, 2, "Is this meant?");
     assert_eq!((ui.review.notes[0].title.as_str(), ui.selected), ("src/İş.rs#3", None));
     // An agent writes more above it. Nothing is asked of the user.
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 2, LATER));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 2, LATER));
     assert_eq!((ui.review.notes[0].start, ui.review.notes[0].title.as_str()), (5, "src/İş.rs#4"));
     assert!(words(&mut ui).contains("\nchange-note 0 ") && !words(&mut ui).contains("its lines changed"));
     // It changes the line itself: the note stays, and what it was about.
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 3, OTHER));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 3, OTHER));
     assert!(words(&mut ui).contains(" Is this meant? | its lines changed\n"), "{}", words(&mut ui));
     let sent = ui.noted().unwrap();
     assert!(sent.contains("\n1. src/İş.rs#4\n> +new\n\nIs this meant?\n"), "{sent}");
     // And back again, as after an undo.
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 4, FIRST));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 4, FIRST));
     assert!(!ui.review.notes[0].lost && ui.review.notes[0].start == 2);
     // In another file there is nothing of it but the button that sends it.
-    ui.take(want("src/pane.rs"), page("src/pane.rs", 5, FIRST));
+    ui.take(want("src/pane.rs"), false, page("src/pane.rs", 5, FIRST));
     let words = words(&mut ui);
     assert!(!words.contains("change-note") && words.contains(" Send 1 note…\n"), "{words}");
 }
@@ -86,10 +86,10 @@ fn nothing_is_taken_from_under_the_hands() {
     lay_out(&mut ui, 900, 600, 1.);
     // The chosen lines are in the new version too: they stay chosen.
     ui.select(2, false);
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 2, LATER));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 2, LATER));
     assert_eq!((ui.diff.as_ref().unwrap().patch.digest, ui.span()), ([2; 32], Some((5, 5))));
     // They are not: what is in view waits until they are let go of.
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 3, OTHER));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 3, OTHER));
     assert_eq!((ui.diff.as_ref().unwrap().patch.digest, ui.span()), ([2; 32], Some((5, 5))));
     assert_eq!(ui.quoted().unwrap(), "src/İş.rs#4\n> +new\n");
     (ui.selected, ui.anchor) = (None, None);
@@ -101,7 +101,7 @@ fn nothing_is_taken_from_under_the_hands() {
     ui.write(None);
     ui.writing_mut().unwrap().body.insert("Wait");
     let gone = || Ok(Page { list: Arc::new(List { root: String::new(), branch: String::new(), files: vec![] }), shown: None });
-    ui.take(want("src/İş.rs"), gone());
+    ui.take(want("src/İş.rs"), false, gone());
     assert_eq!(ui.writing().unwrap().body.field.value, "Wait");
     ui.save_note();
     let newer = ui.newer.take().unwrap();
@@ -114,22 +114,22 @@ fn nothing_is_taken_from_under_the_hands() {
 fn another_version_leaves_the_place_and_another_diff_begins_at_its_top() {
     let long = |from: usize| format!("@@ -1,90 +1,90 @@\n{}", (from..90).map(|n| format!("+line {n}\n")).collect::<String>());
     let mut ui = empty();
-    ui.take(want("src/pane.rs"), page("src/pane.rs", 1, &long(0)));
+    ui.take(want("src/pane.rs"), false, page("src/pane.rs", 1, &long(0)));
     lay_out(&mut ui, 900, 300, 1.);
     ui.scroll = 40.25;
     let top = ui.diff.as_ref().unwrap().lines[ui.top_line()].text.clone();
-    ui.take(want("src/pane.rs"), page("src/pane.rs", 2, &long(10)));
+    ui.take(want("src/pane.rs"), false, page("src/pane.rs", 2, &long(10)));
     lay_out(&mut ui, 900, 300, 1.);
     assert_eq!((ui.diff.as_ref().unwrap().lines[ui.top_line()].text.as_str(), ui.scroll), (top.as_str(), 30.25));
     // The same file in a commit is something else.
     ui.source = Some(Source { key: [9; 32], name: "Draw".into(), branch: false });
-    ui.take(Want::First, page("src/pane.rs", 3, &long(20)));
+    ui.take(Want::First, false, page("src/pane.rs", 3, &long(20)));
     lay_out(&mut ui, 900, 300, 1.);
     assert_eq!((ui.scroll, ui.shown()), (0., Some(Shown::Commit([9; 32]))));
     // A read that fails leaves what is there.
-    ui.take(want("src/pane.rs"), Err(LOST));
+    ui.take(want("src/pane.rs"), false, Err(LOST));
     assert!(ui.diff.is_some() && ui.trouble.is_empty());
-    ui.take(want("README.md"), Err(LOST));
+    ui.take(want("README.md"), false, Err(LOST));
     assert!(ui.diff.is_none() && words(&mut ui).contains(" The computer cannot be reached.\n"));
 }
 
@@ -141,16 +141,16 @@ fn a_note_belongs_to_the_diff_it_was_written_on() {
     ui.source = source(9, false);
     // While the commit is read its diff is not there yet.
     assert_eq!(ui.place().unwrap().from, From::Working);
-    ui.take(Want::First, page("src/İş.rs", 1, FIRST));
+    ui.take(Want::First, false, page("src/İş.rs", 1, FIRST));
     assert_eq!(ui.notes_here().count(), 0);
     note(&mut ui, 1, "In the commit");
     ui.source = source(7, true);
-    ui.take(Want::First, page("src/İş.rs", 1, FIRST));
+    ui.take(Want::First, false, page("src/İş.rs", 1, FIRST));
     note(&mut ui, 1, "In all of them");
     assert_eq!(ui.notes_here().map(|(at, _)| at).collect::<Vec<_>>(), [2]);
     // One more commit, and it is still the branch.
     ui.source = source(8, true);
-    ui.take(Want::First, page("src/İş.rs", 2, LATER));
+    ui.take(Want::First, false, page("src/İş.rs", 2, LATER));
     assert_eq!(ui.notes_here().map(|(at, _)| at).collect::<Vec<_>>(), [2]);
     let sent = ui.noted().unwrap();
     assert!(sent.contains("2. src/İş.rs#3 (old), in the commit “Draw faster”\n") && sent.contains(", in Draw faster\n"), "{sent}");
@@ -173,9 +173,9 @@ fn what_was_typed_for_a_note_is_never_lost() {
     ui.write(None);
     assert_eq!((ui.writing().unwrap().body.field.value.as_str(), ui.review.notes.len()), ("Half", 1));
     // Another file comes in view and goes again.
-    ui.take(want("src/pane.rs"), page("src/pane.rs", 5, FIRST));
+    ui.take(want("src/pane.rs"), false, page("src/pane.rs", 5, FIRST));
     assert!(ui.writing().is_none() && !ui.typing());
-    ui.take(want("src/İş.rs"), page("src/İş.rs", 1, FIRST));
+    ui.take(want("src/İş.rs"), false, page("src/İş.rs", 1, FIRST));
     assert_eq!(ui.writing().unwrap().body.field.value, "Half");
     // Too much is said, and stays to be made shorter.
     ui.writing_mut().unwrap().body.insert(&"a".repeat(crate::consult::QUESTION - 4));
@@ -272,16 +272,31 @@ fn what_has_no_lines_is_said_in_words() {
     let renamed = File { path: "src/new.rs".into(), from: Some("src/old.rs".into()), staged: false, status: 'R' };
     let patch = Patch { file: renamed.clone(), digest: [1; 32], text: "similarity index 100%\nrename from src/old.rs\nrename to src/new.rs\n".into() };
     let list = || Arc::new(List { root: String::new(), branch: String::new(), files: vec![renamed.clone()] });
-    ui.take(want("src/new.rs"), Ok(Page { list: list(), shown: Some((renamed.clone(), Ok(Diff::read(patch).unwrap()))) }));
+    ui.take(want("src/new.rs"), false, Ok(Page { list: list(), shown: Some((renamed.clone(), Ok(Diff::read(patch).unwrap()))) }));
     let said = words(&mut ui);
     assert!(said.contains("change empty ") && said.contains(" Only its name or its place changed.\n"), "{said}");
     assert!(said.contains(" src/new.rs | was src/old.rs\n") && !said.contains("change next"), "{said}");
     let binary = review::in_words("This file has no lines to show.");
-    ui.take(want("src/new.rs"), Ok(Page { list: list(), shown: Some((renamed.clone(), Err(binary))) }));
+    ui.take(want("src/new.rs"), false, Ok(Page { list: list(), shown: Some((renamed.clone(), Err(binary))) }));
     assert!(words(&mut ui).contains(" This file has no lines to show.\n"));
     // Nothing is said before there is something to say.
     assert!(!words(&mut empty()).contains("change empty"));
     assert_eq!(ui.place(), None);
     let place = Place { from: From::Working, path: "src/new.rs".into(), staged: false };
     assert_ne!(place, Place::default());
+}
+
+#[test]
+fn an_answer_for_the_file_before_does_not_bring_it_back() {
+    let mut ui = sample();
+    let again = Want::File("src/İş.rs".into(), Some(false));
+    // Find went on to another file while this one was read again.
+    ui.turn_to(Arc::new(diff("src/pane.rs", 5, FIRST)));
+    ui.take(again.clone(), true, page("src/İş.rs", 2, LATER));
+    assert_eq!(ui.file.as_ref().unwrap().path, "src/pane.rs");
+    ui.take(again.clone(), true, Err(LOST));
+    assert!(ui.diff.is_some() && ui.trouble.is_empty());
+    // Asked for by a press it comes.
+    ui.take(again, false, page("src/İş.rs", 2, LATER));
+    assert_eq!(ui.file.as_ref().unwrap().path, "src/İş.rs");
 }

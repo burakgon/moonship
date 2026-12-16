@@ -141,6 +141,8 @@ struct Page {
 
 struct Reading {
     want: Want,
+    /// What was in view is only read again.
+    renews: bool,
     since: Instant,
     answer: mpsc::Receiver<Result<Page, &'static str>>,
 }
@@ -192,6 +194,8 @@ pub struct Changes {
     resume: Option<usize>,
     wanted: Option<usize>,
     scroll: f64,
+    /// Where it was drawn last.
+    room: Option<(Rect, f64)>,
     hovering: Option<Action>,
     pressed: Option<Action>,
     notice: Option<(&'static str, Instant)>,
@@ -226,6 +230,7 @@ impl Changes {
             resume: None,
             wanted: None,
             scroll: 0.,
+            room: None,
             hovering: None,
             pressed: None,
             notice: None,
@@ -333,7 +338,7 @@ impl Changes {
         view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         (self.newer, self.again) = (None, false);
         match std::thread::Builder::new().name("changes".into()).spawn(work) {
-            Ok(_) => self.reading = Some(Reading { want, since: Instant::now(), answer }),
+            Ok(_) => self.reading = Some(Reading { want, renews: fresh, since: Instant::now(), answer }),
             Err(_) => self.trouble = "This computer has no room for another task right now.".into(),
         }
         view.request_frame();
@@ -353,13 +358,21 @@ impl Changes {
                     }
                 }
                 answer => {
-                    let want = self.reading.take().map_or(Want::First, |reading| reading.want);
-                    self.take(want, answer.unwrap_or(Err(LOST)));
+                    if let Some(Reading { want, renews, .. }) = self.reading.take() {
+                        self.take(want, renews, answer.unwrap_or(Err(LOST)));
+                    }
+                    if self.find.open && self.find.stale(self.file.as_ref()) {
+                        self.scan(view);
+                    }
                     view.request_frame();
                 }
             }
         }
         self.release(view);
+        // What came in is laid out with it, not first by the next frame.
+        if let Some((area, scale)) = self.room {
+            self.fit(&self.geometry(area, scale));
+        }
     }
 
     /// Whether another file is read for so long that the one before it
@@ -391,7 +404,14 @@ impl Changes {
         self.dragging || self.find.open || self.selected.is_some() || self.writing().is_some()
     }
 
-    fn take(&mut self, want: Want, answer: Result<Page, &'static str>) {
+    fn take(&mut self, want: Want, renews: bool, answer: Result<Page, &'static str>) {
+        // Find has gone on to another file meanwhile.
+        if renews
+            && let (Want::File(path, staged), Some(file)) = (&want, &self.file)
+            && (*path != file.path || staged.is_some_and(|staged| staged != file.staged))
+        {
+            return;
+        }
         match answer {
             Ok(page) => {
                 let here = self.diff.as_ref().map(|diff| (&diff.patch.file.path, diff.patch.file.staged));

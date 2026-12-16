@@ -498,6 +498,8 @@ fn open(
         chats: Default::default(),
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
+        pull_request: None,
+        pull_requests: Vec::new(),
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1099,6 +1101,9 @@ struct Viewer {
     notebooks: Notebooks,
     /// Diffs are read in two columns.
     review_split: bool,
+    /// The card for a pull request, and those closed on their way.
+    pull_request: Option<super::pull_request::PullRequest>,
+    pull_requests: Vec<super::pull_request::PullRequest>,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1317,9 +1322,7 @@ impl Viewer {
         }
         let outcome = changes.input(view, event, area, self.glyphs.scale, &self.theme);
         self.review_outcome(view, outcome);
-        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default());
-        }
+        self.copy_told(view, event);
         true
     }
 
@@ -1363,7 +1366,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1429,6 +1432,7 @@ impl Viewer {
                     self.place();
                 }
                 self.tend_starts(view);
+                self.tend_requests(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
                 self.sync_explorer(view);
@@ -2976,6 +2980,7 @@ impl Viewer {
             _ => None,
         }).collect();
         rows.push_str(&self.describe_starting());
+        rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3209,6 +3214,7 @@ impl Viewer {
         self.draw_opening(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
+        self.draw_request(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);

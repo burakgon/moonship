@@ -63,6 +63,16 @@ pub fn small(card: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec
     marks.push(filled(card, radius, scale, tint(theme.chrome.card, 255)));
 }
 
+/// Round the control that keys go to.
+pub fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
+    // Four thin edges would leave the corners open: a larger shape behind
+    // does not, and the control is drawn over it.
+    let edge = p.px(2.);
+    let around = Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge };
+    p.fill(around, radius + 2., tint(theme.accent(), 0xc0));
+    p.fill(r, radius, tint(theme.chrome.card, 0xff));
+}
+
 /// Shared geometry for controls in the agent composer and connection list.
 pub struct Paint<'m, 'a> {
     pub marks: &'m mut Vec<Mark<'a>>,

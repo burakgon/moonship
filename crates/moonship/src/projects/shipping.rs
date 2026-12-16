@@ -11,7 +11,8 @@ pub(super) mod merged;
 mod remote;
 mod status;
 
-const TEXT: usize = 24 << 10;
+/// How long a message or a description can be.
+pub(crate) const TEXT: usize = 24 << 10;
 pub(crate) const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
 
 pub(super) fn input() -> Result<String, String> {
