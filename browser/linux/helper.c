@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
-int main(int argc, char **argv) {
+// Chromium gives each process it forks from the zygote a stack guard of its
+// own. A main that checked the guard it began with would end them as crashes.
+__attribute__((no_stack_protector)) int main(int argc, char **argv) {
   const char *actual = cef_api_hash(CEF_API_VERSION, 0);
   if (!actual || strcmp(actual, CEF_API_HASH_PLATFORM))
     return 7;

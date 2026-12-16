@@ -68,37 +68,6 @@ pub fn autoreleasepool<T>(body: impl FnOnce() -> T) -> T {
     body()
 }
 
-mod checksum {
-    use super::Ptr;
-
-    library!(c"libglib-2.0.so.0",
-        g_checksum_new(kind: i32) -> Ptr;
-        g_checksum_update(checksum: Ptr, data: *const u8, len: isize);
-        g_checksum_get_digest(checksum: Ptr, buffer: *mut u8, len: *mut usize);
-        g_checksum_free(checksum: Ptr);
-    );
-
-    /// GLib keeps the digest state in the checksum itself. A worker finishing
-    /// a read as GTK shuts down need not rely on a global crypto provider.
-    pub fn sha256(data: &[u8]) -> [u8; 32] {
-        const G_CHECKSUM_SHA256: i32 = 2;
-        let mut digest = [0; 32];
-        let mut len = digest.len();
-        // SAFETY: the input slice fits in gssize. This call owns the checksum
-        // and the output buffer holds exactly one SHA-256 digest.
-        unsafe {
-            let checksum = g_checksum_new(G_CHECKSUM_SHA256);
-            assert!(!checksum.is_null(), "GLib needs SHA-256 support");
-            g_checksum_update(checksum, data.as_ptr(), data.len() as isize);
-            g_checksum_get_digest(checksum, digest.as_mut_ptr(), &mut len);
-            g_checksum_free(checksum);
-        }
-        assert_eq!(len, digest.len());
-        digest
-    }
-}
-pub use checksum::sha256;
-
 pub mod browser;
 pub mod color;
 pub mod font;

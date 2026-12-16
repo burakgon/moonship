@@ -29,8 +29,9 @@ is one that does not run Moonship's own program (`moonship`, as windows, phones 
 commands do). It may read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing
 else; its messages carry `"by":"Terminal 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps
 an agent from allowing itself by accident or by a simple trick; it is no wall against a program that runs as the same
-user and is out to deceive. `moonship chat connect ID` speaks the lines on standard input and output, as a person's
-client.
+user and is out to deceive. `moonship chat connect ID` speaks the lines on standard input and output; run in a
+Terminal it says `{"inside":true}` first. `moonship chat answer` and `form` refuse to run where the environment carries
+`MOONSHIP_TERMINAL` or `MOONSHIP_CHAT`, which every program started there inherits.
 
 ## Lines between a client and the program
 
@@ -90,13 +91,19 @@ has no `turn`; a message sent into a running turn has it.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
-            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?}
-            `what` is a path in the folder, a command, words searched. `diff` is unified, at most 64 KB; `out` at most 4 KB of
+            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?}
+            `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
+            `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
             the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
-    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,
+    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
+            `code` (a command, a change, what a tool is given), `what` (a path, an address) go whole; past 64 KB `code`
+            is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
+            gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
+            an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
+            for the row of the list only.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
@@ -119,6 +126,8 @@ request changed is told before its answer.
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
                                                                      at most 200
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole
+    {"inside":true}                                                  this client speaks for a program in a Terminal:
+                                                                     from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]}
     {"key","do":"file","name","type","bytes"}                        → {"re","file":ID} at once, at most 50 MB
     {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;

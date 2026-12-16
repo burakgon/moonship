@@ -21,64 +21,184 @@ fn followed(ms: &Moonship, until: impl Fn(&[Vec<u8>]) -> bool) -> Vec<Vec<u8>> {
     frames
 }
 
-/// How the iPhone and Android apps since 0.15.8 read a Sidebar's end and
-/// a Facts' (mobile/Bridge/Sources/MoonshipBridge/Protocol.swift at v0.16.0,
-/// `sidebar()` and `case 14`; android Reply.kt the same): optional fields
-/// while bytes are left, the questions only from 1 to 128 with a revision,
-/// and whatever follows left unread. Rows and the rest are read as before.
-fn earlier_phone_reads_the_end(after: &[u8], facts: bool) -> Result<(), &'static str> {
-    let u64_at = |at: usize| after.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
-    let u32_at = |at: usize| after.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-    if facts {
-        // inferred, folder, name, conversation as they come; then, if any
-        // bytes are left, questions (1 to 128) and a revision not zero.
-        if after.is_empty() {
+/// The iPhone's reader of 0.16.0, transcribed line for line from
+/// mobile/Bridge/Sources/MoonshipBridge/Protocol.swift at that tag
+/// (`Reader`, `sidebar()`, `pane()` and `case 14`); Android's Reply.kt reads
+/// the same. Only the Sidebar's last guard, on the order of its rows, is
+/// left out.
+struct Earlier<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+type Got<T> = Result<T, &'static str>;
+
+impl Earlier<'_> {
+    fn available(&self) -> usize {
+        self.data.len() - self.at
+    }
+    fn take(&mut self, n: usize) -> Got<&[u8]> {
+        if self.available() < n {
+            return Err("malformed");
+        }
+        self.at += n;
+        Ok(&self.data[self.at - n..self.at])
+    }
+    fn u32(&mut self) -> Got<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Got<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    fn flag(&mut self) -> Got<bool> {
+        Ok(self.u32()? != 0)
+    }
+    fn count(&mut self, limit: usize, stride: usize) -> Got<usize> {
+        let n = self.u32()? as usize;
+        if n > limit || n > self.available() / stride { Err("malformed") } else { Ok(n) }
+    }
+    fn ids(&mut self) -> Got<Vec<u32>> {
+        let n = self.count(65536, 4)?;
+        (0..n).map(|_| self.u32()).collect()
+    }
+    fn string(&mut self) -> Got<String> {
+        let n = self.count(64 << 20, 1)?;
+        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "malformed")
+    }
+    /// The Terminals of a pane.
+    fn pane(&mut self, depth: usize, ids: &mut Vec<u32>) -> Got<()> {
+        if depth > 64 {
+            return Err("malformed");
+        }
+        let kind = self.u32()?;
+        if kind == 0 {
+            ids.push(self.u32()?);
             return Ok(());
         }
-        let questions = u32_at(0).ok_or("short")?;
-        let revision = u64_at(4).ok_or("short")?;
-        return if (1..=128).contains(&questions) && revision != 0 { Ok(()) } else { Err("malformed") };
+        let n = self.count(65536, 16)?;
+        if kind > 2 || n < 2 {
+            return Err("malformed");
+        }
+        for _ in 0..n {
+            self.pane(depth + 1, ids)?;
+            if self.u64()? == 0 {
+                return Err("malformed");
+            }
+        }
+        Ok(())
     }
-    // inbox and projects revisions while bytes are left; the rest unread.
-    if !after.is_empty() {
-        u64_at(0).ok_or("short")?;
+    /// A Sidebar (tag 13): the Terminals of its rows, and its inbox and
+    /// projects revisions.
+    fn sidebar(frame: &[u8]) -> Got<(Vec<u32>, u64, u64)> {
+        let mut r = Earlier { data: frame, at: 1 };
+        let mut all = Vec::new();
+        for _ in 0..r.count(65536, 8)? {
+            r.pane(0, &mut all)?;
+        }
+        let ids: std::collections::HashSet<u32> = all.iter().copied().collect();
+        if ids.len() != all.len() {
+            return Err("malformed");
+        }
+        r.ids()?;
+        r.ids()?;
+        let mut parents = std::collections::HashMap::new();
+        for _ in 0..r.count(65536, 8)? {
+            let (child, parent) = (r.u32()?, r.u32()?);
+            if child <= parent || !ids.contains(&child) || !ids.contains(&parent) || parents.insert(child, parent).is_some() {
+                return Err("malformed");
+            }
+        }
+        r.u32()?;
+        let inbox = if r.available() > 0 { r.u64()? } else { 0 };
+        let projects = if r.available() > 0 { r.u64()? } else { 0 };
+        Ok((all, inbox, projects))
     }
-    if after.len() > 8 {
-        u64_at(8).ok_or("short")?;
+    /// Facts (tag 14): the Terminal they are of.
+    fn facts(frame: &[u8]) -> Got<u32> {
+        let mut r = Earlier { data: frame, at: 1 };
+        let id = r.u32()?;
+        r.string()?;
+        r.string()?;
+        r.flag()?;
+        r.u32()?;
+        for _ in 0..4 {
+            r.string()?;
+        }
+        r.u64()?;
+        if r.available() > 0 {
+            r.flag()?;
+        }
+        if r.available() > 0 {
+            r.string()?;
+        }
+        if r.available() > 0 {
+            r.string()?;
+        }
+        if r.available() > 0 {
+            r.flag()?;
+        }
+        if r.available() > 0 {
+            let (questions, revision) = (r.u32()?, r.u64()?);
+            if !(1..=128).contains(&questions) || revision == 0 {
+                return Err("malformed");
+            }
+        }
+        Ok(id)
     }
-    Ok(())
 }
 
 #[test]
 fn a_phone_of_before_reads_what_a_core_with_a_chat_tells_it() {
     let ms = Moonship::new();
+    let shell = ms.open(&["sh", "-c", "read x"]);
     let id = super::play(&ms, SCRIPT);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !ms.ok(&["layout"]).contains(&format!("chat {id} ")) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let frames = followed(&ms, |frames| frames.iter().any(|f| f[0] == 13) && frames.iter().any(|f| f[0] == 14));
-    for frame in &frames {
-        match frame[0] {
-            // The Sidebar: its rows, pins, unseen and helpers as an earlier
-            // reader reads them, then its end. The new Core writes both
-            // revisions and the chats there.
-            13 => {
-                let text = ms.ok(&["layout"]);
-                assert!(text.contains(&format!("tab {id}")), "{text}");
-                let end = frame.len() - (4 + 4 + 4 + 32) - 16;
-                assert_eq!(earlier_phone_reads_the_end(&frame[end..], false), Ok(()));
-            }
-            // Facts carry nothing new: the same fields an earlier Core sent.
-            14 => {
-                let title = u32::from_le_bytes(frame[5..9].try_into().unwrap()) as usize;
-                assert!(frame.len() > 9 + title);
-            }
-            _ => {}
-        }
+    let chat: u32 = id.parse().unwrap();
+    let frames = followed(&ms, |frames| frames.iter().any(|f| f[0] == 13) && frames.iter().filter(|f| f[0] == 14).count() >= 2);
+    let sidebar = frames.iter().find(|f| f[0] == 13).unwrap();
+    // The new Core names the chat at the Sidebar's end; a phone of before
+    // reads every row and leaves that unread.
+    assert!(sidebar.windows(32).any(|w| w.iter().all(u8::is_ascii_hexdigit)), "the Sidebar names no chat");
+    let (rows, inbox, projects) = Earlier::sidebar(sidebar).unwrap();
+    assert!(rows.contains(&chat) && rows.contains(&shell.parse().unwrap()), "{rows:?}");
+    // Its revisions are the Core's, not the chats taken for them: nothing
+    // is in the inbox yet, and the projects' is the one a newer reader reads.
+    assert_eq!(inbox, 0);
+    assert_ne!(projects, 0);
+    for facts in frames.iter().filter(|f| f[0] == 14) {
+        assert!(Earlier::facts(facts).is_ok(), "{facts:?}");
     }
-    assert!(frames.iter().any(|f| f[0] == 13 && f.windows(32).any(|w| w.iter().all(u8::is_ascii_hexdigit))), "the Sidebar names no chat");
+    // Why the chat is not told in Facts: such a phone takes Facts with no
+    // questions and bytes after them for broken.
+    let string = |frame: &mut Vec<u8>, text: &str| {
+        frame.extend((text.len() as u32).to_le_bytes());
+        frame.extend(text.as_bytes());
+    };
+    let mut facts = vec![14];
+    facts.extend(chat.to_le_bytes());
+    for text in ["Claude Code", "moonship"] {
+        string(&mut facts, text);
+    }
+    facts.extend([0u8; 8]);
+    for text in ["done", "", "claude", "Done"] {
+        string(&mut facts, text);
+    }
+    facts.extend(0u64.to_le_bytes());
+    facts.extend(0u32.to_le_bytes());
+    for text in ["/orbit", "Orbit"] {
+        string(&mut facts, text);
+    }
+    facts.extend(1u32.to_le_bytes());
+    assert_eq!(Earlier::facts(&facts), Ok(chat));
+    let mut told_in_facts = facts;
+    told_in_facts.extend(0u32.to_le_bytes());
+    told_in_facts.extend(0u64.to_le_bytes());
+    string(&mut told_in_facts, "0123456789abcdef0123456789abcdef");
+    assert_eq!(Earlier::facts(&told_in_facts), Err("malformed"));
     // An earlier phone sees the Terminal as one: its screen is the transcript.
     let screen = ms.ok(&["read", &id]);
     assert!(screen.contains("› Skip the frames") && screen.contains("Idle frames cost nothing now."), "{screen}");

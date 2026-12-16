@@ -519,6 +519,15 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert first["opener"] == int(tid) and where(first["page"]) == f"beside {tid}"
         if not LINUX:
             assert first["ignoresDesktopMouse"], "the offscreen test window accepts desktop clicks"
+            # Chromium's window has no title's round corners to cut its
+            # toolbar under the tabs, and can still take the keys. Chromium
+            # is light or dark as the theme is, also after it changes.
+            assert not first["titled"] and first["canKey"], first
+            for theme in ("light", "dark", "light", "oled"):
+                ask("theme " + theme)
+                scheme = "light" if theme == "light" else "dark"
+                retry(lambda: state()["scheme"] == scheme)
+            print("Chromium's window and colours follow the theme", flush=True)
         retry(lambda: width() < original)
         retry(lambda: state()["loaded"] and state()["visible"])
         first_key = key(first["page"])

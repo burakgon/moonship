@@ -137,6 +137,8 @@ exec cat
 #[test]
 fn a_multiline_paste_cannot_run_a_command_as_a_terminal_opens() {
     let host = Client::new();
+    // Where sh is Bash it would ask for bracketed paste, which runs nothing.
+    std::fs::write(host.0.join(".inputrc"), "set enable-bracketed-paste off\n").unwrap();
     terminal_in(&host, "Orbit", "Console");
     host.ok(&["write", "1", "old-draft"]);
     let mut app = App::start(&host, &["app", "--control"]);

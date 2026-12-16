@@ -70,23 +70,24 @@ impl Show {
         self.prompt();
     }
 
-    /// Tells the Terminal's Status, when it changed.
-    pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>) {
+    /// Tells the Terminal's Status, when it changed: a chat that waits
+    /// names what it is asked.
+    pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>, words: Option<&str>) {
         if self.paused {
             return;
         }
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
-                ("blocked", kind, ask.and_then(|a| a.str("title")).unwrap_or("Needs your answer").to_owned())
+                ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
             }
             "working" | "starting" | "compacting" | "stopping" => {
-                ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Working").to_owned())
+                ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Thinking").to_owned())
             }
             _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
             _ => match last_end {
-                Some("done") => ("done", "", "Done".to_owned()),
-                Some("failed" | "unknown") => ("error", "", "Failed".to_owned()),
+                Some("done") => ("done", "", words.unwrap_or("Done").to_owned()),
+                Some("failed" | "unknown") => ("error", "", words.unwrap_or("Failed").to_owned()),
                 _ => ("idle", "", String::new()),
             },
         };
@@ -313,4 +314,91 @@ pub fn render(item: &J) -> Option<String> {
         "text" | "thought" | "step" => return None,
         _ => dim(&format!("  {}", clean(item.str("title")?))),
     })
+}
+
+/// The first sentence of Markdown, as plain text of at most 120
+/// characters: what the row of a chat that is done says.
+pub fn sentence(markdown: &str) -> String {
+    let mut plain = String::new();
+    for line in markdown.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("```")) {
+        let line = line.trim_start_matches(['#', '>', ' ']);
+        let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line);
+        if !plain.is_empty() {
+            plain.push(' ');
+        }
+        plain += line;
+        if plain.ends_with(['.', '!', '?', ':']) || plain.contains(". ") || plain.len() > 240 {
+            break;
+        }
+    }
+    // Links as their words; no marks of emphasis or code.
+    let mut text = String::new();
+    let mut rest = plain.as_str();
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find("](").map(|c| open + c) else { break };
+        let Some(end) = rest[close..].find(')').map(|e| close + e) else { break };
+        text += &rest[..open];
+        text += &rest[open + 1..close];
+        rest = &rest[end + 1..];
+    }
+    text += rest;
+    let text = text.replace("**", "").replace("__", "").replace('`', "");
+    let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map_or(text.len(), |(at, _)| at + 1);
+    let first = text[..end].trim();
+    if first.chars().count() > 120 { format!("{}…", first.chars().take(119).collect::<String>()) } else { first.to_owned() }
+}
+
+/// What a card asks, in one short line for the list, ⌘J, alerts and
+/// phones: "Run cargo bench idle_frames?", "Edit src/render.rs?", "Fetch
+/// example.com?", or the question itself; never only that something is.
+pub fn asked(ask: &J) -> String {
+    let first = |text: &str| -> String {
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        if line.chars().count() > 120 { format!("{}…", line.chars().take(119).collect::<String>()) } else { line.to_owned() }
+    };
+    let title = ask.str("title").unwrap_or("Needs your answer");
+    if ask.str("of") == Some("choose") {
+        return first(title);
+    }
+    let code = ask.str("short").or_else(|| ask.str("code")).map(first).filter(|c| !c.is_empty());
+    let what = ask.str("what").map(first).filter(|w| !w.is_empty());
+    let host = |url: &str| -> String {
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        rest.split(['/', '?', '#']).next().unwrap_or(rest).to_owned()
+    };
+    match (title, code, what) {
+        ("Run this command?", Some(code), _) => format!("Run {code}?"),
+        ("Make this edit?" | "Make these edits?" | "Edit this notebook?", _, Some(what)) => format!("Edit {what}?"),
+        ("Write this file?", _, Some(what)) => format!("Write {what}?"),
+        ("Fetch this page?", _, Some(what)) => format!("Fetch {}?", host(&what)),
+        ("Search the web?", _, Some(what)) => format!("Search the web for {what}?"),
+        _ => first(title),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_that_is_done_says_the_first_sentence_of_its_answer() {
+        assert_eq!(sentence("I added `refuel(fuel, liters)` to **orbit/math.py** with two tests, and all three tests pass. Then I ran them."), "I added refuel(fuel, liters) to orbit/math.py with two tests, and all three tests pass.");
+        assert_eq!(sentence("## Done\n\nSee [the docs](https://x.y/z) for more"), "Done See the docs for more");
+        assert_eq!(sentence("Version 3.5 is out! More later."), "Version 3.5 is out!");
+        assert_eq!(sentence(&"word ".repeat(60)).chars().count(), 120);
+    }
+
+    #[test]
+    fn a_waiting_chat_names_what_it_is_asked() {
+        let card = |text: &str| asked(&J::parse(text).unwrap());
+        assert_eq!(card(r#"{"of":"allow","title":"Run this command?","code":"cargo bench idle_frames\nmore"}"#), "Run cargo bench idle_frames?");
+        assert_eq!(card(r#"{"of":"allow","title":"Make this edit?","what":"src/render.rs"}"#), "Edit src/render.rs?");
+        assert_eq!(card(r#"{"of":"allow","title":"Write this file?","what":"notes.md"}"#), "Write notes.md?");
+        assert_eq!(card(r#"{"of":"allow","title":"Fetch this page?","what":"https://example.com/a?b"}"#), "Fetch example.com?");
+        assert_eq!(card(r#"{"of":"choose","title":"Which color?\nRed or blue"}"#), "Which color?");
+        assert_eq!(card(r#"{"of":"allow","title":"Allow mcp__db__query?","code":"{}"}"#), "Allow mcp__db__query?");
+        assert_eq!(card(r#"{"of":"allow","title":"Start on this plan?"}"#), "Start on this plan?");
+        let long = card(&format!(r#"{{"of":"allow","title":"Run this command?","code":"{}"}}"#, "x".repeat(300)));
+        assert_eq!(long.chars().count(), 125);
+    }
 }

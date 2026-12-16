@@ -84,6 +84,8 @@ pub struct Claude {
     models: Vec<J>,
     commands: Vec<J>,
     current_mode: String,
+    /// The model Claude said answers, in its `system/init`.
+    answering: Option<String>,
     before_plan: Option<String>,
     window: f64,
     used: f64,
@@ -131,6 +133,7 @@ impl Claude {
             models: Vec::new(),
             commands: Vec::new(),
             current_mode: String::new(),
+            answering: None,
             before_plan: None,
             window: WINDOW,
             used: 0.0,
@@ -257,6 +260,32 @@ impl Claude {
         self.events.push(Event::Set(note));
     }
 
+    /// What an Edit, MultiEdit or Write asks to do, as a diff of the file
+    /// as it is at this moment: the lines it changes, three around them,
+    /// their numbers; a new file whole. Where the file says nothing of the
+    /// edit, the edit's own text, line by line.
+    fn change(&self, input: &J) -> Option<String> {
+        let path = input.str("file_path")?;
+        let shown = self.relative(path);
+        let now = std::fs::read_to_string(path).ok();
+        if let Some(content) = input.str("content") {
+            return Some(crate::chat::diff::unified(&shown, now.as_deref(), content));
+        }
+        let edits: Vec<(String, String, bool)> = match input.get("edits") {
+            Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("old_string").unwrap_or_default().to_owned(), e.str("new_string").unwrap_or_default().to_owned(), e.flag("replace_all"))).collect(),
+            _ => vec![(input.str("old_string")?.to_owned(), input.str("new_string").unwrap_or_default().to_owned(), input.flag("replace_all"))],
+        };
+        let applied = now.as_ref().and_then(|now| {
+            edits.iter().try_fold(now.clone(), |text, (old, new, all)| {
+                (!old.is_empty() && text.contains(old.as_str())).then(|| if *all { text.replace(old.as_str(), new) } else { text.replacen(old.as_str(), new, 1) })
+            })
+        });
+        Some(match (now, applied) {
+            (Some(now), Some(after)) => crate::chat::diff::unified(&shown, Some(&now), &after),
+            _ => edits.iter().map(|(old, new, _)| crate::chat::diff::unified(&shown, Some(old), new)).collect(),
+        })
+    }
+
     fn relative(&self, path: &str) -> String {
         shown_path(path, &self.folder)
     }
@@ -308,11 +337,29 @@ impl Claude {
         }
     }
 
+    /// A model's name from its id, as Claude lists it, else as the id
+    /// reads: `claude-haiku-5-5` is "Haiku 5.5".
+    fn model_name(&self, id: &str) -> String {
+        let listed = self.models.iter().filter(|m| m.str("value") != Some("default")).find(|m| m.str("resolvedModel") == Some(id) || m.str("value") == Some(id));
+        if let Some(name) = listed.and_then(|m| m.str("displayName")) {
+            return name.to_owned();
+        }
+        model_name(id)
+    }
+
     /// The model, its effort and the mode, as Claude lists them.
     fn options(&self) -> J {
         let model = self.model.clone().unwrap_or_else(|| "default".into());
         let found = self.models.iter().find(|m| m.str("value") == Some(model.as_str()));
-        let shown = found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned();
+        // The name of the model that answers: the one Claude said, else
+        // the one its default stands for ("Opus 5.5 · For complex work").
+        let shown = match (&self.model, &self.answering) {
+            (None, Some(id)) => self.model_name(id),
+            (None, None) => found
+                .and_then(|m| m.str("description").and_then(|d| d.split_once(" · ")).map(|(name, _)| name.to_owned()).or_else(|| m.str("resolvedModel").map(|id| self.model_name(id))))
+                .unwrap_or_else(|| found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned()),
+            (Some(_), _) => found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned(),
+        };
         let choices: Vec<J> = self
             .models
             .iter()
@@ -332,7 +379,8 @@ impl Claude {
                 level => level[..1].to_uppercase() + &level[1..],
             };
             let value = self.effort.clone().unwrap_or_default();
-            let shown = if value.is_empty() { "Default".to_owned() } else { name(&value) };
+            // Nothing while it is the model's own.
+            let shown = if value.is_empty() { String::new() } else { name(&value) };
             let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
             options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
         }
@@ -364,6 +412,10 @@ impl Claude {
                 }
                 if let Some(mode) = frame.str("permissionMode") {
                     self.current_mode = mode.to_owned();
+                }
+                if let Some(model) = frame.str("model").filter(|m| Some(*m) != self.answering.as_deref()) {
+                    self.answering = Some(model.to_owned());
+                    self.events.push(Event::State(J::obj().with("options", self.options())));
                 }
             }
             "status" => match frame.str("status") {
@@ -677,23 +729,15 @@ impl Claude {
             let (title, code, what) = match tool.as_str() {
                 "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
                 "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
-                "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), edit_preview(&input), input.str("file_path").map(|p| self.relative(p))),
-                "Write" => ("Write this file?".to_owned(), None, input.str("file_path").map(|p| self.relative(p))),
-                "NotebookEdit" => ("Edit this notebook?".to_owned(), None, input.str("notebook_path").map(|p| self.relative(p))),
+                "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), self.change(&input), input.str("file_path").map(|p| self.relative(p))),
+                "Write" => ("Write this file?".to_owned(), self.change(&input), input.str("file_path").map(|p| self.relative(p))),
+                "NotebookEdit" => ("Edit this notebook?".to_owned(), input.str("new_source").map(str::to_owned), input.str("notebook_path").map(|p| self.relative(p))),
                 "WebFetch" => ("Fetch this page?".to_owned(), None, input.str("url").map(str::to_owned)),
                 "WebSearch" => ("Search the web?".to_owned(), None, input.str("query").map(str::to_owned)),
                 _ => {
+                    // Whatever the tool is given, whole.
                     let name = request.str("display_name").unwrap_or(&tool).to_owned();
-                    let mut shown = input.text();
-                    if shown.len() > 2000 {
-                        let mut end = 2000;
-                        while !shown.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        shown.truncate(end);
-                        shown.push('…');
-                    }
-                    (format!("Allow {name}?"), Some(shown), None)
+                    (format!("Allow {name}?"), Some(input.text()), None)
                 }
             };
             item.set("title", title);
@@ -717,6 +761,15 @@ impl Claude {
             item.set("choices", J::Arr(choices));
         }
         let tool_use = request.get("tool_use_id").cloned().unwrap_or_default();
+        // The step it is for, and an edit's change as a step's diff.
+        if let Some(step) = tool_use.as_str().filter(|s| !s.is_empty()) {
+            item.set("step", step);
+        }
+        if matches!(tool.as_str(), "Edit" | "MultiEdit" | "Write")
+            && let Some(code) = item.str("code").map(str::to_owned)
+        {
+            item.set("diff", code);
+        }
         self.asks.insert(id, Ask { request: request_id, tool, input, tool_use, suggestions: chosen, item: item.clone() });
         self.events.push(Event::Set(item));
     }
@@ -1070,6 +1123,7 @@ impl Driver for Claude {
                     self.control("set_model", J::obj().with("model", value.as_str()));
                 }
                 self.model = Some(value);
+                self.answering = None;
             }
             "effort" => {
                 if live {
@@ -1255,25 +1309,6 @@ fn standing(tool: &str, suggestions: &[J], folder: &str) -> Option<(String, Vec<
     None
 }
 
-/// An edit's change, as the card shows it.
-fn edit_preview(input: &J) -> Option<String> {
-    let mut lines = Vec::new();
-    let pairs: Vec<(String, String)> = match input.get("edits") {
-        Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("old_string").unwrap_or_default().to_owned(), e.str("new_string").unwrap_or_default().to_owned())).collect(),
-        _ => vec![(input.str("old_string")?.to_owned(), input.str("new_string").unwrap_or_default().to_owned())],
-    };
-    for (old, new) in pairs {
-        lines.extend(old.lines().map(|l| format!("-{l}")));
-        lines.extend(new.lines().map(|l| format!("+{l}")));
-    }
-    let total = lines.len();
-    lines.truncate(40);
-    if total > 40 {
-        lines.push(format!("… {} more lines", total - 40));
-    }
-    Some(lines.join("\n"))
-}
-
 /// A unified diff from an edit's result, and the lines it adds and takes.
 fn patch(result: &J, path: &str) -> Option<(String, usize, usize)> {
     let hunks = result.arr("structuredPatch");
@@ -1298,6 +1333,20 @@ fn patch(result: &J, path: &str) -> Option<(String, usize, usize)> {
         }
     }
     Some((diff, add, del))
+}
+
+/// A model's name as its id reads: `claude-haiku-4-5-20251001` is "Haiku
+/// 4.5", `claude-sonnet-5[1m]` "Sonnet 5"; another id is itself.
+fn model_name(id: &str) -> String {
+    let bare = id.split('[').next().unwrap_or(id);
+    let Some(rest) = bare.strip_prefix("claude-") else { return id.to_owned() };
+    let mut parts = rest.split('-');
+    let Some(family) = parts.next().filter(|f| f.chars().all(|c| c.is_ascii_alphabetic()) && !f.is_empty()) else { return id.to_owned() };
+    let version: Vec<&str> = parts.take_while(|p| p.len() < 8 && p.chars().all(|c| c.is_ascii_digit())).collect();
+    if version.is_empty() {
+        return id.to_owned();
+    }
+    format!("{}{} {}", family[..1].to_uppercase(), &family[1..], version.join("."))
 }
 
 /// A UUID for a client's key: the key itself if it is one, else one made
@@ -1533,6 +1582,14 @@ mod tests {
         assert!(crate::resume::uuid(&made), "{made}");
         assert_eq!(made, uuid_of("phone-7"));
         assert_ne!(made, uuid_of("phone-8"));
+    }
+
+    #[test]
+    fn a_model_is_named_as_it_reads() {
+        assert_eq!(model_name("claude-haiku-5-5"), "Haiku 5.5");
+        assert_eq!(model_name("claude-haiku-4-5-20251001"), "Haiku 4.5");
+        assert_eq!(model_name("claude-sonnet-5[1m]"), "Sonnet 5");
+        assert_eq!(model_name("gpt-9"), "gpt-9");
     }
 
     #[test]

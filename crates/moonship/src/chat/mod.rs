@@ -4,6 +4,7 @@
 //! journal and serves it on a socket of its own; the same command reads,
 //! sends, stops and answers from a script.
 
+pub mod diff;
 mod drive;
 mod host;
 mod journal;
@@ -18,7 +19,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|-]
+const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|- | --first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
@@ -71,8 +72,9 @@ pub fn refused(agent: &str) -> String {
 }
 
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
-/// its first words (`--message TEXT`): `moonship chat --agent AGENT`. None
-/// for any other program.
+/// its first words (`--message TEXT`): `moonship chat --agent AGENT`, the
+/// words after `--first`, which takes them literally. None for any other
+/// program.
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
     let agent = named(argv.first()?)?;
     if !agents().contains(&agent) {
@@ -81,8 +83,9 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
     match &argv[1..] {
         [] => {}
+        // The words as they are, even "-".
         [flag, text] if flag == "--message" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
-            program.extend([flag.clone(), text.clone()]);
+            program.extend(["--first".to_owned(), text.clone()]);
         }
         _ => return Some(Err(format!("Name {} alone, or with --message and the first words.", argv[0]))),
     }
@@ -119,7 +122,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                         std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
                         new.message = Some(text);
                     }
-                    "--message" => new.message = Some(value),
+                    "--message" | "--first" => new.message = Some(value),
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -130,10 +133,16 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
-        ["form", id, form @ ("terminal" | "chat")] => simple(id, J::obj().with("do", "form").with("form", *form)),
+        ["form", id, form @ ("terminal" | "chat")] => {
+            person()?;
+            simple(id, J::obj().with("do", "form").with("form", *form))
+        }
         ["continue", id] => continue_as_chat(id),
         ["connect", id] => relay(id).map(|()| 0),
-        ["answer", id, ask, choice] => answer(id, ask, choice),
+        ["answer", id, ask, choice] => {
+            person()?;
+            answer(id, ask, choice)
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -405,11 +414,25 @@ pub fn bridge(mut channel: UnixStream, terminal: u32) {
     });
 }
 
+/// Whether this command runs in a Terminal, or below an agent of a chat:
+/// both say so in what every process they start inherits.
+fn in_terminal() -> bool {
+    std::env::var_os("MOONSHIP_TERMINAL").is_some() || std::env::var_os(drive::process::MARK).is_some()
+}
+
+/// Answers, a change of form: a person's, never a program's in a Terminal.
+fn person() -> Result<(), String> {
+    if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
+}
+
 /// `moonship chat connect ID`: the chat's lines on standard input and output,
 /// for a script that speaks them itself, as `nc -U` would, here or over a
-/// Bridge.
+/// Bridge. In a Terminal it tells the chat so first.
 fn relay(id: &str) -> Result<(), String> {
-    let stream = stream(id)?;
+    let mut stream = stream(id)?;
+    if in_terminal() {
+        stream.write_all(b"{\"inside\":true}\n").map_err(|e| e.to_string())?;
+    }
     let (mut from, mut to) = (stream.try_clone().map_err(|e| e.to_string())?, stream);
     let up = std::thread::spawn(move || {
         pump(&mut std::io::stdin().lock(), &mut to);

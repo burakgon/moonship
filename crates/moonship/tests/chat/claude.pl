@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
@@ -269,6 +270,25 @@ sub turn {
         system_('compact_boundary', compact_metadata => { trigger => 'manual', pre_tokens => 812000, post_tokens => 41000 });
         return finish($uuid);
     }
+    if ($word eq 'day') {
+        # A turn of a working day: it thinks, reads a file, runs the tests
+        # with a long output, edits, and answers at some length.
+        my ($n) = $text =~ /(\d+)/;
+        $n //= 0;
+        begin_message($msg);
+        stream_text($msg, 0, 'thinking', "Turn $n: the tests first, then the change. " x 20);
+        tool_use($msg, "toolu_r$n", 'Read', { file_path => "$ENV{PWD}/src/render.rs" });
+        my $file = join '', map { "    let frame_$_ = draw(pane, $_);\n" } 1 .. 1500;
+        tool_result("toolu_r$n", $file, { type => 'text', file => { filePath => "$ENV{PWD}/src/render.rs", content => $file, numLines => 1500 } });
+        tool_use($msg, "toolu_b$n", 'Bash', { command => "cd \"$ENV{PWD}\" && cargo test --workspace", description => 'Run the tests' });
+        my $output = join '', map { "test render::frame_$_ ... ok\n" } 1 .. 6000;
+        tool_result("toolu_b$n", $output, { stdout => $output, stderr => '', interrupted => JSON::PP::false });
+        tool_use($msg, "toolu_e$n", 'Edit', { file_path => "$ENV{PWD}/src/render.rs", old_string => "a\nb", new_string => "a\nc" });
+        tool_result("toolu_e$n", 'edited', { filePath => "$ENV{PWD}/src/render.rs", structuredPatch => [{ oldStart => 10, oldLines => 2, newStart => 10, newLines => 2, lines => [' a', '-b', '+c'] }] });
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', map { "Paragraph $_ of turn $n: the renderer skips panes that did not change, and the tests pass. " } 1 .. 20);
+        return finish($uuid);
+    }
     if ($word eq 'big') {
         begin_message($msg);
         stream_text($msg, 0, 'text', 'x' x 262144);
@@ -326,8 +346,8 @@ while (defined(my $in = take())) {
         if ($sub eq 'initialize') {
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
-                models => [{ value => 'default', displayName => 'Default (recommended)', description => 'Opus 5.5', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
-                           { value => 'haiku', displayName => 'Haiku 4.5', description => 'The fastest', supportedEffortLevels => ['low', 'high'] }],
+                models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
+                           { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => 'default', pid => $$ } } });
         } else {
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });

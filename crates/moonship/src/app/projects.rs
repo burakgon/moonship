@@ -277,6 +277,11 @@ pub struct Projects {
 }
 
 impl Projects {
+    /// Whether an id is of a row that only stands for its Terminals.
+    pub fn stands_in(id: &str) -> bool {
+        id.starts_with("local-")
+    }
+
     /// Old hosts expose live terminal directories only. Group by the
     /// first directory seen here, even after a cd. Keep these local IDs
     /// out of all host requests. The same rows cover initial load.
