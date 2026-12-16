@@ -180,12 +180,19 @@ impl Journal {
     }
 }
 
-/// One program to a conversation: a second one is told so, and ends.
+/// One program to a conversation: a second one is told so, and ends. A
+/// lock may outlive its holder for a moment, in a child the holder forked
+/// that has not yet run its program: it is asked again for a little while.
 fn lock(file: &File) -> io::Result<()> {
-    if crate::sys::try_lock(file)? {
-        Ok(())
-    } else {
-        Err(io::Error::new(io::ErrorKind::WouldBlock, "in use"))
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    loop {
+        if crate::sys::try_lock(file)? {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= until {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "in use"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
