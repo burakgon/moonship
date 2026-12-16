@@ -388,13 +388,15 @@ impl AppWindow {
         }
     }
 
-    /// Waits for the App to stop drawing: nothing it shows moves.
+    /// Waits for the App to stop drawing: nothing it shows moves, and the
+    /// files beside the Terminals, which a busy computer is slow to list,
+    /// are there.
     fn settles(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let before = self.frames();
             std::thread::sleep(Duration::from_millis(300));
-            if self.frames() == before {
+            if self.frames() == before && self.describe().find("explorer", "loading").is_none() {
                 return;
             }
             assert!(Instant::now() < deadline, "the App never stopped drawing");

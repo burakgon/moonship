@@ -455,6 +455,9 @@ impl Explorer {
         if let Some(f) = &self.filter {
             return f.describe(&l, out);
         }
+        if self.rows.is_empty() && self.pending.is_some() {
+            let _ = writeln!(out, "explorer loading {}", l.list);
+        }
         for (action, r) in l.actions(self) {
             match action {
                 Action::Find => {
