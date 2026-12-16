@@ -553,3 +553,21 @@ fn large_new_files_are_counted_once_and_incomplete_line_totals_are_explicit() {
     assert!(large.contains(r#""linesComplete":false"#));
     assert_eq!(field(&large, "next"), "commit");
 }
+
+#[test]
+fn a_newer_unfetched_base_does_not_block_the_first_push() {
+    let t = Topic::new();
+    let reply = t.reply("")
+        .replace(&t.base, "1111111111111111111111111111111111111111")
+        .replace(&format!(r#""head":{{"name":"topic","target":{{"oid":"{}"}}}}"#, t.tip), r#""head":null"#);
+    t.save(&reply);
+    let status = t.refresh();
+    assert_eq!(field(&status, "next"), "push", "{status}");
+    assert_eq!(integer(&status, "ahead"), 1);
+    assert!(status.contains(r#""published":false"#));
+    // An unknown tip on the destination itself needs a fetch.
+    t.save(&reply.replace(r#""head":null"#, r#""head":{"name":"topic","target":{"oid":"2222222222222222222222222222222222222222"}}"#));
+    let changed = t.refresh();
+    assert_eq!(field(&changed, "next"), "none", "{changed}");
+    assert!(field(&changed, "reason").contains("remote"));
+}

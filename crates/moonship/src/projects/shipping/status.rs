@@ -74,7 +74,9 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
                 }
                 p.base.clone_from(s.pull.as_ref().map_or(&s.base, |pr| &pr.base));
                 if p.compare(folder, s.head.as_deref(), &s.start).is_err() {
-                    p.behind = true;
+                    // Keep the local count if GitHub's base is newer than
+                    // the clone. Only an unseen destination tip blocks a push.
+                    p.behind = p.published;
                 }
                 server = Some(s);
             }
