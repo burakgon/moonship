@@ -106,6 +106,8 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
+    // The step it is for, so that a window keeps it out of the feed meanwhile.
+    assert!(card.contains(r#""step":"toolu_1""#), "{card}");
     assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
     let ask = field(&card, "id").unwrap();
@@ -141,6 +143,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#), "{card}");
     assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
+    assert!(card.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n"#), "{card}");
     assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));

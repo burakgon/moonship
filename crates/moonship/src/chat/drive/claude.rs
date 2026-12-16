@@ -761,6 +761,15 @@ impl Claude {
             item.set("choices", J::Arr(choices));
         }
         let tool_use = request.get("tool_use_id").cloned().unwrap_or_default();
+        // The step it is for, and an edit's change as a step's diff.
+        if let Some(step) = tool_use.as_str().filter(|s| !s.is_empty()) {
+            item.set("step", step);
+        }
+        if matches!(tool.as_str(), "Edit" | "MultiEdit" | "Write")
+            && let Some(code) = item.str("code").map(str::to_owned)
+        {
+            item.set("diff", code);
+        }
         self.asks.insert(id, Ask { request: request_id, tool, input, tool_use, suggestions: chosen, item: item.clone() });
         self.events.push(Event::Set(item));
     }

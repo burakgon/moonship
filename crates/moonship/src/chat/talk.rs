@@ -1136,13 +1136,18 @@ impl Talk {
 /// with `"cut":true`, past 64 KB. `{"do":"item"}` gives it whole.
 pub fn wire(item: &J) -> J {
     if item.str("kind") == Some("ask") {
-        let Some(code) = item.str("code").filter(|code| code.len() > DIFF_SHOWN) else { return item.clone() };
-        let mut end = DIFF_SHOWN;
-        while !code.is_char_boundary(end) {
-            end -= 1;
+        let mut item = item.clone();
+        for field in ["code", "diff"] {
+            let Some(text) = item.str(field).filter(|text| text.len() > DIFF_SHOWN) else { continue };
+            let mut end = DIFF_SHOWN;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let begun = text[..end].to_owned();
+            item.set(field, begun);
+            item.set("cut", true);
         }
-        let begun = code[..end].to_owned();
-        return item.clone().with("code", begun).with("cut", true);
+        return item;
     }
     if item.str("kind") != Some("step") {
         return item.clone();
