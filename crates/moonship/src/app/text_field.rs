@@ -199,8 +199,11 @@ impl TextField {
     }
 }
 
+/// The one line that goes in a field. A paste of whole lines gives the first
+/// that says anything, without the spaces around it. A part of a line keeps
+/// its own, which may be needed where it goes.
 fn sanitize_input(raw: &str, pasted: bool) -> String {
-    let source = if pasted {
+    let source = if pasted && raw.contains(['\r', '\n']) {
         raw.split(['\r', '\n'])
             .map(str::trim)
             .find(|line| !line.is_empty())
@@ -537,7 +540,7 @@ impl Shown {
 
 /// Where a field's text is in the window: from `x` on, in `room` pixels, in
 /// one of the App's styles.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Place {
     pub x: i32,
     pub room: i32,
@@ -699,6 +702,16 @@ mod tests {
         field.set_cursor("/opt/home".len(), true);
         let shown = field.shown(&mut glyphs, place(whole), ("", 0));
         assert_eq!(shown.selected, Some((glyphs.measured("/opt", Style::Heading), glyphs.measured("/opt/home", Style::Heading))));
+    }
+
+    #[test]
+    fn a_paste_keeps_the_spaces_of_part_of_a_line_and_not_those_around_a_whole_one() {
+        let mut field = TextField::new("zsh".into(), false);
+        field.insert(" -l", true);
+        assert_eq!(field.value, "zsh -l");
+        field.select_all();
+        field.insert("\n\t npm run dev  \n npm test\n", true);
+        assert_eq!(field.value, "npm run dev");
     }
 
     #[test]

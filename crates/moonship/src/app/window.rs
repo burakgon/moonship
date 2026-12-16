@@ -54,7 +54,7 @@ use navigation::Spot;
 use super::connection::Connection;
 use super::hook_card::{HookCard, HookControl};
 use super::icons;
-use super::settings_screen::{Action as SettingAction, Control, Kept, SettingsScreen, Typed};
+use super::settings_screen::{Action as SettingAction, Control, Kept, SettingsScreen};
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
@@ -1581,6 +1581,9 @@ impl Viewer {
         if let Some(screen) = &mut self.screen {
             match &event {
                 Event::Mouse(mouse) => {
+                    if screen.point_in(&mut self.glyphs, mouse) {
+                        view.request_frame();
+                    }
                     let action = screen.mouse(mouse);
                     self.pointed = Some((mouse.x, mouse.y));
                     self.point(mouse.x, mouse.y);
@@ -2118,41 +2121,11 @@ impl Viewer {
                     }
                 }
             }
-            // Nothing typed or pasted goes past a card that asks, or past
-            // the settings screen: there it goes in the field being typed
-            // in, if one is.
+            // Nothing typed or pasted goes past a card that asks, nor past
+            // a field in front.
             Event::Text(_) | Event::Paste(_) if self.closing.is_some() || self.hooking.is_some() => {}
-            Event::Text(text) | Event::Paste(text) if let Some(screen) = &mut self.screen => {
-                if screen.filter_choices(&text) || screen.type_in(&text) {
-                    self.lay_out_settings();
-                    view.request_frame();
-                }
-            }
-            // Nor past the switcher: it takes the first line.
-            Event::Text(text) | Event::Paste(text) if let Some(switcher) = &mut self.switching => {
-                let line = text.lines().next().unwrap_or_default();
-                let text = switcher.text.clone() + &line.chars().filter(|c| !c.is_control()).collect::<String>();
-                switcher.set_text(text);
-                view.request_frame();
-            }
-            // Nor past the card that names a Terminal: it takes one line.
-            Event::Text(text) if let Some(renaming) = &mut self.renaming => {
-                renaming.type_in(&text, false);
-                view.request_frame();
-            }
-            Event::Paste(text) if let Some(renaming) = &mut self.renaming => {
-                renaming.type_in(&text, true);
-                view.request_frame();
-            }
-            Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
-                pane.copy_typed(view, text);
-            }
-            // Nor past the find bar: it takes the first line.
-            Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused) && let Some(finding) = pane.finding() => {
-                let line = text.lines().next().unwrap_or_default();
-                let text = finding.text.clone() + &line.chars().filter(|c| !c.is_control()).collect::<String>();
-                pane.find_text(view, text);
-            }
+            Event::Text(ref text) if self.enter(view, text, false) => {}
+            Event::Paste(ref text) if self.enter(view, text, true) => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
             Event::Marked { text, selected } if let Some(prompt) = &mut self.renaming
                 && prompt.message.is_some() => {
@@ -2939,13 +2912,14 @@ impl Viewer {
             }
             return;
         };
-        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         // What an input method composed is all a key sends.
         if key.composing {
-            screen.type_in(&typed);
+            screen.type_in(&key.text, false);
         } else {
             match key.code {
-                ESCAPE => drop(screen.leave()),
+                ESCAPE => {
+                    screen.leave();
+                }
                 RETURN | ENTER | TAB => {
                     let kept = match screen.keep(&self.settings) {
                         // The field is left once the file says what it
@@ -2977,10 +2951,9 @@ impl Viewer {
                         screen.open(other, &self.settings);
                     }
                 }
-                DELETE => screen.delete(key.modifiers),
-                LEFT | RIGHT | UP | DOWN => screen.deselect(),
-                _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => drop(screen.type_in(&typed)),
-                _ => return,
+                _ => {
+                    screen.edit(|text| text.edit_key(view, key));
+                }
             }
         }
         self.lay_out_settings();
@@ -4628,15 +4601,10 @@ impl Viewer {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
         if let Some(screen) = &self.screen {
-            // The field being typed in shows the end of what it says, and
-            // of what an input method composes after it, where not all of
-            // it fits: there the caret is.
-            let typed = screen.typing().zip(screen.text_room()).map(|(typing, (_, room))| {
-                let text = typing.text.clone() + &self.marked.0;
-                let (text, width) = self.glyphs.tail(&text, Style::Entry, room.max(0) as usize);
-                Typed { text: Cow::Owned(text), width, selected: typing.selected && self.marked.0.is_empty() }
+            let typed = screen.typing().zip(screen.text()).map(|(typing, place)| {
+                typing.text.shown(&mut self.glyphs, place, (&self.marked.0, self.marked.1))
             });
-            if let Some(caret) = typed.as_ref().and_then(|typed| screen.caret(typed.width)) {
+            if let Some(caret) = typed.as_ref().and_then(|typed| screen.cursor(typed)) {
                 view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
             }
             screen.marks(&self.theme, typed, &mut over);

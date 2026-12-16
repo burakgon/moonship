@@ -27,6 +27,39 @@ impl Viewer {
         }
     }
 
+    /// Text typed or pasted goes in the field of the card in front or of the
+    /// find bar, and no further. Whether there is one.
+    pub(super) fn enter(&mut self, view: View, text: &str, pasted: bool) -> bool {
+        if let Some(screen) = &mut self.screen {
+            if screen.filter_choices(text) || screen.type_in(text, pasted) {
+                self.lay_out_settings();
+                view.request_frame();
+            }
+            return true;
+        }
+        let line = text.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control());
+        if let Some(switcher) = &mut self.switching {
+            let text = switcher.text.chars().chain(line).collect();
+            switcher.set_text(text);
+            view.request_frame();
+            return true;
+        }
+        if let Some(renaming) = &mut self.renaming {
+            renaming.type_in(text, pasted);
+            view.request_frame();
+            return true;
+        }
+        let Some(pane) = self.panes.get_mut(self.focused) else { return false };
+        if pane.copying() {
+            pane.copy_typed(view, text.to_owned());
+            return true;
+        }
+        let Some(finding) = pane.finding() else { return false };
+        let text = finding.text.chars().chain(line).collect();
+        pane.find_text(view, text);
+        true
+    }
+
     /// Whether text has the keyboard. It asks what is in front in the order
     /// [`Viewer::handle`] gives it a key.
     fn typing(&self) -> bool {

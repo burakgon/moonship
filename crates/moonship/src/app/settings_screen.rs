@@ -15,9 +15,10 @@ use interaction::Hit;
 use crate::app::updater::Mode;
 use std::borrow::Cow;
 
-use super::glyphs::Style;
+use super::glyphs::{Glyphs, Style};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
+use super::text_field::{Place, Shown, TextField};
 use super::theme::{self, Rgba, Theme};
 use crate::settings::{self, Settings};
 
@@ -42,12 +43,10 @@ mod size {
     /// How far the chosen segment sits inside its track.
     pub const INSET: f64 = 2.0;
     /// A field: how far its text is from its ends, the ring around it while
-    /// it is typed in, its caret, and how far the selection reaches past
-    /// the text on each side.
+    /// it is typed in, and its caret.
     pub const FIELD_PAD: f64 = 9.0;
     pub const RING: f64 = 1.5;
     pub const CARET: (f64, f64) = (1.5, 16.0);
-    pub const SELECTION_PAD: f64 = 2.0;
     /// A problem's line, and the gap above them; and the most lines shown,
     /// the last saying how many more there are when they do not all fit.
     pub const PROBLEM: f64 = 18.0;
@@ -138,13 +137,12 @@ impl Control {
     }
 }
 
-/// A field being typed in: which, what it says, and whether all of it is
-/// still selected, as it is when the field opens.
+/// A field being typed in: which, and what it says, all of it selected when
+/// the field opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typing {
     pub field: Control,
-    pub text: String,
-    pub selected: bool,
+    pub text: TextField,
 }
 
 impl Typing {
@@ -165,14 +163,6 @@ pub enum Kept {
     /// The settings would not take it: why is told under the rows, and the
     /// field stays open.
     Refused,
-}
-
-/// What an open field shows: its text, or the end of it that fits; how
-/// wide that is, in pixels; and whether all of it is selected.
-pub struct Typed<'a> {
-    pub text: Cow<'a, str>,
-    pub width: i32,
-    pub selected: bool,
 }
 
 /// What a line under the rows tells of: a line of the file, how many more
@@ -378,7 +368,7 @@ impl SettingsScreen {
             Control::Folder => &settings.folder,
             _ => return,
         };
-        self.typing = Some(Typing { field, text: text.clone(), selected: true });
+        self.typing = Some(Typing { field, text: TextField::new(text.clone(), true) });
         self.reveal_field();
         self.refused = None;
     }
@@ -388,46 +378,27 @@ impl SettingsScreen {
         self.typing.as_ref()
     }
 
-    /// Text typed or pasted goes in the field being typed in: it replaces
-    /// what is selected, else goes at the end. Only its first line, and no
-    /// control character. Whether a field took any.
-    pub fn type_in(&mut self, typed: &str) -> bool {
-        let Some(typing) = &mut self.typing else { return false };
-        let line: String = typed.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
-        if line.is_empty() {
-            return false;
-        }
-        if std::mem::take(&mut typing.selected) {
-            typing.text.clear();
-        }
-        typing.text.push_str(&line);
-        self.refused = None;
-        true
+    /// Text typed or pasted goes in the field being typed in, where its
+    /// cursor is or in place of what is selected: one line, and no control
+    /// character. Whether a field took any.
+    pub fn type_in(&mut self, typed: &str, pasted: bool) -> bool {
+        self.edit(|text| text.insert(typed, pasted))
     }
 
-    /// Delete: what is selected, else the last character; with Option, the
-    /// last word; with Command, everything, as the find bar takes back.
-    pub fn delete(&mut self, held: usize) {
-        let Some(typing) = &mut self.typing else { return };
-        if std::mem::take(&mut typing.selected) {
-            typing.text.clear();
-        } else {
-            super::pane::delete_text(&mut typing.text, held);
+    /// Changes what the field being typed in says, or moves in it. Whether
+    /// it says something else now: what was not kept is told no more then.
+    pub fn edit(&mut self, change: impl FnOnce(&mut TextField) -> bool) -> bool {
+        let changed = self.typing.as_mut().is_some_and(|typing| change(&mut typing.text));
+        if changed {
+            self.refused = None;
         }
-        self.refused = None;
-    }
-
-    /// An arrow: nothing is selected any more, and the caret is at the end.
-    pub fn deselect(&mut self) {
-        if let Some(typing) = &mut self.typing {
-            typing.selected = false;
-        }
+        changed
     }
 
     /// Select All: all the field says is selected again.
     pub fn select_all(&mut self) {
         if let Some(typing) = &mut self.typing {
-            typing.selected = true;
+            typing.text.select_all();
         }
     }
 
@@ -438,21 +409,26 @@ impl SettingsScreen {
         self.typing.take().is_some() || told
     }
 
-    /// A click, on the control it began on or on none: on the field being
-    /// typed in, it puts the caret after what the field says; anywhere
-    /// else, it leaves the field, its setting as it was, and what was not
-    /// kept is told no more. Whether anything changed.
+    /// A click, on the control it began on or on none. On the field being
+    /// typed in it does no more than the press did there. Anywhere else, it
+    /// leaves the field, its setting as it was, and what was not kept is
+    /// told no more. Whether anything changed.
     pub fn click(&mut self, control: Option<Control>) -> bool {
-        match &mut self.typing {
-            Some(typing) if Some(typing.field) == control => std::mem::take(&mut typing.selected),
+        match &self.typing {
+            Some(typing) if Some(typing.field) == control => false,
             _ => self.leave(),
         }
     }
 
-    /// What Copy copies: all the field being typed in says, while all of
-    /// it is selected.
+    /// The mouse in the field being typed in. Whether the field changed.
+    pub fn point_in(&mut self, glyphs: &mut Glyphs, mouse: &desktop::window::Mouse) -> bool {
+        let (Some(text), Some(field)) = (self.text(), self.field_place()) else { return false };
+        self.typing.as_mut().is_some_and(|typing| typing.text.mouse(glyphs, text, field, mouse))
+    }
+
+    /// What Copy copies: what is selected in the field being typed in.
     pub fn selected(&self) -> Option<&str> {
-        self.typing.as_ref().filter(|typing| typing.selected && !typing.text.is_empty()).map(|typing| typing.text.as_str())
+        self.typing.as_ref()?.text.selected_text()
     }
 
     /// What is to be kept of what the field being typed in says, the
@@ -469,7 +445,7 @@ impl SettingsScreen {
         };
         // Nothing changed is nothing to keep, whatever has become of what
         // the setting says, as of a folder that is there no more.
-        let kept = if typing.text == *now { Ok(now.clone()) } else { settings::typed(name, &typing.text) };
+        let kept = if typing.text.value == *now { Ok(now.clone()) } else { settings::typed(name, &typing.text.value) };
         match kept {
             Ok(value) if value == *now => {
                 self.leave();
@@ -488,7 +464,7 @@ impl SettingsScreen {
     /// in stays open, its caret after what it says, to be put right.
     pub fn refuse(&mut self, why: String) {
         if let Some(typing) = &mut self.typing {
-            typing.selected = false;
+            typing.text.set_cursor(typing.text.value.len(), false);
         }
         self.refused = Some(why);
     }
@@ -499,21 +475,25 @@ impl SettingsScreen {
         self.rows.iter().find(|(_, _, row)| matches!(row, Row::Field(field, ..) if *field == typing.field)).map(|&(_, place, _)| place)
     }
 
-    /// Where the text of the field being typed in starts, and the room it
-    /// has.
-    pub fn text_room(&self) -> Option<(i32, i32)> {
+    /// Where the text of the field being typed in is.
+    pub fn text(&self) -> Option<Place> {
         let place = self.field_place()?;
         let pad = (size::FIELD_PAD * self.scale).round() as i32;
-        Some((place.x + pad, (place.width - 2 * pad).max(0)))
+        Some(Place { x: place.x + pad, room: (place.width - 2 * pad).max(0), style: Style::Entry })
     }
 
-    /// The caret of the field being typed in, after text `width` pixels
-    /// wide.
-    pub fn caret(&self, width: i32) -> Option<Rect> {
+    /// The caret at the start of the text of a field at `place`.
+    fn caret(&self, place: Rect) -> Rect {
         let px = |points: f64| (points * self.scale).round() as i32;
-        let (place, (x, room)) = (self.field_place()?, self.text_room()?);
-        let (caret_width, height) = (px(size::CARET.0).max(1), px(size::CARET.1));
-        Some(Rect { x: x + width.clamp(0, room), y: place.y + (place.height - height) / 2, width: caret_width, height })
+        let (width, height) = (px(size::CARET.0).max(1), px(size::CARET.1));
+        Rect { x: place.x + px(size::FIELD_PAD), y: place.y + (place.height - height) / 2, width, height }
+    }
+
+    /// Where input methods put their candidates: by the caret of the field
+    /// being typed in, which shows `typed`.
+    pub fn cursor(&self, typed: &Shown) -> Option<Rect> {
+        let caret = self.caret(self.field_place()?);
+        Some(Rect { x: caret.x + typed.caret, ..caret })
     }
 
     /// Every control, and its place: a segment, a button, the link.
@@ -647,8 +627,8 @@ impl SettingsScreen {
 
     /// Where the screen is, a line each: the card, every control, every
     /// problem, by its line, what was not kept, with what is told of it,
-    /// and the field being typed in, with whether all of it is selected
-    /// or its caret is at its end, and what it says.
+    /// and the field being typed in, with whether all of it is selected,
+    /// or where its caret is if not at its end, and what it says.
     pub fn describe(&self) -> String {
         let mut text = format!("setting card {}\n", self.card);
         for (control, place) in self.controls() {
@@ -663,17 +643,22 @@ impl SettingsScreen {
             }
         }
         if let (Some(typing), Some(place)) = (&self.typing, self.field_place()) {
-            let state = if typing.selected { "selected" } else { "caret" };
-            text += &format!("field {} {place} {state} {}\n", typing.field.name(), typing.text);
+            let said = typing.text.describe();
+            let state = match said.trim_start() {
+                _ if typing.text.all_selected() => "selected",
+                "" => "caret",
+                inside => inside,
+            };
+            text += &format!("field {} {place} {state} {}\n", typing.field.name(), typing.text.value);
         }
         text
     }
 
     /// What the screen draws: the card over the window, which is not
     /// dimmed, so that what changes shows as it changes. The field being
-    /// typed in shows `typed`, in a ring: behind it the selection while it
-    /// is all selected, else the caret after it.
-    pub fn marks<'a>(&'a self, theme: &Theme, typed: Option<Typed<'a>>, marks: &mut Vec<Mark<'a>>) {
+    /// typed in shows `typed`, in a ring: behind it what is selected, else
+    /// the caret.
+    pub fn marks<'a>(&'a self, theme: &Theme, typed: Option<Shown>, marks: &mut Vec<Mark<'a>>) {
         let px = |points: f64| (points * self.scale).round() as i32;
         let chrome = &theme.chrome;
         let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius).max(0) as u16, color };
@@ -739,24 +724,15 @@ impl SettingsScreen {
                     match if open { typed.take() } else { None } {
                         None if value.is_empty() => faint(marks),
                         None => marks.push(label(Cow::Borrowed(value.as_str()), Style::Entry, x, baseline, room, Align::Start, chrome.label)),
-                        Some(Typed { text, width, selected }) => {
-                            let Some(caret) = self.caret(width) else { continue };
-                            let empty = text.is_empty();
-                            if empty {
+                        Some(typed) => {
+                            let caret = self.caret(*place);
+                            typed.behind(caret, self.scale, theme, marks);
+                            if typed.text.is_empty() {
                                 faint(marks);
                             } else {
-                                if selected {
-                                    let pad = px(size::SELECTION_PAD);
-                                    let [r, g, b] = theme.selection;
-                                    let behind = Rect { x: x - pad, y: caret.y, width: width.clamp(0, room) + 2 * pad, height: caret.height };
-                                    marks.push(filled(behind, 3.0, [r, g, b, 255]));
-                                }
-                                marks.push(label(text, Style::Entry, x, baseline, room, Align::Start, chrome.label));
+                                marks.push(label(Cow::Owned(typed.text.clone()), Style::Entry, x, baseline, room, Align::Start, chrome.label));
                             }
-                            if !selected || empty {
-                                let [r, g, b] = theme.cursor;
-                                marks.push(filled(caret, 0.0, [r, g, b, 255]));
-                            }
+                            typed.caret(caret, self.scale, theme, marks);
                         }
                     }
                 }
@@ -786,7 +762,6 @@ impl SettingsScreen {
 mod tests {
     use super::*;
     use crate::app::theme::{DARK, LIGHT};
-    use desktop::window::modifiers::{COMMAND, OPTION};
 
     /// A screen laid out over a window `size` pixels, two to a point,
     /// showing `settings` and a file with `problems` problems.
@@ -812,7 +787,20 @@ mod tests {
 
     fn typing(screen: &SettingsScreen) -> (Control, &str, bool) {
         let typing = screen.typing().expect("a field being typed in");
-        (typing.field, typing.text.as_str(), typing.selected)
+        (typing.field, typing.text.value.as_str(), typing.text.all_selected())
+    }
+
+    /// Delete: a character, with Option a word, with Command all of it.
+    fn delete(screen: &mut SettingsScreen, word: bool, all: bool) {
+        screen.edit(|text| text.backspace(word, all));
+    }
+
+    /// An arrow, which puts the cursor after what was selected.
+    fn arrow(screen: &mut SettingsScreen) {
+        screen.edit(|text| {
+            text.move_right(false, false, false);
+            false
+        });
     }
 
     /// The labels a screen draws, with their colors, and its rectangles.
@@ -822,12 +810,16 @@ mod tests {
     /// pixels wide.
     fn drawn<'a>(screen: &'a SettingsScreen, theme: &Theme, typed: Option<(&'a str, i32)>) -> Drawn<'a> {
         let mut marks = Vec::new();
-        let typed = typed.map(|(text, width)| Typed { text: Cow::Borrowed(text), width, selected: screen.typing().is_some_and(|typing| typing.selected) });
+        let typed = typed.map(|(text, caret)| {
+            let all = screen.typing().is_some_and(|typing| typing.text.all_selected());
+            Shown { text: text.into(), caret, selected: all.then_some((-4, caret + 4)) }
+        });
         screen.marks(theme, typed, &mut marks);
         let (mut labels, mut rects) = (Vec::new(), Vec::new());
         for mark in marks {
             match mark {
                 Mark::Label { text: Cow::Borrowed(text), color, .. } => labels.push((text, color)),
+                Mark::Label { text: Cow::Owned(text), color, .. } => labels.push((text.leak(), color)),
                 Mark::Rect { x, y, width, height, color, .. } => rects.push((Rect { x, y, width: i32::from(width), height: i32::from(height) }, color)),
                 _ => {}
             }
@@ -862,7 +854,7 @@ mod tests {
         assert_eq!((folder.x, folder.y - command.y), (command.x, 76));
         assert!(Control::Command.is_field() && Control::Folder.is_field() && !Control::OpenFile.is_field() && !Control::SizeUp.is_field());
         assert_eq!(screen.typing(), None);
-        assert_eq!((screen.text_room(), screen.caret(10)), (None, None));
+        assert_eq!((screen.text(), screen.cursor(&Shown::default())), (None, None));
         assert!(!screen.describe().contains("field "), "{}", screen.describe());
         // Each shows what its setting says; nothing is typed in either, and
         // a click on one changes no setting by itself.
@@ -884,10 +876,10 @@ mod tests {
         let settings = Settings { command: "fish -l".into(), folder: "/".into(), ..Settings::default() };
         let mut screen = screen((2200, 1400), &settings, 0);
         // Nothing typed, deleted or kept goes anywhere while no field is open.
-        assert!(!screen.type_in("x") && !screen.leave() && !screen.click(Some(Control::Command)) && !screen.click(None));
+        assert!(!screen.type_in("x", false) && !screen.leave() && !screen.click(Some(Control::Command)) && !screen.click(None));
         assert_eq!(screen.selected(), None);
-        screen.delete(0);
-        screen.deselect();
+        delete(&mut screen, false, false);
+        arrow(&mut screen);
         screen.select_all();
         assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None));
         // No control but a field opens one.
@@ -901,42 +893,42 @@ mod tests {
         assert_eq!(screen.selected(), Some("fish -l"));
         // What is typed first replaces it, and then goes at the end: only
         // the first line, and no control character.
-        assert!(screen.type_in("tm"));
-        assert!(screen.type_in("ux\tnew\nsecond line"));
+        assert!(screen.type_in("tm", false));
+        assert!(screen.type_in("ux\tnew\nsecond line", false));
         assert_eq!(typing(&screen), (Control::Command, "tmuxnew", false));
         assert_eq!(screen.selected(), None, "nothing is selected, so nothing is copied");
-        assert!(!screen.type_in("") && !screen.type_in("\n") && !screen.type_in("\u{1b}"));
+        assert!(!screen.type_in("", false) && !screen.type_in("\n", false) && !screen.type_in("\u{1b}", false));
         assert_eq!(typing(&screen), (Control::Command, "tmuxnew", false));
         // Delete takes a character, with Option a word, with Command all.
-        assert!(screen.type_in(" -A main"));
-        screen.delete(0);
+        assert!(screen.type_in(" -A main", false));
+        delete(&mut screen, false, false);
         assert_eq!(typing(&screen).1, "tmuxnew -A mai");
-        screen.delete(OPTION);
+        delete(&mut screen, true, false);
         assert_eq!(typing(&screen).1, "tmuxnew -A ");
-        screen.delete(COMMAND);
+        delete(&mut screen, false, true);
         assert_eq!(typing(&screen), (Control::Command, "", false));
         // Selected again, all of it goes with one delete, or is replaced;
-        // an arrow, or a click on the field, keeps it and types after it.
+        // an arrow keeps it and types after it.
         screen.select_all();
         assert_eq!(screen.selected(), None, "all of nothing is nothing to copy");
-        assert!(screen.type_in("zsh"));
+        assert!(screen.type_in("zsh", false));
         screen.select_all();
         assert_eq!(typing(&screen), (Control::Command, "zsh", true));
         assert_eq!(screen.selected(), Some("zsh"));
-        screen.delete(0);
+        delete(&mut screen, false, false);
         assert_eq!(typing(&screen), (Control::Command, "", false));
-        assert!(screen.type_in("zsh"));
+        assert!(screen.type_in("zsh", false));
         screen.select_all();
-        screen.deselect();
-        assert!(screen.type_in(" -l"));
+        arrow(&mut screen);
+        assert!(screen.type_in(" -l", false));
         assert_eq!(typing(&screen), (Control::Command, "zsh -l", false));
+        // A click on it does what its press did, and no more.
         screen.select_all();
-        assert!(screen.click(Some(Control::Command)), "the selection went");
-        assert_eq!(typing(&screen), (Control::Command, "zsh -l", false));
-        assert!(!screen.click(Some(Control::Command)), "nothing changed");
+        assert!(!screen.click(Some(Control::Command)));
+        assert_eq!(typing(&screen), (Control::Command, "zsh -l", true));
         // Opened again while open, it stays as it is.
         screen.open(Control::Command, &settings);
-        assert_eq!(typing(&screen), (Control::Command, "zsh -l", false));
+        assert_eq!(typing(&screen), (Control::Command, "zsh -l", true));
         // A click anywhere else leaves it, its setting as it was; so does
         // the other field opened, which says what its own setting does.
         assert!(screen.click(Some(Control::Folder)));
@@ -965,21 +957,21 @@ mod tests {
         screen.open(Control::Command, &settings);
         assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None));
         screen.open(Control::Command, &settings);
-        screen.deselect();
-        assert!(screen.type_in("  "));
+        arrow(&mut screen);
+        assert!(screen.type_in("  ", false));
         assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None), "the spaces at its ends are not its");
         // What the settings take is the file's to say, without the spaces
         // at its ends; the field stays as it is until the file says so,
         // and is left then.
         screen.open(Control::Command, &settings);
-        assert!(screen.type_in("  /bin/zsh -l "));
+        assert!(screen.type_in("  /bin/zsh -l ", false));
         assert_eq!(screen.keep(&settings), Kept::Change("command", "/bin/zsh -l".into()));
         assert_eq!(typing(&screen), (Control::Command, "  /bin/zsh -l ", false));
         assert!(screen.leave());
         assert_eq!(screen.typing(), None);
         // Nothing at all is the login shell.
         screen.open(Control::Command, &settings);
-        screen.delete(0);
+        delete(&mut screen, false, false);
         assert_eq!(screen.keep(&settings), Kept::Change("command", String::new()));
         // What the file could not be written with is told as what the
         // settings would not take: the field stays open, nothing selected.
@@ -1017,7 +1009,7 @@ mod tests {
         let (card, command) = (screen.card, place(&screen, "command"));
         assert_eq!(told(&screen), [(Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting")]);
         screen.open(Control::Command, &settings);
-        assert!(screen.type_in("/nowhere/at/all -l"));
+        assert!(screen.type_in("/nowhere/at/all -l", false));
         assert_eq!(screen.keep(&settings), Kept::Refused);
         assert_eq!(typing(&screen), (Control::Command, "/nowhere/at/all -l", false));
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
@@ -1041,14 +1033,14 @@ mod tests {
         );
         assert!(described.contains("\nfield command "), "{described}");
         // Still not taken, it is told again, as it is now.
-        assert!(screen.type_in("x"));
+        assert!(screen.type_in("x", false));
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
         assert_eq!(told(&screen).len(), 2, "what is typed takes back what was told");
         assert_eq!(screen.keep(&settings), Kept::Refused);
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
         assert_eq!(told(&screen)[0], (Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"));
         // A delete takes it back too, and so does leaving the field.
-        screen.delete(0);
+        delete(&mut screen, false, false);
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
         assert_eq!((told(&screen).len(), typing(&screen).1), (2, "/nowhere/at/all -l"));
         assert_eq!(screen.keep(&settings), Kept::Refused);
@@ -1057,16 +1049,16 @@ mod tests {
         assert_eq!((told(&screen).len(), screen.typing()), (2, None));
         // And so does opening a field, the other or the same again.
         screen.open(Control::Command, &settings);
-        assert!(screen.type_in("'"));
+        assert!(screen.type_in("'", false));
         assert_eq!(screen.keep(&settings), Kept::Refused);
         screen.open(Control::Folder, &settings);
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
         assert_eq!((told(&screen).len(), typing(&screen)), (2, (Control::Folder, "~", true)));
         // Put right, it is kept, and nothing is told of it any more.
-        assert!(screen.type_in("nowhere"));
+        assert!(screen.type_in("nowhere", false));
         assert_eq!(screen.keep(&settings), Kept::Refused);
-        screen.delete(COMMAND);
-        assert!(screen.type_in(" / "));
+        delete(&mut screen, false, true);
+        assert!(screen.type_in(" / ", false));
         assert_eq!(screen.keep(&settings), Kept::Change("folder", "/".into()));
         screen.lay_out(size, 2.0, &settings, &file_problems(2));
         assert_eq!(told(&screen).len(), 2);
@@ -1074,11 +1066,11 @@ mod tests {
         // A folder field that says nothing is the home folder, as by
         // default: nothing to keep where the setting says so already.
         screen.open(Control::Folder, &settings);
-        screen.delete(0);
+        delete(&mut screen, false, false);
         assert_eq!(screen.keep(&settings), Kept::Nothing);
         let elsewhere = Settings { folder: "/".into(), ..Settings::default() };
         screen.open(Control::Folder, &elsewhere);
-        screen.delete(0);
+        delete(&mut screen, false, false);
         assert_eq!(screen.keep(&elsewhere), Kept::Change("folder", "~".into()));
         screen.leave();
         // A setting that says what the settings would take no more, as a
@@ -1087,14 +1079,14 @@ mod tests {
         screen.open(Control::Folder, &gone);
         assert_eq!((screen.keep(&gone), screen.typing()), (Kept::Nothing, None));
         screen.open(Control::Folder, &gone);
-        assert!(screen.type_in("/nowhere/at"));
+        assert!(screen.type_in("/nowhere/at", false));
         assert_eq!(screen.keep(&gone), Kept::Refused);
         assert_eq!(typing(&screen), (Control::Folder, "/nowhere/at", false));
         // What was told of a field goes with it when it is left as saying
         // nothing new: as when the settings came to say, by the file, what
         // the App could not write there.
         screen.open(Control::Command, &settings);
-        assert!(screen.type_in("cat"));
+        assert!(screen.type_in("cat", false));
         screen.refuse("cannot write the settings: no room".into());
         let said = Settings { command: "cat".into(), ..Settings::default() };
         assert_eq!((screen.keep(&said), screen.typing()), (Kept::Nothing, None));
@@ -1109,7 +1101,7 @@ mod tests {
         assert_eq!(told(&screen), [(Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting"), (Told::More, "And 28 more: the file tells them all.")]);
         let card = screen.card;
         screen.open(Control::Folder, &settings);
-        assert!(screen.type_in("code"));
+        assert!(screen.type_in("code", false));
         assert_eq!(screen.keep(&settings), Kept::Refused);
         screen.lay_out((2200, 1400), 2.0, &settings, &file_problems(30));
         let lines = told(&screen);
@@ -1212,13 +1204,11 @@ mod tests {
         for theme in [&LIGHT, &DARK] {
             screen.leave();
             screen.open(Control::Command, &settings);
-            assert_eq!(screen.text_room(), Some((x, room)));
+            assert_eq!(screen.text(), Some(Place { x, room, style: Style::Entry }));
             // The caret: a point and a half wide, sixteen high, in the
-            // middle of the field's height, after the text; never past the
-            // room the text has.
-            assert_eq!(screen.caret(60), Some(Rect { x: x + 60, y: field.y + 10, width: 3, height: 32 }));
-            assert_eq!(screen.caret(room + 400).unwrap().x, x + room);
-            assert_eq!(screen.caret(-5).unwrap().x, x);
+            // middle of the field's height, after the text.
+            let after = Shown { caret: 60, ..Shown::default() };
+            assert_eq!(screen.cursor(&after), Some(Rect { x: x + 60, y: field.y + 10, width: 3, height: 32 }));
             let ring = { let [r, g, b] = theme.chrome.status[1]; [r, g, b, 255] };
             let face = { let [r, g, b] = theme.chrome.card; [r, g, b, 255] };
             let selection = { let [r, g, b] = theme.selection; [r, g, b, 255] };
@@ -1240,14 +1230,14 @@ mod tests {
             assert!(!rects.iter().any(|&(rect, color)| color == ring && rect.y == folder.y - 3), "a ring around the field not open");
             assert!(labels.contains(&("~", theme.chrome.label)), "{labels:?}");
             // Nothing selected: the caret after the text, and no selection.
-            screen.deselect();
+            arrow(&mut screen);
             let (_, rects) = drawn(&screen, theme, Some(("fish", 60)));
             assert!(rects.contains(&(Rect { x: x + 60, y: field.y + 10, width: 3, height: 32 }, caret)), "{rects:?}");
             assert!(!rects.iter().any(|&(rect, color)| color == selection && rect.height == 32), "a selection beside a caret");
             // Saying nothing: faintly what runs then, and the caret before
             // it, selected or not.
             for selected in [false, true] {
-                screen.delete(COMMAND);
+                delete(&mut screen, false, true);
                 if selected {
                     screen.select_all();
                 }
@@ -1260,17 +1250,17 @@ mod tests {
         // The folder's field, open and emptied, says faintly where an
         // empty one starts.
         screen.open(Control::Folder, &settings);
-        screen.delete(0);
+        delete(&mut screen, false, false);
         let (labels, rects) = drawn(&screen, &DARK, Some(("", 0)));
         assert!(labels.contains(&("~", DARK.chrome.secondary)) && labels.contains(&("fish", DARK.chrome.label)), "{labels:?}");
         let folder = place(&screen, "folder");
         let [r, g, b] = DARK.chrome.status[1];
         assert!(rects.iter().any(|&(rect, color)| color == [r, g, b, 255] && rect.y == folder.y - 3));
         assert!(!rects.iter().any(|&(rect, color)| color == [r, g, b, 255] && rect.y == field.y - 3));
-        assert_eq!(screen.text_room(), Some((folder.x + 18, room)));
+        assert_eq!(screen.text(), Some(Place { x: folder.x + 18, room, style: Style::Entry }));
         // It is described with what it says, last, after whether all of it
         // is selected.
-        assert!(screen.type_in("~/my code"));
+        assert!(screen.type_in("~/my code", false));
         assert!(screen.describe().ends_with(&format!("field folder {folder} caret ~/my code\n")), "{}", screen.describe());
         screen.select_all();
         assert!(screen.describe().ends_with(&format!("field folder {folder} selected ~/my code\n")), "{}", screen.describe());

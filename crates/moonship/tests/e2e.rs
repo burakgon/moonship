@@ -7952,7 +7952,7 @@ fn tab_in_a_field_of_the_settings_screen_keeps_what_it_says_and_opens_the_other(
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "command").is_some());
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("commit cat -u"), "ok");
     // Tab keeps what the field says, as return does, and opens the other,
     // which says what its own setting does, all of it selected.
@@ -7984,7 +7984,7 @@ fn a_field_of_the_settings_screen_keeps_nothing_the_settings_would_not_take() {
     // rows, the card a line taller downwards, the rows where they were;
     // and the field still open, to be put right, nothing of it selected.
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("commit /nowhere/at/all -l"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
     let told = app.describe_until(|d| d.find("problem", "refused").is_some());
@@ -8080,24 +8080,24 @@ fn a_field_of_the_settings_screen_is_left_as_it_was_by_a_click_away_and_edited_a
     settings_field_until(&mut app, Some(("folder", true, "~")));
     assert_eq!(app.ask("commit /"), "ok");
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     // A click on the field being typed in keeps it open, and what it says:
-    // the caret is after it, as after an arrow.
+    // the caret is where the click was, here after all of it.
     assert_eq!(app.ask("commit zsh"), "ok");
     assert_eq!(app.ask("select-all"), "ok");
     settings_field_until(&mut app, Some(("command", true, "zsh")));
     app.click_at(shown.center("setting", "command"));
     settings_field_until(&mut app, Some(("command", false, "zsh")));
     // Select All selects what the field says, as in any text field: the
-    // screen stays, and what is typed next replaces it all. An arrow puts
-    // the caret after it again.
+    // screen stays, and what is typed next replaces it all. → puts the
+    // caret after it again.
     assert_eq!(app.ask("select-all"), "ok");
     settings_field_until(&mut app, Some(("command", true, "zsh")));
     assert!(app.describe().find("setting", "card").is_some(), "Select All put the screen away");
     assert_eq!(app.ask("commit fish"), "ok");
     settings_field_until(&mut app, Some(("command", false, "fish")));
     assert_eq!(app.ask("select-all"), "ok");
-    key(&mut app, "down", 0x7b, 0, LEFT);
+    key(&mut app, "down", 0x7c, 0, RIGHT);
     assert_eq!(app.ask("commit  -l"), "ok");
     settings_field_until(&mut app, Some(("command", false, "fish -l")));
     // Delete takes a character; with Option, a word; all of it when all
@@ -8179,10 +8179,10 @@ fn a_click_counts_where_it_was_made_though_the_rows_move_as_it_leaves_a_field() 
     // And one that begins on a control and ends off it uses none, but
     // leaves the field as any click away.
     app.click_at(left.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     let (from, to) = (left.center("setting", "sounds-on"), left.center("setting", "updates-off"));
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", from.0, from.1)), "ok");
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", to.0, to.1)), "ok");
     settings_field_until(&mut app, None);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
@@ -8210,7 +8210,7 @@ fn copy_in_a_field_of_the_settings_screen_copies_what_it_says_all_selected_and_n
     assert_eq!(app.ask("copy"), "ok cat");
     // With nothing selected, nothing is copied: neither what the field
     // says nor what is selected in the Terminal behind.
-    key(&mut app, "down", 0x7b, 0, LEFT);
+    key(&mut app, "down", 0x7c, 0, RIGHT);
     assert_eq!(app.ask("commit  -u"), "ok");
     settings_field_until(&mut app, Some(("command", false, "cat -u")));
     assert_eq!(app.ask("copy"), "ok cat");
@@ -8220,7 +8220,7 @@ fn copy_in_a_field_of_the_settings_screen_copies_what_it_says_all_selected_and_n
     // All of nothing is nothing to copy.
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
     assert_eq!(app.ask("select-all"), "ok");
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("copy"), "ok cat -u");
     // What was copied is pasted as anything is: in place of all selected.
     assert_eq!(app.ask("commit sh -c 'exec "), "ok");
@@ -8265,7 +8265,7 @@ fn the_settings_screen_tells_a_change_its_file_could_not_be_written_with_and_a_f
         assert!(told.starts_with("Not kept: Permission denied: cannot write /") && told.ends_with("/config/settings"), "{told}");
     };
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("commit cat -u"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
     app.describe_until(|d| d.find("problem", "refused").is_some());
@@ -8342,7 +8342,7 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
     settings_field_until(&mut app, None);
     // A command with a hyphen, quotes and a backslash.
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     letters(&mut app, &[(0x01, "s"), (0x04, "h")]);
     key(&mut app, "down", 0x31, 0, [" "; 3]);
     key(&mut app, "down", 0x18, 0, ["-", "-", "_"]);
@@ -8395,7 +8395,7 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     // Opened, saying nothing: the caret where the text will start, nine
     // points in.
     app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", true, "")));
+    settings_field_until(&mut app, Some(("command", false, "")));
     let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some());
     assert_eq!(caret(&pixels), Some(x + 9 * scale));
     // After a little text, a little further on.

@@ -264,6 +264,17 @@ fn a_terminals_new_name_answers_the_keys_text_has_everywhere() {
     check(&mut app, "renaming", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
+#[test]
+fn a_setting_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 1");
+    until(|| app.scene().contains("setting command "));
+    app.click("setting command");
+    until(|| app.scene().contains("field command "));
+    check(&mut app, "a setting", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+}
+
 /// Selects to the start of a line of text, with a key that only text has:
 /// AppKit keeps the Mac's, and on Linux it scrolls to the top.
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
@@ -589,4 +600,35 @@ fn a_name_is_clicked_and_dragged_in() {
     // A click beside the card puts it away; the drag that ended there did not.
     app.ask("click 4 600");
     until(|| !app.scene().contains("rename card "));
+}
+
+#[test]
+fn a_setting_is_clicked_in_and_return_keeps_what_was_changed_inside_it() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 1");
+    until(|| app.scene().contains("setting folder "));
+    // The first click opens the field with all of it selected.
+    app.click("setting folder");
+    until(|| app.scene().contains("field folder "));
+    let field = |app: &mut App| {
+        let scene = app.scene();
+        let line = scene.lines().find_map(|line| line.strip_prefix("field folder ")).unwrap_or_default().to_string();
+        line.splitn(5, ' ').nth(4).unwrap_or_default().to_string()
+    };
+    assert_eq!(field(&mut app), "selected ~");
+    app.ask("commit /uzr/bin");
+    click_in(&mut app, "field folder ", (4, 20), 1);
+    assert_eq!(field(&mut app), "caret@0 /uzr/bin");
+    press(&mut app, 0, RIGHT);
+    press(&mut app, 0, RIGHT);
+    press(&mut app, 0, DELETE);
+    app.ask("commit s");
+    assert_eq!(field(&mut app), "caret@3 /usr/bin");
+    click_in(&mut app, "field folder ", (30, 20), 2);
+    assert_eq!(field(&mut app), "selected@1-4 /usr/bin");
+    press(&mut app, 0, RETURN);
+    until(|| !app.scene().contains("field folder "));
+    let settings = std::fs::read_to_string(host.0.join("config/settings")).unwrap();
+    assert!(settings.contains("folder = /usr/bin"), "{settings}");
 }
