@@ -1118,7 +1118,10 @@ impl Computers {
         for (said, r) in &layout.lines {
             p.text(*r, said, Style::Entry, Align::Start, c.secondary);
         }
-        p.marks.push(Mark::Clip(Some(layout.list)));
+        // The ring of a row lies just outside it.
+        let edge = p.px(2.);
+        let list = layout.list;
+        p.marks.push(Mark::Clip(Some(Rect { x: list.x - edge, y: list.y - edge, width: list.width + 2 * edge, height: list.height + 2 * edge })));
         for (machine, &r) in rows.iter().zip(&layout.rows) {
             if r.y + r.height < layout.list.y || r.y > layout.list.y + layout.list.height {
                 continue;
