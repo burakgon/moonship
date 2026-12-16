@@ -8,6 +8,10 @@ pub(super) const MISSING: &str = "The branch or commit moved. Open History and c
 pub(super) const NO_HISTORY: &str = "No commits yet. Make the first commit to see history.";
 pub(super) const MAX_REFS: usize = 200;
 pub(super) const MAX_COMMITS: usize = 100;
+/// How far back a commit of a workspace is looked for, and how many of its
+/// own are told.
+const FAR: usize = 2000;
+const OWN: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revision {
@@ -29,6 +33,7 @@ pub(super) struct Version {
     pub(super) head: String,
     pub(super) parent: Option<String>,
     pub(super) branch: bool,
+    time: u64,
 }
 impl Version {
     fn new(
@@ -59,6 +64,7 @@ impl Version {
             head: head.into(),
             parent: parent.map(str::to_string),
             branch,
+            time: 0,
         }
     }
 }
@@ -67,24 +73,23 @@ pub(super) fn oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
-    let folder = Path::new(root);
+fn commits(root: &str, most: usize, range: &str) -> Result<Vec<Version>> {
     let data = git(
-        folder,
+        Path::new(root),
         &[
             "log",
             "--no-show-signature",
             "-z",
-            "--max-count=100",
-            "--format=%H%x00%P%x00%an%x00%as%x00%s",
-            "HEAD",
+            &format!("--max-count={most}"),
+            "--format=%H%x00%P%x00%an%x00%as%x00%s%x00%ct",
+            range,
             "--",
         ],
         None,
         NO_HISTORY,
     )?;
     let text = String::from_utf8_lossy(&data);
-    let mut fields = text.strip_suffix('\0').ok_or(NO_HISTORY)?.split('\0');
+    let mut fields = text.split_terminator('\0');
     let mut result = vec![];
     while let Some(id) = fields.next() {
         let parents = fields.next().ok_or(FAILED)?;
@@ -92,7 +97,8 @@ pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
         let author = fields.next().ok_or(FAILED)?;
         let date = fields.next().ok_or(FAILED)?;
         let subject = fields.next().ok_or(FAILED)?;
-        if !oid(id) || parent.is_some_and(|p| !oid(p)) || result.len() >= MAX_COMMITS {
+        let time = fields.next().and_then(|time| time.parse().ok()).ok_or(FAILED)?;
+        if !oid(id) || parent.is_some_and(|p| !oid(p)) || result.len() >= most {
             return Err(FAILED);
         }
         let title = if subject.is_empty() {
@@ -100,33 +106,40 @@ pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
         } else {
             subject
         };
-        result.push(Version::new(
-            root,
-            id,
-            parent,
-            title,
-            &format!("{author}  ·  {date}"),
-            false,
-        ));
+        let detail = format!("{author}  ·  {date}");
+        result.push(Version { time, ..Version::new(root, id, parent, title, &detail, false) });
     }
+    Ok(result)
+}
+
+pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
+    let mut result = commits(root, MAX_COMMITS, "HEAD")?;
     let head = result.first().ok_or(NO_HISTORY)?.head.clone();
     result.extend(branches(root, &head)?);
     Ok(result)
 }
 
 pub(super) fn branches(root: &str, head: &str) -> Result<Vec<Version>> {
-    let data = git(
-        Path::new(root),
-        &[
-            "for-each-ref",
-            "--format=%(objectname)%00%(refname)%00%(HEAD)%00%(symref)",
-            "--sort=-committerdate",
-            "refs/heads",
-            "refs/remotes",
-        ],
-        None,
-        FAILED,
-    )?;
+    let mut bases = references(root, head, &["refs/heads", "refs/remotes"])?;
+    bases.sort_by_key(|v| match v.label.name.as_str() {
+        "origin/main" => 0,
+        "main" => 1,
+        "origin/master" => 2,
+        "master" => 3,
+        _ => 4,
+    });
+    bases.truncate(MAX_REFS);
+    Ok(bases)
+}
+
+fn references(root: &str, head: &str, places: &[&str]) -> Result<Vec<Version>> {
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(objectname)%00%(refname)%00%(HEAD)%00%(symref)",
+        "--sort=-committerdate",
+    ];
+    args.extend(places);
+    let data = git(Path::new(root), &args, None, FAILED)?;
     let mut bases = Vec::new();
     for row in String::from_utf8_lossy(&data).lines() {
         let mut parts = row.split('\0');
@@ -149,15 +162,56 @@ pub(super) fn branches(root: &str, head: &str) -> Result<Vec<Version>> {
         }
         bases.push(Version::new(root, head, Some(id), name, detail, true));
     }
-    bases.sort_by_key(|v| match v.label.name.as_str() {
-        "origin/main" => 0,
-        "main" => 1,
-        "origin/master" => 2,
-        "master" => 3,
-        _ => 4,
-    });
-    bases.truncate(MAX_REFS);
     Ok(bases)
+}
+
+/// What a branch has of its own since the one it started from.
+#[derive(Debug)]
+pub(crate) struct Own {
+    /// Of all of it together, for `Call::compare` like that of a commit.
+    pub key: [u8; 32],
+    /// Newest first.
+    pub commits: Vec<Commit>,
+    pub more: bool,
+    pub added: usize,
+    pub removed: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct Commit {
+    pub key: [u8; 32],
+    pub subject: String,
+    pub time: u64,
+}
+
+/// None where the base is not in this clone, or before the first commit.
+pub(crate) fn own(root: &str, head: &str, base: &str) -> Result<Option<Own>> {
+    if head.is_empty() {
+        return Ok(None);
+    }
+    let names = [format!("refs/remotes/origin/{base}"), format!("refs/heads/{base}")];
+    let mut found = references(root, head, &[&names[0], &names[1]])?;
+    // A name is also the folder of others: origin/main of origin/main/one.
+    found.retain(|v| v.label.name == base || v.label.name.strip_prefix("origin/") == Some(base));
+    let Some(whole) = found.into_iter().min_by_key(|v| v.label.name == base) else { return Ok(None) };
+    let start = whole.parent.as_deref().ok_or(FAILED)?;
+    let mut commits = commits(root, OWN + 1, &format!("{start}..{head}"))?;
+    let more = commits.len() > OWN;
+    commits.truncate(OWN);
+    let range = format!("{start}...{head}");
+    let args = ["diff", "--shortstat", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=all", &range, "--"];
+    let total = git(Path::new(root), &args, None, UNRELATED)?;
+    let total = String::from_utf8_lossy(&total);
+    let lines = |word: &str| {
+        total.split(',').find(|part| part.contains(word)).and_then(|part| part.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+    };
+    Ok(Some(Own {
+        key: whole.label.key,
+        commits: commits.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect(),
+        more,
+        added: lines("insertion"),
+        removed: lines("deletion"),
+    }))
 }
 
 pub(super) fn catalog(root: &str) -> Result<Catalog> {
@@ -253,7 +307,17 @@ impl Comparison {
         args
     }
     pub fn resolve(root: &str, key: [u8; 32]) -> Result<Self> {
-        let v = revisions(root)?
+        Self::find(root, revisions(root)?, key)
+    }
+    /// Also beyond what the catalog offers.
+    pub fn of_workspace(root: &str, key: [u8; 32]) -> Result<Self> {
+        let mut known = commits(root, FAR, "HEAD")?;
+        let head = known.first().ok_or(NO_HISTORY)?.head.clone();
+        known.extend(references(root, &head, &["refs/heads", "refs/remotes"])?);
+        Self::find(root, known, key)
+    }
+    fn find(root: &str, known: Vec<Version>, key: [u8; 32]) -> Result<Self> {
+        let v = known
             .into_iter()
             .find(|rev| rev.label.key == key)
             .ok_or(MISSING)?;

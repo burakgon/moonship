@@ -395,6 +395,77 @@ fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
     assert_eq!(integer(&busy, "files"), 1);
 }
 
+#[test]
+fn each_changed_file_comes_once_with_its_own_lines_against_the_last_commit() {
+    let (host, repo, id) = with_files();
+    std::fs::write(repo.join("long"), "1\n2\n3\n4\n5\n6\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "Long"]);
+    git(&repo, &["mv", "long", "longer"]);
+    std::fs::write(repo.join("longer"), "1\n2\n3\n4\n5\n6\n7\n").unwrap();
+    std::fs::write(repo.join("main.rs"), "staged\n").unwrap();
+    git(&repo, &["add", "main.rs"]);
+    std::fs::write(repo.join("main.rs"), "one\ntwo\nthree\n").unwrap();
+    std::fs::remove_file(repo.join("old")).unwrap();
+    std::fs::create_dir(repo.join("docs")).unwrap();
+    std::fs::write(repo.join("docs/\"new\" file"), "a\nb").unwrap();
+    std::fs::write(repo.join("picture"), b"a\0b\n").unwrap();
+    let all = host.ok(&["projects", "ship", &id]);
+    let rows = [
+        r#"{"path":"docs/\"new\" file","from":"","status":"A","staged":false,"unstaged":true,"added":2,"removed":0}"#,
+        r#"{"path":"longer","from":"long","status":"R","staged":true,"unstaged":true,"added":1,"removed":0}"#,
+        r#"{"path":"main.rs","from":"","status":"M","staged":true,"unstaged":true,"added":2,"removed":0}"#,
+        r#"{"path":"old","from":"","status":"D","staged":false,"unstaged":true,"added":0,"removed":1}"#,
+        r#"{"path":"picture","from":"","status":"A","staged":false,"unstaged":true,"added":null,"removed":null}"#,
+    ].join(",");
+    assert!(all.contains(&format!(r#""changes":[{rows}]"#)), "{all}");
+    assert_eq!([integer(&all, "files"), integer(&all, "added"), integer(&all, "removed")], [5, 5, 1], "{all}");
+    assert!(all.contains(r#""git":true"#) && all.contains(r#""linesComplete":true"#));
+    git(&repo, &["reset", "-q", "--hard"]);
+    git(&repo, &["clean", "-fdq"]);
+    let clean = host.ok(&["projects", "ship", &id]);
+    assert!(clean.contains(r#""changes":[]"#) && clean.contains(r#""commits":null"#), "{clean}");
+    // Between two commits there is no branch, but still something to see.
+    git(&repo, &["checkout", "-q", "--detach"]);
+    std::fs::write(repo.join("main.rs"), "detached\n").unwrap();
+    let loose = host.ok(&["projects", "ship", &id]);
+    assert!(loose.contains(r#""path":"main.rs""#) && loose.contains(r#""added":1,"removed":1"#), "{loose}");
+    assert_eq!((field(&loose, "next"), integer(&loose, "files")), ("none", 1));
+    assert!(field(&loose, "reason").contains("Check out a branch"));
+}
+
+#[test]
+fn a_branch_lists_its_own_commits_and_what_they_come_to() {
+    let (host, repo, id) = with_files();
+    let read = || host.ok(&["projects", "ship", &id]);
+    git(&repo, &["switch", "-q", "-c", "topic"]);
+    assert!(read().contains(r#""list":[],"more":false,"added":0,"removed":0}"#), "{}", read());
+    let commit = |name: &str, text: &str| {
+        std::fs::write(repo.join("kept"), text).unwrap();
+        git(&repo, &["commit", "-q", "-am", name]);
+    };
+    commit("First \"try\"", "one\ntwo\n");
+    commit("Second", "three\n");
+    // What others did on the base since does not count as this branch's.
+    git(&repo, &["switch", "-q", "main"]);
+    std::fs::write(repo.join("main.rs"), "elsewhere\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "Theirs"]);
+    git(&repo, &["switch", "-q", "topic"]);
+    let two = read();
+    let commits = two.split_once(r#""commits":"#).unwrap().1;
+    assert_eq!(commits.matches(r#""subject":"#).count(), 2, "{two}");
+    assert!(commits.find("Second") < commits.find(r#"First \"try\""#), "{two}");
+    assert!(commits.contains(r#""more":false,"added":1,"removed":1"#), "{two}");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert!(now - integer(commits, "time") < 60);
+    for n in 0..49 {
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", &format!("More {n}")]);
+    }
+    let many = read();
+    assert_eq!(many.matches(r#""subject":"#).count(), 50);
+    assert!(many.contains(r#""more":true"#));
+}
+
 struct Topic {
     host: Host,
     folder: PathBuf,

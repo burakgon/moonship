@@ -2,6 +2,7 @@
 //! git apply is a patch produced here and checked against the preview.
 //! Project files use a separate service and a checked document revision.
 use crate::sys;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -10,9 +11,12 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod changed;
+pub(crate) use changed::{Changed, Changes, changes};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
+pub(crate) use history::{Own, own};
 pub mod ship;
 pub mod record;
 mod transport;
@@ -212,7 +216,23 @@ fn other_repository(code: &[u8], path: &[u8]) -> bool {
     code == b"??" && path.ends_with(b"/")
 }
 
-fn status(root: String, data: &[u8]) -> Result<List> {
+/// One line of Git's status: a path, and how it differs in the index from
+/// the last commit and on disk from the index.
+struct Row {
+    index: u8,
+    disk: u8,
+    path: String,
+    from: Option<String>,
+}
+
+impl Row {
+    fn conflict(&self) -> bool {
+        matches!((self.index, self.disk), (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D'))
+    }
+}
+
+/// The branch as Git names it, and every row.
+fn rows(data: &[u8]) -> Result<(String, Vec<Row>)> {
     let mut parts = data.strip_suffix(&[0]).ok_or(FAILED)?.split(|b| *b == 0);
     let header = parts
         .next()
@@ -224,7 +244,7 @@ fn status(root: String, data: &[u8]) -> Result<List> {
         .or_else(|| header.strip_prefix("Initial commit on "))
         .unwrap_or(header);
     let branch = branch.split("...").next().unwrap_or(branch).to_string();
-    let mut files = Vec::new();
+    let mut rows = Vec::new();
     let path = |p: &[u8]| {
         let name = std::str::from_utf8(p).map_err(|_| UNSUPPORTED)?;
         if !valid_path(name) {
@@ -233,29 +253,41 @@ fn status(root: String, data: &[u8]) -> Result<List> {
         Ok(name.to_owned())
     };
     while let Some(part) = parts.next() {
-        let &[x, y, b' ', ref name @ ..] = part else {
+        let &[index, disk, b' ', ref name @ ..] = part else {
             return Err(FAILED);
         };
-        if other_repository(&[x, y], name) {
+        if other_repository(&[index, disk], name) {
             continue;
         }
         let name = path(name)?;
-        let from = if [x, y].iter().any(|v| matches!(v, b'R' | b'C')) {
+        let from = if [index, disk].iter().any(|v| matches!(v, b'R' | b'C')) {
             Some(path(parts.next().ok_or(FAILED)?)?)
         } else {
             None
         };
-        let conflict = matches!((x, y), (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D'));
-        for (staged, code) in [(false, y), (true, x)] {
+        rows.push(Row { index, disk, path: name, from });
+        if rows.len() > 10000 {
+            return Err(MANY);
+        }
+    }
+    Ok((branch, rows))
+}
+
+fn status(root: String, data: &[u8]) -> Result<List> {
+    let (branch, rows) = rows(data)?;
+    let mut files = Vec::new();
+    for row in rows {
+        let conflict = row.conflict();
+        for (staged, code) in [(false, row.disk), (true, row.index)] {
             if conflict && staged || !conflict && (code == b' ' || staged && code == b'?') {
                 continue;
             }
             files.push(File {
-                path: name.clone(),
+                path: row.path.clone(),
                 staged,
                 status: if conflict { 'U' } else { char::from(code) },
                 from: if matches!(code, b'R' | b'C') {
-                    from.clone()
+                    row.from.clone()
                 } else {
                     None
                 },
@@ -285,21 +317,33 @@ fn repository(folder: &Path) -> Result<String> {
 
 fn list(folder: &Path) -> Result<List> {
     let root = repository(folder)?;
-    let data = git(
-        Path::new(&root),
-        &[
-            "status",
-            "--porcelain=v1",
-            "-bz",
-            "--untracked-files=all",
-            "--renames",
-            "--ignore-submodules=all",
-        ],
-        None,
-        FAILED,
-    )?;
+    let data = git(Path::new(&root), STATUS, None, FAILED)?;
     status(root, &data)
 }
+
+const STATUS: &[&str] = &[
+    "status",
+    "--porcelain=v1",
+    "-bz",
+    "--untracked-files=all",
+    "--renames",
+    "--ignore-submodules=all",
+];
+
+const PATCH: &[&str] = &[
+    "diff",
+    "--full-index",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=3",
+    "--no-color-moved",
+    "--no-relative",
+    "--submodule=short",
+    "--ignore-submodules=all",
+];
 
 // Reject links, special files and unmerged entries. The two paths of
 // an index rename never become pathspecs for unrelated worktree edits.
@@ -310,20 +354,7 @@ fn patch(root: &Path, file: &File) -> Result<Patch> {
     if !valid_path(&file.path) || file.from.as_deref().is_some_and(|s| !valid_path(s)) {
         return Err(FAILED);
     }
-    let mut args = vec![
-        "diff",
-        "--full-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        "--unified=3",
-        "--no-color-moved",
-        "--no-relative",
-        "--submodule=short",
-        "--ignore-submodules=all",
-    ];
+    let mut args = PATCH.to_vec();
     if file.staged {
         args.push("--cached")
     }

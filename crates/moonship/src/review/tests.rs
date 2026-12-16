@@ -256,6 +256,51 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
 }
 
 #[test]
+fn a_workspace_is_reviewed_as_one_change_for_each_path_whatever_is_staged() {
+    let repo = Repo::new();
+    let root = repo.0.to_str().unwrap();
+    repo.save("part", "1\n2\n3\n4\n");
+    repo.save("gone", "5\n6\n7\n8\n");
+    repo.save("moved", "9\n10\n11\n12\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    repo.save("part", "staged\n2\n3\n4\n");
+    repo.git(&["add", "part"]);
+    repo.save("part", "staged\n2\n3\nloose\n");
+    repo.git(&["mv", "moved", "to"]);
+    fs::remove_file(repo.0.join("gone")).unwrap();
+    repo.save("new", "new\n");
+    repo.save("picture", [1, 0, 2]);
+    let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
+    let perform = |call: Call| transport::perform(&repo.0, call);
+    let Ok(Answer::Files(list)) = perform(here) else { panic!() };
+    let names: Vec<_> = list.files.iter().map(|f| (f.path.as_str(), f.status)).collect();
+    assert_eq!(names, [("gone", 'D'), ("new", '?'), ("part", 'M'), ("picture", '?'), ("to", 'R')]);
+    let patch = |name: &str| perform(here.select(&list, list.files.iter().find(|f| f.path == name).unwrap()));
+    let text = |name: &str| match patch(name) { Ok(Answer::Preview(patch)) => patch.text, other => panic!("{other:?}") };
+    assert!(text("part").contains("+staged\n") && text("part").contains("+loose\n"));
+    assert!(text("gone").contains("-8\n") && text("new").contains("+new\n"));
+    assert!(text("to").contains("rename from moved"));
+    assert_eq!(patch("picture"), Err(changed::BINARY));
+    // It never stages, and it is not asked for a catalog.
+    let file = here.select(&list, &list.files[0]).confirm([0; 32]);
+    let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
+    assert_eq!(sent(file), None);
+    assert_eq!(sent(here.catalog()), None);
+    assert_eq!(sent(here), Some(crate::wire::Request::Review(here)));
+    assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "part\nto\n");
+    // A commit of its branch, and the whole of it.
+    repo.git(&["branch", "main"]);
+    repo.git(&["commit", "-qam", "Mine"]);
+    let own = history::own(root, repo.git(&["rev-parse", "HEAD"]).trim(), "main").unwrap().unwrap();
+    assert_eq!((own.commits.len(), own.more, own.added, own.removed), (1, false, 2, 6));
+    for key in [own.commits[0].key, own.key] {
+        let Ok(Answer::Files(list)) = perform(here.compare(key)) else { panic!() };
+        assert_eq!(list.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["gone", "part", "to"]);
+    }
+}
+
+#[test]
 fn history_resolves_a_merge_base_and_never_mixes_in_worktree_or_index_edits() {
     let repo = Repo::new();
     let root = repo.0.to_str().unwrap();

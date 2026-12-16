@@ -17,6 +17,14 @@ is false and line counts are partial. `published` and `ahead`
 use Git's local copy of the destination branch. For an unpublished topic
 branch the count starts at the base.
 
+`changes` lists every changed file once, against the last commit, whatever
+part of it is staged: its path, the old one in `from` for a rename, `M`,
+`A`, `D`, `R` or `U` for a conflict, and its lines. A file without lines,
+such as a picture, has `null` there. `commits` has up to 50 commits of this
+branch since the base, newest first, with the lines of all of them
+together. `more` says that there are others. It is `null` on the base
+itself.
+
 When `refresh` is true, the second command checks GitHub for the branch,
 pull request and checks. A successful lookup sets `checked` to true. It
 doesn't fetch commits. Refresh again when you want another look. Nothing
