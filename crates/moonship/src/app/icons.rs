@@ -46,7 +46,6 @@ pub enum Icon {
     Refresh,
     Pencil,
     Copy,
-    Trash,
     More,
     Left,
     Right,
@@ -310,13 +309,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             frame((5.6, 5.6), (7.6, 7.6), 1.6),
             round([(3.6, 10.4), (2.8, 10.4), (2.8, 2.8), (10.4, 2.8), (10.4, 3.6)], 1.4),
         ],
-        Icon::Trash => vec![
-            line([(2.8, 4.6), (13.2, 4.6)]),
-            round([(6.2, 4.4), (6.2, 2.9), (9.8, 2.9), (9.8, 4.4)], 0.6),
-            round([(4.2, 4.8), (4.8, 13.0), (11.2, 13.0), (11.8, 4.8)], 1.0),
-            line([(6.8, 7.2), (6.8, 10.4)]),
-            line([(9.2, 7.2), (9.2, 10.4)]),
-        ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
         Icon::Left => vec![line([(9.4, 4.8), (6.2, 8.0), (9.4, 11.2)])],
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
@@ -329,7 +321,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 35] = [
+    const ALL: [Icon; 34] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -358,7 +350,6 @@ mod tests {
         Icon::Refresh,
         Icon::Pencil,
         Icon::Copy,
-        Icon::Trash,
         Icon::More,
         Icon::Left,
         Icon::Right,
