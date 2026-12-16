@@ -3,303 +3,123 @@ import MoonshipBridge
 import SwiftUI
 import UserNotifications
 
+/// Computers: each with its connection, and one way to add another.
 struct Connections: View {
-    @Environment(\.dynamicTypeSize) private var type
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @State private var expanded: UUID?
-    @State private var query = ""
-    @State private var wide = false
-
-    // Keep discovery visible when the list contains computers. A full-width
-    // form row for every shortcut pushed Connect below the sheet on iPad.
-    private func shortcut(
-        _ title: LocalizedStringKey, _ fullTitle: LocalizedStringKey, _ icon: String, id: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            if type >= .xxLarge {
-                Label(fullTitle, systemImage: icon).labelStyle(FormActionLabel())
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
-                    .contentShape(.rect)
-            } else {
-                VStack(spacing: 6) {
-                    Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(theme.tint)
-                    Text(title).font(.footnote.weight(.medium)).foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.center)
-                }
-                .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 64).contentShape(.rect)
-            }
-        }
-        .buttonStyle(.plain).accessibilityLabel(Text(fullTitle)).accessibilityIdentifier(id)
-        .accessibilityShowsLargeContentViewer { Label(fullTitle, systemImage: icon) }
-    }
-
-    private var shortcuts: some View {
-        let vertical = type >= .xxLarge
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
-        return layout {
-            shortcut("Scan code", "Scan pairing code", "qrcode.viewfinder", id: "computer-pair") {
-                fleet.panel = .pairing
-            }
-            if vertical { Divider().padding(.horizontal, 14) }
-            shortcut("Find", "Find computers", "dot.radiowaves.left.and.right", id: "discover-computers") {
-                fleet.panel = .discover
-            }
-        }
-        .padding(.vertical, vertical ? 10 : 4)
-        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-    }
-
-    @ViewBuilder
-    private func primaryAction(_ host: Computer) -> some View {
-        switch host.state {
-        case .idle, .stopped, .login:
-            Button {
-                fleet.connect(host)
-            } label: {
-                let title: LocalizedStringKey = host.state == .login ? "Sign in" : "Connect"
-                Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: type.isAccessibilitySize ? 50 : 44)
-                    .foregroundStyle(.white)
-                    .background(Color.commandAccent, in: .capsule).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(Text(verbatim: host.profile.name + ", " + host.profile.accountLabel))
-        case .dialing, .suspended:
-            Button("Disconnect", systemImage: "power") { host.disconnect() }
-                .labelStyle(.iconOnly).buttonStyle(IconAction()).foregroundStyle(theme.tint)
-        case .verify, .replaced, .online: EmptyView()
-        }
-    }
-
-    private func identity(_ host: Computer) -> some View {
-        Button {
-            fleet.show(host)
-            dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Text(verbatim: host.profile.name).font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if fleet.computers.count > 1 && fleet.current === host {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.tint)
-                            .accessibilityLabel("Current")
-                    } else if !type.isAccessibilitySize {
-                        Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary).accessibilityHidden(true)
-                    }
-                }
-                HStack(spacing: 4) {
-                    StatusDot(color: host.statusColor).accessibilityHidden(true)
-                    if type >= .xxLarge {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(host.statusLabel)
-                            Text(verbatim: host.profile.mode.rawValue).font(.caption)
-                        }
-                    } else {
-                        Text("\(Text(host.statusLabel)) • \(host.profile.mode.rawValue)")
-                    }
-                }.font(.subheadline).foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityHint("View computer")
-    }
-
-    private func account(_ profile: Profile) -> some View {
-        Text(verbatim: profile.accountLabel)
-            .font(.system(.footnote, design: .monospaced)).foregroundStyle(theme.muted)
-            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            .accessibilityLabel("Computer")
-            .accessibilityValue(Text(verbatim: profile.spokenAccount))
-    }
-
-    private func summary(_ host: Computer) -> some View {
-        let multiple = fleet.computers.count > 1
-        let stacked = type >= .xxLarge || (multiple && !wide && !host.online)
-        let layout =
-            stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            VStack(alignment: .leading, spacing: 2) {
-                identity(host)
-                account(host.profile)
-            }
-            HStack(spacing: 4) {
-                primaryAction(host).layoutPriority(1)
-                if multiple {
-                    if stacked { Spacer(minLength: 0) }
-                    let open = expanded == host.id
-                    Button {
-                        expanded = open ? nil : host.id
-                    } label: {
-                        ToolIcon(name: open ? "chevron.up.circle.fill" : "ellipsis.circle", label: "Computer options")
-                    }
-                    .buttonStyle(.plain).foregroundStyle(theme.tint)
-                    .accessibilityValue(open ? "Expanded" : "Collapsed")
-                    .accessibilityHint(Text(verbatim: host.profile.name + ", " + host.profile.accountLabel))
-                }
-            }
-        }.padding(.vertical, 6)
-    }
-
-    @ViewBuilder
-    private func options(_ host: Computer) -> some View {
-        if host.profile.mode == .moonship && host.profile.route == nil {
-            NavigationLink {
-                DirectSettings(host: host)
-            } label: {
-                let layout =
-                    type >= .xxLarge
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-                    : AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    Label("Moonship Direct", systemImage: "bolt.horizontal.circle").labelStyle(
-                        FormActionLabel())
-                    if host.online {
-                        if type < .xxLarge { Spacer(minLength: 2) }
-                        Text(verbatim: host.transportName).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }.accessibilityIdentifier("direct-settings")
-        }
-        if host.online {
-            if host.profile.supportsStandby {
-                let state = host.standby.status
-                let title =
-                    host.profile.usesStandby
-                    ? Text("Standby connection · \(state.label)") : Text("Keep a standby connection")
-                Toggle(isOn: Binding(get: { host.profile.usesStandby }, set: host.setStandby)) {
-                    title
-                    Text(
-                        "One extra SSH connection while this workspace is visible. Uses more battery and data."
-                    )
-                }.accessibilityIdentifier("live-standby")
-            }
-            DisclosureGroup {
-                if let latency = host.latency {
-                    LabeledContent("Round trip", value: String(format: "%.1f ms", latency))
-                }
-                if let elapsed = host.firstScreenMs {
-                    LabeledContent("Time to terminal list", value: "\(elapsed) ms")
-                }
-                if let bridge = host.bridge {
-                    LabeledContent(
-                        "Received",
-                        value: ByteCountFormatter.string(
-                            fromByteCount: Int64(clamping: bridge.receivedBytes), countStyle: .binary))
-                }
-                LabeledContent("Route", value: host.address)
-            } label: {
-                LabeledContent("Connection details") {
-                    if let latency = host.latency {
-                        Text(verbatim: String(format: "%.1f ms", latency)).font(.callout.monospacedDigit())
-                    } else {
-                        Text(verbatim: host.transportName).font(.callout)
-                    }
-                }
-            }.accessibilityIdentifier("connection-details")
-        }
-        Button("Edit computer", systemImage: "pencil") { fleet.panel = .computer(host.id) }
-        if host.state != .login {
-            Button("Change login", systemImage: "key") { fleet.panel = .login(host.id) }
-        }
-        if host.online {
-            Button("Disconnect", systemImage: "power") { host.disconnect() }
-        }
-    }
 
     var body: some View {
-        let filter = CommandSearch(query)
-        let hosts = fleet.computers.filter { filter.matches($0) }
-        return List {
+        List {
             if fleet.computers.isEmpty {
-                Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: "laptopcomputer.and.iphone")
-                            .font(.system(size: 40)).foregroundStyle(.tint).accessibilityHidden(true)
-                        Text("No saved computers").font(.title3.weight(.semibold))
-                        Text("Find a nearby computer or enter its address to connect.")
-                            .font(.body).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 12)
-                }.listRowBackground(Color.clear)
-                Section {
-                    Button("Scan pairing code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
-                        .labelStyle(FormActionLabel()).accessibilityIdentifier("computer-pair")
-                    Button("Find computers", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
-                        .labelStyle(FormActionLabel()).accessibilityIdentifier("discover-computers")
-                    Button("Add computer", systemImage: "plus") { fleet.panel = .computer(nil) }
-                }
-            } else if filter.isEmpty {
-                Section {
-                    shortcuts
-                }
-            } else if hosts.isEmpty {
-                EmptySearch("No matching computers", text: $query, id: "computers")
+                Text("Add the computer your agents run on. Moonship on a Mac shows a code to scan.")
+                    .foregroundStyle(Ink.secondary)
             }
-            ForEach(hosts) { host in
-                Section {
-                    summary(host)
-                    if case .replaced = host.state {
-                        Button("Review new terminals") { host.resumeNewKeeper() }
+            ForEach(fleet.computers) { host in
+                NavigationLink {
+                    ComputerPage(host: host)
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: fleet.computerName(host)).font(.headline).lineLimit(1)
+                            HStack(spacing: 5) {
+                                Circle().fill(host.online ? Ink.done : Ink.tertiary).frame(width: 7, height: 7)
+                                Text(host.statusLabel)
+                                if host.online { Text(verbatim: "· " + host.transportName) }
+                            }
+                            .font(.subheadline).foregroundStyle(Ink.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if !host.online && host.state != .dialing {
+                            Button(host.state == .login ? "Sign in" : "Connect") { fleet.connect(host) }
+                                .buttonStyle(.bordered).font(.subheadline.weight(.semibold))
+                        }
                     }
-                    if !host.online, let detail = host.detail {
-                        Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    if case .verify(let key) = host.state { Verification(host: host, key: key) }
-                    if fleet.computers.count == 1 || expanded == host.id {
-                        options(host)
-                    }
+                    .frame(minHeight: 48)
                 }
+                .accessibilityIdentifier("computer-" + host.profile.name)
+            }
+            Section {
+                AddComputer()
+            }
+            Section {
+                NavigationLink("Diagnostics") { DiagnosticsView() }
             }
         }
-        .listSectionSpacing(14)
-        .onGeometryChange(for: Bool.self) {
-            $0.size.width >= 480
-        } action: {
-            wide = $0
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .listFilter("Name, port or status", text: $query, id: "computers")
+        .tint(.primary)
         .sheetTitle("Computers")
-        .toolbar {
-            if !fleet.computers.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add computer", systemImage: "plus") { fleet.panel = .computer(nil) }
-                        .accessibilityIdentifier("add-computer")
-                }
-            }
-        }
     }
 }
 
-enum SettingsSection: String, CaseIterable {
-    case appearance, terminal, shortcuts, privacy, about
+/// "Add computer": the ways to reach one, in one place.
+struct AddComputer: View {
+    @Environment(Fleet.self) private var fleet
 
-    var title: LocalizedStringKey {
-        switch self {
-        case .appearance: "Appearance"
-        case .terminal: "Terminal"
-        case .shortcuts: "Shortcuts"
-        case .privacy: "Privacy and alerts"
-        case .about: "About Moonship"
+    var body: some View {
+        Menu {
+            Button("Scan a code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+            Button("Find one nearby", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
+            Button("Enter an address (SSH)", systemImage: "network") { fleet.panel = .computer(nil) }
+        } label: {
+            Label("Add computer", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityIdentifier("add-computer")
     }
+}
 
-    var icon: String {
-        switch self {
-        case .appearance: "paintpalette"
-        case .terminal: "terminal"
-        case .shortcuts: "keyboard"
-        case .privacy: "lock"
-        case .about: "info.circle"
+/// One computer: its connection, Direct, sign-in, and the ways to let it go.
+private struct ComputerPage: View {
+    let host: Computer
+    @Environment(Fleet.self) private var fleet
+    @State private var removing = false
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("Status") {
+                    Text(host.statusLabel)
+                }
+                if host.online { LabeledContent("Connection", value: host.transportName) }
+                LabeledContent("Account") { Text(verbatim: host.profile.accountLabel).textSelection(.enabled) }
+                if let latency = host.latency {
+                    LabeledContent("Round trip", value: String(format: "%.0f ms", latency))
+                }
+                if case .verify(let key) = host.state { Verification(host: host, key: key) }
+                if case .replaced = host.state { Button("Review new terminals") { host.resumeNewKeeper() } }
+                if !host.online, let detail = host.detail {
+                    Text(verbatim: detail).font(.footnote).foregroundStyle(Ink.secondary).textSelection(.enabled)
+                }
+            }
+            Section {
+                if host.profile.mode == .moonship && host.profile.route == nil {
+                    NavigationLink("Moonship Direct") { DirectSettings(host: host) }
+                        .accessibilityIdentifier("direct-settings")
+                }
+                if host.profile.supportsStandby {
+                    Toggle(
+                        "Keep a standby connection",
+                        isOn: Binding(get: { host.profile.usesStandby }, set: host.setStandby)
+                    ).toggleStyle(GreenSwitch())
+                }
+                Button(host.state == .login ? "Sign in…" : "Change sign-in…") { fleet.panel = .login(host.id) }
+                Button("Edit computer…") { fleet.panel = .computer(host.id) }
+            }
+            Section {
+                if host.online || host.state == .dialing {
+                    Button("Disconnect") { host.disconnect() }
+                } else {
+                    Button("Connect") { fleet.connect(host) }
+                }
+                Button("Remove computer…", role: .destructive) { removing = true }
+            }
+        }
+        .navigationTitle(fleet.computerName(host)).navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Remove \(host.profile.name)?", isPresented: $removing, titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) { fleet.remove(host) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its sign-in leaves this device. Its terminals keep running on the computer.")
         }
     }
 }
@@ -315,7 +135,7 @@ struct PreferencesView: View {
 
     var body: some View {
         @Bindable var prefs = preferences
-        ScrollViewReader { reader in
+        ScrollViewReader { _ in
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
@@ -325,48 +145,29 @@ struct PreferencesView: View {
                     }
                     .font(Font(preferences.type.font() as CTFont))
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.sheet, in: .rect(cornerRadius: 16)).id(SettingsSection.appearance)
+                    .background(theme.sheet, in: .rect(cornerRadius: 16))
                     Picker("Theme", selection: $prefs.choice) {
                         Text("System").tag("System")
-                        ForEach(prefs.themes) { theme in Text(verbatim: theme.name).tag(theme.name) }
+                        Text("Light").tag(Theme.light.name)
+                        Text("Dark").tag(Theme.dark.name)
+                        Text("OLED").tag(Theme.oled.name)
+                        if let custom = prefs.custom { Text(verbatim: custom.name).tag(custom.name) }
                     }
                     Button("Import Ghostty or iTerm theme", systemImage: "square.and.arrow.down") { importing = true }
                         .labelStyle(FormActionLabel())
                 } header: {
                     Text("Appearance")
                 }
-                Section("Terminal") {
+                Section("Text") {
                     Picker("Font", selection: $prefs.type.family) {
                         ForEach(["SF Mono", "Menlo", "Courier", "CourierNewPSMT"], id: \.self) { family in
                             Text(verbatim: family).tag(family)
                         }
-                    }.id(SettingsSection.terminal)
+                    }
                     Stepper("Size \(Int(prefs.type.size)) pt", value: $prefs.type.size, in: 8...28)
-                    let leading = prefs.type.leading.formatted(.number.precision(.fractionLength(2)))
-                    let layout =
-                        type >= .xxLarge
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                        : AnyLayout(HStackLayout())
-                    layout {
-                        Text("Line height").fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
-                        HStack {
-                            Slider(value: $prefs.type.leading, in: 1...1.65, step: 0.05)
-                                .accessibilityLabel("Line height")
-                                .accessibilityValue(Text(verbatim: leading))
-                            Text(verbatim: leading).font(.caption.monospacedDigit()).fixedSize().accessibilityHidden(
-                                true)
-                        }
-                    }
-                    Picker("Cursor", selection: $prefs.type.cursor) {
-                        Text("Block").tag(0)
-                        Text("Underline").tag(1)
-                        Text("Bar").tag(2)
-                    }
-                    Toggle("Bright bold text", isOn: $prefs.type.bright)
-                    Toggle("Improve contrast", isOn: $prefs.type.improveContrast)
                 }
-                Section("Shortcuts") {
-                    Button("Key bar", systemImage: "keyboard") { fleet.panel = .keyBar }.id(SettingsSection.shortcuts)
+                Section {
+                    Button("Key bar") { fleet.panel = .keyBar }
                 }
                 Section {
                     Toggle(
@@ -385,7 +186,7 @@ struct PreferencesView: View {
                                     } catch { self.error = error.localizedDescription }
                                 }
                             })
-                    ).id(SettingsSection.privacy)
+                    )
                     Toggle(
                         "Agent alerts",
                         isOn: Binding(
@@ -407,19 +208,20 @@ struct PreferencesView: View {
                                 }
                             }))
                 } header: {
-                    Text("Privacy and alerts")
+                    Text("Alerts and lock")
                 } footer: {
                     Text(
                         "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship."
                     ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Section("About Moonship") {
-                    ReleaseNotesLink().id(SettingsSection.about)
-                    NavigationLink("Diagnostics") { DiagnosticsView() }
+                    ReleaseNotesLink()
                     NavigationLink("Acknowledgements") { Acknowledgements() }
                 }
             }
         }
+        .toggleStyle(GreenSwitch())
+        .sheetTitle("Settings")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             do {
                 var custom = try Theme.imported(result.get())
@@ -452,5 +254,12 @@ private struct Acknowledgements: View {
                 }
             }.padding()
         }.navigationTitle("Acknowledgements").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A switch that is green when on, while the rest of the app is ink.
+struct GreenSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).toggleStyle(.switch).tint(.green)
     }
 }
