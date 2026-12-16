@@ -34,8 +34,6 @@ pub enum Body {
     Answered { said: String, code: String, by: String, yes: bool },
     /// What a finished turn changed: a button that opens Changes.
     Summary { files: u64, add: u64, del: u64 },
-    /// A turn that ended in the middle of its work.
-    Failed { title: String, more: String },
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
     /// What was sent with a message: a chip for each file, a picture's with
@@ -289,7 +287,6 @@ enum Kind {
     Box,
     Summary,
     Note,
-    Failed,
     Files,
 }
 
@@ -351,12 +348,11 @@ impl<'a> Builder<'a> {
             (_, Text) => 8.,
             (Bubble, Step) => 14.,
             (Text | Fold, Step) => 4.,
-            (Note | Failed | Summary, Step) => 8.,
+            (Note | Summary, Step) => 8.,
             (_, Step) => 0.,
             (_, Box) => 0.,
             (_, Summary) => 14.,
             (_, Note) => 14.,
-            (_, Failed) => 12.,
         }
     }
 
@@ -419,19 +415,8 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            if matches!(end, "failed" | "unknown") {
-                let name = self.c.agent_name().to_owned();
-                self.push(
-                    turn,
-                    1,
-                    Kind::Failed,
-                    40.,
-                    0.,
-                    self.width,
-                    Body::Failed { title: format!("{name} ended in the middle of its work."), more: "What it did so far is kept. Your next message starts it again.".into() },
-                    None,
-                );
-            }
+            // A turn that failed or was lost is told once: by the program's
+            // note, else by its fold.
             if let (Some(files), Some(add), Some(del)) = (turn.j.num("files"), turn.j.num("add"), turn.j.num("del"))
                 && files > 0.
             {
@@ -938,7 +923,6 @@ pub fn words(row: &Row) -> String {
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
-        Body::Failed { title, more } => format!("{title} {more}"),
         Body::Files { chips } => chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
     }
 }
@@ -971,7 +955,6 @@ mod tests {
                 Body::Fold { label, open } => format!("fold {label}{}", if *open { " open" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
-                Body::Failed { .. } => "failed".into(),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()
@@ -1028,8 +1011,8 @@ mod tests {
         };
         assert_eq!(ends("done", r#","ms":8000"#), ["text"]);
         assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text"]);
-        assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "failed"]);
-        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "failed"]);
+        assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text"]);
+        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text"]);
     }
 
     #[test]

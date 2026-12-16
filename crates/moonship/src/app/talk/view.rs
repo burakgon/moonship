@@ -844,7 +844,6 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } => "answered",
                 Body::Summary { .. } => "changes",
-                Body::Failed { .. } => "failed",
                 Body::Other { .. } => "other",
                 Body::Files { .. } => "files",
             };
@@ -1223,12 +1222,6 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
                 at += px(ww + 8.);
             }
-        }
-        Body::Failed { title, more } => {
-            p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(15.) }, Icon::Warn, 15., c.status[4]);
-            let line = Rect { x: x + px(24.), y, width: w - px(24.), height: px(20.) };
-            p.text(line, title, Style::Cell, Align::Start, c.label);
-            p.text(Rect { y: y + px(20.), ..line }, more, Style::Cell, Align::Start, c.secondary);
         }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
