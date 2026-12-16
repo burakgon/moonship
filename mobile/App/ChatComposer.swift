@@ -193,7 +193,17 @@ struct ChatComposer: View {
                 .foregroundStyle(.primary)
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
-            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 26))
+            .background {
+                // In light a white card with a hairline and a soft shadow, as on
+                // the desktop; on a dark ground a tint of its text.
+                if theme.isDark {
+                    RoundedRectangle(cornerRadius: 26).fill(Color(rgb: theme.foreground).opacity(0.06))
+                } else {
+                    RoundedRectangle(cornerRadius: 26).fill(Color(rgb: theme.background))
+                        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(Ink.rule) }
+                        .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
+                }
+            }
             .padding(.horizontal, 10).padding(.bottom, 8)
         }
         .frame(maxWidth: 720)

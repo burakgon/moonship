@@ -101,7 +101,6 @@ final class ChatFeed {
         /// Steps in a row: those folded into one line, "Read 3 files, ran 2
         /// commands ›", then the ones shown.
         case steps(id: String, folded: [ChatItem], shown: [ChatItem])
-        case plan(ChatItem)
         case note(ChatItem)
         case ask(ChatItem)
         /// "4 files +42 −7" under a finished turn.
@@ -109,7 +108,7 @@ final class ChatFeed {
 
         var id: String {
             switch self {
-            case .user(let item), .text(let item), .thought(let item), .plan(let item), .note(let item), .ask(let item):
+            case .user(let item), .text(let item), .thought(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _): "turn-" + item.id
             case .steps(let id, _, _): "steps-" + id
@@ -132,6 +131,11 @@ final class ChatFeed {
             if let turn = item.turn { lastWords[turn] = item.id }
         }
         var steps = [ChatItem]()
+        // A step whose approval is still open isn't drawn as running: the card is it.
+        let asking = Set(
+            items.filter { $0.kind == "ask" && $0.state == "open" }.flatMap { ask in
+                [ask["code"]?.string, ask["what"]?.string].compactMap { $0 }
+            })
         func flushSteps(open: Bool) {
             guard !steps.isEmpty else { return }
             defer { steps = [] }
@@ -157,9 +161,13 @@ final class ChatFeed {
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
                 if item.kind == "note", turn?["end"]?.string == "failed" { rows.append(.note(item)) }
             case "text": rows.append(.text(item))
-            case "thought": rows.append(.thought(item))
-            case "step": steps.append(item)
-            case "plan": rows.append(.plan(item))
+            case "thought":
+                // While a turn runs, a finished thought under five seconds is no line of its own.
+                let quick = !item.open && (item["ms"]?.int ?? 0) < 5000
+                if !(quick && turn != nil && !finished) { rows.append(.thought(item)) }
+            case "step":
+                if !(item.state == "doing" && asking.contains(item["what"]?.string ?? "\u{0}")) { steps.append(item) }
+            case "plan": break
             case "note": rows.append(.note(item))
             case "ask": rows.append(.ask(item))
             default:
@@ -171,6 +179,12 @@ final class ChatFeed {
         }
         flushSteps(open: state?.phase == "working")
         return rows
+    }
+
+    /// The plan of the running turn, over the composer.
+    var plan: ChatItem? {
+        let running = Set(items.filter { $0.kind == "turn" && $0["end"] == nil }.map(\.id))
+        return items.last { $0.kind == "plan" && running.contains($0.turn ?? "") }
     }
 
     /// Waiting messages, in the order they will go.

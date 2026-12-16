@@ -55,9 +55,34 @@ import Testing
         #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["u1"])
     }
 
+    @Test func whileATurnRunsAQuickThoughtAndAnAskedStepAreNoLinesAndThePlanStandsAside() {
+        let items = [
+            item(["id": "t", "kind": "turn", "at": 1, "began": 0]),
+            item(["id": "p", "kind": "plan", "at": 2, "turn": "t", "steps": [["text": "Measure", "state": "doing"]]]),
+            item(["id": "quick", "kind": "thought", "at": 3, "turn": "t", "text": "Hm", "ms": 1300]),
+            item(["id": "slow", "kind": "thought", "at": 4, "turn": "t", "text": "Long", "ms": 6000]),
+            item([
+                "id": "run", "kind": "step", "at": 5, "turn": "t", "verb": "run", "what": "cargo bench",
+                "state": "doing",
+            ]),
+            item([
+                "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "cargo bench", "state": "open",
+            ]),
+        ]
+        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["turn-t", "slow", "ask"])
+        // In a finished turn, opened, the quick thought is there.
+        var done = items
+        done[0] = item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"])
+        done[5] = item([
+            "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "x", "state": "answered",
+        ])
+        #expect(ids(ChatFeed.rows(done, state: nil, opened: ["t"])).contains("quick"))
+    }
+
     @Test func timesReadAsADuration() {
         #expect(ChatTime.duration(72000) == "1 m 12 s")
-        #expect(ChatTime.duration(400) == "1 s")
+        // No time under a second.
+        #expect(ChatTime.duration(400) == nil)
         #expect(ChatTime.worked(444_000, end: "stopped") == "Stopped after 7 m 24 s")
     }
 

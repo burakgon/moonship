@@ -58,6 +58,7 @@ struct ChatView: View {
                 }
             }
             ChatQueue(feed: feed)
+            if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
             ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
         }
         .background(Color(rgb: theme.background))
@@ -118,8 +119,6 @@ struct ChatRowView: View {
                     }
                 }
             }
-        case .plan(let item):
-            ChatPlan(item: item)
         case .note(let item):
             ChatNote(item: item, feed: feed)
         case .ask(let item):
@@ -181,20 +180,28 @@ struct ChatBubble: View {
 }
 
 enum ChatTime {
-    static func duration(_ ms: Int) -> String {
-        let seconds = max(0, ms / 1000)
-        if seconds < 60 { return "\(max(1, seconds)) s" }
+    /// No time under a second.
+    static func duration(_ ms: Int) -> String? {
+        guard ms >= 1000 else { return nil }
+        let seconds = ms / 1000
+        if seconds < 60 { return "\(seconds) s" }
         let minutes = seconds / 60
         if minutes < 60 { return seconds % 60 == 0 ? "\(minutes) m" : "\(minutes) m \(seconds % 60) s" }
         return "\(minutes / 60) h \(minutes % 60) m"
     }
 
     static func worked(_ ms: Int, end: String?) -> String {
+        guard let time = duration(ms), end != "unknown" else {
+            return end == "stopped"
+                ? String(localized: "Stopped")
+                : end == "failed"
+                    ? String(localized: "Failed")
+                    : end == "unknown" ? String(localized: "Ended") : String(localized: "Worked")
+        }
         switch end {
-        case "stopped": String(localized: "Stopped after \(duration(ms))")
-        case "failed": String(localized: "Failed after \(duration(ms))")
-        case "unknown": String(localized: "Ended")
-        default: String(localized: "Worked for \(duration(ms))")
+        case "stopped": return String(localized: "Stopped after \(time)")
+        case "failed": return String(localized: "Failed after \(time)")
+        default: return String(localized: "Worked for \(time)")
         }
     }
 
@@ -333,8 +340,8 @@ struct ChatThought: View {
                     Image(systemName: "brain").font(.system(size: 13)).frame(width: 18)
                     Text(item.open ? "Thinking" : "Thought").font(.system(size: 14.5, weight: .medium))
                     Spacer(minLength: 6)
-                    if let ms = item["ms"]?.int {
-                        Text("for \(ChatTime.duration(ms))").font(.system(size: 13.5)).foregroundStyle(Ink.tertiary)
+                    if let time = item["ms"]?.int.flatMap(ChatTime.duration) {
+                        Text("for \(time)").font(.system(size: 13.5)).foregroundStyle(Ink.tertiary)
                     }
                 }
                 .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
@@ -348,24 +355,67 @@ struct ChatThought: View {
     }
 }
 
-struct ChatPlan: View {
+/// The plan of the running turn: one line over the composer, "Write the
+/// bench · 2 of 4 ›", that opens upward on a press.
+struct ChatPlanBar: View {
     let item: ChatItem
+    @Environment(\.theme) private var theme
+    @State private var open = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array((item["steps"]?.array ?? []).enumerated()), id: \.offset) { _, step in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(
-                        systemName: step["state"]?.string == "done"
-                            ? "checkmark.circle.fill" : step["state"]?.string == "doing" ? "circle.dotted" : "circle"
-                    )
-                    .font(.system(size: 13)).foregroundStyle(Ink.secondary).frame(width: 18)
-                    Text(verbatim: step["text"]?.string ?? "").font(.system(size: 14.5))
-                        .strikethrough(step["state"]?.string == "done", color: Ink.tertiary)
-                        .foregroundStyle(step["state"]?.string == "done" ? Ink.secondary : .primary)
-                }
+    private var steps: [ChatValue] { item["steps"]?.array ?? [] }
+
+    private func mark(_ state: String?) -> some View {
+        Group {
+            switch state {
+            case "done": Image(systemName: "checkmark.circle")
+            case "doing": ProgressView().controlSize(.mini)
+            default: Image(systemName: "circle")
             }
         }
+        .font(.system(size: 13)).foregroundStyle(Ink.secondary).frame(width: 18)
+    }
+
+    var body: some View {
+        let current =
+            steps.firstIndex { $0["state"]?.string == "doing" }
+            ?? steps.firstIndex { $0["state"]?.string != "done" } ?? max(0, steps.count - 1)
+        VStack(alignment: .leading, spacing: 0) {
+            if open {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        HStack(spacing: 10) {
+                            mark(step["state"]?.string)
+                            Text(verbatim: step["text"]?.string ?? "").font(.system(size: 14.5))
+                                .foregroundStyle(step["state"]?.string == "done" ? Ink.secondary : .primary)
+                        }
+                        .frame(minHeight: 32)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    if steps.indices.contains(current) {
+                        mark(steps[current]["state"]?.string)
+                        Text(verbatim: steps[current]["text"]?.string ?? "").font(.system(size: 14.5)).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text("\(current + 1) of \(steps.count)").font(.system(size: 13.5).monospacedDigit())
+                        .foregroundStyle(Ink.secondary)
+                    Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Ink.secondary).rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .padding(.horizontal, 14).frame(minHeight: 40).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Plan, step \(current + 1) of \(steps.count)"))
+            .accessibilityValue(open ? Text("Open") : Text("Closed"))
+        }
+        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.bottom, 6)
     }
 }
 
