@@ -825,6 +825,20 @@ fn a_narrow_window_names_its_project_and_makes_a_workspace_in_it() {
     app.click("button terminals");
     app.click("choice 1");
     until(|| place(&mut app, " Orbit"));
+
+    // The folder keeps the project's name once another workspace uses its
+    // files as well.
+    let listing = host.ok(&["projects", "list"]);
+    let own = listing.split(r#"{"id":""#).find(|row| row.contains(r#""branch":"main""#)).unwrap();
+    host.ok(&["projects", "share", &own[..32], "Reading"]);
+    host.ok(&["focus", "1"]);
+    app.ask("resize 1180 760");
+    until(|| app.scene().contains("workspace-row Reading "));
+    app.ask("resize 389 620");
+    until(|| place(&mut app, " Orbit"));
+    app.click("button terminals");
+    app.click("choice 3");
+    until(|| place(&mut app, "Reading"));
 }
 
 #[test]

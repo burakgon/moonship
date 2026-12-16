@@ -533,7 +533,7 @@ impl Bar {
                     let Some(tab): Option<&super::activity::TabSummary> = tabs.next() else {continue};
                     if visible {
                         let mut p=crate::app::card::Paint{marks,scale};
-                        tab.draw(r,theme,&mut p,false,hot,self.spin);
+                        tab.draw(r,24.5,theme,&mut p,(false,hot),self.spin);
                     }
                 }
                 Action::Terminal(_, _) | Action::Saved(..) => {

@@ -347,8 +347,15 @@ impl Bar {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         let accent = theme.accent();
+        // Each level stands a little further in than the one it is in.
+        let mut lead = 0.;
         for (i, row) in self.places.iter().enumerate() {
             let r = row.rect;
+            match row.kind {
+                Kind::Workspace => lead = 44.,
+                Kind::Single => lead = 36.,
+                Kind::Project | Kind::Terminal(_) => {}
+            }
             let ws = &self.projects.workspaces[row.index];
             let current = row.selected.is_some() && row.selected == self.focus();
             let expanded = row.expandable && !self.projects.collapsed_tabs.contains(&ws.id);
@@ -374,8 +381,8 @@ impl Bar {
             }
             if let Kind::Terminal(id) = row.kind {
                 let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-                self.tab_summary(id)
-                    .draw(r, theme, &mut p, self.selection() == Some(id), hover, self.spin);
+                let lit = (self.selection() == Some(id), hover);
+                self.tab_summary(id).draw(r, lead, theme, &mut p, lit, self.spin);
                 continue;
             }
             let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
@@ -626,5 +633,53 @@ impl Bar {
         } else {
             Cow::Owned(format!("{} · {}", ws.folder, ws.branch))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::sidebar::lock, layout::Node, wire::Facts};
+
+    #[test]
+    fn a_terminal_stands_further_in_than_the_row_it_belongs_to() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        {
+            let mut t = lock(&told);
+            t.sidebar.rows = (1..=5).map(Node::Terminal).collect();
+            t.facts.extend((1..=5).map(|id| (id, Facts { id, program: "zsh".into(), ..Facts::default() })));
+            t.changed = true;
+        }
+        bar.take();
+        // Two Terminals in a workspace of Orbit, and two in Atlas.
+        let folders = [(1, "/Orbit"), (2, "/Orbit"), (3, "/Search"), (4, "/Atlas"), (5, "/Atlas")];
+        bar.projects.preview(folders.into_iter().map(|(id, folder)| (id, id, folder.to_owned())));
+        bar.projects.workspaces[1].root = "/Orbit".into();
+        bar.lay_out((1000, 620), 1.);
+        let marks = bar.marks(&Theme::named("dark").unwrap());
+        let mut above = 0;
+        let mut seen = Vec::new();
+        for row in &bar.places {
+            let inside = |mark: &Mark<'_>| match mark {
+                Mark::Icon { icon, x, y, .. } if row.rect.contains(*x as f64, *y as f64) => {
+                    (!matches!(icon, Icon::Right | Icon::Down | Icon::Plus)).then_some(*x)
+                }
+                _ => None,
+            };
+            let x = marks.iter().find_map(inside).expect("a row has an icon");
+            match row.kind {
+                Kind::Project => seen.push("project"),
+                Kind::Terminal(_) => {
+                    assert!(x >= above + 8, "{x} after {above}");
+                    seen.push("terminal");
+                    continue;
+                }
+                Kind::Workspace => seen.push("workspace"),
+                Kind::Single => seen.push("single"),
+            }
+            above = x;
+        }
+        assert_eq!(seen, ["project", "workspace", "terminal", "terminal", "workspace", "single", "terminal", "terminal"]);
     }
 }

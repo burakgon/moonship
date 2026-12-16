@@ -183,45 +183,45 @@ impl TabSummary {
             .join(" · ")
     }
 
-    pub fn draw(&self, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>, selected: bool, hover: bool, spin: u8) {
+    /// Its icon stands `lead` from the left, further in than the icon of
+    /// the workspace it belongs to.
+    pub fn draw(&self, r: Rect, lead: f64, theme: &Theme, p: &mut Paint<'_, '_>, (selected, hover): (bool, bool), spin: u8) {
         let c = &theme.chrome;
         let scale = p.scale;
         let px = |n: f64| (n * scale).round() as i32;
         let full = !self.detail.is_empty();
         let slot = Rect {
-            x: r.x + px(13.),
+            x: r.x + px(lead - 11.5),
             width: px(23.),
             height: if full { px(23.) } else { r.height },
             ..r
         };
-        let title = Rect {
+        let mut title = Rect {
             x: slot.x + slot.width + px(1.),
-            width: r.width - px(44.),
+            width: r.width - px(lead + 19.5),
             ..slot
         };
+        let mut below = Rect { y: r.y + px(20.), height: px(17.), ..title };
         if selected || hover {
             p.fill(p.inset(r, 2., 0.), 5., if selected { c.focus } else { c.tile });
         }
         let (icon, ink) = status_icon(self.status, self.inferred, self.browser, spin, theme);
         p.icon(slot, icon, ink);
-        let mut room = title;
-        if !self.agent.is_empty() && title.width >= px(125.) {
-            let width = px((self.agent.chars().count() as f64 * 6.25 + 5.).clamp(28., 76.)).min(title.width / 3);
-            p.text(
-                Rect {
-                    x: title.x + title.width - width,
-                    width,
-                    ..title
-                },
-                &self.agent,
-                Style::Note,
-                Align::End,
-                c.secondary,
-            );
-            room.width -= width + px(5.);
+        // The agent is named where neither what it does nor its title has
+        // to be cut for that.
+        let width = px(6.5 * cells(&self.agent) as f64 + 8.);
+        let fits = |line: Rect, text: &str, cell: f64| px(cell * cells(text) as f64) + width <= line.width;
+        let line = if fits(below, &self.detail, 6.1) {
+            Some(&mut below)
+        } else {
+            Some(&mut title).filter(|line| fits(**line, &self.title, 6.9))
+        };
+        if let Some(line) = line.filter(|_| !self.agent.is_empty()) {
+            line.width -= width;
+            p.text(Rect { x: line.x + line.width, width, ..*line }, &self.agent, Style::Note, Align::End, c.secondary);
         }
         p.text(
-            room,
+            title,
             &self.title,
             Style::Entry,
             Align::Start,
@@ -239,17 +239,7 @@ impl TabSummary {
                 (Some(4), false) => [179, 39, 33],
                 _ => c.secondary,
             };
-            p.text(
-                Rect {
-                    y: r.y + px(20.),
-                    height: px(17.),
-                    ..title
-                },
-                &self.detail,
-                Style::Note,
-                Align::Start,
-                color,
-            );
+            p.text(below, &self.detail, Style::Note, Align::Start, color);
         }
     }
 }
@@ -285,4 +275,65 @@ pub(super) fn project_caption(
     }
     let room = ((area.width as f64 / p.scale - 5.) / 7.8) as usize;
     p.text(area, &project_name(name, shared, room), style, Align::Start, ink)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::glyphs::Glyphs;
+    use desktop::font::Font;
+
+    #[test]
+    fn an_agent_is_named_where_nothing_is_cut_for_it() {
+        let mut glyphs = Glyphs::new(Font::monospaced(13.).expect("monospaced font"), 1.);
+        // What is drawn, from the top: each text with its line, and whether
+        // it is cut.
+        let mut drawn = |title: &str, agent: &str, detail: &str, lead: f64| {
+            let tab = TabSummary {
+                id: 1,
+                title: title.into(),
+                agent: agent.into(),
+                detail: detail.into(),
+                status: Some(1),
+                inferred: false,
+                browser: false,
+            };
+            let mut marks = Vec::new();
+            let r = Rect { x: 0, y: 0, width: 200, height: 41 };
+            tab.draw(r, lead, &Theme::named("dark").unwrap(), &mut Paint { marks: &mut marks, scale: 1. }, (false, false), 0);
+            let mut texts: Vec<_> = marks
+                .iter()
+                .filter_map(|mark| match mark {
+                    Mark::Label { text, style, x, y, width, .. } => {
+                        let width = i32::from(*width);
+                        assert!(x + width <= r.width);
+                        Some((*y > 22, *x, text.to_string(), glyphs.measured(text, *style) > width))
+                    }
+                    _ => None,
+                })
+                .collect();
+            texts.sort();
+            texts.into_iter().map(|(below, _, text, cut)| (below, text, cut)).collect::<Vec<_>>()
+        };
+        let whole = |below: bool, text: &str| (below, text.to_owned(), false);
+        let long = "Which database should the tests use?";
+        let cut = (true, long.to_owned(), true);
+        assert_eq!(drawn("Skip idle frames", "Claude", "Needs approval", 44.), [
+            whole(false, "Skip idle frames"),
+            whole(true, "Needs approval"),
+            whole(true, "Claude"),
+        ]);
+        assert_eq!(drawn("Login", "Claude", long, 44.), [whole(false, "Login"), whole(false, "Claude"), cut.clone()]);
+        assert_eq!(drawn("Skip idle frames", "Claude", long, 44.), [whole(false, "Skip idle frames"), cut]);
+
+        for agent in ["Claude", "Codex", "OpenCode", "Pi", "Antigravity", "Chat", "Agent"] {
+            for detail in ["Running", "Needs approval", "Needs input", "Sign in", "Done", "Error", "Exited", "Idle"] {
+                for lead in [24.5, 36., 44.] {
+                    let texts = drawn("Login", agent, detail, lead);
+                    assert_eq!(texts.len(), 3, "{texts:?}");
+                    assert!(texts.iter().all(|(_, _, cut)| !cut), "{texts:?}");
+                }
+            }
+        }
+    }
 }

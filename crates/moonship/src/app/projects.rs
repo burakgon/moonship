@@ -17,7 +17,10 @@ pub struct Workspace {
     pub name: String,
     pub branch: String,
     pub git: bool,
+    /// Several workspaces work in this folder.
     pub shared: bool,
+    /// The folder's own workspace: not one that shares it with another.
+    pub own: bool,
     pub stage: String,
     pub issue: String,
     pub terminals: Vec<u32>,
@@ -35,7 +38,7 @@ impl Workspace {
     /// The project's own folder, with the Terminals that were always
     /// there. It goes by the project's name.
     pub fn main(&self) -> bool {
-        self.folder == self.root && !self.shared
+        self.own && self.folder == self.root
     }
 
     /// A checkout beside the project's own folder, with its own branch.
@@ -219,11 +222,18 @@ fn decode(body: &str) -> Option<Directory> {
                 git,
                 shared: v.get("shared")
                     .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                own: true,
                 stage: text(v, "stage")?,
                 issue: text(v, "issue")?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    // The Core lists what shares a folder after the folder's own.
+    let mut folders = HashSet::new();
+    let own: Vec<_> = workspaces.iter().map(|ws| folders.insert(ws.folder.as_str())).collect();
+    for (ws, own) in workspaces.iter_mut().zip(own) {
+        ws.own = own;
+    }
     distinguish_projects(&mut workspaces);
     let mut bot_ids = HashSet::new();
     let bots = array(&root, "bots")?;
@@ -361,6 +371,7 @@ impl Projects {
                     branch: String::new(),
                     git: false,
                     shared: false,
+                    own: true,
                     stage: String::new(),
                     issue: String::new(),
                     terminals: vec![],
@@ -380,7 +391,7 @@ impl Projects {
     /// The workspace that stands for a project: its own folder, or else the
     /// first checkout Moonship knows of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
-        self.workspaces.iter().filter(|ws| ws.root == root).min_by_key(|ws| (ws.folder != root, ws.shared))
+        self.workspaces.iter().filter(|ws| ws.root == root).min_by_key(|ws| !ws.main())
     }
 
     /// Each project once, in the order of the list.

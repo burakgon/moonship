@@ -242,14 +242,10 @@ impl Scene {
                 )
             };
 
-            let captions = if ws.branch.is_empty() && ws.issue.is_empty() && ws.shared_prefix == 0 && !ws.shared {
-                layout::Captions::Plain(&ws.name, bar.abbreviate(&ws.folder))
-            } else {
-                layout::Captions::Workspace(ws)
-            };
+            let place = if ws.branch.is_empty() { bar.abbreviate(&ws.folder) } else { ws.branch.clone() };
             layout::Card {
                 icon: if ws.git { Icon::Branch } else { Icon::Folder },
-                captions,
+                captions: layout::Captions::Workspace(ws, place),
                 detail,
                 color,
                 lane: &ws.stage,
@@ -322,7 +318,11 @@ mod tests {
         let [_, _, branch, shared] = &mut bar.projects.workspaces[..] else { panic!() };
         (branch.project, branch.root, branch.name) = ("Orbit".into(), "/Code/Orbit".into(), "Better search".into());
         (shared.project, shared.root, shared.name) = ("Orbit".into(), "/Code/Orbit".into(), "Reading".into());
-        (shared.folder, shared.shared) = ("/Code/Orbit".into(), true);
+        (shared.folder, shared.shared, shared.own) = ("/Code/Orbit".into(), true, false);
+        // The folder keeps its name once others share it. Without Git there
+        // is no branch to tell, so the card says where it is.
+        (bar.projects.workspaces[0].shared, bar.projects.workspaces[1].git) = (true, false);
+        bar.projects.workspaces[1].branch.clear();
         let pages = Pages { active: Some(Tool::Board), ..Default::default() };
         let area = rect(0, 0, 1000, 500);
         let mut scene = Scene::new(area, 1.);
@@ -332,5 +332,9 @@ mod tests {
             _ => None,
         }).filter(|title| STAGES.iter().all(|stage| stage.1 != *title)).collect();
         assert_eq!(titles, ["Orbit", "Atlas", "Better search", "Reading"]);
+        for (text, count) in [("main", 1), ("/Code/Atlas", 1), ("Orbit", 3)] {
+            let shown = scene.marks.iter().filter(|mark| matches!(mark, Mark::Label { text: t, .. } if t == text)).count();
+            assert_eq!(shown, count, "{text}");
+        }
     }
 }

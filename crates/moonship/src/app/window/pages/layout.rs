@@ -539,7 +539,8 @@ pub(super) struct Card<'a> {
 
 pub(super) enum Captions<'a> {
     Plain(&'a str, String),
-    Workspace(&'a Workspace),
+    /// And where its project is, or the branch it has.
+    Workspace(&'a Workspace, String),
     Picker(&'a Workspace, String),
 }
 
@@ -547,13 +548,13 @@ impl Captions<'_> {
     // Branch names often repeat across repositories. Reserve room for
     // the issue number without losing the distinguishing project text.
     fn fit(&self, width: f64) -> (Cow<'_, str>, Cow<'_, str>, &str) {
-        let ws = match self {
+        let (ws, place) = match self {
             Self::Plain(title, info) => return (Cow::Borrowed(title), Cow::Borrowed(info), ""),
             Self::Picker(ws, path) => {
                 let room = ((width - 5.) / 7.8) as usize;
                 return (projects::project_name(&ws.project, ws.shared_prefix, room), Cow::Borrowed(path), "");
             }
-            Self::Workspace(ws) => *ws,
+            Self::Workspace(ws, place) => (*ws, place),
         };
         let room = ((width - 5.) / 6.8) as usize;
         let link = if projects::cells(&ws.project) + projects::cells(&ws.issue) + 3 <= room {
@@ -565,7 +566,7 @@ impl Captions<'_> {
         // Every project has a "main". Its own folder goes by its name.
         if ws.main() {
             let title = projects::project_name(&ws.project, ws.shared_prefix, ((width - 5.) / 7.8) as usize);
-            return (title, Cow::Borrowed(&ws.name), link);
+            return (title, Cow::Borrowed(place), link);
         }
         let project = projects::project_name(&ws.project, ws.shared_prefix, space);
         (Cow::Borrowed(&ws.name), project, link)
