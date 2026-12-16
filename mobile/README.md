@@ -52,8 +52,10 @@ keeps the folder).
 
 Tap the row that waits: the workspace opens at that agent's tab, and the
 back button counts the others that wait. Type in the terminal or use the
-key bar: esc, tab, ctrl and the arrows, more by scrolling, and **+** for
-Compose, Photo, File and Paste. A conversation between agents
+key bar: esc, tab, ctrl and Return, more by scrolling, and **+** for
+Compose, Photo, File and Paste. The arrows are one key that is always in
+sight: drag it any way to move, further to go faster; tap or hold an edge;
+tap its middle for large arrow keys. A conversation between agents
 (`moonship ask`) is a tab you read and answer like any other.
 
 The tabs run along the top, with **+** for a terminal, an installed agent

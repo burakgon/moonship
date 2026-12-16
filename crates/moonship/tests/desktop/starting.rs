@@ -351,6 +351,29 @@ fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     assert_eq!(words(&mut app), "Draw");
 }
 
+#[test]
+fn what_was_written_is_there_for_the_next_window_until_it_is_started() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    app.ask("commit Draw only what changed, düzgünce");
+    assert_eq!(words(&mut app), "Draw only what changed, düzgünce");
+    drop(app);
+    let again = |host: &Client| {
+        let mut app = App::start(host, &["app", "--control"]);
+        app.ask("resize 1280 800");
+        until(|| app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
+        new_card(&mut app);
+        app
+    };
+    let mut app = again(&host);
+    assert_eq!(words(&mut app), "Draw only what changed, düzgünce");
+    app.ask(RETURN);
+    until(|| app.row("local.Draw_only_what_changed,_düzgünce").is_some() || app.scene().lines().any(|line| line.starts_with("workspace local.Draw_only")));
+    drop(app);
+    assert_eq!(words(&mut again(&host)), "");
+}
+
 /// The window shows the rows before it knows the projects, and on a slow
 /// computer long before. A wish for the card in between is not lost, and
 /// neither is a review that was opened there.

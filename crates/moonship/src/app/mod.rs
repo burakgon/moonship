@@ -4,6 +4,7 @@ mod alerts;
 mod boxes;
 mod browser_pane;
 pub mod glyphs;
+mod kept;
 mod keys;
 mod pane;
 mod picker;

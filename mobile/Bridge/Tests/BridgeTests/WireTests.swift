@@ -6,6 +6,23 @@ import Testing
 private let hello = Data("MOONBR01".utf8) + Data(0..<28)
 private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)) + payload }
 
+@Test func aShellMayGreetBeforeTheBridgeBegins() throws {
+    let packet = Packet.make(2, 1, Data("hi".utf8))
+    for words in ["", "Welcome aboard, ada\n", "MOO"] {
+        let all = Data(words.utf8) + hello + packet
+        // Wherever the reads are cut, also in the middle of the first bytes.
+        for cut in 0...all.count {
+            var framer = Framer()
+            let packets = try framer.feed(all.prefix(cut)) + framer.feed(Data(all.dropFirst(cut)))
+            #expect(framer.hello != nil && packets.map(\.body) == [Data("hi".utf8)], "\(words) cut at \(cut)")
+        }
+    }
+    var framer = Framer()
+    #expect(throws: BridgeFailure.incompatible) {
+        for _ in 0...64 { _ = try framer.feed(Data(repeating: 0x2e, count: 1024)) }
+    }
+}
+
 @Test func aSidebarCanSignalProjectChangesWithoutChangingInboxOrPanes() throws {
     var wire = Writer()
     wire.tag(13, 1, 0, 7, 0, 0, 0, 8)

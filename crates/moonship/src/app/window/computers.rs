@@ -2,11 +2,12 @@
 //! Only the visible one attaches to screens. Looking at a Sidebar must
 //! never dial a saved SSH address or create a new Terminal.
 use super::*;
-use crate::app::computers::{self, Choice, Computers, Link, Machine};
+use crate::app::computers::{self, Choice, Computers, Link, Machine, Next, Trouble};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{Action, Group};
-use crate::bridge::{self, Computer};
+use crate::bridge::{self, Computer, Step};
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 #[derive(Default)]
 pub(super) struct Fleet {
@@ -17,12 +18,12 @@ pub(super) struct Fleet {
     due: Option<Instant>,
     scan: Option<mpsc::Receiver<Option<Scan>>>,
     jobs: HashMap<String, Job>,
-    errors: HashMap<String, String>,
+    errors: HashMap<String, Trouble>,
     /// Those the user stopped while they connected: how that ends is no
     /// failure.
     stopped: HashSet<String>,
     /// How the jobs ended since the window last looked.
-    done: Vec<(String, Doing, Result<(), String>)>,
+    done: Vec<(String, Doing, Result<(), Trouble>)>,
     /// What was asked for a computer while a job went on, done after it.
     then: HashMap<String, Doing>,
     after: Option<(String, Then, Instant)>,
@@ -34,21 +35,37 @@ pub(super) struct Fleet {
 pub(super) enum Doing {
     Connect,
     Disconnect,
+    /// Moonship is put there or updated, then it is connected.
+    Install,
     /// Saved with this route, then connected; left out again if it could
     /// not be.
-    Add(String),
-    /// Another route, and whether to connect again.
-    Set(String, bool),
+    Add(String, Next),
+    /// Another route, and what follows.
+    Set(String, Next),
     Remove,
+}
+
+impl Doing {
+    /// Whether it ends in a connection, and can be stopped on the way.
+    fn connects(&self) -> bool {
+        match self {
+            Doing::Connect | Doing::Install | Doing::Add(..) => true,
+            Doing::Set(_, then) => *then != Next::Nothing,
+            Doing::Disconnect | Doing::Remove => false,
+        }
+    }
 }
 
 struct Job {
     doing: Doing,
+    /// How far the putting there has come.
+    step: Arc<Mutex<Option<Step>>>,
     /// Asked to stop, and ended: a stop goes on until the job is over, as
-    /// a worker can start after the first try to stop it.
+    /// a worker can start after the first try to stop it. Once it is, what
+    /// is asked next is not stopped with it.
     stop: Arc<AtomicBool>,
-    over: Arc<AtomicBool>,
-    answer: mpsc::Receiver<Result<(), String>>,
+    over: Arc<Mutex<bool>>,
+    answer: mpsc::Receiver<Result<(), Trouble>>,
 }
 
 /// What to do on a computer once it answers.
@@ -184,7 +201,7 @@ impl Fleet {
         if let Some(job) = self.jobs.get(&name) {
             // A computer connecting is stopped for what is asked now, which
             // comes once that is over; to disconnect it, stopping is enough.
-            let connecting = matches!(job.doing, Doing::Connect | Doing::Add(_) | Doing::Set(_, true));
+            let connecting = job.doing.connects();
             if connecting && doing != Doing::Connect {
                 self.stop(view, name.clone());
             }
@@ -194,30 +211,68 @@ impl Fleet {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(false)));
+        let step = Arc::new(Mutex::new(None));
         self.errors.remove(&name);
         self.stopped.remove(&name);
-        self.jobs.insert(name.clone(), Job { doing: doing.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
+        self.jobs.insert(name.clone(), Job { doing: doing.clone(), step: step.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
         self.due = None;
+        let address = match &doing {
+            Doing::Add(route, _) | Doing::Set(route, _) => route.clone(),
+            _ => self.hosts.iter().find(|host| host.name == name).map_or_else(|| name.clone(), |host| host.address.clone()),
+        };
         let waker = view.waker();
         std::thread::spawn(move || {
-            let connect = |name: &str| bridge::change("connect", name, "");
-            let result = match doing {
-                Doing::Connect if name == "local" => cli::local_connection(true).map(|_| ()).map_err(|e| e.to_string()),
-                Doing::Connect => connect(&name),
-                Doing::Disconnect => bridge::change("disconnect", &name, ""),
-                Doing::Remove => bridge::change("remove", &name, ""),
-                Doing::Set(route, again) => bridge::change("set", &name, &route).and_then(|()| if again { connect(&name) } else { Ok(()) }),
-                Doing::Add(route) => bridge::change("add", &name, &route).and_then(|()| {
-                    let connected = if stop.load(Ordering::SeqCst) { Err("stopped".into()) } else { connect(&name) };
-                    // Never online, it leaves the list again.
-                    if connected.is_err() {
-                        let _ = bridge::change("remove", &name, "");
-                    }
-                    connected
-                }),
+            let trouble = |reason: String| Trouble::read(&reason, &address);
+            let change = |what: &str, route: &str| bridge::change(what, &name, route).map_err(trouble);
+            let follow = |then: Next| match then {
+                Next::Nothing => Ok(()),
+                Next::Connect => change("connect", ""),
+                Next::Install => {
+                    let told = |now: Step| {
+                        let before = step.lock().unwrap_or_else(|e| e.into_inner()).replace(now);
+                        if before != Some(now) {
+                            waker.wake();
+                        }
+                    };
+                    bridge::install(&name, &stop, told).map_err(|failure| match failure {
+                        bridge::Failure::Place(says) => Trouble::said(says),
+                        bridge::Failure::Connect(reason) => trouble(reason),
+                    })
+                }
             };
-            over.store(true, Ordering::SeqCst);
+            let result = match doing {
+                Doing::Connect if name == "local" => cli::local_connection(true).map(|_| ()).map_err(|e| trouble(e.to_string())),
+                Doing::Connect => follow(Next::Connect),
+                Doing::Install => follow(Next::Install),
+                Doing::Disconnect => change("disconnect", ""),
+                // One that was never saved, as an add stopped for it, is gone.
+                Doing::Remove => match bridge::change("remove", &name, "") {
+                    Err(reason) if !reason.contains("missing or invalid bridge") => Err(trouble(reason)),
+                    _ => Ok(()),
+                },
+                Doing::Set(route, then) => change("set", &route).and_then(|()| follow(then)),
+                Doing::Add(route, then) => match bridge::change("add", &name, &route) {
+                    // Saved before it failed: another try connects it.
+                    Err(reason) if reason.contains("already exists") => Err(Trouble::said(format!("There is a computer called {name} already. Give this one another name."))),
+                    Err(reason) => Err(trouble(reason)),
+                    Ok(()) => {
+                        let connected = if stop.load(Ordering::SeqCst) { Err(Trouble::said("stopped".into())) } else { follow(then) };
+                        // Never online, it leaves the list again.
+                        if connected.is_err() {
+                            let _ = bridge::change("remove", &name, "");
+                        }
+                        connected
+                    }
+                },
+            };
+            {
+                let mut over = over.lock().unwrap_or_else(|e| e.into_inner());
+                if stop.load(Ordering::SeqCst) {
+                    let _ = bridge::change("disconnect", &name, "");
+                }
+                *over = true;
+            }
             let _ = tx.send(result);
             waker.wake();
         });
@@ -226,25 +281,23 @@ impl Fleet {
     /// Stops a computer connecting. The job that connects it ends by
     /// itself once its worker is gone.
     pub(super) fn stop(&mut self, view: View, name: String) {
-        let over = match self.jobs.get(&name) {
-            Some(job) => {
-                job.stop.store(true, Ordering::SeqCst);
-                job.over.clone()
-            }
-            None => Arc::new(AtomicBool::new(true)),
-        };
+        // One that something else connects is disconnected like any other.
+        let Some(job) = self.jobs.get(&name) else { return self.run(view, name, Doing::Disconnect) };
+        job.stop.store(true, Ordering::SeqCst);
+        let over = job.over.clone();
         self.stopped.insert(name.clone());
-        let waker = view.waker();
         std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_secs(20);
-            loop {
-                let _ = bridge::change("disconnect", &name, "");
-                if over.load(Ordering::SeqCst) || Instant::now() > until {
-                    break;
+            while Instant::now() < until {
+                {
+                    let over = over.lock().unwrap_or_else(|e| e.into_inner());
+                    if *over {
+                        break;
+                    }
+                    let _ = bridge::change("disconnect", &name, "");
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            waker.wake();
         });
     }
 
@@ -255,34 +308,41 @@ impl Fleet {
             .hosts
             .iter()
             .map(|h| {
-                let link = match (self.jobs.get(&h.name).map(|job| &job.doing), h.state.as_str()) {
-                    (Some(Doing::Connect | Doing::Add(_) | Doing::Set(_, true)), _) => Link::Connecting,
-                    (Some(Doing::Set(_, false)), _) => Link::Busy("Saving…"),
+                let job = self.jobs.get(&h.name);
+                let link = match (job.map(|job| &job.doing), h.state.as_str()) {
+                    (Some(Doing::Set(_, Next::Nothing)), _) => Link::Busy("Saving…"),
                     (Some(Doing::Disconnect), _) => Link::Busy("Disconnecting…"),
                     (Some(Doing::Remove), _) => Link::Busy("Removing…"),
+                    (Some(_), _) => job.map_or(Link::Connecting, Job::link),
                     (None, "online") if h.name == active.name() && active.stale() => Link::Reconnecting,
                     (None, "online") => Link::Online,
                     (None, "connecting") => Link::Connecting,
                     (None, "retrying") => Link::Reconnecting,
                     // After a restart, why it failed is still known.
-                    (None, _) => match self.errors.get(&h.name).or(Some(&h.detail).filter(|detail| !detail.is_empty())) {
-                        Some(why) => Link::Failed(computers::plain(why, &h.address)),
-                        None => Link::Offline,
+                    (None, _) => match self.errors.get(&h.name) {
+                        Some(why) => Link::Failed(why.clone()),
+                        None if h.detail.is_empty() => Link::Offline,
+                        None => Link::Failed(Trouble::read(&h.detail, &h.address)),
                     },
                 };
-                Machine { name: h.name.clone(), address: address(h), route: h.route.clone(), link }
+                Machine { name: h.name.clone(), address: address(h), route: h.route.clone(), link, older: h.older() }
             })
             .collect();
         for (name, job) in &self.jobs {
-            if let Doing::Add(route) = &job.doing
+            if let Doing::Add(route, _) = &job.doing
                 && !self.hosts.iter().any(|h| &h.name == name)
             {
                 let address = route.split_whitespace().next().unwrap_or_default().to_owned();
-                machines.push(Machine { name: name.clone(), address, route: route.clone(), link: Link::Connecting });
+                machines.push(Machine { name: name.clone(), address, route: route.clone(), link: job.link(), older: None });
             }
         }
-        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming }));
+        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming, older: None }));
         machines
+    }
+
+    /// The Moonship of a computer, where it is before this one.
+    pub(super) fn older(&self, name: &str) -> Option<crate::update::Version> {
+        self.hosts.iter().find(|host| host.name == name).and_then(Computer::older)
     }
 
     fn poll(
@@ -296,7 +356,7 @@ impl Fleet {
             let result = match job.answer.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return true,
-                Err(mpsc::TryRecvError::Disconnected) => Err("Connection stopped".into()),
+                Err(mpsc::TryRecvError::Disconnected) => Err(Trouble::said("Connection stopped".into())),
             };
             ended.push((name.clone(), job.doing.clone(), result));
             false
@@ -309,7 +369,7 @@ impl Fleet {
                 if self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
                     self.after = None;
                 }
-                if matches!(doing, Doing::Connect | Doing::Set(..)) {
+                if matches!(doing, Doing::Connect | Doing::Install | Doing::Set(..)) {
                     self.errors.insert(name.clone(), reason.clone());
                 }
             }
@@ -397,9 +457,10 @@ impl Fleet {
             let (status, detail) = match &machine.link {
                 Link::Online => ("online", format!("Online · {}", machine.address)),
                 Link::Connecting => ("connecting", "Connecting…".into()),
+                Link::Placing(now) => ("connecting", computers::step(*now)),
                 Link::Reconnecting => ("retrying", "Reconnecting…".into()),
                 Link::Busy(what) => ("connecting", (*what).into()),
-                Link::Failed(why) => ("offline", format!("Failed · {why}")),
+                Link::Failed(why) => ("offline", format!("Failed · {}", why.says)),
                 Link::Offline | Link::Incoming => ("offline", "Offline".into()),
             };
             groups.push(group(&machine.name, status, &detail));
@@ -414,6 +475,12 @@ impl Fleet {
             });
         }
         groups
+    }
+}
+
+impl Job {
+    fn link(&self) -> Link {
+        self.step.lock().unwrap_or_else(|e| e.into_inner()).map_or(Link::Connecting, Link::Placing)
     }
 }
 
@@ -489,8 +556,8 @@ impl Viewer {
             computers::Outcome::Do(name, choice) => self.computer_choice(view, name, choice),
             computers::Outcome::Menu(name, under) => self.computer_menu(view, &name, under),
             computers::Outcome::Networks(under) => self.network_menu(view, under),
-            computers::Outcome::Add { name, route } => self.fleet.run(view, name, Doing::Add(route)),
-            computers::Outcome::Set { name, route, connect } => self.fleet.run(view, name, Doing::Set(route, connect)),
+            computers::Outcome::Add { name, route, then } => self.fleet.run(view, name, Doing::Add(route, then)),
+            computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
         }
         true
@@ -528,6 +595,7 @@ impl Viewer {
                 }
             }
             Choice::Connect => self.fleet.run(view, name, Doing::Connect),
+            Choice::Install => self.fleet.run(view, name, Doing::Install),
             Choice::Disconnect => self.fleet.run(view, name, Doing::Disconnect),
             Choice::Cancel => self.fleet.stop(view, name),
             Choice::Remove => {
@@ -545,14 +613,14 @@ impl Viewer {
 
     /// What came of the work on a computer: the card that waits for it
     /// hears, and a computer just added is shown.
-    fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), String>) {
+    fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
         match (doing, result) {
-            (Doing::Add(_), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
+            (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
                 self.computers = None;
                 self.put_computers_away(view);
                 self.go_to_computer(view, name, Then::Show);
             }
-            (Doing::Add(_), Ok(())) => {
+            (Doing::Add(..), Ok(())) => {
                 if self.computer_draft.as_ref().is_some_and(|draft| draft.sent() == Some(&name)) {
                     self.computer_draft = None;
                 }
@@ -565,20 +633,17 @@ impl Viewer {
                     card.listed();
                 }
             }
-            (Doing::Add(route) | Doing::Set(route, _), Err(reason)) => {
-                let says = computers::plain(&reason, &route);
-                // Saved before it failed: another try connects it.
-                let says = if reason.contains("already exists") { format!("There is a computer called {name} already. Give this one another name.") } else { says };
+            (Doing::Add(..) | Doing::Set(..), Err(trouble)) => {
                 if let Some(form) = self.computers.as_mut().and_then(|card| card.form_for(&name)) {
-                    form.failed(says);
+                    form.failed(trouble);
                 } else if let Some(draft) = self.computer_draft.as_mut().filter(|draft| draft.sent() == Some(&name)) {
-                    draft.failed(says);
+                    draft.failed(trouble);
                 }
             }
-            (Doing::Disconnect, Err(reason)) => self.opening_failed(view, &format!("{name} did not disconnect: {reason}")),
-            // One that was never saved, as an add stopped for it, is gone.
-            (Doing::Remove, Err(reason)) if reason.contains("missing or invalid bridge") => {}
-            (Doing::Remove, Err(reason)) => self.opening_failed(view, &format!("{name} was not removed: {reason}")),
+            (Doing::Disconnect, Err(trouble)) => self.opening_failed(view, &format!("{name} did not disconnect: {}", trouble.says)),
+            (Doing::Remove, Err(trouble)) => self.opening_failed(view, &format!("{name} was not removed: {}", trouble.says)),
+            // The Moonship that was there still is, and its row says online.
+            (Doing::Install, Err(trouble)) if self.fleet.connected(&name) == Some(true) => self.opening_failed(view, &trouble.says),
             _ => {}
         }
         view.request_frame();

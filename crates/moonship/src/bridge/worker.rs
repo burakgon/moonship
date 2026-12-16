@@ -2,7 +2,7 @@
 //! process never inherits the Terminal, its input or a local Core socket.
 //! The lock is authoritative even if the App or worker died abruptly.
 use super::{mux, profile::Host};
-use crate::{cli, runtime::Runtime, sys};
+use crate::{cli, runtime::Runtime, sys, update::Version};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"MOONBR01";
 const HELLO: usize = 8 + 16 + 4 + 8;
+/// More than this is no greeting.
+const GREETING: usize = 64 << 10;
 const DIAL: Duration = Duration::from_secs(12);
 
 fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -202,6 +204,7 @@ impl Paths {
         for path in [
             self.pin.clone(),
             self.file("status"),
+            self.file("version"),
             self.file("log"),
             self.file("sock"),
             self.file("stop"),
@@ -226,6 +229,10 @@ impl Paths {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(())
+    }
+    /// Which Moonship answered there last, as it said itself on the way.
+    pub(super) fn version(&self) -> Option<Version> {
+        Version::parse(fs::read_to_string(self.file("version")).ok()?.trim())
     }
     fn socket(&self, epoch: &str) -> PathBuf {
         self.file(&hex(&sys::sha256(epoch.as_bytes())[..6]))
@@ -361,17 +368,26 @@ impl Destination {
 
 // Consume stderr concurrently so that an SSH diagnostic cannot block the
 // transport. Keep the bounded tail in memory, including host key failures.
-fn diagnostic(mut pipe: impl Read) -> String {
+// The Moonship there says its version here before it serves.
+fn diagnostic(mut pipe: impl Read, told: impl Fn(Version)) -> String {
     let mut buf = [0; 4096];
     let mut last = Vec::with_capacity(buf.len());
+    let version = |line: &str| line.trim().strip_prefix("Moonship ").and_then(Version::parse);
+    let mut asked = true;
     while let Ok(n @ 1..) = pipe.read(&mut buf) {
         let discard = (last.len() + n).saturating_sub(buf.len());
         last.drain(..discard);
         last.extend_from_slice(&buf[..n]);
+        if asked && let Some(end) = last.iter().rposition(|&byte| byte == b'\n')
+            && let Some(version) = String::from_utf8_lossy(&last[..end]).lines().find_map(version)
+        {
+            asked = false;
+            told(version);
+        }
     }
     String::from_utf8_lossy(&last)
         .lines()
-        .next_back()
+        .rfind(|line| version(line).is_none())
         .unwrap_or_default()
         .chars()
         .filter(|c| !c.is_control())
@@ -379,7 +395,17 @@ fn diagnostic(mut pipe: impl Read) -> String {
         .collect()
 }
 
-fn ssh(host: &Host) -> io::Result<Child> {
+/// What the other side runs to serve a Bridge. The only user-controlled
+/// token can be an absolute path with a strictly validated character set.
+fn serving(host: &Host) -> String {
+    if let Some(bin) = &host.binary {
+        return format!("exec /bin/sh -c '{bin} --version >&2; exec {bin} bridge serve'");
+    }
+    r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; exec "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then exec moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#.into()
+}
+
+/// SSH as every connection of ours uses it, with `command` there.
+pub(super) fn ssh(host: &Host, command: &str) -> io::Result<Child> {
     let mut ssh = Command::new("ssh");
     ssh.args([
         "-T",
@@ -419,26 +445,28 @@ fn ssh(host: &Host) -> io::Result<Child> {
     } else {
         &host.address
     };
-    ssh.args(["--", addr]);
-    // The only user-controlled token in the remote command can be an
-    // absolute path with a strictly validated character set.
-    if let Some(bin) = &host.binary {
-        ssh.arg(format!("exec {bin} bridge serve"));
-    } else {
-        ssh.arg(r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then exec "$p" bridge serve; fi; done; exec moonship bridge serve'"#);
-    }
+    ssh.args(["--", addr, command]);
     ssh.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
 }
 
+/// How many of these bytes come before the Bridge's own first ones, or
+/// what may become them.
+fn greeting(bytes: &[u8]) -> usize {
+    (0..bytes.len()).find(|&at| bytes[at..].starts_with(MAGIC) || MAGIC.starts_with(&bytes[at..])).unwrap_or(bytes.len())
+}
+
 fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> io::Result<bool> {
-    let mut child = ssh(host)?;
+    let mut child = ssh(host, &serving(host))?;
     let stderr = child.stderr.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
+    let version = paths.file("version");
     std::thread::spawn(move || {
-        let _ = tx.send(diagnostic(stderr));
+        let _ = tx.send(diagnostic(stderr, |told| {
+            let _ = fs::write(&version, told.to_string());
+        }));
     });
     let result = (|| {
         let mut reader = File::from(OwnedFd::from(child.stdout.take().unwrap()));
@@ -448,7 +476,7 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
             events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         }
         let mut hello = [0; HELLO];
-        let mut got = 0;
+        let (mut got, mut before) = (0, 0);
         let mut ready = [sys::Kevent {
             ident: 0,
             filter: 0,
@@ -474,6 +502,14 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
                 return Err(io::Error::other("SSH ended before the remote Moonship answered"));
             }
             got += read;
+            // An account's shell may greet before it runs anything: its
+            // words are let go.
+            let skip = greeting(&hello[..got]);
+            hello.copy_within(skip..got, 0);
+            (got, before) = (got - skip, before + skip);
+            if before > GREETING {
+                return Err(io::Error::other("incompatible bridge, or login shell wrote to stdout"));
+            }
         }
         drop(events);
         let epoch = paths.check(&hello)?;
@@ -555,4 +591,25 @@ pub fn supervise(host: &Host) -> io::Result<()> {
     drop(lock);
     drop(stop);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_may_greet_before_the_bridge_begins() {
+        for (bytes, skip) in [
+            (&b"MOONBR01\x01\x02"[..], 0),
+            (b"Welcome aboard, ada\nMOONBR01\x01", 20),
+            // What may become the first bytes is kept until more is there.
+            (b"Last login: today\nMOON", 18),
+            (b"MOOMOONBR01", 3),
+            (b"M", 0),
+            (b"nothing of it", 13),
+            (b"", 0),
+        ] {
+            assert_eq!(greeting(bytes), skip, "{:?}", String::from_utf8_lossy(bytes));
+        }
+    }
 }

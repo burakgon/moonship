@@ -1088,20 +1088,26 @@ final class Flows: XCTestCase {
             start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.16)
         }
         expect("A0 W0 K0")
-        // The arrows and return are on the key bar, with the keyboard down.
-        let down = button("strip-key-10")
-        XCTAssertTrue(down.isHittable, app.debugDescription)
-        down.tap()
+        // The direction key is always in sight, with the keyboard down too.
+        // Its edges are one step each.
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 4) && pad.isHittable, app.debugDescription)
+        capture("The direction key")
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         expect("A1 W0 K0")
         expect("> Computer")
-        capture("Choose with the key bar's arrows")
-        button("strip-key-9").tap()
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         expect("A2 W0 K0")
         expect("> Phone")
-        button("strip-key-8").tap()
+        // Its middle opens keys of full size, with return beside them.
+        pad.tap()
+        button("arrow-key-8").tap()
         expect("A3 W0 K0")
-        button("strip-key-7").tap()
+        button("arrow-key-7").tap()
         expect("A4 W0 K0")
+        XCTAssertTrue(button("arrow-key-2").isHittable)
+        capture("The direction key, opened")
+        button("close-arrow-keys").tap()
         let enter = button("strip-key-2")
         if !enter.isHittable { app.scrollViews.containing(.button, identifier: "strip-key-1").firstMatch.swipeLeft() }
         enter.tap()
@@ -1119,6 +1125,28 @@ final class Flows: XCTestCase {
         XCTAssertEqual(grid.value as? String, after)
         XCTAssertTrue(button("keyboard").isHittable)
         XCTAssertFalse(app.buttons["refresh-terminal-screen"].exists)
+        // Held to one side it moves, and goes on moving until it is let go.
+        let held = pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        held.press(
+            forDuration: 0.05, thenDragTo: held.withOffset(CGVector(dx: 0, dy: 34)), withVelocity: .default,
+            thenHoldForDuration: 0.9)
+        let moved = NSPredicate(format: "value MATCHES %@", "(?s).*A([7-9]|[1-9][0-9]+) W.*")
+        wait(for: [expectation(for: moved, evaluatedWith: grid)], timeout: 5)
+        capture("Moved with the direction key")
+        // An edge that is held goes on as well.
+        func steps() -> Int {
+            let text = grid.value as? String ?? ""
+            return text.firstMatch(of: /A(\d+) W/).flatMap { Int($0.1) } ?? 0
+        }
+        let before = steps()
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86)).press(forDuration: 1.1)
+        let more = NSPredicate { _, _ in steps() >= before + 4 }
+        wait(for: [expectation(for: more, evaluatedWith: grid)], timeout: 5)
+        // Let go of, it stays where it is.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let rested = steps()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(steps(), rested)
     }
 
     func testHoldingBackspaceOnKeyBar() throws {

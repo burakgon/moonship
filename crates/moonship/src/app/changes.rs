@@ -195,6 +195,8 @@ pub struct Changes {
     anchor: Option<usize>,
     dragging: bool,
     review: notes::Review,
+    /// The notes as their file has them.
+    kept: Vec<u8>,
     find: find::Find,
     rows: Vec<Row>,
     display: rows::Display,
@@ -233,6 +235,7 @@ impl Changes {
             anchor: None,
             dragging: false,
             review: notes::Review::default(),
+            kept: Vec::new(),
             find: find::Find::default(),
             rows: vec![],
             display: rows::Display::default(),

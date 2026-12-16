@@ -83,6 +83,7 @@ pub(super) fn list() -> io::Result<Vec<Computer>> {
             address,
             state: "incoming".into(),
             detail: String::new(),
+            version: None,
         });
     }
     peers.sort_by(|a, b| a.name.cmp(&b.name));

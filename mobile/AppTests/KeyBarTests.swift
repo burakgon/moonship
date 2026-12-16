@@ -20,12 +20,50 @@ struct KeyBarTests {
         #expect(KeyBandMetrics(available: 188, minimum: 44).visible == 4)
     }
 
-    @Test func defaultKeysPutEscTabControlTheArrowsAndReturnFirst() throws {
+    @Test func theDirectionKeyKeepsItsWayAndGoesFasterTheFurtherItIsPulled() {
+        func way(_ x: CGFloat, _ y: CGFloat, from now: DirectionKey.Way? = nil) -> DirectionKey.Way? {
+            DirectionKey.Way(CGSize(width: x, height: y), from: now)
+        }
+        #expect(way(0, 30) == .down && way(0, -30) == .up && way(30, 0) == .right && way(-30, 0) == .left)
+        #expect(way(3, -5) == nil && way(5, 5, from: .down) == nil)
+        // A slanted finger does not waver between two ways.
+        #expect(way(20, 22) == .down && way(20, 22, from: .right) == .right && way(20, 30, from: .right) == .down)
+        #expect(way(24, 22, from: .down) == .down && way(34, 22, from: .down) == .right)
+        func pause(_ far: CGFloat) -> Int { DirectionKey.pause(70, pull: CGSize(width: 0, height: far)) }
+        #expect(pause(8) == 70 && pause(16) == 70 && pause(40) == 49 && pause(90) == 23 && pause(500) == 23)
+        #expect(DirectionKey.pause(30, pull: CGSize(width: -300, height: 0)) == 16)
+    }
+
+    @Test func aFingerOnAnEdgeOfTheDirectionKeyMeansThatWayAndOneInTheMiddleNone() {
+        func edge(_ x: CGFloat, _ y: CGFloat) -> DirectionKey.Way? { DirectionKey.Way(at: CGSize(width: x, height: y)) }
+        #expect(edge(0, -12.5) == .up && edge(0, 12.5) == .down && edge(-18, 0) == .left && edge(18, 0) == .right)
+        #expect(edge(5, -9) == .up && edge(-6, 22) == .down && edge(-20, 10) == .left && edge(27, -18) == .right)
+        #expect(edge(0, 0) == nil && edge(6, -5) == nil && edge(-9, 4) == nil)
+    }
+
+    @Test func theRowAsItCameLosesTheArrowsThatHaveTheirOwnKeyAndAnArrangedOneStays() throws {
+        func read(_ left: [String]) throws -> KeyBarLayout {
+            var saved = try #require(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(KeyBarLayout.standard)) as? [String: Any])
+            saved["left"] = left
+            saved["symbols"] = true
+            return try JSONDecoder().decode(KeyBarLayout.self, from: JSONSerialization.data(withJSONObject: saved))
+                .validated()
+        }
+        let came = ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { StripKey.code($0) }
+            + [.modifier(2), .modifier(1)]).map(\.id)
+        let now = try read(came)
+        #expect(now.keys(leftSide: true) == KeyBarLayout.standard.keys(leftSide: true) && now.symbols)
+        let arranged = [came[0], came[3], came[1]]
+        #expect(try read(arranged).keys(leftSide: true).map(\.id) == arranged)
+    }
+
+    @Test func defaultKeysPutEscTabControlAndReturnFirst() throws {
         let bar = KeyBarLayout.standard
         // Return answers a question asked with a list while the keyboard is down.
         #expect(
             bar.keys(leftSide: true).map { $0.cap(symbols: false) } == [
-                "esc", "tab", "ctrl", "↑", "↓", "←", "→", "↩", "opt", "⇧",
+                "esc", "tab", "ctrl", "↩", "opt", "⇧",
             ])
         #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "⌃C⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
         #expect(bar == bar.validated())

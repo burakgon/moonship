@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::{
     folders::{self, Folders},
+    kept,
     new_workspace::{self, Change, NewWorkspace, Place, Source},
     projects::{self, Workspace},
     starts::{News, Start},
@@ -22,8 +23,10 @@ type Added = mpsc::Receiver<Result<Workspace, String>>;
 pub(super) struct Starting {
     card: Option<NewWorkspace>,
     folders: Option<Folders>,
-    /// What was written on the card and not started.
+    /// What was written on the card and not started, and that as its file
+    /// has it for the next window.
     draft: String,
+    written: String,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -42,6 +45,26 @@ impl Starting {
 
     pub(super) fn card(&self) -> Option<&NewWorkspace> {
         self.card.as_ref()
+    }
+
+    fn words_file() -> Option<PathBuf> {
+        kept::path("drafts", &["new workspace"])
+    }
+
+    /// The words of last time, also of a window that is gone.
+    fn take_words(&mut self) -> String {
+        if self.draft.is_empty() && self.written.is_empty() {
+            self.draft = Self::words_file().and_then(|path| kept::get(&path)).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+            self.written = self.draft.clone();
+        }
+        std::mem::take(&mut self.draft)
+    }
+
+    fn keep_words(&mut self) {
+        let words = self.card.as_ref().map_or(self.draft.as_str(), |card| &card.words.field.value);
+        if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
+            self.written = words.to_owned();
+        }
     }
 
     /// Whether leaving now would cut one off half made.
@@ -96,7 +119,7 @@ impl Viewer {
             self.starting.early = Some(Instant::now());
             return;
         }
-        let words = std::mem::take(&mut self.starting.draft);
+        let words = self.starting.take_words();
         self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, words).with_form(self.settings.chat));
         self.pressed = None;
         view.request_frame();
@@ -192,6 +215,12 @@ impl Viewer {
     /// The card, or the folders over it, get every event that is for what
     /// is in front.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
+        let taken = self.starting_event(view, event);
+        self.starting.keep_words();
+        taken
+    }
+
+    fn starting_event(&mut self, view: View, event: &Event) -> bool {
         if let Event::Folder(path) = event {
             self.folder_chosen(view, path.clone());
             return true;

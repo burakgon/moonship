@@ -16,6 +16,10 @@ use super::{
     text_field::{TextField, visible},
     theme::Theme,
 };
+use crate::{
+    bridge::{self, Step},
+    update::Version,
+};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use std::{fmt::Write as _, sync::mpsc};
 
@@ -28,16 +32,58 @@ pub struct Machine {
     /// What the user wrote for it, for its address to be changed.
     pub route: String,
     pub link: Link,
+    /// The Moonship there, where it is before this one.
+    pub older: Option<Version>,
+}
+
+impl Machine {
+    /// The one thing to do about it, at the row's end.
+    pub fn choice(&self) -> Option<(Choice, &'static str)> {
+        Some(match &self.link {
+            Link::Online if self.older.is_some() => (Choice::Install, "Update"),
+            Link::Online | Link::Reconnecting | Link::Incoming => (Choice::Disconnect, "Disconnect"),
+            Link::Connecting | Link::Placing(_) => (Choice::Cancel, "Cancel"),
+            Link::Failed(trouble) if trouble.absent => (Choice::Install, "Install"),
+            Link::Failed(_) => (Choice::Connect, "Try Again"),
+            Link::Offline => (Choice::Connect, "Connect"),
+            Link::Busy(_) => return None,
+        })
+    }
+}
+
+/// Why a computer could not connect, as a sentence that says what to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trouble {
+    pub says: String,
+    /// It answers and only lacks Moonship, which can be put there.
+    pub absent: bool,
+}
+
+impl Trouble {
+    /// `reason` is what the Bridge tells, `address` what it was to reach.
+    pub fn read(reason: &str, address: &str) -> Self {
+        let host = host(address);
+        match bridge::absent(reason, host) {
+            Some(Ok(())) => Self { says: format!("Moonship is not on {host} yet. It is one program of 7 MB in ~/.local/bin, for your account there."), absent: true },
+            Some(Err(says)) => Self { says, absent: false },
+            None => Self { says: plain(reason, address), absent: false },
+        }
+    }
+
+    pub fn said(says: String) -> Self {
+        Self { says, absent: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     Online,
     Connecting,
+    /// Moonship is being put there, or updated.
+    Placing(Step),
     /// It was online and is finding its way back.
     Reconnecting,
-    /// Why it could not connect, and what to do.
-    Failed(String),
+    Failed(Trouble),
     Offline,
     /// What is being done to it.
     Busy(&'static str),
@@ -45,27 +91,29 @@ pub enum Link {
     Incoming,
 }
 
-impl Link {
-    /// The one thing to do about it, at the row's end.
-    fn choice(&self) -> Option<(Choice, &'static str)> {
-        Some(match self {
-            Link::Online | Link::Reconnecting | Link::Incoming => (Choice::Disconnect, "Disconnect"),
-            Link::Connecting => (Choice::Cancel, "Cancel"),
-            Link::Failed(_) => (Choice::Connect, "Try Again"),
-            Link::Offline => (Choice::Connect, "Connect"),
-            Link::Busy(_) => return None,
-        })
+/// What the putting there has come to, for a row and for a button.
+pub fn step(step: Step) -> String {
+    match step {
+        Step::Looking => "Starting…".into(),
+        Step::Fetching(percent) => format!("Downloading… {percent} %"),
+        Step::Sending(percent) => format!("Installing… {percent} %"),
+        Step::Updating => "Updating…".into(),
+        Step::Connecting => "Connecting…".into(),
     }
+}
 
+impl Link {
     pub fn connected(&self) -> bool {
-        matches!(self, Link::Online | Link::Connecting | Link::Reconnecting | Link::Incoming)
+        matches!(self, Link::Online | Link::Connecting | Link::Placing(_) | Link::Reconnecting | Link::Incoming)
     }
 
     fn word(&self) -> &'static str {
         match self {
             Link::Online => "online",
             Link::Connecting => "connecting",
+            Link::Placing(_) => "placing",
             Link::Reconnecting => "reconnecting",
+            Link::Failed(trouble) if trouble.absent => "absent",
             Link::Failed(_) => "failed",
             Link::Offline => "offline",
             Link::Busy(_) => "busy",
@@ -81,6 +129,8 @@ pub enum Choice {
     Edit,
     Connect,
     Disconnect,
+    /// Puts Moonship there, or updates the one that is.
+    Install,
     /// Stops it connecting.
     Cancel,
     Remove,
@@ -95,12 +145,21 @@ pub enum Outcome {
     Menu(String, Rect),
     /// The networks a phone can reach this computer on.
     Networks(Rect),
-    /// Save a new computer and connect to it.
-    Add { name: String, route: String },
-    /// Give a saved one another address, and connect to it again.
-    Set { name: String, route: String, connect: bool },
+    /// Save a new computer, and what follows.
+    Add { name: String, route: String, then: Next },
+    /// Give a saved one another address, and what follows.
+    Set { name: String, route: String, then: Next },
     /// Pair a phone: by Moonship Direct where there is Direct.
     Phone,
+}
+
+/// What follows once a computer is saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Nothing,
+    Connect,
+    /// Put Moonship there first.
+    Install,
 }
 
 /// The parts that can be pressed, pointed at and gone to with Tab.
@@ -128,7 +187,7 @@ pub struct Form {
     /// The user wrote the name: it no longer follows the address.
     named: bool,
     /// What went wrong the last time, until something is changed.
-    says: Option<String>,
+    says: Option<Trouble>,
     /// The computer it waits for.
     sent: Option<String>,
     /// The saved computer was connected: saving connects it again.
@@ -163,31 +222,45 @@ impl Form {
         self.sent.as_deref()
     }
 
-    pub fn failed(&mut self, says: String) {
-        (self.says, self.sent) = (Some(says), None);
+    pub fn failed(&mut self, trouble: Trouble) {
+        (self.says, self.sent) = (Some(trouble), None);
     }
 
-    /// Whether it waits for its computer now.
+    /// How its computer stands while it waits for it.
+    fn waits(&self, machines: &[Machine]) -> Option<Link> {
+        let name = self.sent.as_ref()?;
+        machines.iter().find(|m| &m.name == name).map(|m| m.link.clone()).filter(|link| matches!(link, Link::Connecting | Link::Placing(_) | Link::Busy(_)))
+    }
+
     fn waiting(&self, machines: &[Machine]) -> bool {
-        self.sent.as_ref().is_some_and(|name| machines.iter().any(|m| &m.name == name && matches!(m.link, Link::Connecting | Link::Busy(_))))
+        self.waits(machines).is_some()
     }
 
-    fn main_label(&self, machines: &[Machine]) -> &'static str {
-        match () {
-            _ if self.waiting(machines) && self.editing.is_some() && !self.reconnect => "Saving…",
-            _ if self.waiting(machines) => "Connecting…",
-            _ if self.says.is_some() => "Try Again",
-            _ if self.editing.is_some() => "Save",
-            _ => "Connect",
+    /// Only Moonship is missing there: the main button puts it there.
+    fn absent(&self) -> bool {
+        self.says.as_ref().is_some_and(|trouble| trouble.absent)
+    }
+
+    fn main_label(&self, machines: &[Machine]) -> String {
+        match self.waits(machines) {
+            Some(Link::Placing(now)) => return step(now),
+            Some(_) if self.editing.is_some() && !self.reconnect => "Saving…",
+            Some(_) => "Connecting…",
+            None if self.absent() => "Install and Connect",
+            None if self.says.is_some() => "Try Again",
+            None if self.editing.is_some() => "Save",
+            None => "Connect",
         }
+        .into()
     }
 
+    /// What is said under the fields, and whether something is wrong.
     fn hint(&self) -> (String, bool) {
-        if let Some(says) = &self.says {
-            return (says.clone(), true);
+        if let Some(trouble) = &self.says {
+            return (trouble.says.clone(), !trouble.absent);
         }
         let hint = match (&self.editing, self.reconnect) {
-            (None, _) => "An SSH address or a name from ~/.ssh/config. Your keys stay where they are. Moonship has to be installed there too.",
+            (None, _) => "An SSH address or a name from ~/.ssh/config. Your keys stay where they are.",
             (Some(_), true) => "An SSH address or a name from ~/.ssh/config. Saving connects it again.",
             (Some(_), false) => "An SSH address or a name from ~/.ssh/config.",
         };
@@ -260,11 +333,16 @@ pub fn suggest(address: &str, taken: &[&str]) -> String {
     found
 }
 
+/// The computer of an address, without the account and the options.
+fn host(address: &str) -> &str {
+    let first = address.split_whitespace().next().unwrap_or(address);
+    first.rsplit_once('@').map_or(first, |(_, host)| host)
+}
+
 /// Why a computer could not connect, as a sentence that says what to do.
 /// `address` is what it was asked to connect to.
 pub fn plain(reason: &str, address: &str) -> String {
-    let first = address.split_whitespace().next().unwrap_or(address);
-    let host = first.rsplit_once('@').map_or(first, |(_, host)| host);
+    let (first, host) = (address.split_whitespace().next().unwrap_or(address), host(address));
     let has = |words: &[&str]| words.iter().any(|word| reason.contains(word));
     if has(&["Permission denied", "Too many authentication failures"]) {
         "The key was refused. Check ~/.ssh/config, then try again.".into()
@@ -505,7 +583,7 @@ impl Computers {
     /// The rows in their places: one that went stays as long as the
     /// pointer is on it or under it, and new ones come last.
     fn rows(&self, machines: &[Machine]) -> Vec<Machine> {
-        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed") };
+        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed"), older: None };
         let mut rows: Vec<_> = self
             .order
             .iter()
@@ -528,10 +606,15 @@ impl Computers {
     fn status(machine: &Machine) -> String {
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
         match &machine.link {
-            Link::Online => format!("Online · {}", machine.address),
+            Link::Online => match machine.older {
+                Some(version) => format!("Online · Moonship {version} · {}", machine.address),
+                None => format!("Online · {}", machine.address),
+            },
             Link::Connecting => "Connecting…".into(),
+            Link::Placing(now) => step(*now),
             Link::Reconnecting => "Reconnecting…".into(),
-            Link::Failed(why) => why.clone(),
+            Link::Failed(trouble) if trouble.absent => "Moonship is not there yet".into(),
+            Link::Failed(trouble) => trouble.says.clone(),
             Link::Offline => format!("Not connected · {}", machine.address),
             Link::Busy(what) => (*what).into(),
             Link::Incoming => format!("Working on {here} over SSH"),
@@ -580,7 +663,7 @@ impl Computers {
                 let more = Rect { x: end + px(6.), y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) };
                 spots.push((Spot::More(machine.name.clone()), more));
             }
-            if let Some((_, label)) = machine.link.choice() {
+            if let Some((_, label)) = machine.choice() {
                 let width = wide(Style::Tab, label, scale) + px(24.);
                 let button = Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) };
                 spots.push((Spot::Button(machine.name.clone()), button));
@@ -650,9 +733,14 @@ impl Computers {
             }
         }
         let buttons = (card.y + card.height - px(18. + 44.)).max(y + gap) + px(5.);
-        let main = form.main_label(rows);
+        // While it counts up, the button keeps its size.
+        let label = match form.waits(rows) {
+            Some(Link::Placing(Step::Looking | Step::Fetching(_) | Step::Sending(_))) => step(Step::Fetching(100)),
+            _ => form.main_label(rows),
+        };
         let width = |style: Style, label: &str| wide(style, label, scale) + px(28.);
-        let main = Rect { x: x + inner - width(Style::Heading, main).max(px(76.)), y: buttons, width: width(Style::Heading, main).max(px(76.)), height: px(30.) };
+        let main = width(Style::Heading, &label).max(px(76.));
+        let main = Rect { x: x + inner - main, y: buttons, width: main, height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
         let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
         Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale }
@@ -972,7 +1060,7 @@ impl Computers {
         let row = |name: &str| rows.iter().find(|m| m.name == name);
         match spot {
             Spot::Row(name) => Outcome::Do(name.clone(), Choice::Show),
-            Spot::Button(name) => match row(name).and_then(|m| m.link.choice()) {
+            Spot::Button(name) => match row(name).and_then(Machine::choice) {
                 Some((choice, _)) => Outcome::Do(name.clone(), choice),
                 None => Outcome::Stay,
             },
@@ -1006,15 +1094,18 @@ impl Computers {
                 let (name, route) = match form.check(&others) {
                     Ok(checked) => checked,
                     Err(says) => {
-                        form.says = Some(says);
+                        form.says = Some(Trouble::said(says));
                         return Outcome::Stay;
                     }
                 };
-                let failed = form.says.take().is_some();
+                let (failed, absent) = (form.says.is_some(), form.absent());
+                // What is being done about it stays in sight meanwhile.
+                form.says = form.says.take().filter(|_| absent);
+                let then = if absent { Next::Install } else { Next::Connect };
                 match form.editing.clone() {
                     None => {
                         form.sent = Some(name.clone());
-                        Outcome::Add { name, route }
+                        Outcome::Add { name, route, then }
                     }
                     Some(_) if !failed && machines.iter().any(|m| m.name == name && m.route == route) => {
                         self.listed();
@@ -1022,7 +1113,7 @@ impl Computers {
                     }
                     Some(_) => {
                         form.sent = Some(name.clone());
-                        Outcome::Set { name, route, connect: form.reconnect || failed }
+                        Outcome::Set { name, route, then: if form.reconnect || failed { then } else { Next::Nothing } }
                     }
                 }
             }
@@ -1140,7 +1231,7 @@ impl Computers {
     /// What a row's button does now.
     fn choice(spot: Option<&Spot>, rows: &[Machine]) -> Option<Choice> {
         let Some(Spot::Button(name)) = spot else { return None };
-        rows.iter().find(|m| &m.name == name).and_then(|m| m.link.choice()).map(|(choice, _)| choice)
+        rows.iter().find(|m| &m.name == name).and_then(Machine::choice).map(|(choice, _)| choice)
     }
 
     fn lit(&self, spot: &Spot) -> bool {
@@ -1181,7 +1272,7 @@ impl Computers {
             let line = Rect { x, y: r.y + p.px(28.5), width: end - x, height: p.px(15.) };
             let dot = match machine.link {
                 Link::Online | Link::Incoming => Some(c.status[3]),
-                Link::Connecting | Link::Reconnecting => Some(c.status[2]),
+                Link::Connecting | Link::Placing(_) | Link::Reconnecting => Some(c.status[2]),
                 Link::Busy(_) if !gone => Some(c.status[2]),
                 Link::Offline => Some(c.tertiary),
                 _ => None,
@@ -1192,9 +1283,9 @@ impl Computers {
                 p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
                 text = Rect { x: x + p.px(11.), width: line.width - p.px(11.), ..line };
             }
-            let ink = if matches!(machine.link, Link::Failed(_)) { theme.status_label("error") } else { c.secondary };
+            let ink = if matches!(&machine.link, Link::Failed(trouble) if !trouble.absent) { theme.status_label("error") } else { c.secondary };
             p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
-            if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.link.choice()) {
+            if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
                 if self.focus.as_ref() == Some(&spot) {
                     ring(p, b, 8., theme);
@@ -1274,7 +1365,7 @@ impl Computers {
             p.text(*r, line, Style::Message, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
         }
         let waiting = form.waiting(machines);
-        for (spot, label, main) in [(Spot::Back, "Cancel", false), (Spot::Main, form.main_label(machines), true)] {
+        for (spot, label, main) in [(Spot::Back, "Cancel", false), (Spot::Main, &*form.main_label(machines), true)] {
             if let Some(r) = layout.rect(&spot) {
                 self.button(p, r, &spot, label, main, main && waiting, theme);
             }
@@ -1332,7 +1423,7 @@ impl Computers {
                     let marked = if self.marked.as_ref() == Some(name) { " marked" } else { "" };
                     let row = Spot::Row(name.clone());
                     let _ = writeln!(out, "computers-row {name} {r} {}{marked}{} | {} | {}", machine.link.word(), focus(&row), visible(Self::title(machine)), Self::status(machine));
-                    if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.link.choice()) {
+                    if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                         let _ = writeln!(out, "computers-button {name} {b}{} {label}", focus(&Spot::Button(name.clone())));
                     }
                     if let Some(m) = layout.rect(&Spot::More(name.clone())) {
@@ -1364,7 +1455,7 @@ impl Computers {
                 };
                 let cut = if layout.cut { " cut" } else { "" };
                 let _ = writeln!(out, "computers-hint {} {shown}{cut} {said}", if wrong { "wrong" } else { "plain" });
-                for (spot, word, label) in [(Spot::Back, "computers-cancel", "Cancel"), (Spot::Main, "computers-main", form.main_label(machines))] {
+                for (spot, word, label) in [(Spot::Back, "computers-cancel", "Cancel"), (Spot::Main, "computers-main", &*form.main_label(machines))] {
                     if let Some(r) = layout.rect(&spot) {
                         let off = if spot == Spot::Main && form.waiting(machines) { " off" } else { "" };
                         let _ = writeln!(out, "{word} {r}{off}{} {label}", focus(&spot));
@@ -1425,7 +1516,7 @@ mod tests {
     use super::*;
 
     fn machine(name: &str, link: Link) -> Machine {
-        Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link }
+        Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link, older: None }
     }
 
     #[test]
@@ -1454,13 +1545,40 @@ mod tests {
         assert_eq!(plain(refused, "dev@studio.local"), "The key was refused. Check ~/.ssh/config, then try again.");
         let silent = "SSH handshake timed out";
         assert_eq!(plain(silent, "dev@studio.local --port 22"), "studio.local did not answer. Is it on, and can you reach it with ssh?");
-        let missing = "SSH ended before the remote Moonship answered. sh: 1: exec: moonship: not found";
+        let missing = "SSH ended before the remote Moonship answered. sh: 1: /opt/moonship: not found";
         assert_eq!(plain(missing, "dev@box"), "Moonship is not installed on box. Install it there, then try again.");
         let odd = "studio unavailable. offline something new happened.";
         assert_eq!(plain(odd, "dev@studio"), "Something new happened. Try again.");
         for raw in [refused, silent, missing, odd] {
             assert!(!plain(raw, "dev@studio").contains("unavailable"), "{raw}");
         }
+    }
+
+    #[test]
+    fn only_a_computer_that_lacks_moonship_is_offered_it() {
+        let read = |system: &str| Trouble::read(&format!("box unavailable. offline SSH ended before the remote Moonship answered. moonship: not found on {system}."), "dev@box.local --port 22");
+        let linux = read("Linux x86_64");
+        assert!(linux.absent && linux.says.starts_with("Moonship is not on box.local yet."), "{linux:?}");
+        let mac = read("Darwin arm64");
+        assert!(!mac.absent && mac.says.starts_with("box.local is a Mac without Moonship."), "{mac:?}");
+        assert!(!Trouble::read("SSH handshake timed out", "dev@box").absent);
+        let mut form = Form::adding();
+        let label = |form: &Form| form.main_label(&[]);
+        assert_eq!(label(&form), "Connect");
+        form.failed(linux.clone());
+        assert_eq!((label(&form).as_str(), form.hint()), ("Install and Connect", (linux.says.clone(), false)));
+        form.failed(mac.clone());
+        assert_eq!((label(&form).as_str(), form.hint()), ("Try Again", (mac.says.clone(), true)));
+        // In the rows: what to do about it is at the end of each.
+        let row = |link: Link, older: Option<&str>| {
+            let machine = Machine { older: older.and_then(Version::parse), ..machine("box", link) };
+            (machine.choice().unwrap().1, Computers::status(&machine))
+        };
+        assert_eq!(row(Link::Failed(linux), None), ("Install", "Moonship is not there yet".into()));
+        assert_eq!(row(Link::Failed(mac.clone()), None), ("Try Again", mac.says));
+        assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
+        assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
+        assert_eq!(row(Link::Placing(Step::Sending(40)), Some("0.5.0")), ("Cancel", "Installing… 40 %".into()));
     }
 
     #[test]
@@ -1504,7 +1622,7 @@ mod tests {
 
     #[test]
     fn the_buttons_and_the_field_in_use_stay_in_a_small_window() {
-        let machines: Vec<_> = ["studio", "build-box", "a-computer-with-a-very-long-name-indeed"].iter().map(|n| machine(n, Link::Failed("The key was refused. Check ~/.ssh/config, then try again.".into()))).collect();
+        let machines: Vec<_> = ["studio", "build-box", "a-computer-with-a-very-long-name-indeed"].iter().map(|n| machine(n, Link::Failed(Trouble::said("The key was refused. Check ~/.ssh/config, then try again.".into())))).collect();
         for scale in [1., 2.] {
             for (w, h) in [(320., 240.), (480., 320.), (1280., 800.)] {
                 let size = ((w * scale) as usize, (h * scale) as usize);
@@ -1520,7 +1638,7 @@ mod tests {
                 assert!(layout.list.y + layout.list.height <= add.y);
                 card.add();
                 if let Face::Form(form) = &mut card.face {
-                    form.says = Some("studio.local did not answer. Is it on, and can you reach it with ssh? ".repeat(3));
+                    form.says = Some(Trouble::said("studio.local did not answer. Is it on, and can you reach it with ssh? ".repeat(3)));
                 }
                 let layout = card.lay_out(&machines, size, scale);
                 for spot in [Spot::Address, Spot::Name, Spot::Back, Spot::Main] {
