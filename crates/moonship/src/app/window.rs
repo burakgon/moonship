@@ -402,6 +402,7 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    super::kept::tidy("notes");
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -1319,6 +1320,7 @@ impl Viewer {
             _ => return false,
         }
         let outcome = changes.input(view, event, area, self.glyphs.scale, &self.theme);
+        changes.keep_notes();
         self.review_outcome(view, outcome);
         self.copy_told(view, event);
         true

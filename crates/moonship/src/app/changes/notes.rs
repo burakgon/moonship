@@ -1,11 +1,16 @@
-//! Notes on lines of a diff. They stay in the window, each with the lines it
-//! is about as they were when it was written, until an Agent has them or the
-//! user takes them away.
+//! Notes on lines of a diff. They stay, each with the lines it is about as
+//! they were when it was written, until an Agent has them or the user takes
+//! them away. A file keeps them while no window is open.
 use super::{
     Changes, Connection, From, Source,
     diff::{Diff, Trace, visible},
 };
-use crate::{app::multiline, consult::QUESTION};
+use crate::{
+    app::{kept, multiline, projects::Projects},
+    consult::QUESTION,
+    wire::{Reader, Writer},
+};
+use std::path::PathBuf;
 
 /// Which diff lines are of, and the file. An older computer tells apart what
 /// is staged of it.
@@ -33,6 +38,38 @@ pub(super) struct Note {
 }
 
 impl Note {
+    fn write(&self, w: &mut Writer) {
+        let (kind, commit) = match &self.place.from {
+            From::Working => (0, &[][..]),
+            From::Commit(key) => (1, &key[..]),
+            From::Branch => (2, &[][..]),
+        };
+        w.u32(kind).bytes(commit).str(&self.place.path).u32(self.place.staged.into());
+        w.bytes(&self.digest).u64(self.start as u64).u64(self.end as u64).u32(self.lines.len() as u32);
+        for (went, text) in &self.lines {
+            w.u32((*went).into()).str(text);
+        }
+        w.u32(self.lost.into()).str(&self.title).str(&self.within).str(&self.quote).str(&self.body);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Note> {
+        let (kind, commit) = (r.u32()?, r.bytes()?);
+        let from = match kind {
+            0 => From::Working,
+            1 => From::Commit(commit.try_into().ok()?),
+            2 => From::Branch,
+            _ => return None,
+        };
+        let place = Place { from, path: r.str()?, staged: r.u32()? != 0 };
+        let (digest, start, end) = (r.bytes()?.try_into().ok()?, r.u64()? as usize, r.u64()? as usize);
+        let count = r.u32()? as usize;
+        if count > r.0.len() / 8 || end.checked_sub(start)? + 1 != count {
+            return None;
+        }
+        let lines = (0..count).map(|_| Some((r.u32()? != 0, r.str()?))).collect::<Option<_>>()?;
+        Some(Note { place, digest, start, end, lines, lost: r.u32()? != 0, title: r.str()?, within: r.str()?, quote: r.str()?, body: r.str()? })
+    }
+
     /// Goes along with its lines to where they are in another version.
     fn settle(&mut self, diff: &Diff) {
         if std::mem::replace(&mut self.digest, diff.patch.digest) == diff.patch.digest {
@@ -73,6 +110,34 @@ pub(super) struct Review {
 impl Review {
     fn empty(&self) -> bool {
         self.notes.is_empty() && self.removed.is_empty() && self.editor.is_none() && self.drafts.is_empty()
+    }
+
+    /// What has to be there when a window opens again: the notes, then what
+    /// was typed and not saved. Nothing, if there is nothing.
+    fn encode(&self) -> Vec<u8> {
+        let typed = self.editor.iter().filter(|editor| !editor.body.field.value.trim().is_empty());
+        let typed: Vec<_> = typed.map(|editor| Note { body: editor.body.field.value.clone(), ..editor.note.clone() }).collect();
+        if self.notes.is_empty() && self.drafts.is_empty() && typed.is_empty() {
+            return Vec::new();
+        }
+        let mut w = Writer::default();
+        w.tag(1).u32(self.notes.len() as u32);
+        self.notes.iter().for_each(|note| note.write(&mut w));
+        w.u32((self.drafts.len() + typed.len()) as u32);
+        self.drafts.iter().chain(&typed).for_each(|note| note.write(&mut w));
+        w.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Review> {
+        let mut r = Reader(bytes.get(4..)?);
+        (r.u8()? == 1).then_some(())?;
+        let some = |r: &mut Reader<'_>| {
+            let count = r.u32()? as usize;
+            (count <= r.0.len() / 32).then_some(())?;
+            (0..count).map(|_| Note::read(r)).collect::<Option<Vec<_>>>()
+        };
+        let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
+        r.end(Review { notes, drafts, ..Review::default() })
     }
 
     /// An Agent has them in its prompt now, or the user wants none of them.
@@ -146,6 +211,14 @@ impl std::fmt::Debug for Origin {
 }
 
 impl Origin {
+    /// A row that only stands for its Terminals has no name to keep by yet.
+    fn path(&self) -> Option<PathBuf> {
+        if Projects::stands_in(&self.workspace) {
+            return None;
+        }
+        kept::path("notes", &[self.connection.name(), &self.workspace])
+    }
+
     pub fn is(&self, changes: &Changes) -> bool {
         self.connection.same(&changes.connection) && self.workspace == changes.home.workspace
     }
@@ -157,8 +230,11 @@ pub struct Notebooks(Vec<(Origin, Review)>);
 
 impl Notebooks {
     pub fn restore(&mut self, changes: &mut Changes) {
+        changes.kept = changes.origin().path().and_then(|path| kept::get(&path)).unwrap_or_default();
         if let Some(i) = self.0.iter().position(|(origin, _)| origin.is(changes)) {
             changes.review = self.0.remove(i).1;
+        } else if let Some(review) = Review::decode(&changes.kept) {
+            changes.review = review;
         }
     }
 
@@ -169,6 +245,9 @@ impl Notebooks {
     }
 
     pub fn given(&mut self, target: &Origin) {
+        if let Some(path) = target.path() {
+            let _ = kept::put(&path, &[]);
+        }
         for (origin, review) in &mut self.0 {
             if origin.connection.same(&target.connection) && origin.workspace == target.workspace {
                 review.clear();
@@ -178,7 +257,13 @@ impl Notebooks {
 
     /// Those of workspaces that are gone go too.
     pub fn prune(&mut self, connection: &Connection, there: impl Fn(&str) -> bool) {
-        self.0.retain(|(origin, _)| !origin.connection.retired() && (!origin.connection.same(connection) || there(&origin.workspace)));
+        self.0.retain(|(origin, _)| {
+            let gone = origin.connection.same(connection) && !origin.connection.retired() && !there(&origin.workspace);
+            if let Some(path) = origin.path().filter(|_| gone) {
+                let _ = kept::put(&path, &[]);
+            }
+            !gone && !origin.connection.retired()
+        });
     }
 }
 
@@ -199,6 +284,14 @@ fn batch(notes: &[Note]) -> Result<String, &'static str> {
 impl Changes {
     pub fn origin(&self) -> Origin {
         Origin { workspace: self.home.workspace.clone(), connection: self.connection.clone() }
+    }
+
+    /// Writes down what changed of the notes, for when the window is gone.
+    pub fn keep_notes(&mut self) {
+        let bytes = self.review.encode();
+        if bytes != self.kept && self.origin().path().is_some_and(|path| kept::put(&path, &bytes).is_ok()) {
+            self.kept = bytes;
+        }
     }
 
     /// What is in view.

@@ -27,7 +27,6 @@ order can change. Tell us in an
 
 ## Known limits
 
-- Notes on changes that you haven’t sent are gone once the window closes.
 - A workspace whose repository has submodules can’t be deleted with its folder.
 - The phone apps are built from source. They are not in the app stores.
 - A package you build yourself updates by hand.

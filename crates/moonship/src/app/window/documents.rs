@@ -58,6 +58,7 @@ impl Editors {
     pub fn given(&mut self, origin: &Origin) {
         for review in self.reviews.iter_mut().filter(|review| origin.is(review)) {
             review.give_notes();
+            review.keep_notes();
         }
     }
 
