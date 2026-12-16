@@ -151,6 +151,17 @@ internal class Computer(
 
     val selectedSession get() = selected?.let(sessions::get)
     val bridge get() = link?.bridge
+
+    /** The chats of this computer's Terminals, kept across Bridges so that each comes back with what it holds. */
+    private val rooms = HashMap<Int, ChatRoom>()
+
+    /** The chat Terminal [id] holds, if the Sidebar names one. */
+    fun chat(id: Int): ChatRoom? {
+        val chat = sidebar.chats[id] ?: return null
+        rooms[id]?.let { room -> if (room.chat == chat) return room else room.close() }
+        return ChatRoom(this, id, chat).also { rooms[id] = it }
+    }
+
     val online get() = phase == Phase.Online
     val interactive get() = online && !background && !retired
     val connecting get() = phase in listOf(Phase.Connecting, Phase.Verifying, Phase.Recovering, Phase.Waiting)
@@ -374,7 +385,8 @@ internal class Computer(
             }
         }
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
-        client.onSizeError = { if (bridge === client) notice = R.string.failure_invalid }
+        // A Terminal the computer is closing (a chat taking its place) may still be sized once.
+        client.onSizeError = { id -> if (bridge === client && sessions[id]?.closing != true) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
         client.watchSidebar(onRetry = {
             if (bridge === client) {

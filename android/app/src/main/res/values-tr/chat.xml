@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_to_end">Sona git</string>
+    <string name="chat_worked">%1$s çalıştı</string>
+    <string name="chat_worked_plain">Çalıştı</string>
+    <string name="chat_opened">Açık</string>
+    <string name="chat_folded">Kapalı</string>
+    <string name="chat_seconds">%1$d sn</string>
+    <string name="chat_minutes">%1$d dk %2$d sn</string>
+    <string name="chat_hours">%1$d sa %2$d dk</string>
+    <string name="chat_thought">Düşündü</string>
+    <string name="chat_for">%1$s</string>
+    <string name="chat_exit">çıkış %1$d</string>
+    <string name="chat_failed">başarısız</string>
+    <string name="chat_stopped">durduruldu</string>
+    <string name="chat_refused">reddedildi</string>
+    <plurals name="chat_passed">
+        <item quantity="one">%1$d geçti</item>
+        <item quantity="other">%1$d geçti</item>
+    </plurals>
+    <string name="chat_earlier">%1$s önce</string>
+    <string name="chat_plan_of">%1$d / %2$d</string>
+    <string name="chat_unsure">Ulaşmış olabilir.</string>
+    <string name="chat_send_again">Yeniden Gönder</string>
+    <string name="chat_not_sent">Gönderilmedi.</string>
+    <string name="chat_allowed">İzin verildi</string>
+    <string name="chat_denied">İzin verilmedi</string>
+    <string name="chat_ask_gone">Artık sorulmuyor</string>
+    <string name="chat_you">siz, %1$s</string>
+    <string name="chat_on_phone">telefonda</string>
+    <string name="chat_on_tablet">tablette</string>
+    <string name="chat_lost">%1$s işinin ortasında durdu.</string>
+    <string name="chat_lost_more">Şimdiye kadar yaptıkları duruyor. Bir sonraki mesajınız onu yeniden başlatır.</string>
+    <plurals name="chat_files">
+        <item quantity="one">%1$d dosya</item>
+        <item quantity="other">%1$d dosya</item>
+    </plurals>
+    <plurals name="chat_results">
+        <item quantity="one">%1$d sonuç</item>
+        <item quantity="other">%1$d sonuç</item>
+    </plurals>
+    <plurals name="chat_more_lines">
+        <item quantity="one">%1$d satır daha</item>
+        <item quantity="other">%1$d satır daha</item>
+    </plurals>
+    <plurals name="chat_run_read">
+        <item quantity="one">%1$d dosya okudu</item>
+        <item quantity="other">%1$d dosya okudu</item>
+    </plurals>
+    <plurals name="chat_run_search">
+        <item quantity="one">%1$d kez aradı</item>
+        <item quantity="other">%1$d kez aradı</item>
+    </plurals>
+    <plurals name="chat_run_edit">
+        <item quantity="one">%1$d dosyayı düzenledi</item>
+        <item quantity="other">%1$d dosyayı düzenledi</item>
+    </plurals>
+    <plurals name="chat_run_run">
+        <item quantity="one">%1$d komut çalıştırdı</item>
+        <item quantity="other">%1$d komut çalıştırdı</item>
+    </plurals>
+    <plurals name="chat_run_fetch">
+        <item quantity="one">%1$d sayfa okudu</item>
+        <item quantity="other">%1$d sayfa okudu</item>
+    </plurals>
+    <plurals name="chat_run_thought">
+        <item quantity="one">%1$d kez düşündü</item>
+        <item quantity="other">%1$d kez düşündü</item>
+    </plurals>
+    <plurals name="chat_run_other">
+        <item quantity="one">%1$d adım daha</item>
+        <item quantity="other">%1$d adım daha</item>
+    </plurals>
+    <string name="chat_agent">ajan</string>
+    <string name="chat_editing">Bekleyen mesajı değiştirin</string>
+    <string name="chat_hint_instead">Ya da bunun yerine ne yapacağını söyleyin</string>
+    <string name="chat_hint_add">Eklemek istediğinizi yazın</string>
+    <string name="chat_add">Resim veya dosya ekle</string>
+    <string name="chat_camera">Kamera</string>
+    <string name="chat_stop">Durdur</string>
+    <string name="chat_send">Gönder</string>
+    <string name="chat_send_now">Şimdi gönder</string>
+    <string name="chat_queue">Bu turdan sonra gönder</string>
+    <string name="chat_options">Model ve kip</string>
+    <string name="chat_locked">Çalışırken değişemez.</string>
+    <string name="chat_remove_file">Kaldır</string>
+    <string name="chat_send_waiting">Gönder</string>
+    <string name="chat_drop">Gönderme</string>
+    <string name="chat_try_again">Yeniden Dene</string>
+    <string name="chat_let_go">Vazgeç</string>
+    <string name="chat_waits">Bağlantıyı bekliyor</string>
+    <string name="chat_sending">Gönderiliyor…</string>
+    <string name="chat_allow_title">İzin verilsin mi?</string>
+    <string name="chat_something_else">Başka bir şey…</string>
+    <string name="chat_skip">Geç</string>
+    <string name="chat_next">İleri</string>
+    <string name="chat_answer">Yanıtla</string>
+    <string name="chat_signin">%1$s bu bilgisayarda oturum açmamış.</string>
+    <string name="chat_signin_action">Terminalde Oturum Aç</string>
+    <string name="chat_limit">%1$s %2$s saatine kadar doldu.</string>
+    <string name="chat_as_terminal">Terminal Olarak Sürdür</string>
+    <string name="chat_as_chat">Sohbet Olarak Sürdür</string>
+    <string name="chat_as_terminal_title">Terminal olarak sürdürülsün mü?</string>
+    <string name="chat_as_chat_title">Sohbet olarak sürdürülsün mü?</string>
+    <string name="chat_form_stops_doing">%1$s şu an yaptığını bırakır: %2$s.</string>
+    <string name="chat_form_stops">%1$s şu an yaptığını bırakır.</string>
+    <string name="chat_as">%1$s · Sohbet</string>
+    <string name="terminal_as">%1$s · Terminal</string>
+    <string name="chat_in_terminal">Terminalde</string>
+    <string name="chat_continue_chat">Sohbet Olarak Sürdür</string>
+    <string name="chat_form_chat">Sohbet Olarak</string>
+    <string name="chat_form_terminal">Terminalde</string>
+    <string name="chat_hint_next">Sonraki adımı isteyin</string>
+    <string name="chat_cut_whole">Yalnız ilk 4 MB gösteriliyor.</string>
+</resources>

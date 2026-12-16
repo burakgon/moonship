@@ -1,0 +1,570 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ChatItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/** The widest the chat's column grows on a wide screen. */
+internal val CHAT_COLUMN = 720.dp
+
+/** A tab whose Terminal holds a chat, drawn as the chat (CONTRACT §5). */
+@Composable
+internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom, modifier: Modifier = Modifier) {
+    val host = room.host
+    DisposableEffect(room) {
+        room.drawn++
+        onDispose { room.drawn-- }
+    }
+    LaunchedEffect(room, host.bridge, host.connectionId, host.interactive) { room.attach() }
+    val working = room.state?.working == true
+    val rows = remember(room.items, room.opened.toMap(), working) { chatRows(room.items, room.opened, working).asReversed() }
+    val list = rememberLazyListState()
+    val density = LocalDensity.current
+    val slack = with(density) { 48.dp.roundToPx() }
+    val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
+    // The end is followed until someone scrolls up, and again once they are back at it.
+    var follow by remember(room) { mutableStateOf(true) }
+    LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
+    LaunchedEffect(room.revision, room.outbox.size) { if (follow && (rows.isNotEmpty() || room.outbox.isNotEmpty())) list.scrollToItem(0) }
+    // Older items come before the top is reached; what is in view stays where it is.
+    val nearTop by remember(rows.size) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size - 8 } }
+    LaunchedEffect(nearTop, room.ready, rows.size) { if (nearTop && room.ready) room.older() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
+    val link = { target: String ->
+        if (target.startsWith("http://") || target.startsWith("https://")) invitation = WebInvitation(host, target)
+        else state.fleet.open(ReviewPage(session, focus = target.removePrefix("./")))
+    }
+    val copy = { text: String -> context.copy(text); host.notice = R.string.copied }
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+        val tall = maxHeight
+        Column(Modifier.widthIn(max = CHAT_COLUMN).fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    Modifier.fillMaxSize().testTag("chat-list"), state = list, reverseLayout = true,
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
+                ) {
+                    // What was said and is not yet taken waits at the end, in the app.
+                    items(room.outbox.asReversed(), key = { "o" + it.key }) { outgoing -> Waiting(room, outgoing) }
+                    items(rows, key = { it.key }, contentType = { it::class }) { row ->
+                        ChatRowView(room, session, state, row, link, copy)
+                    }
+                    if (room.loadingOlder) item("older") {
+                        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) { WorkSign(size = 18.dp) }
+                    }
+                }
+                if (!room.ready && rows.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (room.refused != null) Text(room.refused!!, Modifier.padding(24.dp), color = ink.muted, fontSize = 15.sp)
+                    else WorkSign(size = 22.dp)
+                }
+                if (!atEnd && rows.isNotEmpty()) {
+                    val label = t(R.string.chat_to_end)
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(38.dp).clip(CircleShape)
+                        .background(ink.card).clickable(role = Role.Button) {
+                            follow = true
+                            scope.launch { list.animateScrollToItem(0) }
+                        }.semantics { contentDescription = label }.testTag("chat-end"), contentAlignment = Alignment.Center) {
+                        Glyph(G.ChevronDown, tint = ink.text, size = 18.dp)
+                    }
+                }
+            }
+            ChatFoot(state, session, room, tall * .6f)
+        }
+    }
+    invitation?.let { WebReview(it) { invitation = null } }
+}
+
+/** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */
+@Composable
+internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.toInt())
+
+/** What stands under the conversation: the plan of the running turn and the composer. */
+@Composable
+private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, most: androidx.compose.ui.unit.Dp) {
+    val plan = room.items.lastOrNull { it.kind == "plan" }?.takeIf { plan -> room.state?.working == true && plan.turn == room.items.lastOrNull { it.kind == "turn" }?.id }
+    val card = room.asking
+    val question = card != null && card.json.optString("of") == "choose"
+    // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
+    // and the conversation keeps the rest.
+    Box(Modifier.heightIn(max = most)) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (plan != null) PlanBar(room, plan)
+            Blocked(room)
+            if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card, most)
+        }
+        // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
+        if (card != null && !question && room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
+    }
+    if (!question) ChatComposer(state, session, room)
+}
+
+@Composable
+private fun PlanBar(room: ChatRoom, plan: ChatItem) {
+    val steps = plan.json.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+    if (steps.isEmpty()) return
+    val open = room.opened["plan"] == true
+    val now = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") == "next" }.coerceAtLeast(0)
+    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(ink.text.copy(alpha = .06f))) {
+        Row(Modifier.fillMaxWidth().height(40.dp).clickable(role = Role.Button) { room.opened["plan"] = !open }
+            .padding(horizontal = 14.dp).testTag("chat-plan"), verticalAlignment = Alignment.CenterVertically) {
+            WorkSign(size = 15.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(steps[now].optString("text"), Modifier.weight(1f), fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink.text)
+            Text(t(R.string.chat_plan_of, now + 1, steps.size), color = ink.quiet, fontSize = 13.sp)
+            Glyph(if (open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 14.dp)
+        }
+        if (open) for (step in steps) {
+            val done = step.optString("state") == "done"
+            Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                when (step.optString("state")) {
+                    "doing" -> WorkSign(size = 15.dp)
+                    "done" -> Glyph(G.CircleCheck, tint = ink.quiet, size = 15.dp)
+                    else -> Glyph(G.Circle, tint = ink.quiet, size = 15.dp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(step.optString("text"), color = if (done) ink.muted else ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatRowView(
+    room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow,
+    link: (String) -> Unit, copy: (String) -> Unit,
+) {
+    when (row) {
+        is ChatRow.Said -> Said(room, row.item)
+        is ChatRow.Words -> Words(row.item, link, copy)
+        is ChatRow.Fold -> Fold(room, row)
+        is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
+        is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
+        is ChatRow.Run -> RunRow(room, row)
+        is ChatRow.Files -> FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
+        is ChatRow.Answered -> AnsweredRow(room, row.item)
+        is ChatRow.Note -> NoteRow(room, row.item)
+        is ChatRow.Lost -> LostRow(room, row.turn)
+        is ChatRow.Other -> Text(row.item.title, Modifier.padding(top = 8.dp), color = ink.muted, fontSize = 14.5.sp)
+    }
+}
+
+/** What you said: a bubble at the right, with what became of it. */
+@Composable
+private fun Said(room: ChatRoom, item: ChatItem) {
+    Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            val sending = item.state == "sending"
+            SelectionContainer {
+                Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp))
+                    .background(if (ink.dark) ink.text.copy(alpha = .09f) else Color(0xFFEBEBEC)).padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
+                    color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp)
+            }
+        }
+        // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
+        val by = item.json.optString("by")
+        if (by.isNotEmpty() && by != room.by) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
+            Modifier.padding(top = 5.dp, end = 4.dp), color = ink.quiet, fontSize = 13.sp)
+        when (item.state) {
+            "unsure" -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t(R.string.chat_unsure), color = ink.warning, fontSize = 14.sp)
+                Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
+                    color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+            "failed" -> Text(item.json.optString("why").ifEmpty { t(R.string.chat_not_sent) }, Modifier.padding(top = 6.dp),
+                color = ink.danger, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun Words(item: ChatItem, link: (String) -> Unit, copy: (String) -> Unit) {
+    val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
+    SelectionContainer {
+        ChatMarkdownView(blocks, link, copy, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
+    }
+    if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, fontSize = 13.5.sp)
+}
+
+private val read = object : android.util.LruCache<Pair<String, Boolean>, List<MdBlock>>(400) {}
+
+/** What a text item reads as, kept for the items that scroll back into view. */
+private fun readCached(text: String, open: Boolean): List<MdBlock> =
+    read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
+
+/** "Worked for 1 m 12 s ›": a finished turn, folded or open. */
+@Composable
+private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
+    val ms = row.turn.json.optLong("ms", -1)
+    val label = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
+        else t(R.string.chat_worked, duration(ms))
+    val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
+    Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
+        .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = ink.muted, fontSize = 14.sp)
+        Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
+    }
+}
+
+/** "1 m 12 s", "48 s", "2 h 5 m". */
+@Composable
+internal fun duration(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> t(R.string.chat_seconds, seconds.toInt())
+        seconds < 3600 -> t(R.string.chat_minutes, (seconds / 60).toInt(), (seconds % 60).toInt())
+        else -> t(R.string.chat_hours, (seconds / 3600).toInt(), (seconds % 3600 / 60).toInt())
+    }
+}
+
+private fun stepIcon(verb: String) = when (verb) {
+    "read" -> G.FileText
+    "search" -> G.Search
+    "edit" -> G.Pencil
+    "fetch" -> G.Globe
+    "agent" -> G.Bot
+    "ask" -> G.CircleQuestionMark
+    "run" -> null
+    else -> G.WandSparkles
+}
+
+@Composable
+private fun StepIcon(item: ChatItem) {
+    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+        val tone = when (item.state) { "failed" -> ink.danger; else -> ink.quiet }
+        when {
+            item.state == "doing" -> WorkSign(size = 16.dp)
+            stepIcon(item.json.optString("verb")) == null -> Sign(S.Prompt, tint = tone, size = 16.dp)
+            else -> Glyph(stepIcon(item.json.optString("verb"))!!, tint = tone, size = 16.dp)
+        }
+    }
+}
+
+/** What a step says at its right: lines changed, tests passed, its time, or its exit. */
+@Composable
+private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
+    val json = item.json
+    if (item.state == "doing") return room.running(item.id)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.quiet }
+    val exit = json.optInt("exit", 0)
+    if (json.has("exit") && exit != 0) return t(R.string.chat_exit, exit) to ink.danger
+    if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
+    if (item.state == "stopped") return t(R.string.chat_stopped) to ink.quiet
+    if (item.state == "refused") return t(R.string.chat_refused) to ink.quiet
+    Regex("(\\d+) passed").find(item.out)?.let { val n = it.groupValues[1].toInt(); return pluralStringResource(R.plurals.chat_passed, n, n) to ink.quiet }
+    if (json.optString("verb") == "search" && item.out.isNotBlank()) {
+        val count = item.out.lines().count { it.isNotBlank() }
+        return pluralStringResource(R.plurals.chat_results, count, count) to ink.quiet
+    }
+    if (json.optLong("ms") >= 1_000 && json.optString("verb") in setOf("run", "agent")) return duration(json.optLong("ms")) to ink.quiet
+    return null
+}
+
+@Composable
+private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem, depth: Int) {
+    val json = item.json
+    val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true
+    val open = room.opened[item.id] == true
+    val openLabel = t(R.string.chat_opened)
+    val foldedLabel = t(R.string.chat_folded)
+    Column(Modifier.fillMaxWidth().padding(start = (depth * 16).dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
+            .then(if (opens) Modifier.clickable(role = Role.Button) {
+                if (!open && (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true) room.whole(item.id)
+                room.opened[item.id] = !open
+            }.semantics { stateDescription = if (open) openLabel else foldedLabel } else Modifier.semantics(mergeDescendants = true) {})
+            .testTag("step-${item.id}"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StepIcon(item)
+            Text(item.title.ifEmpty { json.optString("verb") }, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val add = json.optInt("add", 0)
+            val del = json.optInt("del", 0)
+            if (add > 0 || del > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (add > 0) Text("+$add", color = ink.good, fontSize = 13.sp)
+                if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
+            } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
+        }
+        if (open) StepBody(room, session, state, item)
+        if (open && json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(start = 28.dp, bottom = 6.dp),
+            color = ink.muted, fontSize = 13.5.sp)
+        // An agent that told only part of it says so, in its words.
+        if (open) json.optString("partial").takeIf { it.isNotEmpty() }?.let {
+            Text(it, Modifier.padding(start = 28.dp, bottom = 6.dp), color = ink.warning, fontSize = 13.5.sp, lineHeight = 19.sp)
+        }
+    }
+}
+
+@Composable
+private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem) {
+    val json = item.json
+    val diff = json.optString("diff")
+    when {
+        diff.isNotEmpty() -> {
+            val lines = remember(diff) { diff.lines().filterNot { it.startsWith("---") || it.startsWith("+++") || it.startsWith("diff ") || it.startsWith("index ") } }
+            Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(ink.text.copy(alpha = .05f)).padding(vertical = 8.dp)) {
+                for (line in lines.take(12)) {
+                    val (ground, color) = when {
+                        line.startsWith("+") -> ink.good.copy(alpha = .14f) to ink.text
+                        line.startsWith("-") -> ink.danger.copy(alpha = .14f) to ink.text
+                        line.startsWith("@@") -> Color.Transparent to ink.quiet
+                        else -> Color.Transparent to ink.muted
+                    }
+                    Text(line.ifEmpty { " " }, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp),
+                        color = color, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 19.sp, maxLines = 1, softWrap = false)
+                }
+                if (lines.size > 12) {
+                    val rest = lines.size - 12
+                    Text(pluralStringResource(R.plurals.chat_more_lines, rest, rest),
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).clickable(role = Role.Button) {
+                            state.fleet.open(ReviewPage(session, focus = json.optString("what")))
+                        }.testTag("more-lines-${item.id}"), color = ink.tint, fontSize = 13.5.sp)
+                }
+            }
+        }
+        json.optString("verb") == "agent" -> Unit
+        json.optString("verb") in setOf("read", "search") && item.out.isNotBlank() -> Column(Modifier.padding(start = 28.dp, bottom = 4.dp)) {
+            for (line in item.out.lines().filter { it.isNotBlank() }.take(40)) {
+                Text(line, Modifier.heightIn(min = 26.dp).padding(vertical = 3.dp), color = ink.muted, fontFamily = FontFamily.Monospace,
+                    fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        item.out.isNotEmpty() -> {
+            val cut = json.opt("cut").let { it as? Number }?.toInt() ?: 0
+            SelectionContainer {
+                Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().heightIn(max = 240.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .05f)).verticalScroll(rememberScrollState(Int.MAX_VALUE))
+                    .padding(12.dp)) {
+                    if (cut > 0) Text(t(R.string.chat_earlier, android.text.format.Formatter.formatShortFileSize(LocalContext.current, cut.toLong())),
+                        color = ink.quiet, fontSize = 12.sp)
+                    Text(item.out.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()), color = ink.text,
+                        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 19.sp, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+/** The desktop's brain (app/icons.rs, `Icon::Thought`): two lobes and the line between, on a 16 grid. */
+private val brain: List<androidx.compose.ui.graphics.Path> by lazy {
+    val lobe = "M7.8 3.9C7.2 3.3 6.6 3.2 6.2 3.2C4.5 3.2 3.4 4.4 3.4 5.8C2.5 6.3 2 7.1 2 8.1C2 9.3 2.8 10.3 4 10.6" +
+        "C4.2 11.9 5.2 12.8 6.5 12.8C7.1 12.8 7.6 12.6 8 12.3"
+    val other = "M8.2 3.9C8.8 3.3 9.4 3.2 9.8 3.2C11.5 3.2 12.6 4.4 12.6 5.8C13.5 6.3 14 7.1 14 8.1C14 9.3 13.2 10.3 12 10.6" +
+        "C11.8 11.9 10.8 12.8 9.5 12.8C8.9 12.8 8.4 12.6 8 12.3"
+    listOf(lobe, other, "M8 3.9L8 12.3").map { androidx.compose.ui.graphics.vector.PathParser().parsePathString(it).toPath() }
+}
+
+@Composable
+private fun ThoughtSign(tint: Color, size: androidx.compose.ui.unit.Dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val scale = this.size.minDimension / 16f
+        scale(scale, androidx.compose.ui.geometry.Offset.Zero) {
+            for (path in brain) drawPath(path, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.25f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+private fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
+    val open = room.opened[item.id] == true
+    val ms = item.json.optLong("ms", -1)
+    Column(Modifier.fillMaxWidth().padding(start = (depth * 16).dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button) { room.opened[item.id] = !open }.testTag("thought-${item.id}"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                if (item.open) WorkSign(size = 16.dp) else ThoughtSign(ink.quiet, 16.dp)
+            }
+            Text(t(R.string.chat_thought), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            if (ms >= 1_000) Text(t(R.string.chat_for, duration(ms)), color = ink.quiet, fontSize = 14.sp)
+        }
+        if (open || item.open) Text(item.text, Modifier.padding(start = 28.dp, bottom = 6.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp)
+    }
+}
+
+/** "Read 3 files, ran 2 commands ›": the steps of a running turn beyond its last three. */
+@Composable
+private fun RunRow(room: ChatRoom, row: ChatRow.Run) {
+    val counts = row.items.groupingBy { if (it.kind == "thought") "thought" else it.json.optString("verb") }.eachCount()
+    val parts = counts.map { (verb, count) ->
+        val id = when (verb) {
+            "read" -> R.plurals.chat_run_read
+            "search" -> R.plurals.chat_run_search
+            "edit" -> R.plurals.chat_run_edit
+            "run" -> R.plurals.chat_run_run
+            "fetch" -> R.plurals.chat_run_fetch
+            "thought" -> R.plurals.chat_run_thought
+            else -> R.plurals.chat_run_other
+        }
+        pluralStringResource(id, count, count)
+    }
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val text = parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }
+    Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button) { room.opened["run" + row.id] = true }.testTag("run-${row.id}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text, color = ink.muted, fontSize = 14.sp)
+        Glyph(G.ChevronRight, tint = ink.quiet, size = 14.dp)
+    }
+}
+
+@Composable
+private fun FilesButton(turn: ChatItem, open: () -> Unit) {
+    val files = turn.json.optInt("files")
+    val add = turn.json.optInt("add")
+    val del = turn.json.optInt("del")
+    Row(Modifier.padding(top = 12.dp).height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
+        .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp).testTag("files-${turn.id}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Sign(S.Branch, tint = ink.text, size = 15.dp)
+        Text(pluralStringResource(R.plurals.chat_files, files, files), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (add > 0) Text("+$add", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (del > 0) Text("−$del", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** A card that was answered stays as a line: what, and whose. */
+@Composable
+private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
+    val answer = item.json.optJSONObject("answer")
+    val by = answer?.optString("by").orEmpty()
+    val gone = item.state == "gone"
+    val choice = answer?.optString("choice").orEmpty()
+    val chosen = item.json.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+        ?.firstOrNull { it.optString("id") == choice }
+    val denied = chosen?.optBoolean("no") == true
+    val words = when {
+        gone -> t(R.string.chat_ask_gone)
+        item.json.optString("of") == "choose" -> answers(item)
+        denied -> t(R.string.chat_denied)
+        else -> t(R.string.chat_allowed)
+    }
+    // Cut to a line; a press shows what was asked whole.
+    val code = item.json.optString("code").takeIf { it.isNotEmpty() && !gone }
+    val whole = room.opened[item.id] == true
+    Column {
+    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp)
+        .then(if (code != null) Modifier.clickable(role = Role.Button) { room.opened[item.id] = !whole } else Modifier)
+        .testTag("answered-${item.id}"), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Glyph(if (gone || denied) G.CircleStop else G.CircleCheck, tint = if (gone || denied) ink.quiet else ink.good, size = 16.dp)
+        Text(words, color = ink.text, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (code != null && !whole) Text(visible(item.json.optString("short").ifEmpty { code }, breaks = false).replace('\n', ' '),
+            Modifier.weight(1f, fill = false), color = ink.muted,
+            fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, fontSize = 14.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (code != null && whole) Text(visible(code, breaks = true), Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp)).background(ink.text.copy(alpha = .06f)).padding(horizontal = 11.dp, vertical = 8.dp)
+        .testTag("answered-whole-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+    // Answered here too, at the same moment: the other answer counted, and this says whose.
+    room.answerProblem[item.id]?.let { Text(it, Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
+        color = ink.warning, fontSize = 14.sp) }
+    }
+}
+
+/** The names of what was chosen in a question card. */
+@Composable
+private fun answers(item: ChatItem): String {
+    val answer = item.json.optJSONObject("answer") ?: return ""
+    val given = answer.optJSONObject("answers") ?: return answer.optString("choice")
+    val questions = item.json.optJSONArray("questions")
+    val names = ArrayList<String>()
+    if (questions != null) for (q in 0 until questions.length()) {
+        val question = questions.optJSONObject(q) ?: continue
+        val chosen = given.optJSONArray(question.optString("id")) ?: continue
+        val choices = question.optJSONArray("choices")
+        for (c in 0 until chosen.length()) {
+            val id = chosen.optString(c)
+            val name = choices?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.firstOrNull { it.optString("id") == id }?.optString("name") }
+            names.add(name ?: id)
+        }
+    }
+    return names.joinToString(", ")
+}
+
+@Composable
+private fun deviceKind(): String =
+    t(if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)
+
+@Composable
+private fun NoteRow(room: ChatRoom, item: ChatItem) {
+    val tone = item.json.optString("tone", "plain")
+    val color = when (tone) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.quiet }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("note-${item.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 3.dp)) {
+            Glyph(when (tone) { "bad" -> G.CircleExclamationPoint; "warn" -> G.TriangleExclamationPoint; else -> G.Info }, tint = color, size = 16.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(item.text, color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
+            item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(it, color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
+            // Its action while it still applies: "Go On at 18:00" only while the limit holds.
+            val action = item.json.optJSONObject("action")
+            val applies = action?.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis()
+            if (action != null && applies) Box(Modifier.padding(top = 8.dp).height(36.dp).clip(RoundedCornerShape(12.dp))
+                .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button) { room.act(item, action.optString("id")) }
+                .padding(horizontal = 13.dp).testTag("act-${item.id}"), contentAlignment = Alignment.Center) {
+                Text(action.optString("name"), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            }
+            room.actProblem[item.id]?.let { Text(it, Modifier.padding(top = 6.dp), color = ink.muted, fontSize = 14.sp) }
+        }
+    }
+}
+
+/** A turn that ended in a failure of its own: said, with what is known. */
+@Composable
+private fun LostRow(room: ChatRoom, turn: ChatItem) {
+    val name = room.hello?.name?.ifEmpty { null } ?: "The agent"
+    val unknown = turn.json.optString("end") == "unknown"
+    if (!unknown && room.items.any { it.turn == turn.id && it.kind == "note" }) return
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("lost-${turn.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 3.dp)) { Glyph(G.CircleExclamationPoint, tint = ink.danger, size = 16.dp) }
+        Column(Modifier.weight(1f)) {
+            Text(t(R.string.chat_lost, name), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
+            Text(t(R.string.chat_lost_more), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp)
+        }
+    }
+}

@@ -2,13 +2,28 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.up
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.click
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import kotlinx.coroutines.launch
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onAllNodesWithTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pictures of the real screens with the sample host (`sample` in run.py),
@@ -100,6 +115,8 @@ internal class ShotsTest : ProjectClient() {
 
     private fun open(name: String): String {
         val id = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.first { it.name == name || it.project == name }.id }
+        // A short screen (a phone on its side) holds the row further down the list.
+        ui.onNodeWithTag("workspace-list").performScrollToNode(androidx.compose.ui.test.hasTestTag("workspace-$id"))
         click("workspace-$id")
         waitFor("workspace $name") { fleet.selected?.projects?.active?.id == id }
         return id
@@ -209,6 +226,465 @@ internal class ShotsTest : ProjectClient() {
         waitFor("opened", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr?.number == 129 }
         Thread.sleep(900)
         capture("opened-$theme")
+    }
+
+    /** The chat of the drawings, played by `moonship chat --play`: reading it. */
+    private fun chat(name: String): ChatRoom {
+        val id = open(name)
+        val room = ui.runOnUiThread {
+            val host = fleet.selected!!
+            val terminal = host.projects.listing.workspaces.first { it.id == id }.terminals.first { host.sidebar.chats[it] != null }
+            host.select(terminal)
+            host.chat(terminal)!!
+        }
+        waitFor("the chat", 30_000) { room.ready && room.items.isNotEmpty() }
+        return room
+    }
+
+    @Test fun chatReading() {
+        home()
+        val room = chat("Skip idle frames")
+        // The play holds at the approval; what came before it is drawn.
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        Thread.sleep(1_200)
+        capture("chat-working-$theme")
+        // While the turn runs, a thought finished in 1.3 s is no line of its own.
+        ui.onNodeWithTag("thought-i15").assertDoesNotExist()
+        ui.onNodeWithTag("chat-list").performScrollToKey("fi2")
+        ui.onNodeWithTag("fold-i2").performClick()
+        Thread.sleep(600)
+        capture("chat-turn-open-$theme")
+        ui.onNodeWithTag("chat-list").performScrollToKey("si6")
+        ui.onNodeWithTag("step-i6").performClick()
+        Thread.sleep(600)
+        capture("chat-diff-$theme")
+        ui.onNodeWithTag("chat-list").performScrollToKey("fi2")
+        ui.onNodeWithTag("fold-i2").performClick()
+        ui.onNodeWithTag("chat-list").performScrollToKey("si19")
+        ui.onNodeWithTag("step-i19").performClick()
+        Thread.sleep(600)
+        capture("chat-output-$theme")
+        // Answered elsewhere: the card closes, the play goes on to the question, then to the limit.
+        // Said over the approval: "don't, do this instead".
+        ui.onNodeWithTag("chat-field").performTextInput("Compare without a baseline")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("answered instead", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
+        assertEquals("deny", ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").optString("choice") })
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
+        waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
+        Thread.sleep(1_500)
+        capture("chat-limit-$theme")
+        ui.runOnUiThread {
+            android.util.Log.i("ChatShots", "phase=${room.state?.phase} rows=" + room.items.takeLast(5).joinToString { "${it.kind}:${it.id}:${it.state}:${it.json.optString("end")}" })
+        }
+    }
+
+    @Test fun chatWriting() {
+        home()
+        val room = chat("Skip idle frames")
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        // While it works, a message can wait in the queue.
+        ui.onNodeWithTag("chat-field").performTextInput("Also measure the visible panes")
+        ui.onNodeWithTag("chat-send").performTouchInput { longClick() }
+        ui.onNodeWithTag("chat-queue").performClick()
+        waitFor("the queue", 15_000) { room.state?.queue?.isNotEmpty() == true }
+        // Put in the queue over an approval, it waits there: the approval is still to answer.
+        assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "i22" }.state })
+        Thread.sleep(800)
+        capture("chat-queue-$theme")
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
+        waitFor("quiet", 30_000) { room.state?.working == false }
+        // Typed, sent once, and there.
+        ui.onNodeWithTag("chat-field").performTextInput("Look at @Fi")
+        waitFor("files of the workspace", 15_000) { ui.onAllNodesWithTag("chat-suggestions").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("chat-at-$theme")
+        ui.onNodeWithTag("chat-field").performTextReplacement("Measure the visible panes too")
+        Thread.sleep(300)
+        capture("chat-typing-$theme")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("the message", 15_000) { room.items.any { it.kind == "user" && it.text == "Measure the visible panes too" } }
+        Thread.sleep(600)
+        capture("chat-sent-$theme")
+        // The model and the mode, in a sheet.
+        ui.onNodeWithTag("chat-options").performClick()
+        Thread.sleep(700)
+        capture("chat-options-$theme")
+        ui.onNodeWithTag("option-model-sonnet").performClick()
+        waitFor("another model", 10_000) { room.state?.option("model")?.value == "sonnet" }
+        // In a tunnel: it waits in the app and says so; out of it, it goes once.
+        ui.runOnUiThread { room.host.disconnect() }
+        waitFor("no connection", 15_000) { !room.connected }
+        ui.onNodeWithTag("chat-field").performTextInput("Then run the bench again")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("waiting in the app") { room.outbox.size == 1 }
+        Thread.sleep(800)
+        capture("chat-waits-$theme")
+        ui.runOnUiThread { fleet.connect(room.host) }
+        waitFor("out of the tunnel", 40_000) { room.ready && room.outbox.isEmpty() }
+        waitFor("said once", 10_000) { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } == 1 }
+        Thread.sleep(1_500)
+        assertEquals(1, ui.runOnUiThread { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } })
+        capture("chat-came-$theme")
+    }
+
+    @Test fun chatAsking() {
+        home()
+        val room = chat("Skip idle frames")
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        Thread.sleep(1_800)
+        capture("chat-ask-$theme")
+        // The Mac and this phone answer at the same moment: one counts, the other is told whose.
+        val mac = ui.runOnUiThread {
+            com.bgnresearch.moonship.bridge.ChatLine(room.terminal, "mac 0.18.0", "MacBook").also { line ->
+                val bridge = room.host.bridge!!
+                line.connect { opening, receive, end -> bridge.chat(room.terminal, opening, receive, end) }
+            }
+        }
+        waitFor("the Mac", 15_000) { mac.ready }
+        ui.runOnUiThread {
+            room.host.scope.launch { runCatching { mac.answer("i22", "deny") } }
+            room.answer(room.items.first { it.id == "i22" }, "allow", null)
+        }
+        waitFor("answered once", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
+        val by = ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").getString("by") }
+        if (by == "MacBook") waitFor("told whose") { room.answerProblem["i22"]?.contains("MacBook") == true }
+        Thread.sleep(1_200)
+        capture("chat-answered-$theme")
+        ui.runOnUiThread { mac.close() }
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("question-i24").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_800)
+        capture("chat-question-$theme")
+        click("choice-keep")
+        click("question-answer")
+        click("choice-tabs")
+        capture("chat-question-tabs-$theme")
+        ui.onNodeWithTag("choice-tabs").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.ToggleableState, androidx.compose.ui.state.ToggleableState.On))
+        click("choice-min")
+        Thread.sleep(400)
+        capture("chat-question-two-$theme")
+        click("question-answer")
+        waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
+        Thread.sleep(1_500)
+        capture("chat-limit-line-$theme")
+        val answer = ui.runOnUiThread { room.items.first { it.id == "i24" }.json.getJSONObject("answer").getJSONObject("answers") }
+        assertEquals("keep", answer.getJSONArray("q1").getString(0))
+        assertEquals(answer.toString(), 2, answer.getJSONArray("q2").length())
+    }
+
+    @Test fun chatWayIn() {
+        home()
+        val room = ui.runOnUiThread {
+            val host = fleet.saved.first()
+            val row = host.projects.listing.workspaces.first { it.name == "Skip idle frames" }
+            host.chat(row.terminals.first { host.sidebar.chats[it] != null })!!
+        }
+        val id = ui.runOnUiThread { room.host.projects.listing.workspaces.first { it.name == "Skip idle frames" }.id }
+        // The row of an agent that waits leads to its question.
+        waitFor("the agent waits", 40_000) { room.host.sessions[room.terminal]?.signal == Signal.Waiting }
+        click("workspace-$id")
+        waitFor("the question in front", 20_000) { fleet.selected?.selected == room.terminal && room.asking != null }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-i22").fetchSemanticsNodes().isNotEmpty() }
+        // TalkBack: the card is said as it comes, buttons have names, a step says whether it is open.
+        ui.onNodeWithTag("allow-i22").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion))
+        ui.onNodeWithTag("chat-field").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription))
+        Thread.sleep(1_000)
+        capture("chat-way-in-$theme")
+        press("workspace-tools")
+        Thread.sleep(400)
+        capture("chat-menu-$theme")
+    }
+
+    /** The way in: Chat in the New workspace sheet's agent menu, a chat in place of the Terminal with the words as its
+     * first message, then Claude Code as a chat behind "+". Run with `claude=chat`: the engine's stand-in Claude. */
+    @Test fun chatStart() {
+        home()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
+        ui.onNodeWithTag("new-words").performTextInput("Tell me where the frames go")
+        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        press("new-agent")
+        Thread.sleep(500)
+        click("agent-claude")
+        press("new-agent")
+        Thread.sleep(600)
+        capture("chat-start-menu-$theme")
+        click("agent-as-chat")
+        Thread.sleep(400)
+        capture("chat-start-$theme")
+        waitFor("as a chat") { (fleet.panel as? StartForm)?.asChat == true }
+        press("new-start")
+        // In the new workspace, its Terminal a chat, the words its first message.
+        var found: ChatRoom? = null
+        waitFor("the chat", 60_000) {
+            found = host.selected?.let(host::chat)?.takeIf { room -> room.items.any { it.kind == "user" && it.text == "Tell me where the frames go" } }
+            found != null
+        }
+        val room = found!!
+        val workspace = ui.runOnUiThread { host.projects.listing.workspace(room.terminal)!! }
+        assertEquals(listOf(room.terminal), workspace.terminals)
+        waitFor("its answer", 30_000) { room.items.any { it.kind == "text" } && room.state?.working == false }
+        Thread.sleep(1_000)
+        capture("chat-started-$theme")
+        // While it works, going on as a Terminal says what stops and asks; then the agent's own program, and back.
+        ui.onNodeWithTag("chat-field").performTextInput("wait for the numbers")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("working", 20_000) { room.state?.working == true }
+        press("workspace-tools")
+        click("chat-form")
+        waitFor("asked first") { room.formQuestion == "terminal" }
+        Thread.sleep(500)
+        capture("chat-form-question-$theme")
+        ui.onNodeWithTag("form-confirm").performClick()
+        waitFor("as a Terminal", 30_000) { room.state?.form == "terminal" && room.formQuestion == null }
+        Thread.sleep(1_500)
+        capture("chat-as-terminal-$theme")
+        ui.onNodeWithTag("chat").assertDoesNotExist()
+        press("workspace-tools")
+        click("chat-form")
+        waitFor("a chat again", 30_000) { room.state?.form == "chat" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
+        // Not signed in: the line leads to signing in in the Terminal.
+        ui.onNodeWithTag("chat-field").performTextInput("signin please")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("not signed in", 20_000) { room.state?.signin == true }
+        // The agent's note says it, with Sign In in Terminal; no second line under it.
+        var note: com.bgnresearch.moonship.bridge.ChatItem? = null
+        waitFor("its note", 20_000) {
+            note = room.items.lastOrNull { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "signin" }
+            note != null
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("act-${note!!.id}").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-signin").assertDoesNotExist()
+        Thread.sleep(800)
+        capture("chat-signin-$theme")
+        ui.onNodeWithTag("act-${note!!.id}").performClick()
+        waitFor("signing in in the Terminal", 30_000) { room.state?.form == "terminal" }
+        // Claude Code as a chat behind "+".
+        press("workspace-new-tab")
+        Thread.sleep(600)
+        capture("chat-plus-$theme")
+        click("launch-chat-claude")
+        waitFor("a second chat", 30_000) {
+            host.projects.listing.workspace(room.terminal)?.terminals?.count { host.sidebar.chats[it] != null } == 2
+        }
+        // Claude Code in its own program goes on as a chat, in its place (AsChat).
+        press("workspace-new-tab")
+        Thread.sleep(400)
+        click("launch-claude")
+        var terminal = 0
+        waitFor("Claude Code in a Terminal", 30_000) {
+            terminal = host.selected?.takeIf { host.chat(it) == null && it != room.terminal } ?: 0
+            val facts = host.sessions[terminal]?.facts
+            terminal != 0 && facts != null && "claude" in listOf(facts.app, facts.program.substringAfterLast('/'))
+        }
+        Thread.sleep(1_500)
+        press("workspace-tools")
+        Thread.sleep(600)
+        capture("chat-continue-menu-$theme")
+        click("as-chat")
+        waitFor("a chat in its place", 30_000) {
+            val selected = host.selected
+            selected != null && selected != terminal && host.chat(selected) != null && host.sessions[terminal] == null
+        }
+        Thread.sleep(1_000)
+        capture("chat-continued-$theme")
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** An approval never hides what it asks for (CONTRACT §5): 40 lines with a tab and a right-to-left override, at the
+     * largest text (run on a phone on its side with `landscape`). The box says how many lines are out of sight, Allow first
+     * scrolls to the end and counts only once the end was in view, the mark shows as ‹U+202E›; the answered line opens whole. */
+    @Test fun chatApprovalWhole() {
+        instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.3").close()
+        try {
+            home()
+            val room = chat("Approve a long command")
+            waitFor("the approval", 30_000) { room.asking?.id == "a1" }
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(1_000)
+            capture("chat-approval-long-$theme")
+            // The hidden end is said.
+            val more = ui.onNodeWithTag("allow-more-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString { it.text }
+            assertTrue(more, Regex("\\d+ more lines").matches(more))
+            // The override shows as what it is, the tab and the line breaks too; nothing of it is in the text raw.
+            val code = ui.onNodeWithTag("allow-code-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString { it.text }
+            assertTrue(code, "‹U+202E›cod.exe" in code && "␉" in code && "␊" in code && '\u202E' !in code)
+            assertTrue(code, "systemctl restart orbit" in code)
+            // Allow before the end was in view: it goes there, and nothing is answered yet.
+            click("allow-main-a1")
+            Thread.sleep(1_200)
+            assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "a1" }.state })
+            capture("chat-approval-end-$theme")
+            ui.onNodeWithTag("allow-more-a1").assertDoesNotExist()
+            // Once the end has been in view (the reason under it too, on a short screen), Allow counts.
+            repeat(2) { if (ui.runOnUiThread { room.items.first { it.id == "a1" }.state } == "open") { click("allow-main-a1"); Thread.sleep(1_200) } }
+            waitFor("allowed", 15_000) { room.items.first { it.id == "a1" }.state == "answered" }
+            assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a1" }.json.getJSONObject("answer").optString("choice") })
+            // The answered line is cut, and whole on a press.
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-a1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("answered-a1").performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("answered-whole-a1").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(600)
+            capture("chat-approval-answered-$theme")
+        } finally {
+            instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0").close()
+        }
+    }
+
+    /** A question asked with a list, answered with the direction key: a drag is one step at once, a tap on an edge one
+     * more, a held finger shows the way above it, the middle opens the full-size arrows, and Return answers. */
+    @Test fun directionKey() {
+        home()
+        open("Pick a build")
+        val terminal = { ui.runOnUiThread { fleet.selected?.selectedSession?.screen?.text.orEmpty() } }
+        waitFor("the question", 20_000) { "Which build goes out?" in terminal() && "> one" in terminal() }
+        Thread.sleep(800)
+        capture("direction-key-$theme")
+        // TalkBack: one key, "Arrow keys", with the four ways as actions.
+        val pad = ui.onNodeWithTag("arrow-pad").fetchSemanticsNode().config
+        assertEquals(listOf("Arrow keys"), pad[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription])
+        val actions = pad[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+        assertEquals(listOf("Left arrow", "Right arrow", "Up arrow", "Down arrow"), actions.map { it.label })
+        ui.runOnUiThread { actions.first { it.label == "Down arrow" }.action() }
+        waitFor("down by TalkBack", 10_000) { "> two" in terminal() }
+        ui.runOnUiThread { actions.first { it.label == "Up arrow" }.action() }
+        waitFor("up by TalkBack", 10_000) { "> one" in terminal() }
+        // A drag down: that way at once; let go before the delay, one step.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(center); moveBy(Offset(0f, 30.dp.toPx())); up() }
+        waitFor("one down", 10_000) { "> two" in terminal() }
+        // A tap on the lower edge: one more.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(Offset(centerX, height * .88f)) }
+        waitFor("two down", 10_000) { "> three" in terminal() }
+        // The finger has the whole height of the bar: above the tile is still the upper edge.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(Offset(centerX, 2f)) }
+        waitFor("up from above the tile", 10_000) { "> two" in terminal() }
+        // An edge that is held goes on after the set delay, and stops where it is let go of.
+        val moves = { Regex("moves (\\d+)").find(terminal())?.groupValues?.get(1)?.toInt() ?: -1 }
+        val before = moves()
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(Offset(centerX, height * .86f)) }
+        // The key's timers run on the test's clock: held for 1.1 s of it.
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithTag("arrow-pad").performTouchInput { up() }
+        waitFor("held down", 10_000) { moves() >= before + 4 }
+        Thread.sleep(400)
+        val rested = moves()
+        Thread.sleep(500)
+        assertEquals("it stays where it was let go of", rested, moves())
+        val items = listOf("one", "two", "three")
+        val now = { items.first { "> $it" in terminal() } }
+        val chosen = now()
+        // Held to the right: the way is shown above the finger (the program takes no notice of right).
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(center); moveBy(Offset(28.dp.toPx(), 4.dp.toPx())) }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-callout").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(500)
+        capture("direction-held-$theme")
+        ui.onNodeWithTag("arrow-pad").performTouchInput { up() }
+        assertEquals(chosen, now())
+        // The middle opens the full-size keys, with Return.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(center) }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-key-9").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(500)
+        capture("direction-row-$theme")
+        val above = items[(items.indexOf(chosen) + 2) % 3]
+        ui.onNodeWithTag("arrow-key-9").performClick()
+        waitFor("one up", 10_000) { "> $above" in terminal() }
+        ui.onNodeWithTag("arrow-key-2").performClick()
+        waitFor("answered", 10_000) { "Chose $above" in terminal() }
+        // And back to the bar.
+        ui.onNodeWithTag("close-arrow-keys").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-pad").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The repaired engine's cards: an edit shows its diff and its step stays out of the feed until it is answered; a
+     * tool's input is readable JSON under "server › tool"; a card still open after its turn is done is answered like any. */
+    @Test fun chatCardAfterTurn() {
+        home()
+        val room = chat("Release with cards")
+        fun state(id: String) = ui.runOnUiThread { room.items.firstOrNull { it.id == id }?.state }
+        fun allow(id: String) {
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-$id").fetchSemanticsNodes().isNotEmpty() }
+            repeat(3) { if (state(id) == "open") { click("allow-main-$id"); Thread.sleep(900) } }
+            waitFor("$id allowed", 15_000) { state(id) == "answered" }
+        }
+        waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().isNotEmpty() }
+        val diff = ui.onNodeWithTag("allow-code-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(diff, "+# 0.18.0" in diff && "+- The direction key" in diff)
+        // The step the approval is for is not in the feed yet.
+        ui.onNodeWithTag("step-s1").assertDoesNotExist()
+        Thread.sleep(800)
+        capture("chat-card-diff-$theme")
+        allow("a1")
+        waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
+        val tool = ui.onNodeWithTag("allow-code-a2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(tool, "\"title\": \"Release 0.18.0\"" in tool)
+        ui.onNodeWithText("Allow github › create_pull_request?").assertExists()
+        ui.onNodeWithText("Runs outside the sandbox.").assertExists()
+        Thread.sleep(800)
+        capture("chat-card-tool-$theme")
+        allow("a2")
+        // The turn is done; its last card stays and is answered.
+        waitFor("done with a card", 20_000) {
+            room.items.firstOrNull { it.id == "t1" }?.json?.optString("end") == "done" && state("a3") == "open"
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a3").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("chat-card-after-turn-$theme")
+        allow("a3")
+        assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a3" }.json.getJSONObject("answer").optString("choice") })
+    }
+
+    /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */
+    @Test fun chatTable() {
+        home()
+        val room = chat("Read a table")
+        waitFor("the table", 20_000) { room.items.any { it.id == "x1" } }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-list").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_200)
+        capture("chat-code-$theme")
+        // The words above it: the table.
+        ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = centerY - 300f, endY = centerY + 300f, durationMillis = 600) }
+        Thread.sleep(1_000)
+        capture("chat-table-$theme")
+    }
+
+    /** 3,000 items: flung up and down for the frame counter (run with `profile`). */
+    @Test fun chatScroll() {
+        home()
+        val room = chat("Read a long chat")
+        waitFor("the whole play", 30_000) { room.items.size >= 40 }
+        Thread.sleep(1_000)
+        repeat(12) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 60f, endY = bottom - 60f, durationMillis = 90) }; Thread.sleep(250) }
+        waitFor("older items", 20_000) { room.items.size > 200 }
+        repeat(12) { ui.onNodeWithTag("chat-list").performTouchInput { swipeUp(startY = bottom - 60f, endY = top + 60f, durationMillis = 90) }; Thread.sleep(250) }
+        repeat(8) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 60f, endY = bottom - 60f, durationMillis = 90) }; Thread.sleep(250) }
+        Thread.sleep(1_500)
+    }
+
+    @Test fun chatLong() {
+        home()
+        val room = chat("Read a long chat")
+        waitFor("the whole play", 30_000) { room.items.any { it.id == "i3000" } || room.items.size >= 40 }
+        Thread.sleep(1_500)
+        capture("chat-long-$theme")
+        // Older items come in while scrolling up, and what is in view stays.
+        repeat(6) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 40f, endY = bottom - 40f, durationMillis = 120) } }
+        waitFor("older items", 20_000) { room.items.size > 100 }
+        Thread.sleep(1_000)
+        capture("chat-older-$theme")
     }
 
     @Test fun browser() {

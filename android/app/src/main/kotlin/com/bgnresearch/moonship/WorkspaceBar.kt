@@ -274,9 +274,16 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
         val session = host.selectedSession
         if (host.profile.isBridge && session != null) {
             val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
+            val chats = host.projects.listing.chatAgents
             for (command in names) {
                 val program = AgentProgram.named(command)?.takeIf { it.tab } ?: continue
-                DropdownMenuItem(text = { Text(program.label) }, leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
+                // Chat or Terminal, where this computer offers the agent as a chat.
+                val chat = program.chatName in chats
+                if (chat) DropdownMenuItem(text = { Text(t(R.string.chat_as, program.label)) },
+                    leadingIcon = { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) },
+                    modifier = Modifier.testTag("launch-chat-$command"), onClick = { dismiss(); state.launchChat(program) })
+                DropdownMenuItem(text = { Text(if (chat) t(R.string.terminal_as, program.label) else program.label) },
+                    leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
                     modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
             }
         }
@@ -300,6 +307,18 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
             dismiss(); state.openChanges()
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
+        // A Claude Code Terminal not started as a chat goes on as one, in its place.
+        val claude = target.session.facts.let { AgentProgram.named(it.app) ?: AgentProgram.named(it.program.substringAfterLast('/')) } == AgentProgram.Claude
+        if (claude && host.chat(target.id) == null && AgentProgram.Claude.chatName in host.projects.listing.chatAgents)
+            Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target.id) }
+        // A chat goes on as the agent's own program in the Terminal, and back.
+        host.chat(target.id)?.let { room ->
+            val terminal = room.state?.form == "terminal"
+            Choice(if (terminal) G.MessagesSquare else G.SquareTerminal,
+                if (terminal) R.string.chat_as_chat else R.string.chat_as_terminal, "chat-form") {
+                dismiss(); room.changeForm(if (terminal) "chat" else "terminal")
+            }
+        }
         HorizontalDivider(color = ink.hairline)
         if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
         Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }
@@ -314,6 +333,41 @@ internal fun WorkspaceState.launch(program: AgentProgram) {
             val id = AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
             host.selectOpened(id, opening)
         } catch (error: Exception) {
+            opening.finish()
+            host.notice = error.projectMessage()
+        }
+    }
+}
+
+/** A new tab of the workspace whose program is the agent as a chat: an argv of one word, `chat:claude`. */
+internal fun WorkspaceState.launchChat(program: AgentProgram) {
+    val session = host.selectedSession ?: return
+    val opening = host.beginOpening() ?: return
+    host.scope.launch {
+        try {
+            val workspace = host.projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
+            val argv = listOf(program.chat)
+            val reply = host.request(workspace?.let { Request.workspaceProgram(it.id, argv, it.folder) }
+                ?: Request.open(argv, session.workspaceFolder))
+            host.selectOpened((reply as Reply.Opened).id, opening)
+        } catch (error: Exception) {
+            opening.finish()
+            host.notice = error.projectMessage()
+        }
+    }
+}
+
+/** The Core puts a chat in the Terminal's place that goes on with its Claude Code conversation (tag 60). */
+internal fun WorkspaceState.continueAsChat(terminal: Int) {
+    val opening = host.beginOpening() ?: return
+    // The computer closes this Terminal once the chat is in its place.
+    val old = host.sessions[terminal]?.also { it.closing = true }
+    host.scope.launch {
+        try {
+            val reply = host.request(Request.asChat(terminal))
+            host.selectOpened((reply as Reply.Opened).id, opening)
+        } catch (error: Exception) {
+            old?.closing = false
             opening.finish()
             host.notice = error.projectMessage()
         }

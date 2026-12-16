@@ -1,0 +1,383 @@
+package com.bgnresearch.moonship
+
+import android.content.ClipboardManager
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+/** The composer at the chat's foot (CONTRACT §5): what to say, files and
+ * pictures, "@" for a file, "/" for the agent's commands, the model and the
+ * mode in a sheet; Stop while it works and the field is empty. */
+@Composable
+internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom) {
+    val chat = room.state
+    val working = chat?.working == true
+    val asking = chat?.asks?.isNotEmpty() == true
+    var field by remember(room) { mutableStateOf(TextFieldValue(room.draft, TextRange(room.draft.length))) }
+    LaunchedEffect(room.draft) { if (room.draft != field.text) field = TextFieldValue(room.draft, TextRange(room.draft.length)) }
+    var sheet by remember(room) { mutableStateOf(false) }
+    var adding by remember(room) { mutableStateOf(false) }
+    var sendMenu by remember(room) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val empty = field.text.isBlank() && room.files.isEmpty()
+    val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
+    val hint = when {
+        room.editing != null -> t(R.string.chat_editing)
+        asking -> t(R.string.chat_hint_instead)
+        working -> t(R.string.chat_hint_add)
+        // Only an empty conversation asks what to do; after a turn, the next step.
+        room.items.any { it.kind == "turn" } -> t(R.string.chat_hint_next)
+        else -> t(R.string.start_hint, name)
+    }
+
+    fun take(uri: Uri?, image: Boolean) {
+        if (uri == null) return
+        scope.launch {
+            try {
+                val staged = Attachment.read(context, uri, image)
+                val folder = File(context.filesDir, "chat-outbox/${room.chat}").apply { mkdirs() }
+                val target = File(folder, UUID.randomUUID().toString() + "-" + staged.name.replace('/', '_'))
+                staged.file.copyTo(target)
+                staged.close()
+                val type = context.contentResolver.getType(uri)
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
+                    ?: "application/octet-stream"
+                room.files.add(ChatFile(staged.name, type, target.length(), target, staged.image))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                room.host.notice = R.string.failure_read
+            }
+        }
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { take(it, true) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { take(it, false) }
+    var shot by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> if (taken) take(shot, true) }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) shot?.let { camera.launch(it) }
+    }
+    fun photograph() {
+        val folder = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(folder, "Photo-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file)
+        shot = uri
+        allow.launch(android.Manifest.permission.CAMERA)
+    }
+    fun paste() {
+        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            take(uri, context.contentResolver.getType(uri)?.startsWith("image/") == true)
+            return
+        }
+        clip.getItemAt(0)?.text?.let { pasted ->
+            val value = field.text.replaceRange(field.selection.min, field.selection.max, pasted)
+            field = TextFieldValue(value, TextRange(field.selection.min + pasted.length))
+            room.write(value)
+        }
+    }
+
+    fun send(now: Boolean) {
+        if (empty) return
+        room.write(field.text)
+        room.send(now)
+        field = TextFieldValue("")
+    }
+    // Return while it works: read at the agent's next step where it can be steered, else after the turn.
+    val steer = chat?.can?.contains("steer") == true
+    val queue = chat?.can?.contains("queue") != false
+
+    Column(Modifier.fillMaxWidth()) {
+        Queue(room)
+        Suggestions(room, session, field) { value -> field = value; room.write(value.text) }
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
+            // In light, white with its edge and a soft shadow, as on the desktop.
+            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
+            .clip(RoundedCornerShape(26.dp))
+            .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
+            .padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp).testTag("chat-composer")) {
+            if (room.files.isNotEmpty()) Files(room)
+            BasicTextField(
+                field, { value -> field = value; room.write(value.text) },
+                Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 160.dp).testTag("chat-field")
+                    .semantics { contentDescription = hint }
+                    .onPreviewKeyEvent { key ->
+                        // A keyboard's keys: Return sends, ⌘/Ctrl-Return queues, Shift-Return breaks the line,
+                        // ↑ in an empty field brings back what was said, Esc stops when it is empty.
+                        if (key.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (key.key) {
+                            Key.Enter, Key.NumPadEnter -> when {
+                                key.isShiftPressed -> false
+                                key.isCtrlPressed || key.isMetaPressed -> { send(false); true }
+                                else -> { send(asking || !working || steer); true }
+                            }
+                            Key.DirectionUp -> if (field.text.isEmpty()) {
+                                room.items.lastOrNull { it.kind == "user" }?.text?.let { said ->
+                                    field = TextFieldValue(said, TextRange(said.length)); room.write(said)
+                                }
+                                true
+                            } else false
+                            Key.Escape -> if (field.text.isEmpty() && working) { room.stop(); true } else false
+                            else -> false
+                        }
+                    },
+                textStyle = TextStyle(color = ink.text, fontSize = 17.sp, lineHeight = 23.sp),
+                cursorBrush = SolidColor(ink.tint),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            ) { inner ->
+                Box {
+                    if (field.text.isEmpty()) Text(hint, color = ink.quiet, fontSize = 17.sp, lineHeight = 23.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+            }
+            Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    val label = t(R.string.chat_add)
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
+                        .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
+                        Sign(S.Plus, tint = ink.muted, size = 19.dp)
+                    }
+                    DropdownMenu(adding, { adding = false }) {
+                        if (chat?.can?.contains("images") != false) {
+                            Choice(G.Image, R.string.key_photo, "chat-photo") {
+                                adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            Choice(G.Camera, R.string.chat_camera, "chat-camera") { adding = false; photograph() }
+                        }
+                        Choice(G.File, R.string.key_file, "chat-file") { adding = false; pickFile.launch(arrayOf("*/*")) }
+                        Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
+                    }
+                }
+                // The options give way to Send at the largest text, never the other way round.
+                Box(Modifier.weight(1f)) { Options(room) { keyboard?.hide(); sheet = true } }
+                val stop = working && empty
+                val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
+                Box {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
+                        .combinedClickable(enabled = stop || !empty, role = Role.Button,
+                            onLongClick = { if (!empty && working && queue) sendMenu = true }) {
+                            if (stop) room.stop() else send(asking || !working || steer)
+                        }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
+                        contentAlignment = Alignment.Center) {
+                        if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
+                        else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
+                    }
+                    DropdownMenu(sendMenu, { sendMenu = false }) {
+                        if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
+                        Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
+                    }
+                }
+            }
+        }
+    }
+    if (sheet) OptionsSheet(room) { sheet = false }
+}
+
+/** The model with its effort, and the mode: what this agent has, nothing more. */
+@Composable
+private fun Options(room: ChatRoom, open: () -> Unit) {
+    val chat = room.state ?: return
+    val model = chat.option("model")
+    val effort = chat.option("effort")
+    val mode = chat.option("mode")
+    if (model == null && mode == null && effort == null) return
+    Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = open).testTag("chat-options"),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (model != null) Row(Modifier.height(36.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(model.shown, color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Effort says nothing while it is the default.
+            if (effort != null && effort.shown.isNotEmpty()) Text(effort.shown, color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
+        }
+        if (mode != null) Text(mode.shown, Modifier.padding(horizontal = 9.dp), color = ink.muted, fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun OptionsSheet(room: ChatRoom, close: () -> Unit) {
+    val chat = room.state ?: return
+    Sheet(t(R.string.chat_options), close) {
+        Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
+            for (option in chat.options) {
+                Text(option.name, Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), color = ink.muted, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold)
+                for (choice in option.choices) {
+                    val chosen = choice.id == option.value
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !option.locked && !chosen, role = Role.RadioButton) {
+                        room.option(option.id, choice.id)
+                        close()
+                    }.padding(horizontal = 20.dp, vertical = 10.dp).testTag("option-${option.id}-${choice.id}"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(choice.name, color = if (option.locked && !chosen) ink.quiet else ink.text, fontSize = 16.sp)
+                            choice.about?.let { Text(it, color = ink.muted, fontSize = 14.sp) }
+                        }
+                        if (chosen) Glyph(G.Check, tint = ink.text, size = 18.dp)
+                    }
+                }
+                if (option.locked) Text(t(R.string.chat_locked), Modifier.padding(horizontal = 20.dp), color = ink.quiet, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** Files and pictures chosen for the next message. */
+@Composable
+private fun Files(room: ChatRoom) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (file in room.files) Box {
+            Row(Modifier.height(56.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f)),
+                verticalAlignment = Alignment.CenterVertically) {
+                val image = file.image
+                if (image != null) Image(image.asImageBitmap(), file.name, Modifier.size(56.dp), contentScale = ContentScale.Crop)
+                else Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { Glyph(G.File, tint = ink.muted, size = 20.dp) }
+                Column(Modifier.padding(horizontal = 10.dp).widthIn(max = 160.dp)) {
+                    Text(file.name, color = ink.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, file.size), color = ink.quiet, fontSize = 12.5.sp)
+                }
+            }
+            val label = t(R.string.chat_remove_file)
+            Box(Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(20.dp).clip(CircleShape).background(ink.text)
+                .clickable(role = Role.Button) { room.files.remove(file); file.file.delete() }.semantics { contentDescription = label },
+                contentAlignment = Alignment.Center) { Glyph(G.X, tint = ink.base, size = 12.dp) }
+        }
+    }
+}
+
+/** Waiting messages, in their order; and why they don't go by themselves. */
+@Composable
+private fun Queue(room: ChatRoom) {
+    val chat = room.state ?: return
+    val waiting = chat.queue.mapNotNull { room.items.firstOrNull { item -> item.id == it } }
+    if (waiting.isEmpty() && chat.held == null) return
+    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(ink.text.copy(alpha = .06f)).padding(vertical = 4.dp).testTag("chat-queue-list")) {
+        chat.held?.let { held ->
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(held, Modifier.weight(1f), color = ink.warning, fontSize = 14.sp)
+                TextButton({ room.go() }, Modifier.testTag("chat-go")) { Text(t(R.string.chat_send_waiting), color = ink.text) }
+            }
+        }
+        for (item in waiting) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) {
+            room.editing = item.id
+            room.write(item.text)
+        }.padding(start = 14.dp, end = 4.dp).testTag("waiting-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(G.Clock3, tint = ink.quiet, size = 15.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(item.text, Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tool(G.X, t(R.string.chat_drop), color = ink.quiet) { room.drop(item.id) }
+        }
+    }
+}
+
+/** "@" finds a file of the workspace; "/" the agent's commands. */
+@Composable
+private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue, replace: (TextFieldValue) -> Unit) {
+    val before = field.text.substring(0, field.selection.min.coerceIn(0, field.text.length))
+    val at = before.lastIndexOf('@').takeIf { it >= 0 && (it == 0 || before[it - 1].isWhitespace()) && before.substring(it + 1).none(Char::isWhitespace) }
+    val slash = field.text.startsWith("/") && field.text.none(Char::isWhitespace)
+    LaunchedEffect(at != null) { if (at != null) room.readPaths(session) }
+    LaunchedEffect(slash, room.ready) { if (slash) room.readCommands() }
+    val rows: List<Pair<String, String>> = when {
+        at != null -> {
+            val word = before.substring(at + 1).lowercase()
+            room.paths.orEmpty().asSequence().filter { word.isEmpty() || it.substringAfterLast('/').lowercase().contains(word) }
+                .sortedBy { val name = it.substringAfterLast('/').lowercase(); if (name.startsWith(word)) 0 else 1 }
+                .take(6).map { it to it.substringBeforeLast('/', "") }.toList()
+        }
+        slash -> room.commands.orEmpty().filter { it.optString("name").startsWith(field.text) }.take(6)
+            .map { it.optString("name") to it.optString("about") }
+        else -> emptyList()
+    }
+    if (rows.isEmpty()) return
+    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp)).padding(vertical = 4.dp).testTag("chat-suggestions")) {
+        for ((value, about) in rows) Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).clickable(role = Role.Button) {
+            val text = if (at != null) field.text.substring(0, at) + "@" + value + " " + field.text.substring(field.selection.min)
+                else "$value "
+            val cursor = if (at != null) at + value.length + 2 else text.length
+            replace(TextFieldValue(text, TextRange(cursor)))
+        }.padding(horizontal = 14.dp).testTag("suggest-$value"), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (at != null) Glyph(G.FileText, tint = ink.quiet, size = 16.dp)
+            Text(if (at != null) value.substringAfterLast('/') else value, color = ink.text, fontSize = 15.sp, maxLines = 1,
+                fontFamily = if (at == null) FontFamily.Monospace else null)
+            Text(about, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A message that waits in the app: for the connection, or refused. */
+@Composable
+internal fun Waiting(room: ChatRoom, outgoing: Outgoing) {
+    val refused = room.refusals[outgoing.key]
+    Column(Modifier.fillMaxWidth().padding(top = 20.dp).testTag("outgoing-${outgoing.key}"), horizontalAlignment = Alignment.End) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Column(Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp)).background(ink.text.copy(alpha = .06f))
+                .padding(horizontal = 15.dp, vertical = 10.dp), horizontalAlignment = Alignment.End) {
+                for (file in outgoing.files) Text(file.name, color = ink.muted, fontSize = 13.5.sp, maxLines = 1)
+                if (outgoing.text.isNotEmpty()) Text(outgoing.text, color = ink.text.copy(alpha = .7f), fontSize = ChatSizes.text, lineHeight = 22.sp)
+            }
+        }
+        when {
+            refused != null -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(refused, Modifier.weight(1f, fill = false), color = ink.danger, fontSize = 14.sp)
+                Text(t(R.string.chat_try_again), Modifier.clickable(role = Role.Button) { room.retry(outgoing) }, color = ink.text,
+                    fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(t(R.string.chat_let_go), Modifier.clickable(role = Role.Button) { room.forget(outgoing) }, color = ink.muted, fontSize = 14.sp)
+            }
+            !room.connected || !room.ready -> Text(t(R.string.chat_waits), Modifier.padding(top = 6.dp).testTag("waits-${outgoing.key}"),
+                color = ink.warning, fontSize = 14.sp)
+            else -> Text(t(R.string.chat_sending), Modifier.padding(top = 6.dp), color = ink.quiet, fontSize = 14.sp)
+        }
+    }
+}

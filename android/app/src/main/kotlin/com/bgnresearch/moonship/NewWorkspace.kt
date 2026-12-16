@@ -53,6 +53,8 @@ internal sealed interface Place {
 /** What is to be started. */
 internal data class Order(
     val host: Computer, val source: WorkspaceInfo, val words: String, val agent: String, val place: Place, val task: Boolean,
+    /** The agent as a chat drawn by the app, in place of its own program in a Terminal. */
+    val chat: Boolean = false,
 )
 
 /** The default branch goes by its own name, wherever its newest commit is. */
@@ -112,6 +114,10 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     val listing get() = host.projects.listing
     val tasks get() = listing.workspaceTasks
     val agents get() = (if (tasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
+    /** Chat or Terminal, for an agent this computer holds chats of. */
+    var chat by mutableStateOf(fleet.settings.file.getBoolean("chat." + host.id, false))
+    val chats get() = AgentProgram.named(agent)?.chatName?.let { it in listing.chatAgents } == true
+    val asChat get() = chat && chats
     val takesTask get() = tasks && agent.isNotEmpty()
     val branching get() = source.git && bases?.bases?.isEmpty() != true
     val folderAllowed get() = listing.sharedWorkspaces || !source.git
@@ -161,7 +167,7 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     }
 
     fun order() = Order(host, source, words.text.toString().trim(), agent,
-        if (branching) place else Place.Folder, takesTask && words.text.isNotBlank())
+        if (branching) place else Place.Folder, takesTask && words.text.isNotBlank(), asChat)
 
     val ready get() = host.interactive && host.projects.available && words.text.toString().toByteArray().size <= TASK_LIMIT
 }
@@ -221,7 +227,7 @@ internal fun Fleet.start(form: StartForm) {
     val order = form.order()
     val host = order.host
     if (!form.ready) return
-    host.app.settings.file.edit { putString("agent." + host.id, order.agent) }
+    host.app.settings.file.edit { putString("agent." + host.id, order.agent); putBoolean("chat." + host.id, form.chat) }
     val before = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.id }.toSet()
     val item = Starting(System.nanoTime(), order, before, moves)
     starts.add(item)
@@ -246,7 +252,9 @@ internal fun Fleet.start(form: StartForm) {
                 try {
                     made = if (!order.source.git && !host.projects.listing.sharedWorkspaces) {
                         Started(api.open(order.source.id), "", "")
-                    } else api.start(order.source.id, name, base?.key, tasks, order.agent.ifEmpty { null },
+                    } else api.start(order.source.id, name, base?.key, tasks,
+                        // As a chat: `chat:claude`, its first words the chat's first message.
+                        order.agent.ifEmpty { null }?.let { if (order.chat) AgentProgram.named(it)?.chat ?: it else it },
                         order.words.takeIf { order.task })
                     break
                 } catch (error: LinkException) {
@@ -287,6 +295,7 @@ internal fun Fleet.again(item: Starting) {
     starts.remove(item)
     val form = StartForm(this, host, order.source, order.place == Place.Here)
     form.agent = order.agent
+    form.chat = order.chat
     form.place = order.place
     form.says = (item.state as? Starting.State.Failed)?.reason
     if (startWords.text.isBlank()) startWords.setTextAndPlaceCursorAtEnd(order.words)
@@ -387,7 +396,7 @@ private fun ProjectChip(fleet: Fleet, form: StartForm) {
 @Composable
 private fun AgentChip(form: StartForm) {
     @Composable fun name(program: String) = if (program.isEmpty()) t(R.string.terminal) else AgentProgram.named(program)?.label ?: program
-    Chip(name(form.agent), "new-agent", true, {
+    Chip(if (form.asChat) t(R.string.chat_as, name(form.agent)) else name(form.agent), "new-agent", true, {
         if (form.agent.isEmpty()) Sign(S.Prompt, tint = ink.muted, size = 15.dp) else Sign(S.Star, tint = ink.muted, size = 15.dp)
     }) { close ->
         for (program in form.agents) DropdownMenuItem(text = { Text(name(program)) },
@@ -398,6 +407,15 @@ private fun AgentChip(form: StartForm) {
         DropdownMenuItem(text = { Text(t(R.string.terminal)) }, leadingIcon = { Sign(S.Prompt, tint = ink.muted, size = 18.dp) },
             trailingIcon = { if (form.agent.isEmpty()) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
             modifier = Modifier.testTag("agent-terminal"), onClick = { close(); form.says = null; form.agent = "" })
+        // How the agent is shown: a chat drawn here, or its own program in a Terminal.
+        if (form.chats) {
+            HorizontalDivider(color = ink.hairline)
+            for ((chat, label) in listOf(true to R.string.chat_form_chat, false to R.string.chat_form_terminal))
+                DropdownMenuItem(text = { Text(t(label)) },
+                    leadingIcon = { Glyph(if (chat) G.MessagesSquare else G.SquareTerminal, tint = ink.muted, size = 18.dp) },
+                    trailingIcon = { if (form.chat == chat) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
+                    modifier = Modifier.testTag(if (chat) "agent-as-chat" else "agent-as-terminal"), onClick = { close(); form.chat = chat })
+        }
     }
 }
 

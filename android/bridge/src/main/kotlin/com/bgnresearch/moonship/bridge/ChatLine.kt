@@ -1,0 +1,395 @@
+package com.bgnresearch.moonship.bridge
+
+import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+
+/** One item of a chat as its program told it (CONTRACT §3). Members this
+ * version doesn't know stay in [json]; [text] and [out] grow. */
+class ChatItem internal constructor(val json: JSONObject, val text: String, val out: String) {
+    val id: String = json.getString("id")
+    val kind: String = json.optString("kind")
+    /** A fraction: items are in this order. */
+    val at: Double = json.optDouble("at", 0.0)
+    val turn: String? = json.optString("turn").ifEmpty { null }
+    /** The step of a sub-agent this belongs to. */
+    val within: String? = json.optString("in").ifEmpty { null }
+    val state: String get() = json.optString("state")
+    val open: Boolean get() = json.optBoolean("open")
+    val title: String get() = json.optString("title")
+
+    internal fun grown(text: String = this.text, out: String = this.out) = ChatItem(json, text, out)
+
+    override fun toString() = "$kind $id"
+
+    companion object {
+        internal fun of(json: JSONObject): ChatItem {
+            verify(json.optString("id").isNotEmpty())
+            return ChatItem(json, json.optString("text"), json.optString("out"))
+        }
+    }
+}
+
+/** An option of the agent: model, effort, mode, fast. */
+class ChatOption internal constructor(val json: JSONObject) {
+    val id: String = json.optString("id")
+    val name: String = json.optString("name")
+    val value: String = json.optString("value")
+    val shown: String = json.optString("shown").ifEmpty { value }
+    val locked: Boolean = json.optBoolean("locked")
+    val choices: List<Choice> = json.optJSONArray("choices").objects().map {
+        Choice(it.optString("id"), it.optString("name"), it.optString("about").ifEmpty { null })
+    }
+
+    data class Choice(val id: String, val name: String, val about: String?)
+}
+
+/** What the program says of the chat as a whole, each time it changes. */
+class ChatState internal constructor(val json: JSONObject) {
+    val phase: String = json.optString("phase", "quiet")
+    val began: Long? = json.optJSONObject("turn")?.optLong("began")
+    val doing: String? = json.optJSONObject("turn")?.optString("doing")?.ifEmpty { null }
+    val options: List<ChatOption> = json.optJSONArray("options").objects().map(::ChatOption)
+    val asks: List<String> = json.optJSONArray("asks").strings()
+    val queue: List<String> = json.optJSONArray("queue").strings()
+    /** Why the queue doesn't go by itself. */
+    val held: String? = json.optString("held").ifEmpty { null }
+    val can: Set<String> = json.optJSONArray("can").strings().toSet()
+    val used: Long? = json.optJSONObject("context")?.optLong("used")
+    val of: Long? = json.optJSONObject("context")?.optLong("of")
+    val limitUntil: Long? = json.optJSONObject("limit")?.optLong("until")
+    val limitName: String? = json.optJSONObject("limit")?.optString("name")?.ifEmpty { null }
+    val signin: Boolean = json.optBoolean("signin")
+    val form: String = json.optString("form", "chat")
+    val working get() = phase in setOf("starting", "working", "asking", "compacting", "stopping")
+
+    fun option(id: String) = options.firstOrNull { it.id == id }
+}
+
+/** Who the chat is: the program's hello. */
+class ChatHello internal constructor(json: JSONObject) {
+    val version: String = json.optString("version")
+    val chat: String = json.optString("chat")
+    val epoch: String = json.optString("epoch")
+    val agent: String = json.optString("agent")
+    val name: String = json.optString("name")
+    val folder: String = json.optString("folder")
+}
+
+/** What a batch of lines changed, for whoever draws the chat. */
+class ChatChange internal constructor(
+    /** Everything held before was dropped: another epoch. */
+    val reset: Boolean,
+    /** Items new or replaced whole, and items grown. */
+    val items: Set<String>,
+    val gone: Set<String>,
+    val state: Boolean,
+    val ready: Boolean,
+)
+
+/** An answer the program refused, in words a person can read. */
+class ChatRefusal(val words: String) : Exception(words)
+
+/** The client of one chat (CONTRACT §3), on the dispatcher of the Bridge it
+ * is opened over. It keeps the items it was told, numbered by [n] within an
+ * [epoch], and comes back after a lost connection with what it held: the
+ * program then tells only what changed. A request keeps its key until it is
+ * answered and goes again with the same key on the next connection, so the
+ * program does it once. */
+class ChatLine(
+    val terminal: Int,
+    private val app: String,
+    private val by: String,
+    private val last: Int = 40,
+) {
+    var hello: ChatHello? = null
+        private set
+    var epoch: String? = null
+        private set
+    var n = 0L
+        private set
+    var state: ChatState? = null
+        private set
+    /** Past the first part of the current connection. */
+    var ready = false
+        private set
+    /** Why this connection ended, or why the chat can't be opened. */
+    var problem: LinkException? = null
+        private set
+    /** The chat itself said so: this Terminal holds no chat, or the host is older. */
+    var refused: String? = null
+        private set
+    val connected get() = pipe != null
+
+    /** In their order (by `at`). */
+    val items: List<ChatItem> get() = order
+    fun item(id: String): ChatItem? = byId[id]
+
+    var onChange: (ChatChange) -> Unit = {}
+    var onEnd: (LinkException) -> Unit = {}
+
+    private val byId = HashMap<String, ChatItem>()
+    private val order = ArrayList<ChatItem>()
+    private var pipe: ChatPipe? = null
+    private var inbox = ByteArrayOutputStream()
+    private val waiting = LinkedHashMap<String, Pending>()
+    private var pageAsked = false
+    /** Items made whole by an answer within a batch, told with it. */
+    private val later = HashSet<String>()
+
+    private class Pending(val json: JSONObject, val answer: CompletableDeferred<JSONObject>, val then: ((JSONObject) -> Unit)? = null)
+
+    /** Requests said and not yet answered, oldest first: [send]s among them wait for a connection. */
+    val pending: List<JSONObject> get() = waiting.values.map { it.json }
+
+    /** Opens the chat over [open], which a Bridge's [Bridge.chat] is: hello
+     * first, with what this already holds; then every request still owed. */
+    fun connect(open: (ByteArray, (ByteArray) -> Unit, (LinkException) -> Unit) -> ChatPipe) {
+        pipe?.close()
+        pipe = null
+        ready = false
+        problem = null
+        inbox = ByteArrayOutputStream()
+        val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500))
+        epoch?.let { hello.put("since", JSONObject().put("epoch", it).put("n", n)) }
+        val opening = ByteArrayOutputStream()
+        opening.write(line(hello))
+        for (request in waiting.values) opening.write(line(request.json))
+        var current: ChatPipe? = null
+        current = try {
+            open(opening.toByteArray(), { bytes -> if (pipe === current) received(bytes) }, { error -> if (pipe === current) ended(error) })
+        } catch (error: LinkException) {
+            problem = error
+            throw error
+        }
+        pipe = current
+    }
+
+    /** Ends this connection; what is owed stays owed. */
+    fun close() {
+        val was = pipe ?: return
+        pipe = null
+        ready = false
+        was.close()
+    }
+
+    /** Says [request] with a key of its own unless it has one, and waits for
+     * its answer: the members besides `re` and `ok`. Kept until answered, it
+     * goes again on the next connection. */
+    suspend fun ask(request: JSONObject): JSONObject {
+        val key = request.optString("key").ifEmpty { UUID.randomUUID().toString() }
+        request.put("key", key)
+        val existing = waiting[key]
+        val pending = existing ?: Pending(request, CompletableDeferred()).also { waiting[key] = it }
+        if (existing == null) pipe?.write(line(request))
+        return pending.answer.await()
+    }
+
+    suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null) =
+        ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files)).put("when", if (now) "now" else "after")
+            .apply { if (key != null) put("key", key) })
+    suspend fun stop(hard: Boolean = false) = ask(JSONObject().put("do", "stop").apply { if (hard) put("hard", true) })
+    suspend fun answer(ask: String, choice: String, words: String? = null) =
+        ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).apply { if (!words.isNullOrBlank()) put("words", words) })
+    suspend fun answer(ask: String, answers: Map<String, List<String>>) =
+        ask(JSONObject().put("do", "answer").put("ask", ask).put("answers", JSONObject().apply {
+            for ((question, chosen) in answers) put(question, JSONArray(chosen))
+        }))
+    suspend fun option(id: String, value: String) = ask(JSONObject().put("do", "option").put("id", id).put("value", value))
+    suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
+    suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))
+    suspend fun go() = ask(JSONObject().put("do", "go"))
+    suspend fun act(id: String, action: String) = ask(JSONObject().put("do", "act").put("id", id).put("action", action))
+    suspend fun control(what: String, form: String? = null) =
+        ask(JSONObject().put("do", what).apply { if (form != null) put("form", form) })
+    suspend fun commands(): List<JSONObject> = ask(JSONObject().put("do", "commands")).optJSONArray("commands").objects()
+
+    /** The item whole: a long diff or output, or the true text after growth that didn't fit. */
+    suspend fun whole(id: String): ChatItem {
+        val item = ChatItem.of(ask(JSONObject().put("do", "item").put("id", id)).getJSONObject("item"))
+        put(item)
+        onChange(ChatChange(false, setOf(item.id), emptySet(), false, false))
+        return item
+    }
+
+    /** Up to [count] items before the first held one; false when none are left. */
+    suspend fun older(count: Int = 40): Boolean {
+        if (pageAsked) return true
+        pageAsked = true
+        try {
+            val first = order.firstOrNull()?.id
+            val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200))
+            if (first != null) request.put("before", first)
+            val answer = ask(request)
+            val got = answer.optJSONArray("items").objects().map(ChatItem::of)
+            val changed = HashSet<String>()
+            for (item in got) if (byId[item.id] == null) { put(item); changed.add(item.id) }
+            if (changed.isNotEmpty()) onChange(ChatChange(false, changed, emptySet(), false, false))
+            return answer.optBoolean("more")
+        } finally {
+            pageAsked = false
+        }
+    }
+
+    private fun line(json: JSONObject) = (json.toString() + "\n").encodeToByteArray()
+
+    private fun received(bytes: ByteArray) {
+        val lines = ArrayList<String>()
+        var start = 0
+        for (i in bytes.indices) if (bytes[i] == '\n'.code.toByte()) {
+            inbox.write(bytes, start, i - start)
+            lines.add(inbox.toString(Charsets.UTF_8.name()))
+            inbox.reset()
+            start = i + 1
+        }
+        inbox.write(bytes, start, bytes.size - start)
+        if (inbox.size() > LINE_MAX) {
+            ended(LinkException(Failure.Overflow))
+            pipe?.close()
+            return
+        }
+        if (lines.isEmpty()) return
+        val change = Batch()
+        for (text in lines) {
+            if (text.isBlank()) continue
+            val json = try { JSONObject(text) } catch (_: Exception) { continue }
+            take(json, change)
+            if (pipe == null) break
+        }
+        change.items.addAll(later)
+        later.clear()
+        if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready))
+    }
+
+    private class Batch {
+        var reset = false
+        val items = HashSet<String>()
+        val gone = HashSet<String>()
+        var state = false
+        var ready = false
+        val any get() = reset || items.isNotEmpty() || gone.isNotEmpty() || state || ready
+    }
+
+    private fun take(json: JSONObject, change: Batch) {
+        if (json.has("hello")) {
+            val hello = ChatHello(json)
+            if (hello.epoch != epoch) {
+                // Another run of numbering: what was held means nothing now.
+                byId.clear()
+                order.clear()
+                state = null
+                n = 0
+                change.reset = true
+                change.items.clear()
+                change.gone.clear()
+            }
+            this.hello = hello
+            epoch = hello.epoch
+            return
+        }
+        if (json.has("re")) {
+            val pending = waiting.remove(json.optString("re")) ?: return
+            if (json.has("error")) pending.answer.completeExceptionally(ChatRefusal(json.optString("error")))
+            else {
+                pending.then?.invoke(json)
+                pending.answer.complete(json)
+            }
+            return
+        }
+        if (json.has("error")) {
+            // This Terminal holds no chat: the program says so and ends the stream.
+            refused = json.optString("error")
+            return
+        }
+        if (json.has("n")) n = maxOf(n, json.optLong("n"))
+        json.optJSONArray("gone")?.let { gone ->
+            for (id in gone.strings()) {
+                byId.remove(id)?.let { order.remove(it) }
+                change.gone.add(id)
+                change.items.remove(id)
+            }
+        }
+        json.optJSONArray("set")?.let { set ->
+            for (item in set.objects()) {
+                val made = try { ChatItem.of(item) } catch (_: LinkException) { continue }
+                put(made)
+                change.items.add(made.id)
+                change.gone.remove(made.id)
+            }
+        }
+        json.optJSONObject("grow")?.let { grow -> grow(grow, change) }
+        json.optJSONObject("state")?.let {
+            state = ChatState(it)
+            change.state = true
+        }
+        if (json.optBoolean("ready")) {
+            ready = true
+            change.ready = true
+        }
+    }
+
+    /** Text appended where the length matches; else the item is asked for whole. */
+    private fun grow(grow: JSONObject, change: Batch) {
+        val id = grow.optString("id")
+        val item = byId[id]
+        val from = grow.optInt("from", -1)
+        val piece = grow.optString("text", grow.optString("out"))
+        val isOut = !grow.has("text") && grow.has("out")
+        val held = if (isOut) item?.out else item?.text
+        if (item == null || held == null || held.length != from) {
+            // A lost piece: the item whole says what it is now.
+            val asked = waiting.values.any { it.json.optString("do") == "item" && it.json.optString("id") == id }
+            if (!asked) {
+                val request = JSONObject().put("do", "item").put("id", id).put("key", UUID.randomUUID().toString())
+                waiting[request.getString("key")] = Pending(request, CompletableDeferred()) { answer ->
+                    val whole = ChatItem.of(answer.getJSONObject("item"))
+                    put(whole)
+                    // Told after this batch, as its own change.
+                    later.add(whole.id)
+                }
+                pipe?.write(line(request))
+            }
+            return
+        }
+        val grown = if (isOut) item.grown(out = held + piece) else item.grown(text = held + piece)
+        byId[id] = grown
+        val at = order.indexOf(item)
+        if (at >= 0) order[at] = grown else insert(grown)
+        change.items.add(id)
+    }
+
+    private fun put(item: ChatItem) {
+        byId.put(item.id, item)?.let { order.remove(it) }
+        insert(item)
+    }
+
+    /** Keeps [order] by `at`; an equal one goes after those before it. */
+    private fun insert(item: ChatItem) {
+        var low = 0
+        var high = order.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (order[mid].at <= item.at) low = mid + 1 else high = mid
+        }
+        order.add(low, item)
+    }
+
+    private fun ended(error: LinkException) {
+        pipe = null
+        ready = false
+        problem = refused?.let { LinkException(Failure.Remote, it) } ?: error
+        onEnd(problem!!)
+    }
+
+    companion object {
+        const val LINE_MAX = 4 shl 20
+    }
+}
+
+internal fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+internal fun JSONArray?.strings(): List<String> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { (opt(it) as? String) }

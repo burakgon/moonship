@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.bridge.Position
@@ -48,7 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-private class PressTarget(val state: WorkspaceState, val session: Session, val window: WindowInfo, val layout: KeyLayout) {
+internal class PressTarget(val state: WorkspaceState, val session: Session, val window: WindowInfo, val layout: KeyLayout) {
     private val link = session.host.connectionId
     private val epoch = session.inputEpoch
     private val latch = ModifierLatch()
@@ -56,7 +57,7 @@ private class PressTarget(val state: WorkspaceState, val session: Session, val w
         state.keyBarAvailable && state.host.selectedSession === session && session.history == null &&
         (session.acceptsInput || session.waitingForGrid)
 
-    private fun pulse() {
+    fun pulse() {
         if (session.host.app.settings.haptics) session.view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
@@ -108,7 +109,7 @@ private class PressTarget(val state: WorkspaceState, val session: Session, val w
 /** A scroll cancels the press. Repetition owns the original session and
  * stops immediately on a missed key, a pane change or an interrupted link. */
 @Composable
-private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifier, accent: Boolean = false) {
+private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifier, accent: Boolean = false, filled: Boolean = false) {
     val enabled = target.enabled && (item?.tool != KeyTool.ProjectFile || !target.session.raw)
     val source = remember(target, item) { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
@@ -135,8 +136,8 @@ private fun Key(target: PressTarget, item: BarKey?, modifier: Modifier = Modifie
     val action = t(R.string.bar_lock)
     val title = item?.title() ?: t(R.string.terminal_key_bar)
     val state = if (mask == 0) null else t(if (locked) R.string.bar_locked else if (selected) R.string.bar_enabled else R.string.bar_disabled)
-    val fill = if (down || marked) ink.tint.copy(alpha = 0.23f) else ink.text.copy(alpha = .1f)
-    val textColor = if (!enabled) ink.quiet.copy(alpha = 0.5f) else if (marked) ink.tint else ink.text
+    val fill = if (filled) ink.text.copy(alpha = if (down) .8f else 1f) else if (down || marked) ink.tint.copy(alpha = 0.23f) else ink.text.copy(alpha = .1f)
+    val textColor = if (!enabled) ink.quiet.copy(alpha = 0.5f) else if (filled) ink.base else if (marked) ink.tint else ink.text
     Box(
         modifier.semantics {
             contentDescription = title
@@ -202,12 +203,16 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
             val before = with(density) { ((gap?.left ?: 0) - left).toDp() - 3.dp }
             val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
             val split = gap != null && before >= 140.dp && maxWidth - after >= 140.dp
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (session.arrows) ArrowKeys(target, session, if (split) before to after else null)
+            else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (split) {
                     KeyBand(target, primary, "left", Modifier.width(before - 10.dp))
                     Spacer(Modifier.width(after - before))
                     KeyBand(target, secondary, "right", Modifier.weight(1f))
                 } else KeyBand(target, primary + secondary, "all", Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                // Always in sight, whatever is in the row beside it.
+                DirectionKey(target) { if (target.enabled) { target.pulse(); session.arrows = true } }
                 Spacer(Modifier.width(6.dp))
                 Box {
                     ShelfButton(S.Plus, t(R.string.key_more), Modifier.testTag("terminal-more"), enabled = target.enabled) { more = true }
@@ -235,6 +240,32 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                 }
             }
             SideEffect { session.previousKeys = layout }
+        }
+    }
+}
+
+/** A tap in the middle of the direction key opens keys of full size, with Return beside them: a question asked with
+ * a list is answered with the keyboard down. [hinge] keeps them off a fold's middle. */
+@Composable
+private fun ArrowKeys(target: PressTarget, session: Session, hinge: Pair<Dp, Dp>?) {
+    val height = 38.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    @Composable fun RowScope.keys(codes: List<Int>) {
+        for (code in codes) Key(target, BarKey.find("key-$code"), Modifier.weight(1f).height(height).testTag("arrow-key-$code"),
+            filled = code == TerminalKey.ENTER)
+    }
+    @Composable fun close() = ShelfButton(S.Back, t(R.string.arrow_keys_close), Modifier.testTag("close-arrow-keys"), enabled = true) {
+        session.arrows = false
+    }
+    if (hinge != null) Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(hinge.first - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            close(); keys(listOf(TerminalKey.LEFT, TerminalKey.UP))
+        }
+        Spacer(Modifier.width(hinge.second - hinge.first))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys(listOf(TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER)) }
+    } else Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            close(); keys(listOf(TerminalKey.LEFT, TerminalKey.UP, TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER))
         }
     }
 }
