@@ -285,11 +285,13 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
     let mut said = Vec::new();
     let mut seen: std::collections::HashMap<sys::Pid, u64> = std::collections::HashMap::new();
     let mut buffer = [0u8; 64];
-    note(group, &mut seen);
+    // The agent as it is now: a later process given its number is not it.
+    let leader = sys::process(group).map(|p| p.started);
+    note(group, leader, &mut seen);
     loop {
         match program.read(&mut buffer) {
             Ok(0) => {
-                note(group, &mut seen);
+                note(group, leader, &mut seen);
                 break;
             }
             Ok(n) => {
@@ -301,14 +303,14 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
                             let _ = program.set_read_timeout(Some(Duration::from_millis(500)));
                         }
                         b'Q' => {
-                            note(group, &mut seen);
+                            note(group, leader, &mut seen);
                             let _ = program.set_read_timeout(None);
                         }
                         _ => said.push(byte),
                     }
                 }
             }
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => note(group, &mut seen),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => note(group, leader, &mut seen),
             Err(_) => break,
         }
     }
@@ -343,30 +345,26 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
 /// Notes the agent and every process descending from it or from one noted,
 /// with when it started, which tells it from a later one given its number:
 /// the kernel is asked for the children of each, never for every process.
-fn note(group: sys::Pid, seen: &mut std::collections::HashMap<sys::Pid, u64>) {
-    note_with(group, seen, |pid| sys::process(pid).map(|p| p.started), sys::children);
+fn note(group: sys::Pid, leader: Option<u64>, seen: &mut std::collections::HashMap<sys::Pid, u64>) {
+    note_with((group, leader), seen, |pid| sys::process(pid).map(|p| p.started), sys::children);
 }
 
 /// As `note`, with how a process's start and children are found. A number
 /// noted is walked on from only while it names the very process noted; one
 /// that names another by now is forgotten, so that a stranger's children
-/// are never taken for the agent's.
+/// are never taken for the agent's. The agent itself is known by the start
+/// the guard saw when it began (`leader`), and by nothing else.
 fn note_with(
-    group: sys::Pid,
+    (group, leader): (sys::Pid, Option<u64>),
     seen: &mut std::collections::HashMap<sys::Pid, u64>,
     started: impl Fn(sys::Pid) -> Option<u64>,
     children: impl Fn(sys::Pid) -> Vec<sys::Pid>,
 ) {
     seen.retain(|&pid, &mut at| started(pid) == Some(at));
-    let mut asked: Vec<sys::Pid> = seen.keys().copied().collect();
-    // The agent itself is noted once, at the first look; from then on it is
-    // one noted like any other.
-    if seen.is_empty()
-        && let Some(at) = started(group)
-    {
+    if let Some(at) = leader.filter(|&at| started(group) == Some(at)) {
         seen.insert(group, at);
-        asked.push(group);
     }
+    let mut asked: Vec<sys::Pid> = seen.keys().copied().collect();
     asked.sort_unstable();
     let mut at = 0;
     while at < asked.len() && asked.len() < 4096 {
@@ -457,11 +455,24 @@ mod tests {
             _ => None,
         };
         let children = |pid| if pid == 20 { vec![30] } else { Vec::new() };
-        note_with(10, &mut seen, started, children);
+        note_with((10, Some(1)), &mut seen, started, children);
         assert_eq!(seen, [(10, 1)].into());
+        // The agent itself ended, and its number names a stranger with a
+        // child of its own: nothing is noted, not even after nothing was.
+        let mut seen: HashMap<sys::Pid, u64> = [(10, 1)].into();
+        let stranger = |pid| match pid {
+            10 => Some(9),
+            30 => Some(10),
+            _ => None,
+        };
+        let theirs = |pid| if pid == 10 { vec![30] } else { Vec::new() };
+        note_with((10, Some(1)), &mut seen, stranger, theirs);
+        assert!(seen.is_empty(), "{seen:?}");
+        note_with((10, Some(1)), &mut seen, stranger, theirs);
+        assert!(seen.is_empty(), "{seen:?}");
         // A first look notes the agent and what it started.
         let mut first = HashMap::new();
-        note_with(40, &mut first, |pid| (pid == 40 || pid == 41).then_some(3), |pid| if pid == 40 { vec![41] } else { Vec::new() });
+        note_with((40, Some(3)), &mut first, |pid| (pid == 40 || pid == 41).then_some(3), |pid| if pid == 40 { vec![41] } else { Vec::new() });
         assert_eq!(first, [(40, 3), (41, 3)].into());
     }
 

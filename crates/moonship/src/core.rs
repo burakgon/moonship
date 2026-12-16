@@ -423,6 +423,7 @@ impl Core {
             return;
         }
         let top = t.pid;
+        let chats = self.layout.chats();
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
             // told before.
@@ -446,8 +447,9 @@ impl Core {
         if changed {
             self.memory_changed = true;
             self.restore_changed = true;
-            // A chat says it is one in its report: the Sidebar tells.
-            self.layout_changed = true;
+            // A chat says it is one in its report: the Sidebar tells, and
+            // only then.
+            self.layout_changed |= self.layout.chats() != chats;
         }
     }
 
@@ -506,10 +508,11 @@ impl Core {
                 self.keep_layout();
             }
         }
+        let chats = self.layout.chats();
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
-            self.layout_changed = true;
+            self.layout_changed |= self.layout.chats() != chats;
         }
     }
 
@@ -2267,12 +2270,26 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
         .or_else(|| records.last())
 }
 
+/// Whether a title only repeats what every client knows of a Terminal: who
+/// is at this computer, its name and the folder, "ada@studio: ~/orbit", as
+/// the shells of most systems are set up to say. The same words of another
+/// computer tell where a Terminal went.
+fn only_tells_the_place(title: &str, user: &str, host: &str) -> bool {
+    let short = host.split('.').next().unwrap_or_default();
+    let Some((who, at)) = title.split_once('@') else { return false };
+    let Some((there, folder)) = at.split_once(':') else { return false };
+    !user.is_empty() && !short.is_empty() && who == user && (there.eq_ignore_ascii_case(short) || there.eq_ignore_ascii_case(host)) && folder.trim_start().starts_with(['~', '/'])
+}
+
 /// What the Sidebar shows of a Terminal.
 fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let agent = agent(id, t, layout);
     let (status, kind, app, message, inferred) =
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
-    let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
+    let (mut title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
+    if title.contains('@') && only_tells_the_place(&title, &std::env::var("USER").unwrap_or_default(), &sys::host_name().unwrap_or_default()) {
+        title.clear();
+    }
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);

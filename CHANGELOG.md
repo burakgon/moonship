@@ -1,5 +1,27 @@
 # Moonship release notes
 
+## 0.17.1 · 2026-12-16
+
+### On the iPhone and iPad
+
+- On an open iPhone Duo the list stays at the left, also when a split is in front.
+- Files opens your project’s files again, and a file opens as a tab.
+- Return is back on the bar above the keyboard, so a question with choices can be answered with the keyboard down.
+- Swipe from the left edge to go back, also from over the terminal.
+- ⌘W closes what is in front: a file before the terminal behind it, and also right after a new tab or an Undo.
+
+### On Linux
+
+- Web pages load on desktops that open no key ring, such as Sway and i3. The first page could stay blank there.
+- The title bar keeps the color of your theme when the first page opens.
+- Parts of the browser that end no longer do so as a crash.
+
+### Everywhere
+
+- Press ⌘N as soon as the window opens. The card comes when your projects are known. The key could do nothing in that first moment.
+- A review you open right after the start, or on a slow computer, stays open.
+- Shells that put your user name and computer into their title no longer fill the list with it. Their rows show the folder.
+
 ## 0.17.0 · 2026-12-16
 
 ### One window, made anew

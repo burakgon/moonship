@@ -44,7 +44,20 @@ fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_l
     let turn = quiet(&mut client);
     assert!(log(&ms).contains(r#"answer {"outcome":{"optionId":"allow","outcome":"selected"}}"#), "{}", log(&ms));
     assert!(turn.contains(r#""title":"Ran""#) && turn.contains("bench ok"), "{turn}");
-    assert!(turn.contains(r#""diff":"--- a/src/a.rs\n+++ b/src/a.rs\n-a\n+b\n+c\n""#), "{turn}");
+    assert!(turn.contains(r#""diff":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n-a\n+b\n+c\n""#), "{turn}");
+    // Whole: what the agent gives of a card goes as it is, and where it
+    // names a command only in a title, the card says that is all.
+    assert!(!card.contains("partial"), "{card}");
+    send(&mut client, "titled");
+    let titled = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(titled.contains(r#""code":"cargo bench --quick""#) && titled.contains(r#""partial":"The agent does not say more.""#), "{titled}");
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(&titled, "id").unwrap()));
+    quiet(&mut client);
+    send(&mut client, "edits");
+    let edits = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(edits.contains(r#""code":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n""#) && !edits.contains("partial"), "{edits}");
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(&edits, "id").unwrap()));
+    quiet(&mut client);
     // A stop while a card waits: the card is answered cancelled, the turn
     // ends when the agent says so.
     send(&mut client, "wait for it");

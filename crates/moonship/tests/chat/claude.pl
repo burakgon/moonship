@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
@@ -326,8 +327,8 @@ while (defined(my $in = take())) {
         if ($sub eq 'initialize') {
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
-                models => [{ value => 'default', displayName => 'Default (recommended)', description => 'Opus 5.5', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
-                           { value => 'haiku', displayName => 'Haiku 4.5', description => 'The fastest', supportedEffortLevels => ['low', 'high'] }],
+                models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
+                           { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => 'default', pid => $$ } } });
         } else {
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });

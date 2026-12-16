@@ -5,6 +5,7 @@ use super::*;
 use crate::app::changes::Origin;
 use crate::app::files::{Files, Outcome};
 use crate::app::menus::Reach;
+use crate::app::projects::Projects;
 use crate::app::sidebar::documents::{Action, Document};
 
 const MENU: isize = 1 << 20;
@@ -143,7 +144,22 @@ impl Viewer {
             .and_then(|f| entry(f, false))
     }
 
+    /// Until a computer has told its workspaces a row stands for each
+    /// folder its Terminals are in. A review opened on one goes on with the
+    /// workspace it turns out to be.
+    pub(super) fn settle_reviews(&mut self) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
+        for review in self.changes.iter_mut().chain(&mut self.editors.reviews) {
+            if Projects::stands_in(&review.home.workspace) && review.connection.same(&self.connection)
+                && let Some(home) = Home::of(bar, review.home.terminal, self.shipping.older())
+            {
+                review.home = home;
+            }
+        }
+    }
+
     pub(super) fn sync_document_tabs(&mut self, view: View) {
+        self.settle_reviews();
         let Some(bar) = &mut self.bar else { return };
         self.editors
             .reviews

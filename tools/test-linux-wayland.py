@@ -47,10 +47,10 @@ def run(cli, base):
         try:
             for _ in range(100):
                 scene = ask("describe")
-                if "machine lab " in scene and "pane " in scene:
+                if "computer lab " in scene and "pane " in scene:
                     break
                 time.sleep(.05)
-            assert "machine lab " in scene and "pane " in scene, scene
+            assert "computer lab " in scene and "pane " in scene, scene
             if shutil.which("kscreen-doctor"):
                 # Always operate on our private compositor, never the desktop.
                 outputs = sp.check_output(["kscreen-doctor", "-o"], env=env, text=True, timeout=8)
@@ -75,14 +75,14 @@ def run(cli, base):
                 print("Fractional scaling while moving between screen densities passed.")
             ask("commit Wayland")
             ask("computers")
-            assert "computer lab " in ask("describe")
+            assert "computers-row lab " in ask("describe")
             png = base / "map.png"
             ask(f"frame {png}")
             assert png.stat().st_size > 4096
             assert "Wayland" in ms("read", ident)
             print("quit", file=ui.stdin, flush=True)
             assert ui.wait(timeout=5) == 0
-            print("KWin Wayland window, terminal input, Sidebar and Computers frame passed.")
+            print("KWin Wayland window, terminal input, the list and the card of the computers passed.")
         finally:
             if ui.poll() is None:
                 ui.terminate()

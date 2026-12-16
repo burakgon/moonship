@@ -330,6 +330,7 @@ private final class GridPan: UIPanGestureRecognizer {
 }
 
 final class GridView: UIView {
+    private let scroll = GridPan()
     private weak var terminal: Terminal?
     let input = TerminalInput()
     var openURL: ((URL) -> Void)?
@@ -376,7 +377,7 @@ final class GridView: UIView {
         addGestureRecognizer(tap)
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
         addGestureRecognizer(pinch)
-        let scroll = GridPan(target: self, action: #selector(scrolled))
+        scroll.addTarget(self, action: #selector(scrolled))
         scroll.maximumNumberOfTouches = 1
         scroll.allowedScrollTypesMask = .all
         addGestureRecognizer(scroll)
@@ -486,7 +487,23 @@ final class GridView: UIView {
         super.willMove(toWindow: newWindow)
     }
 
+    /// The back swipe from the screen's edge comes first: the terminal's
+    /// pan waits until it fails, which it does at once away from the edge.
+    private func yieldToBackSwipe() {
+        var next = self.next
+        while let responder = next {
+            if let navigation = responder as? UINavigationController,
+                let back = navigation.interactivePopGestureRecognizer
+            {
+                scroll.require(toFail: back)
+                return
+            }
+            next = responder.next
+        }
+    }
+
     override func didMoveToWindow() {
+        if window != nil { yieldToBackSwipe() }
         super.didMoveToWindow()
         applyKeyboard()
     }
