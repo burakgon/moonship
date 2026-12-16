@@ -411,6 +411,8 @@ pub struct Bar {
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
+    /// Whether it lists another computer, which does not tell its home.
+    pub away: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -460,6 +462,7 @@ impl Bar {
             pointer: None,
             spin: 0,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
+            away: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -686,6 +689,11 @@ impl Bar {
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
+    }
+
+    /// Where a button of the strip is.
+    pub fn place_of(&self, button: Button) -> Option<Rect> {
+        self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
     }
 
     /// Where a Pane of a Split is closed, at the end of the line over it.
@@ -1039,7 +1047,8 @@ impl Bar {
     }
 
     pub fn abbreviate(&self, path: &str) -> String {
-        std::path::Path::new(path).strip_prefix(&self.home).ok().filter(|_| !self.home.is_empty()).map_or_else(
+        let home = if self.away { home_of(path) } else { &self.home };
+        std::path::Path::new(path).strip_prefix(home).ok().filter(|_| !home.is_empty()).map_or_else(
             || path.to_owned(),
             |tail| if tail.as_os_str().is_empty() { "~".into() } else { format!("~/{}", tail.display()) },
         )
@@ -1612,9 +1621,10 @@ impl Bar {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())
     }
 
-    /// Whether an Agent's Status was guessed, not reported.
+    /// Whether an Agent's Status was guessed, not reported. A question seen
+    /// on its screen is as good as its word.
     pub fn guessed(&self, id: u32) -> bool {
-        self.agent(id).is_some_and(|facts| facts.inferred)
+        self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION)
     }
 
     /// What an Agent last said.
@@ -1744,6 +1754,8 @@ impl Bar {
         if self.narrow() && self.peeking {
             let rect = Rect { x: 0, y: 0, width: self.side(), height: self.size.1 as i32 };
             let soft = self.px(24.) as u16;
+            let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
+            marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
             marks.push(Mark::Shadow { x: 0, y: 0, width: rect.width as u16, height: rect.height as u16, radius: 0, soft, color: [0, 0, 0, 0x60] });
             marks.push(filled(rect, 0., self.scale, tint(c.window, 255)));
             self.list_marks(theme, &mut marks);
@@ -1834,6 +1846,17 @@ impl Bar {
         }
         text
     }
+}
+
+/// Where the home folder of `path` most likely is, on a computer that does
+/// not tell it.
+fn home_of(path: &str) -> &str {
+    let deep = match path.split('/').nth(1) {
+        Some("root") => 2,
+        Some("Users" | "home") if path.split('/').nth(2).is_some_and(|name| !name.is_empty() && name != "Shared") => 3,
+        _ => return "",
+    };
+    path.match_indices('/').nth(deep - 1).map_or(path, |(end, _)| &path[..end])
 }
 
 /// The card everything is worked on in: a hairline edge, then its face, of

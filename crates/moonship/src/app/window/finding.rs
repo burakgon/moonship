@@ -49,6 +49,8 @@ impl Viewer {
                     self.put_search_away(view);
                     return true;
                 }
+                // A history is never emptied out of sight.
+                Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                 Some(_) => {
                     self.put_search_away(view);
@@ -64,6 +66,7 @@ impl Viewer {
             let servers = self.read_servers(view);
             self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
         }
+        self.copy_told(view, event);
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.put_search_away(view),

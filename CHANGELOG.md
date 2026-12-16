@@ -1,5 +1,47 @@
 # Moonship release notes
 
+## 0.17.0 · 2026-12-16
+
+### One window, made anew
+
+- Every computer and its workspaces are in one list at the left. Each row says what its agent last told you. An agent that waits for you is amber. Press ⌘J to go to the next one.
+- The row of icons, the status bar, the strip of waiting agents and the inspector are gone. What you work on has the room.
+- The tabs of the workspace in front stand over the terminal. Its + opens a terminal, an agent or the browser.
+- Right-click a row, a tab or a heading for what can be done with it. Double-click a name to change it where it stands.
+
+### Say what you want done
+
+- Choose New workspace or press ⌘N, write the task and press Return. The agent starts on a branch of its own with your words as its first message. The workspace takes its name from them.
+- The card closes at once. Start several and go on with your work while the rows say Starting….
+- The project, the agent and the starting point are chosen already. Change them on the card. A new branch starts from the latest commit on your Git server.
+- If something goes wrong, the row tells you why. Choose it and the card comes back with everything you wrote.
+
+### See what changed and ship it
+
+- Changes is beside the terminal. It shows the files and one button with the next step, such as Commit 4 files, Push 2 commits or Open pull request.
+- Commit exactly the files you tick. Open a pull request with its title and text filled in from your commits. You need the GitHub command line tool, gh, for that.
+- Choose Delete when the work is merged. Moonship removes the folder and the branch it made. It keeps a branch with commits that are nowhere else, and it puts uncommitted files in Git’s stash.
+
+### Find everything in one place
+
+- Press ⌘P to search workspaces, tabs, files, commands and development servers on every connected computer.
+
+### Safer and calmer
+
+- Every question that could lose work looks the same, tells you what would be lost and never takes Return alone for a yes.
+- When a computer disconnects, its last screen stays in view with a button to connect again.
+- What you type while a terminal is still opening goes to that terminal and never to the one before it.
+
+### Left out
+
+- Bots, the Board and GitHub Tasks are gone. They weren’t good enough. Your workspaces, branches and issues stay as they are. If you had bots, a copy of their settings is kept beside Moonship’s saved projects.
+
+### Updating
+
+- Your terminals keep running and your projects stay in the list.
+- Update your other computers and your phone too. Moonship 0.17 on iPhone, iPad and Android has the same list and the same way to start, answer and ship.
+- A computer that still runs 0.16 shows its workspaces and terminals. Tasks, the latest commit, pull requests and Delete need 0.17 there.
+
 ## 0.16.0 · 2026-12-16
 
 ### Start a task from one button

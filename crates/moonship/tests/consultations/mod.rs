@@ -138,7 +138,7 @@ fn busy_messages_wait_in_order_and_keep_their_receipts_through_a_crash_and_an_up
     let second = ms.ok(&["ask", "--async", "--parent", &parent, &target, "second"]);
     let second = second.trim();
     let status = ms.ok(&["status"]);
-    assert!(status.contains("Ask · Working · 1 queued"), "{status}");
+    assert!(status.contains("\tworking\t") && status.contains("first · 1 queued"), "{status}");
     let waiting = ms.run(&["answer", second, "--json", "--timeout", "0"]);
     assert_eq!(waiting.status.code(), Some(2));
     assert!(String::from_utf8(waiting.stdout).unwrap().contains(r#""state":"queued""#));
@@ -737,7 +737,8 @@ fn helper_reports_its_draft_mode_and_stops_with_ctrl_c_without_losing_the_conver
     ms.wait_for_screen(&helper, |lines| lines.iter().any(|s| s.contains("Done · Turn 2")));
     let after = facts_line(&ms, &helper);
     assert!(after.contains(&format!("Pi @{helper} · Ask")), "{after}");
-    assert!(ms.ok(&["status"]).contains("Task · Done · Turn 2"));
+    let says = ms.ok(&["status"]);
+    assert!(!says.contains("Turn 2") && !says.contains("Task ·"), "{says}");
     assert!(ms.ok(&["read", &helper]).contains("Verify changes and tests"));
 }
 

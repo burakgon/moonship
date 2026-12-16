@@ -1,5 +1,5 @@
-//! The keys every text on this system answers: a file, a message and a
-//! field edit alike. A Terminal and the menus keep theirs.
+//! The keys every text on this system answers: a file, a task and a field
+//! edit alike. A Terminal and the menus keep theirs.
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -212,10 +212,17 @@ fn start_with(host: &Client, text: &str) -> App {
     std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.scene().contains("explorer-file notes.txt "));
+    app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     until(|| app.scene().contains("files-lines "));
     app
+}
+
+/// Opens the card for a new workspace over the file, where a task is
+/// written in as many lines as it takes.
+fn write_a_task(app: &mut App) {
+    app.ask("command 81");
+    see(app, "new-words field ");
 }
 
 #[test]
@@ -227,14 +234,12 @@ fn a_file_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn a_message_answers_the_keys_text_has_everywhere() {
+fn a_task_answers_the_keys_text_has_everywhere() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, if cfg!(target_os = "macos") { COMMAND } else { CONTROL }, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    check(&mut app, "in a message", &TEXT, AT, EVERYWHERE);
-    check(&mut app, "in a message", &TEXT, AT, KEYS);
+    write_a_task(&mut app);
+    check(&mut app, "in a task", &TEXT, AT, EVERYWHERE);
+    check(&mut app, "in a task", &TEXT, AT, KEYS);
 }
 
 #[test]
@@ -285,12 +290,12 @@ fn finding_in_a_terminal_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn quick_open_answers_the_keys_text_has_everywhere() {
+fn search_answers_the_keys_text_has_everywhere() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 25");
-    until(|| app.scene().contains("switcher card "));
-    check(&mut app, "Quick open", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+    see(&mut app, "picker card ");
+    check(&mut app, "Search", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
 /// Selects to the start of a line of text, with a key that only text has:
@@ -298,9 +303,9 @@ fn quick_open_answers_the_keys_text_has_everywhere() {
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
 const ESCAPE: Press = (0x35, "\u{1b}");
 
-/// What the window shows, without the Terminals' rows, which say the time.
+/// What the window shows, a line for each thing.
 fn shown(app: &mut App) -> Vec<String> {
-    app.scene().lines().filter(|l| !l.starts_with("row ")).map(str::to_owned).collect()
+    app.scene().lines().map(str::to_owned).collect()
 }
 
 #[test]
@@ -313,13 +318,9 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
     // Each: the command that opens it, then what is clicked in it.
     for (tool, command, clicked) in [
         ("the tree", 0, "explorer find"),
-        ("the board", 76, "board query"),
-        ("Agents", 70, ""),
-        ("a new task", 73, ""),
-        ("Workspaces", 68, ""),
-        ("a new workspace", 68, "workspace new"),
+        ("a new workspace", 81, ""),
         ("a new computer", 62, "add computer"),
-        ("Open File", 72, ""),
+        ("Search", 25, ""),
         ("a review", 67, "change search"),
     ] {
         if command != 0 {
@@ -328,11 +329,6 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
         if !clicked.is_empty() {
             until(|| app.scene().lines().any(|l| l.starts_with(&format!("{clicked} "))));
             app.click(clicked);
-        }
-        if tool == "a new workspace" {
-            // It suggests a name, all of it selected.
-            until(|| app.scene().contains("workspace-title Workspace 1\n"));
-            press(&mut app, 0, BACKSPACE);
         }
         // Until what it read has arrived.
         let mut empty = Vec::new();
@@ -397,21 +393,6 @@ fn a_terminal_keeps_its_keys_beside_a_file() {
     }
 }
 
-/// ⌃N and ⌃P go through a list as they go through lines.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_list_that_text_filters_is_gone_through_from_its_field() {
-    let host = Client::new();
-    let mut app = start(&host);
-    app.ask("command 72");
-    until(|| app.scene().contains("file pick 0 "));
-    app.ask("commit txt");
-    until(|| app.scene().contains("file pick 1 ") && !app.scene().contains("file pick 2 "));
-    press(&mut app, CONTROL, (0x2d, "n"));
-    press(&mut app, 0, RETURN);
-    until(|| app.scene().contains("file-tab plan.txt "));
-}
-
 /// Command on a Mac, Control on Linux.
 const PRIMARY: usize = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
 const UNDO: Press = (0x06, "z");
@@ -469,9 +450,7 @@ fn an_undo_takes_back_a_word_or_all_that_delete_took() {
     let host = Client::new();
     let mut app = start(&host);
     a_word_is_one_undo(&mut app);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     a_word_is_one_undo(&mut app);
 }
 
@@ -530,19 +509,15 @@ fn deleting_from_the_edge_of_a_line_joins_it_to_the_next() {
     if cfg!(target_os = "macos") {
         joins(&mut app, "in a file");
     }
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    joins(&mut app, "in a message");
+    write_a_task(&mut app);
+    joins(&mut app, "in a task");
 }
 
 #[test]
-fn a_long_message_is_gone_through_by_the_rows_it_shows() {
+fn a_long_task_is_gone_through_by_the_rows_it_shows() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     let words = "orbit ".repeat(60);
     app.ask("select-all");
     app.ask(&format!("commit {words}end"));
@@ -571,15 +546,13 @@ fn a_long_message_is_gone_through_by_the_rows_it_shows() {
 }
 
 #[test]
-fn three_clicks_select_a_paragraph_of_a_message() {
+fn three_clicks_select_a_paragraph_of_a_task() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     write(&mut app, &TEXT, 0);
     // On its first line, at two pixels to a point.
-    let [x, y, ..] = rect_of(&app.scene(), "composer field ");
+    let [x, y, ..] = rect_of(&app.scene(), "new-words field ");
     let (x, y) = (x + 60, y + 40);
     for clicks in 1..=3 {
         app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
@@ -604,25 +577,28 @@ fn a_name_is_clicked_and_dragged_in() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 44");
-    until(|| app.scene().contains("rename card "));
+    see(&mut app, "rename card ");
     app.ask("select-all");
     app.ask("commit alpha beta gamma");
-    // Far right of the text is its end, and its first letters its start.
-    let field = 120;
-    click_in(&mut app, "rename card ", (36, field), 1);
+    // The field stands where the name does. Right of the text is its end,
+    // and before its first letter its start.
+    let [x, y, width, height] = rect_of(&app.scene(), "rename card ");
+    let middle = height / 2;
+    click_in(&mut app, "rename card ", (4, middle), 1);
     assert_eq!(said_in(&app.scene(), "rename card "), "|alpha beta gamma");
-    click_in(&mut app, "rename card ", (900, field), 1);
+    click_in(&mut app, "rename card ", (width - 4, middle), 1);
     assert_eq!(said_in(&app.scene(), "rename card "), "alpha beta gamma|");
-    click_in(&mut app, "rename card ", (60, field), 2);
+    click_in(&mut app, "rename card ", (30, middle), 2);
     assert_eq!(said_in(&app.scene(), "rename card "), "[alpha] beta gamma");
-    let [x, y, ..] = rect_of(&app.scene(), "rename card ");
-    app.ask(&format!("mouse down 0 {} {} 1", x + 36, y + field));
+    app.ask(&format!("mouse down 0 {} {} 1", x + 4, y + middle));
     app.ask(&format!("mouse drag 0 {} {} 1", x + 900, y + 400));
     app.ask(&format!("mouse up 0 {} {} 1", x + 900, y + 400));
     assert_eq!(said_in(&app.scene(), "rename card "), "[alpha beta gamma]");
-    // A click beside the card puts it away; the drag that ended there did not.
+    // A click elsewhere keeps the name; the drag that ended there did not
+    // put the field away.
     app.ask("click 4 600");
     until(|| !app.scene().contains("rename card "));
+    until(|| app.scene().lines().any(|line| line.starts_with("tab 1 ") && line.ends_with(" alpha beta gamma")));
 }
 
 #[test]
@@ -706,17 +682,13 @@ fn a_search_in_copy_mode_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
+fn a_list_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 57");
-    until(|| app.scene().contains("switcher card "));
-    let says = |app: &mut App| said_in(&app.scene(), "switcher card ");
-    let chosen = |app: &mut App| {
-        let scene = app.scene();
-        let row = scene.lines().find(|line| line.starts_with("choice ") && line.ends_with(" chosen")).unwrap();
-        row.split(' ').nth(1).unwrap().to_string()
-    };
+    see(&mut app, "picker card ");
+    let says = |app: &mut App| said_in(&app.scene(), "picker card ");
+    let chosen = |app: &mut App| app.picks().into_iter().find_map(|row| row.strip_prefix('*').map(str::to_owned)).unwrap();
     // Goes to an end of the rows, where a step further changes nothing.
     let goes = |app: &mut App, (held, key): (usize, Press), further: Press| {
         let before = chosen(app);
@@ -745,6 +717,13 @@ fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     press(&mut app, 0, RIGHT);
     assert_eq!((says(&mut app), chosen(&mut app)), ("t|e".into(), second.clone()));
     assert_ne!(second, first);
+    // On a Mac ⌃N and ⌃P go through a list as they go through lines.
+    if cfg!(target_os = "macos") {
+        press(&mut app, CONTROL, (0x23, "p"));
+        assert_eq!(chosen(&mut app), first);
+        press(&mut app, CONTROL, (0x2d, "n"));
+        assert_eq!(chosen(&mut app), second);
+    }
     press(&mut app, 0, BACKSPACE);
     assert_eq!(says(&mut app), "|e");
     let first = chosen(&mut app);
@@ -755,21 +734,22 @@ fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
     app.ask("select-all");
     assert_eq!(says(&mut app), "[e]");
     app.ask("commit new term");
-    click_in(&mut app, "switcher card ", (37, 40), 1);
+    click_in(&mut app, "picker card ", (94, 54), 1);
     assert_eq!(says(&mut app), "|new term");
-    click_in(&mut app, "switcher card ", (50, 40), 2);
+    click_in(&mut app, "picker card ", (104, 54), 2);
     assert_eq!(says(&mut app), "[new] term");
     assert_eq!(copied(&mut app), "new");
     app.ask("commit open");
     assert_eq!(says(&mut app), "open| term");
     // A drag that ends over a row does not run it.
-    let [x, y, ..] = rect_of(&app.scene(), "switcher card ");
-    app.ask(&format!("mouse down 0 {} {} 1", x + 37, y + 40));
-    app.ask(&format!("mouse drag 0 {} {} 1", x + 600, y + 140));
-    app.ask(&format!("mouse up 0 {} {} 1", x + 600, y + 140));
+    let [x, y, ..] = rect_of(&app.scene(), "picker card ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 94, y + 54));
+    app.ask(&format!("mouse drag 0 {} {} 1", x + 600, y + 160));
+    app.ask(&format!("mouse up 0 {} {} 1", x + 600, y + 160));
     assert_eq!(says(&mut app), "[open term]");
     press(&mut app, 0, ESCAPE);
-    assert!(!app.scene().contains("switcher card "));
+    press(&mut app, 0, ESCAPE);
+    assert!(!app.scene().contains("picker card "));
 }
 
 /// Writes a text, cuts it and writes another: the one cut is what Copy
@@ -791,7 +771,7 @@ fn cuts(app: &mut App, place: &str) {
 }
 
 #[test]
-fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_message() {
+fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_task() {
     let host = Client::new();
     let mut app = start(&host);
     cuts(&mut app, "a file");
@@ -811,10 +791,8 @@ fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_message() {
             press(&mut app, 0, ESCAPE);
         }
     }
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    cuts(&mut app, "a message");
+    write_a_task(&mut app);
+    cuts(&mut app, "a task");
 }
 
 #[test]
@@ -824,7 +802,7 @@ fn cut_takes_what_is_selected_out_of_every_card() {
     for (place, command, shows) in [
         ("finding in a terminal", 8, "find bar "),
         ("a name", 44, "rename card "),
-        ("Quick open", 25, "switcher card "),
+        ("Search", 25, "picker card "),
         ("a setting", 1, "setting command "),
     ] {
         app.ask(&format!("command {command}"));
@@ -834,6 +812,9 @@ fn cut_takes_what_is_selected_out_of_every_card() {
             until(|| app.scene().contains("field command "));
         }
         cuts(&mut app, place);
-        press(&mut app, 0, ESCAPE);
+        // Search is cleared by the first Escape.
+        for _ in 0..if place == "Search" { 2 } else { 1 } {
+            press(&mut app, 0, ESCAPE);
+        }
     }
 }

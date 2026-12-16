@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::{
     folders::{self, Folders},
-    new_workspace::{self, Change, NewWorkspace, Source},
+    new_workspace::{self, Change, NewWorkspace, Place, Source},
     projects::{self, Workspace},
     starts::{News, Start},
 };
@@ -81,7 +81,10 @@ impl Viewer {
 
     fn compose(&mut self, view: View, source: Source, here: bool) {
         let Some(bar) = &self.bar else { return };
-        if self.connection.stale() || self.connection.retired() || !bar.projects.ready {
+        // On a computer that was lost the card says so, and what is written
+        // on it can be started once that is back.
+        let waits = self.connection.stale() && !self.connection.disconnected();
+        if waits || self.connection.retired() || !bar.projects.ready {
             return;
         }
         let words = std::mem::take(&mut self.starting.draft);
@@ -170,6 +173,13 @@ impl Viewer {
         }
     }
 
+    /// Tells the control channel what a Copy left on the pasteboard.
+    pub(super) fn copy_told(&mut self, view: View, event: &Event) {
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+    }
+
     /// The card, or the folders over it, get every event that is for what
     /// is in front.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
@@ -199,6 +209,8 @@ impl Viewer {
                     },
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
                     Some(Command::CloseTerminal) => {}
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(_) => {
                         self.starting.folders = None;
@@ -212,7 +224,9 @@ impl Viewer {
             _ => return false,
         }
         if let Some(folders) = &mut self.starting.folders {
-            match folders.input(view, event, size, scale) {
+            let outcome = folders.input(view, event, size, scale);
+            self.copy_told(view, event);
+            match outcome {
                 folders::Outcome::Stay => {}
                 folders::Outcome::Close => {
                     self.starting.folders = None;
@@ -224,6 +238,8 @@ impl Viewer {
         }
         let Some(card) = &mut self.starting.card else { return true };
         let outcome = card.input(view, event, size, scale);
+        self.copy_told(view, event);
+        let Some(card) = &mut self.starting.card else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
         {
@@ -240,8 +256,23 @@ impl Viewer {
 
     fn start_card(&mut self, view: View) {
         let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
+        let order = card.order();
+        // Without a word to tell it by, work in the project's folder is a
+        // tab of the row that folder has.
+        if order.place == Place::Folder
+            && order.words.trim().is_empty()
+            && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
+        {
+            native::set_pointer(Pointer::Arrow);
+            view.tool_tip(None);
+            view.request_frame();
+            return match agents::Agent::named(&order.agent) {
+                Some(agent) => self.open_agent_in(view, Some(ws), agent),
+                None => self.open_workspace_tab(view, ws.id),
+            };
+        }
         self.starting.count += 1;
-        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, card.order());
+        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, order);
         let name = start.name();
         self.starting.starts.push(start);
         self.await_start(view, self.starting.count, name);
@@ -313,7 +344,7 @@ impl Viewer {
         if std::mem::take(&mut self.starting.early) {
             self.new_selected_workspace(view);
         }
-        let changed = self.starting.card.as_mut().is_some_and(NewWorkspace::wake) | self.starting.folders.as_mut().is_some_and(Folders::wake);
+        let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);
         if changed {
             view.request_frame();
         }

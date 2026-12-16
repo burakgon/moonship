@@ -296,10 +296,17 @@ impl Bar {
             return "Ended".into();
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
-        if !message.is_empty() && !facts.inferred {
-            return message.to_owned();
+        if !message.is_empty() {
+            // What an agent asks is a sentence, however it writes it.
+            let mut rest = message.chars();
+            return match rest.next() {
+                Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
+                _ => message.to_owned(),
+            };
         }
         match (facts.attention_status(), facts.attention_kind()) {
+            // A bell says no more than that.
+            ("blocked", _) if facts.inferred => "Wants your attention".into(),
             ("blocked", "auth") => "Sign in to continue".into(),
             ("blocked", "permission") => "Needs your approval".into(),
             ("blocked", _) => "Needs your answer".into(),
@@ -386,8 +393,10 @@ impl Bar {
         // a press goes there. Of two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        // Those a Helper opened are among its opener's already.
         let helpers = open
             .iter()
+            .filter(|&&id| self.parent(id).is_none_or(|parent| !open.contains(&parent)))
             .flat_map(|&id| self.helpers_of(id))
             .filter(|&id| self.helper_shows(id))
             .map(|id| {
@@ -508,10 +517,11 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
+    /// computer gives no other row its number.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
-        self.list.action(rows.into_iter().nth(number)?)
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.nth(number)?)
     }
 
     pub(super) fn lay_out_list(&mut self) {
@@ -1116,6 +1126,14 @@ mod tests {
         assert!(helpers(&bar).is_empty());
         bar.look_at(2);
         assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+        // One that a Helper asks is listed once, though both are in the
+        // workspace.
+        layout.add_helper(3, 2);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.projects.workspaces[0].terminals = vec![1, 2, 3];
+        bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
+        agent(&mut bar, 3, "working", "Running the tests");
+        assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
     }
 
     #[test]

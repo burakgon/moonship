@@ -21,6 +21,7 @@ mod projects;
 mod starting;
 mod finding;
 mod upkeep;
+mod link;
 mod confirm;
 mod quit;
 mod notes;
@@ -94,7 +95,7 @@ const HIDE_SIDEBAR: &str = "Hide Sidebar";
 const SHOW_SIDEBAR: &str = "Show Sidebar";
 
 /// The window's size when it first opens, in points.
-const APP_SIZE: (f64, f64) = (1100.0, 700.0);
+const APP_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// Moonship's bundle identifier: `UNUserNotificationCenter` is only touched
 /// when running inside a `.app` bundle with this identifier.
@@ -277,6 +278,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     let told = sidebar::Shared::default();
     super::releases::begin();
     let mut bar = Bar::new(told.clone());
+    bar.away = connection.remote();
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
     if !control {
@@ -418,6 +420,7 @@ fn open(
     };
     let viewer = Viewer {
         fleet: Default::default(),
+        lost: None,
         forwards: Default::default(),
         connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
@@ -484,7 +487,7 @@ fn open(
         starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
-        foregrounds: Arc::default(),
+        foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
         app,
@@ -976,6 +979,8 @@ struct Viewer {
     fleet: computers::Fleet,
     forwards: super::forwards::Forwards,
     connection: Connection,
+    /// Since when the computer in front has not answered.
+    lost: Option<Instant>,
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
     /// The text of a Terminal selected whole, once the Core tells it.
@@ -1088,7 +1093,9 @@ struct Viewer {
     starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
-    foregrounds: pane::Foregrounds,
+    /// For each tab to close, how many Terminals the Core is asked about,
+    /// and what it has told of them.
+    foregrounds: Vec<(usize, pane::Foregrounds)>,
     app: App,
     control: bool,
     controls: Controls,
@@ -1329,7 +1336,7 @@ impl Viewer {
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) {
             return;
         }
-        if self.opening_input(view, &event) {
+        if self.opening_input(view, &event) || self.link_input(view, &event) {
             return;
         }
         if self.changes.as_ref().is_some_and(Changes::writing)
@@ -1397,6 +1404,9 @@ impl Viewer {
                 _ => {}
             }
         }
+        if matches!(event, Event::Wake) {
+            self.tend_link(view);
+        }
         if self.connection.disconnected() {
             if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
                 self.pressed = None;
@@ -1408,8 +1418,10 @@ impl Viewer {
         }
         if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
         if self.connection.stale() {
+            // A lost connection must not keep the user here: Search and the
+            // keys for the list's rows lead to other computers.
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::DevelopmentServers | Command::Direct | Command::PairPhone)) => return,
+                Event::Command(n) if !Command::numbered(*n).is_some_and(Command::without_computer) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
@@ -1580,15 +1592,7 @@ impl Viewer {
                 Some(command) => {
                     // Every other command puts the cards away: the one
                     // that asks, and the one the user opened.
-                    let asked = self.hooking.is_some();
-                    self.put_away_hook(view);
-                    let in_front = asked | self.renaming.take().is_some() | self.screen.is_some();
-                    if self.screen.is_some() {
-                        self.toggle_settings(view);
-                    }
-                    if in_front {
-                        view.request_frame();
-                    }
+                    let in_front = self.put_away_cards(view);
                     match command {
                         // Close Terminal closes what is in front, as ⌘W
                         // closes a Settings window and not the window
@@ -1598,7 +1602,7 @@ impl Viewer {
                             if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
                                 let _ = view.browser(&format!("close-tab {id}"));
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.ask_to_close(id);
+                                self.ask_to_close(&[id]);
                             }
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
@@ -2169,9 +2173,33 @@ impl Viewer {
         }
     }
 
-    /// Asks the Core what runs in Terminal `id`, to close it.
-    fn ask_to_close(&self, id: u32) {
-        let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, self.foregrounds.clone()))));
+    /// Asks the Core what runs in Terminals, to close them together.
+    fn ask_to_close(&mut self, ids: &[u32]) {
+        let answers = pane::Foregrounds::default();
+        for &id in ids {
+            let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
+        }
+        self.foregrounds.push((ids.len(), answers));
+    }
+
+    /// Puts the cards away: a question, except the one about quitting, and
+    /// what the user opened. Whether one of them was in front, or the one
+    /// about a hook.
+    fn put_away_cards(&mut self, view: View) -> bool {
+        let in_front = self.hooking.is_some() || self.finding.is_some() || self.renaming.is_some() || self.screen.is_some();
+        if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
+            self.confirmation = None;
+        }
+        self.put_away_hook(view);
+        self.finding = None;
+        self.renaming = None;
+        if self.screen.is_some() {
+            self.toggle_settings(view);
+        }
+        if in_front {
+            view.request_frame();
+        }
+        in_front
     }
 
     /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
@@ -2485,9 +2513,15 @@ impl Viewer {
                 reply_text(&view.pasteboard_text().unwrap_or_default());
             }
         }
-        let answers = std::mem::take(&mut *self.foregrounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, answer) in answers {
-            self.close_or_ask(view, id, answer);
+        for (count, answers) in std::mem::take(&mut self.foregrounds) {
+            let mut told = answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if told.len() == count {
+                let told = std::mem::take(&mut *told);
+                self.close_or_ask(view, told);
+            } else {
+                drop(told);
+                self.foregrounds.push((count, answers));
+            }
         }
         if let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) {
             // A CLI upgrade inside this window keeps every socket open.
@@ -2633,6 +2667,12 @@ impl Viewer {
             view.bring_forward();
         }
         if let Some(token) = id {
+            // Asked for from outside the window, it shows whatever was in
+            // front, as with a command that goes to a Terminal.
+            self.put_away_cards(view);
+            self.computers = None;
+            self.notes = None;
+            self.set_aside();
             if let Some(entry) = self.delivered.get(&token) {
                 self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {
@@ -2941,15 +2981,23 @@ impl Viewer {
     fn open_agent(&mut self, view: View, agent: agents::Agent) {
         let Some(bar) = &self.bar else { return };
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        self.open_agent_in(view, workspace, agent);
+    }
+
+    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent) {
+        let Some(bar) = &self.bar else { return };
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
-        let named = bar.projects.named_workspaces;
+        // Another computer of before 0.17 looks for an agent outside its
+        // PATH only when it is asked by folder.
+        let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
+        let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
         if self.connection.remote() {
             argv.push(agent.name().to_owned());
         }
         let request = match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
-            // A computer of before 0.16 finds the workspace by its folder.
+            // The workspace is found by its folder.
             Some(ws) if !ws.folder.is_empty() => Request::Open { argv, cwd: ws.folder, env },
             _ => Request::Open { argv, cwd: if here.is_empty() { start } else { here }, env },
         };
@@ -3188,6 +3236,7 @@ impl Viewer {
     fn describe(&self) -> String {
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
+        self.describe_link(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
         }
@@ -3356,7 +3405,7 @@ impl Viewer {
         }
         // Waiting for a new computer must never leave the previous
         // computer on screen with the new one's hit targets.
-        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.incomplete());
+        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.blank());
         if !ready && !waiting {
             return;
         }
@@ -3382,7 +3431,7 @@ impl Viewer {
             })
             .collect();
         // Input methods put their candidates by the cursor.
-        if self.opening() {
+        if self.opening() || self.connection.disconnected() {
             for pane in &mut views { pane.cursor = false; }
         }
         if let Some(shown) = views.get(self.focused) {
@@ -3408,6 +3457,7 @@ impl Viewer {
             self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, &mut marks);
         }
         let mut over = Vec::new();
+        self.fade_lost(&mut over);
         if let Some(bar) = &self.bar {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
@@ -3468,26 +3518,6 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
-        if self.connection.disconnected()
-            && let Some(host) = self.connection.host()
-        {
-            let scale = self.glyphs.scale;
-            let px = |n: f64| (n * scale).round() as i32;
-            let width = px(386.).min(self.size.0 as i32);
-            let x = (self.size.0 as i32 - width) / 2;
-            let y = px(44.);
-            let text = format!("{}  ·  Disconnected. Open Computers to check the link.", host.name);
-            over.push(super::card::filled(Rect { x, y, width, height: px(31.) }, 9., scale, [107, 43, 27, 254]));
-            over.push(Mark::Label {
-                text: text.into(),
-                style: Style::Note,
-                x: x + px(8.),
-                y: y + px(20.),
-                width: (width - px(16.)).max(0) as u16,
-                color: [255; 3],
-                align: Align::Center,
-            });
-        }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -3497,6 +3527,7 @@ impl Viewer {
         }
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);

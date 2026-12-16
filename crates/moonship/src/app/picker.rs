@@ -160,6 +160,24 @@ impl Picker {
                 let primary = key.modifiers & modifiers::COMMAND != 0
                     || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
                 if !key.composing {
+                    // Home and End are the text's while there is any. These
+                    // lead to the first row and the last whatever is typed.
+                    let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+                    let (first, last) = if cfg!(target_os = "linux") {
+                        ((0x73, modifiers::CONTROL), (0x77, modifiers::CONTROL))
+                    } else {
+                        ((0x7e, modifiers::COMMAND), (0x7d, modifiers::COMMAND))
+                    };
+                    let pressed = (key.code, held);
+                    let empty = self.text.value.is_empty();
+                    if pressed == first || empty && pressed == (0x73, 0) {
+                        self.go(0, layout);
+                        return Pick::Stay;
+                    }
+                    if pressed == last || empty && pressed == (0x77, 0) {
+                        self.go(usize::MAX, layout);
+                        return Pick::Stay;
+                    }
                     match key.code {
                         0x35 if key.repeat => return Pick::Stay,
                         0x35 if self.text.value.is_empty() => return Pick::Back,
@@ -177,7 +195,9 @@ impl Picker {
                         0x79 => return self.step(page, layout),
                         // There is one field: Tab goes on in the list.
                         0x30 => return self.step(if key.modifiers & modifiers::SHIFT != 0 { -1 } else { 1 }, layout),
-                        0x33 | 0x7b if self.text.value.is_empty() => return Pick::Back,
+                        // Held to clear the text, it stops there: what is
+                        // behind this list may be text as well.
+                        0x33 | 0x7b if self.text.value.is_empty() => return if key.repeat { Pick::Stay } else { Pick::Back },
                         _ => {}
                     }
                 }

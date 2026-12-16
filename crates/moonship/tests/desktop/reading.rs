@@ -47,7 +47,7 @@ fn reading_history_survives_tab_and_project_switches_even_as_output_arrives() {
     host.ok(&["focus", "1"]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 820 620");
-    until(|| app.scene().contains("tab 2 ") && app.scene().contains("project-row Atlas "));
+    until(|| app.scene().contains("\ntab 2 ") && app.row("local.Atlas").is_some());
     let row = read_earlier(&mut app, &host, "local", 194);
     maybe_save_frame(&mut app, &host.0, "history-before");
     app.click("tab 2");
@@ -55,11 +55,11 @@ fn reading_history_survives_tab_and_project_switches_even_as_output_arrives() {
     app.click("tab 1");
     until(|| app.scene().contains("pane 1 "));
     until(|| first_row(&mut app) == row);
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 3 "));
     host.ok(&["write", "1", "\r"]);
     until(|| host.ok(&["read", "1"]).contains("End"));
-    app.click("project-row Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("pane 1 "));
     until(|| first_row(&mut app) == row);
     maybe_save_frame(&mut app, &host.0, "history-after");
@@ -78,13 +78,13 @@ fn two_computers_with_the_same_terminal_number_keep_independent_reading_position
     assert_eq!(logs(&pair.there, "remote"), "1");
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.scene().contains("machine-workspace studio.Orbit "));
+    until(|| app.scene().contains("workspace studio.Orbit "));
     let local = read_earlier(&mut app, &pair.here, "local", 194);
-    app.click("machine-workspace studio.Orbit");
+    app.click("workspace studio.Orbit");
     until(|| app.scene().contains("active-computer studio "));
     let remote = read_earlier(&mut app, &pair.there, "remote", 114);
-    app.click("machine-workspace local.Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("active-computer local ") && first_row(&mut app) == local);
-    app.click("machine-workspace studio.Orbit");
+    app.click("workspace studio.Orbit");
     until(|| app.scene().contains("active-computer studio ") && first_row(&mut app) == remote);
 }

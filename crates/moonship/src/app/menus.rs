@@ -196,6 +196,18 @@ impl Command {
         Command::ALL.into_iter().find(|&command| command as isize == number)
     }
 
+    /// Whether it does its work while the computer in front cannot be
+    /// reached: it is about the window, or leads to another computer.
+    pub fn without_computer(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | Direct | PairPhone | GoToTerminal | Commands
+                | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | Terminal7 | Terminal8 | LastTerminal
+        )
+    }
+
     /// What it does while a file or a review is in front. Each command is
     /// named here, with no arm for the rest: one forgotten would close the
     /// file, or work unseen on the Terminal behind it.
