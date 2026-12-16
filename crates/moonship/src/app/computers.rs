@@ -635,24 +635,25 @@ impl Computers {
         let most = size.1 as i32 - 2 * px(8.);
         let place = picker::place(size, scale, 0);
         let (x, inner) = (place.x + px(PAD), place.width - 2 * px(PAD));
-        let (_, said) = self.phone_words(phone);
         let modules = match &phone.card {
             Some(Ok(card)) => Some(card.code.side as i32 + 8),
             _ => None,
         };
         // The code beside the words where there is room, over them where
         // the card is narrow, and none where it would be too small to scan.
-        let beside = inner >= px(440.);
+        let beside = inner >= px(440.) && modules.is_some();
         let fixed = px(18. + 38.) + px(16. + 44. + 18.);
         let networks = self.networks().len() > 1;
         let column = if beside { inner - px(220.) } else { inner };
-        let words = wrap(&said, Style::Entry, f64::from(column) / scale);
-        let text = px(18.) * words.len() as i32 + if networks { px(12. + 30.) } else { 0 };
-        let room = most - fixed - if beside { 0 } else { text + px(16.) };
+        let text = |words: usize| px(18.) * words as i32 + if networks { px(12. + 30.) } else { 0 };
+        let shown = |code: bool| wrap(&self.phone_words(phone, code).1, Style::Entry, f64::from(column) / scale);
+        let room = most - fixed - if beside { 0 } else { text(shown(true).len()) + px(16.) };
         let code = modules.and_then(|side| {
             let unit = (px(200.).min(room).min(inner) / side).min(px(4.));
             (unit >= 2.max(px(1.5))).then_some((side * unit, unit))
         });
+        let words = shown(code.is_some() || modules.is_none());
+        let text = text(words.len());
         let body = match code {
             Some((side, _)) if beside => side.max(text),
             Some((side, _)) => side + px(16.) + text,
@@ -686,15 +687,17 @@ impl Computers {
         Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, scale }
     }
 
-    /// The phone face's title and its one sentence.
-    fn phone_words(&self, phone: &Phone) -> (&'static str, String) {
+    /// The phone face's title and its one sentence, with the code shown or
+    /// not.
+    fn phone_words(&self, phone: &Phone, code: bool) -> (&'static str, String) {
         match &phone.card {
-            None => ("Connect a Phone", "Reading the addresses of this computer…".into()),
+            None => ("Connect a phone", "Reading the addresses of this computer…".into()),
             Some(Err(problem)) => {
                 let (title, what) = problem.instructions();
                 (title, what.into())
             }
-            Some(Ok(card)) => ("Connect a Phone", format!("Scan this with Moonship on your phone to work here over SSH as {}.", card.user)),
+            Some(Ok(card)) if code => ("Connect a phone", format!("Scan this with Moonship on your phone to work here over SSH as {}.", card.user)),
+            Some(Ok(_)) => ("Connect a phone", "Make the window larger to show the code to scan.".into()),
         }
     }
 
@@ -1088,7 +1091,7 @@ impl Computers {
             Face::List => "Computers".to_owned(),
             Face::Form(Form { editing: Some(name), .. }) => format!("Edit “{name}”"),
             Face::Form(_) => "Add a computer".to_owned(),
-            Face::Phone(phone) => self.phone_words(phone).0.to_owned(),
+            Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
         };
         if let Some(r) = layout.title {
             p.text(r, &title, Style::Dialog, Align::Start, c.label);
@@ -1324,9 +1327,9 @@ impl Computers {
                     }
                 }
             }
-            Face::Phone(phone) => {
-                let (_, said) = self.phone_words(phone);
-                let _ = writeln!(out, "computers-says {} {said}", layout.card);
+            Face::Phone(_) => {
+                let said: Vec<_> = layout.lines.iter().map(|(line, _)| line.as_str()).collect();
+                let _ = writeln!(out, "computers-says {} {}", layout.card, said.join(" "));
                 if let Some((r, _)) = layout.code {
                     let _ = writeln!(out, "computers-code {r}");
                 }

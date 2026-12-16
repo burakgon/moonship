@@ -211,10 +211,10 @@ impl Card {
                 primary: address.ip,
                 alternate: None,
                 label: match address.network {
-                    Network::Local => "Local",
+                    Network::Local => "Local network",
                     Network::Tailnet => "Tailscale",
                     Network::Vpn => "VPN",
-                    Network::Private => "Private",
+                    Network::Private => "Private network",
                 },
             })
             .collect();
@@ -226,7 +226,7 @@ impl Card {
                 routes.push(Route {
                     primary: lan.ip,
                     alternate: Some(tail.ip),
-                    label: "Both",
+                    label: "Local network and Tailscale",
                 });
             }
         }
@@ -372,7 +372,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(card.count(), 3);
-        assert_eq!(card.network(card.selected), "Local");
+        assert_eq!(card.network(card.selected), "Local network");
         assert!(!card.json.contains("100.96.") && !card.json.contains("comment"));
         let first = card.json.clone();
         let data = crate::json::parse(&first).unwrap();
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(card.network(card.selected), "Tailscale");
         assert!(card.json.contains("100.96.0.24") && !card.json.contains("192.168."));
         card.choose(2);
-        assert_eq!(card.network(card.selected), "Both");
+        assert_eq!(card.network(card.selected), "Local network and Tailscale");
         let both = crate::json::parse(&card.json).unwrap();
         assert_eq!(both.get("alternate").unwrap().as_str(), Some("100.96.0.24"));
         assert_eq!(
