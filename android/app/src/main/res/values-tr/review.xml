@@ -4,8 +4,6 @@
     <string name="review_select">İncelemek için dosya seçin</string>
     <string name="review_original_line">Eski satır %1$d</string>
     <string name="review_line">Satır %1$d</string>
-    <string name="review_headers">Yama başlığı</string>
-    <string name="review_delta">%1$d ekleme, %2$d silme</string>
     <string name="review_wrap">Satırları kaydır</string>
     <string name="review_previous">Önceki değişiklik</string>
     <string name="review_next">Sonraki değişiklik</string>

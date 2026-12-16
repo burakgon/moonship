@@ -13,6 +13,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import com.bgnresearch.moonship.bridge.*
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -106,7 +109,7 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
     LaunchedEffect(ready, host.connectionId, page.refresh) { if (host in fleet.saved) page.load() }
     val catalog = page.catalog
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Top(t(R.string.live_screens), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
+        Top(t(R.string.space_screens), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
             if (ready) Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("live-refresh"),
                 enabled = catalog != null || page.issue != null) { page.refresh++ }
         }
@@ -136,14 +139,10 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
                 }
                 else -> {
                     item("access") {
-                        Group {
-                            Detail(t(R.string.live_secure),
-                                subtitle = t(if (catalog.allowsInput) R.string.live_control_allowed else R.string.live_view_only),
-                                icon = G.ShieldCheck, tone = ink.good)
-                        }
-                        CopyText(t(R.string.live_intro), Modifier.padding(horizontal = 5.dp, vertical = 11.dp))
+                        CopyText(t(if (catalog.allowsInput) R.string.live_control_allowed else R.string.live_view_only),
+                            Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                     }
-                    if (catalog.sources.isNotEmpty()) item("search") {
+                    if (catalog.sources.size > 8) item("search") {
                         Field(page.query, t(R.string.live_filter), Modifier.testTag("live-search"), icon = G.Search) {
                             page.query = it.take(512)
                         }
@@ -161,9 +160,7 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
                         if (rows.isEmpty()) continue
                         item(kind) { Section(t(kind.section)) }
                         items(rows, key = { "source-${it.id}" }) { source ->
-                            Group {
-                                ScreenRow(source, catalog.sources.indexOf(source)) { page.choose(source) }
-                            }
+                            ScreenRow(source, catalog.sources.indexOf(source)) { page.choose(source) }
                         }
                     }
                 }
@@ -181,18 +178,15 @@ private fun Status(icon: G, title: Int, body: Int) {
 
 @Composable
 private fun ScreenRow(screen: SharedScreen, index: Int, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag("live-item-$index").clickable(role = Role.Button, onClick = choose)
-        .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Glyph(screen.kind.icon)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(screen.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (screen.title.isNotBlank() && screen.title != screen.name) {
-                Text(screen.title, color = ink.muted, style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Text("${screen.width} × ${screen.height}", style = MaterialTheme.typography.labelMedium, color = ink.muted)
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+        .testTag("live-item-$index").clickable(role = Role.Button, onClick = choose)
+        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        Glyph(screen.kind.icon, tint = ink.muted, size = 20.dp)
+        Column(Modifier.weight(1f)) {
+            Text(visibleText(screen.name), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val detail = listOfNotNull(screen.title.takeIf { it.isNotBlank() && it != screen.name }, "${screen.width} × ${screen.height}")
+            Text(visibleText(detail.joinToString(" · ")), color = ink.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Glyph(G.ChevronRight, tint = ink.quiet, size = 18.dp)
     }
 }

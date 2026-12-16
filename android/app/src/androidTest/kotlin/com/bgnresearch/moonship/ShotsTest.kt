@@ -180,4 +180,21 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(900)
         capture("opened-$theme")
     }
+
+    @Test fun browser() {
+        home()
+        openMain()
+        press("workspace-tools")
+        click("workspace-browser")
+        waitFor("browser") { fleet.panel is BrowserPage }
+        Thread.sleep(2_000)
+        capture("browser-start-$theme")
+        ui.runOnUiThread { (fleet.panel as BrowserPage).visit("https://example.com") }
+        waitFor("page", 30_000) { (fleet.panel as? BrowserPage)?.tab?.loadedPage == true }
+        Thread.sleep(2_500)
+        capture("browser-page-$theme")
+        press("browser-options")
+        Thread.sleep(500)
+        capture("browser-menu-$theme")
+    }
 }

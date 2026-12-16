@@ -4,8 +4,6 @@
     <string name="review_select">Choose a file to review</string>
     <string name="review_original_line">Original line %1$d</string>
     <string name="review_line">Line %1$d</string>
-    <string name="review_headers">Patch header</string>
-    <string name="review_delta">Lines added %1$d, lines removed %2$d</string>
     <string name="review_wrap">Wrap lines</string>
     <string name="review_previous">Previous change</string>
     <string name="review_next">Next change</string>

@@ -5,7 +5,7 @@ import androidx.compose.runtime.*
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 
-internal enum class BrowserTool { Address, Tabs, Tools, Settings, CloseOthers }
+internal enum class BrowserTool { Address, Tabs }
 
 internal class BrowserPage(
     val host: Computer, val once: ServerChoice? = null,
@@ -158,9 +158,6 @@ internal class BrowserPage(
         when (key) {
             KeyEvent.KEYCODE_R -> tab?.refresh()
             KeyEvent.KEYCODE_F -> if (tab != null) search = true
-            KeyEvent.KEYCODE_MINUS -> tab?.let { it.scale(it.zoom - .1f) }
-            KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS -> tab?.let { it.scale(it.zoom + .1f) }
-            KeyEvent.KEYCODE_0 -> tab?.scale(1f)
             else -> {
                 if (once != null) return false
                 when (key) {

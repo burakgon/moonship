@@ -20,21 +20,11 @@
     <string name="web_new">Yeni sekme</string>
     <string name="web_tabs">Sekmeler</string>
     <string name="web_reopen">Kapatılan sekmeyi aç</string>
-    <string name="web_duplicate">Sekmeyi çoğalt</string>
-    <string name="web_keep">Diğer sekmeleri kapat</string>
-    <string name="web_keep_hint">%1$s dışındaki tüm sekmeler ve önizleme bağlantıları kapatılsın mı? Kaydedilmemiş değişiklikler kaybolur.</string>
     <string name="web_close">Sekmeyi kapat</string>
-    <string name="web_before">Sekmeyi sola taşı</string>
-    <string name="web_after">Sekmeyi sağa taşı</string>
     <string name="web_find">Sayfada bul</string>
-    <string name="web_display">Sayfa görünümü</string>
-    <string name="web_text">Yazı boyutu</string>
-    <string name="web_viewport">Önizleme genişliği</string>
-    <string name="web_fit">Ekrana sığdır</string>
     <string name="web_desktop">Masaüstü sitesi</string>
     <string name="web_back">Çalışma alanına dön</string>
     <string name="web_menu">Sayfa seçenekleri</string>
-    <string name="web_copy">Adresi kopyala</string>
     <string name="web_preview">Önizlemeyi aç</string>
     <string name="web_private">Özel önizleme</string>
     <string name="web_review">Hedefi inceleyin</string>
@@ -45,4 +35,6 @@
     <string name="web_apps">Geliştirme sunucuları</string>
     <string name="web_forwarding">Port yönlendirme</string>
     <string name="web_drag">Tarayıcı denetimlerini taşı</string>
+    <string name="web_share">Paylaş</string>
+    <string name="web_markup">İşaretle ve gönder…</string>
 </resources>

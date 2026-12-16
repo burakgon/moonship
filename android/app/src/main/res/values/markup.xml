@@ -1,6 +1,5 @@
 <resources>
     <string name="markup_capture">Capture and mark up</string>
-    <string name="markup_resume">Continue marking up</string>
     <string name="markup_image">Page screenshot</string>
     <string name="markup_pen">Pen</string>
     <string name="markup_box">Box</string>

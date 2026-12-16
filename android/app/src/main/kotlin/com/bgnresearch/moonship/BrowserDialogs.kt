@@ -29,9 +29,7 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
             Action(t(R.string.open), Modifier.testTag("web-go"), G.ArrowRight, enabled = page.edit.isNotBlank(), onClick = submit)
             WebSuggestions(page)
         }
-        BrowserTool.Tools -> if (tab != null) WebTools(fleet, page, tab, close)
         BrowserTool.Tabs -> Sheet(t(R.string.web_tabs), close) {
-            Action(t(R.string.web_new), Modifier.testTag("web-add-tab"), G.Plus) { page.address(false) }
             Group {
                 for ((index, item) in browser.tabs.withIndex()) {
                     if (index > 0) Rule()
@@ -39,37 +37,15 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
                         icon = if (item === tab) G.CircleCheck else G.Globe, end = {
                             Tool(G.X, t(R.string.web_close), Modifier.testTag("web-tab-close-$index")) { page.closeTab(item) }
                         }) { page.select(item) }
-                    if (tab === item && browser.tabs.size > 1) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            Tool(G.ArrowLeft, t(R.string.web_before), Modifier.testTag("web-tab-before"), enabled = index > 0) {
-                                browser.move(item, -1)
-                            }
-                            Tool(G.Copy, t(R.string.web_duplicate), Modifier.testTag("web-tab-duplicate")) { page.duplicate() }
-                            Tool(G.ArrowRight, t(R.string.web_after), Modifier.testTag("web-tab-after"),
-                                enabled = index < browser.tabs.lastIndex) { browser.move(item, 1) }
-                        }
-                    }
                 }
             }
             Group {
-                Detail(t(R.string.web_duplicate), Modifier.testTag("web-duplicate"), icon = G.Copy) { page.duplicate() }
+                Detail(t(R.string.web_new), Modifier.testTag("web-add-tab"), icon = G.Plus) { page.address(false) }
                 if (browser.closed.isNotEmpty()) {
                     Rule()
                     Detail(t(R.string.web_reopen), Modifier.testTag("web-reopen"), icon = G.RotateCcw) { page.reopen() }
                 }
-                if (browser.tabs.size > 1) {
-                    Rule()
-                    Detail(t(R.string.web_keep), Modifier.testTag("web-keep"), icon = G.Trash, danger = true) {
-                        page.tool = BrowserTool.CloseOthers
-                    }
-                }
             }
-        }
-        BrowserTool.Settings -> if (tab != null) WebSettings(tab, close)
-        BrowserTool.CloseOthers -> if (tab != null) Confirm(t(R.string.web_keep),
-            t(R.string.web_keep_hint, tab.label), t(R.string.close), close, danger = true) {
-            close()
-            if (browser.selected === tab) browser.tabs.filter { it !== tab }.forEach(browser::remove)
         }
     }
     page.replacingCapture?.let { capture ->
@@ -103,75 +79,5 @@ internal fun WebSuggestions(page: BrowserPage) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> Unit) {
-    val host = page.host
-    val context = LocalContext.current
-    val private = page.once != null
-    Sheet(t(R.string.web_menu), close) {
-        Group {
-            Detail(t(R.string.web_display), Modifier.testTag("web-settings"), icon = G.SlidersHorizontal) {
-                page.tool = BrowserTool.Settings
-            }
-            Rule()
-            Detail(t(R.string.web_find), icon = G.TextSearch, enabled = tab.loadedPage) { close(); page.search = true }
-            Rule()
-            Detail(t(R.string.web_copy), icon = G.Copy) {
-                close()
-                context.copy(tab.address.url)
-                fleet.notice = R.string.copied
-            }
-        }
-        if (!private) {
-            Group {
-                Detail(t(R.string.markup_capture), Modifier.testTag("web-capture"), icon = G.Camera,
-                    enabled = tab.loadedPage) { page.capture(fleet) }
-                if (page.browser.markup != null) {
-                    Rule()
-                    Detail(t(R.string.markup_resume), Modifier.testTag("web-markup-resume"),
-                        icon = G.PencilLine) { page.resumeMarkup(fleet) }
-                }
-            }
-            Group {
-                Detail(t(R.string.web_close), Modifier.testTag("web-close"), icon = G.X, danger = true) {
-                    close()
-                    page.closeTab(tab)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WebSettings(tab: WebTab, close: () -> Unit) {
-    Sheet(t(R.string.web_display), close) {
-        Group {
-            Toggle(t(R.string.web_desktop), tab.desktop, icon = G.Monitor, enabled = tab.ready, change = tab::desktopMode)
-        }
-        Section(t(R.string.web_text))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Tool(G.Minus, t(R.string.web_text), Modifier.testTag("web-smaller"), enabled = tab.zoom > .5f) {
-                tab.scale(tab.zoom - .1f)
-            }
-            RangeControl(tab.zoom, tab::scale, Modifier.weight(1f), bounds = .5f..3f)
-            Tool(G.Plus, t(R.string.web_text), Modifier.testTag("web-larger"), enabled = tab.zoom < 3f) {
-                tab.scale(tab.zoom + .1f)
-            }
-            Text("${(tab.zoom * 100).roundToInt()}%")
-        }
-        Section(t(R.string.web_viewport))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            for (width in listOf(0, 320, 390, 430, 768, 1024, 1440)) FilterChip(tab.viewport == width,
-                { tab.width(width) }, { Text(if (width == 0) t(R.string.web_fit) else "$width") },
-                Modifier.testTag("web-width-$width"))
-        }
-        if (tab.viewport != 0) {
-            RangeControl(tab.viewport.toFloat(), { tab.width(it.toInt()) }, bounds = 240f..2048f)
-            Text("${tab.viewport} dp")
-        }
-        Action(t(R.string.done), Modifier.testTag("web-settings-close"), G.Check, onClick = close)
     }
 }

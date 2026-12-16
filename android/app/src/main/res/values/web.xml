@@ -20,21 +20,11 @@
     <string name="web_new">New tab</string>
     <string name="web_tabs">Tabs</string>
     <string name="web_reopen">Reopen closed tab</string>
-    <string name="web_duplicate">Duplicate tab</string>
-    <string name="web_keep">Close other tabs</string>
-    <string name="web_keep_hint">Close all tabs and preview connections except %1$s? Unsaved changes will be lost.</string>
     <string name="web_close">Close tab</string>
-    <string name="web_before">Move tab left</string>
-    <string name="web_after">Move tab right</string>
     <string name="web_find">Find on page</string>
-    <string name="web_display">Page appearance</string>
-    <string name="web_text">Text size</string>
-    <string name="web_viewport">Preview width</string>
-    <string name="web_fit">Fit screen</string>
     <string name="web_desktop">Desktop site</string>
     <string name="web_back">Back to workspace</string>
     <string name="web_menu">Page options</string>
-    <string name="web_copy">Copy address</string>
     <string name="web_preview">Open preview</string>
     <string name="web_private">Private preview</string>
     <string name="web_review">Review the destination</string>
@@ -45,4 +35,6 @@
     <string name="web_apps">Development servers</string>
     <string name="web_forwarding">Port forwarding</string>
     <string name="web_drag">Move browser controls</string>
+    <string name="web_share">Share</string>
+    <string name="web_markup">Mark up and send…</string>
 </resources>

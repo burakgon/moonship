@@ -54,27 +54,32 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
             .focusRequester(requester).focusable()) {
+            // One bar: out, back and forward, the address, the menu. Full screen puts it away.
             if (!page.full || tab == null) {
-                if (tab != null) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Tool(if (private) G.X else G.ArrowLeft, t(if (private) R.string.close else R.string.web_back),
-                            Modifier.testTag("browser-exit")) {
-                            fleet.back()
+                if (tab != null) Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Tool(if (private) G.X else G.ArrowLeft, t(if (private) R.string.close else R.string.web_back),
+                        Modifier.testTag("browser-exit")) { fleet.back() }
+                    Tool(G.ChevronLeft, t(R.string.back), Modifier.testTag("web-back").size(40.dp), enabled = tab.back && tab.ready,
+                        onClick = tab::previous)
+                    Tool(G.ChevronRight, t(R.string.web_forward), Modifier.testTag("web-forward").size(40.dp),
+                        enabled = tab.next && tab.ready, onClick = tab::forward)
+                    Row(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(19.dp)).background(ink.text.copy(alpha = .08f))
+                        .clickable(!private, role = Role.Button) { page.address(true) }.testTag("browser-location")
+                        .padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tab.address.saved(false), Modifier.weight(1f), fontSize = 14.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = ink.text)
+                        if (browser.tabs.size > 1) Box(Modifier.padding(start = 6.dp).size(22.dp)
+                            .border(1.5.dp, ink.muted, RoundedCornerShape(6.dp)).clickable(!private) { page.tool = BrowserTool.Tabs }
+                            .testTag("web-tabs"), contentAlignment = Alignment.Center) {
+                            Text(browser.tabs.size.toString(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ink.muted)
                         }
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                            .background(ink.layer).clickable(!private, role = Role.Button) { page.address(true) }
-                            .testTag("browser-location").padding(horizontal = 13.dp, vertical = 7.dp)) {
-                            Text(tab.address.saved(false), fontWeight = FontWeight.Medium, fontSize = 14.sp,
-                                lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (private) t(R.string.web_private) + " · " + host.profile.name else host.profile.name,
-                                color = ink.muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("browser-reload"),
-                            enabled = tab.ready, onClick = tab::refresh)
-                        Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("browser-options")) { page.tool = BrowserTool.Tools }
                     }
-                    if (browser.tabs.size > 1) OpenTabs(page, tab)
+                    Box {
+                        var menu by remember { mutableStateOf(false) }
+                        Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("browser-options")) { menu = true }
+                        BrowserMenu(fleet, page, tab, menu) { menu = false }
+                    }
                 } else Top(t(if (private) R.string.web_private else R.string.browser), host.profile.name,
                     { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
                 }
@@ -85,28 +90,6 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                 if (page.search) FindOnPage(page, tab)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     key(tab) { PageSurface(tab, !host.background) }
-                }
-                if (!page.full) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    Tool(G.ChevronLeft, t(R.string.back), Modifier.testTag("web-back"), enabled = tab.back && tab.ready,
-                        onClick = tab::previous)
-                    Tool(G.ChevronRight, t(R.string.web_forward), Modifier.testTag("web-forward"),
-                        enabled = tab.next && tab.ready, onClick = tab::forward)
-                    if (!private) {
-                        Tool(G.Plus, t(R.string.web_new), Modifier.testTag("web-new")) { page.address(false) }
-                        Box {
-                            Tool(G.PanelsTopLeft, t(R.string.web_tabs), Modifier.testTag("web-tabs")) {
-                                page.tool = BrowserTool.Tabs
-                            }
-                            Badge(Modifier.align(Alignment.TopEnd).padding(2.dp), containerColor = ink.tint,
-                                contentColor = ink.layer) { Text(browser.tabs.size.toString()) }
-                        }
-                    }
-                    Tool(G.TextSearch, t(R.string.web_find), Modifier.testTag("web-find"), enabled = tab.loadedPage) {
-                        page.search = !page.search
-                        if (!page.search) tab.clearMatches()
-                    }
-                    Tool(G.Maximize, t(R.string.full_screen), Modifier.testTag("web-full")) { page.full = true }
                 }
             } else if (!private && !page.busy) BrowserStart(fleet, page)
         }
@@ -138,29 +121,6 @@ private fun ColumnScope.BrowserStart(fleet: Fleet, page: BrowserPage) {
                 }
             }
             WebSuggestions(page)
-        }
-    }
-}
-
-@Composable
-private fun OpenTabs(page: BrowserPage, tab: WebTab) {
-    val tabs = page.browser.tabs
-    val state = rememberLazyListState()
-    LaunchedEffect(tab, tabs.size) {
-        val index = tabs.indexOf(tab)
-        if (index >= 0) state.scrollToItem(index)
-    }
-    LazyRow(Modifier.padding(bottom = 4.dp), state = state, contentPadding = PaddingValues(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(tabs, key = { it.id }) { current ->
-            Row(Modifier.widthIn(max = 210.dp).clip(RoundedCornerShape(14.dp))
-                .background(if (tab === current) ink.tint.copy(alpha = .12f) else ink.layer)
-                .clickable(role = Role.Tab) { page.select(current) }.semantics { selected = tab === current }
-                .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(current.label, Modifier.weight(1f, fill = false), fontSize = 13.sp, lineHeight = 17.sp,
-                    color = if (tab === current) ink.tint else ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Tool(G.X, t(R.string.web_close)) { page.closeTab(current) }
-            }
         }
     }
 }
@@ -263,8 +223,40 @@ private fun FloatingBrowserTools(page: BrowserPage) {
                 .pointerInput(drag) {
                     detectDragGestures { change, delta -> change.consume(); drag(delta) }
                 }, contentAlignment = Alignment.Center) { Glyph(G.GripVertical, tint = ink.quiet) }
-            Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("web-float-menu")) { page.tool = BrowserTool.Tools }
             Tool(G.Minimize, t(R.string.exit_full_screen), Modifier.testTag("web-show-controls")) { page.full = false }
+        }
+    }
+}
+
+/** The browser's menu: what the brief keeps, nothing more. */
+@Composable
+private fun BrowserMenu(fleet: Fleet, page: BrowserPage, tab: WebTab, open: Boolean, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val private = page.once != null
+    DropdownMenu(open, dismiss) {
+        Choice(G.RefreshCw, R.string.refresh, "browser-reload", enabled = tab.ready) { dismiss(); tab.refresh() }
+        if (!private) {
+            Choice(G.Plus, R.string.web_new, "web-new") { dismiss(); page.address(false) }
+            Choice(G.PanelsTopLeft, R.string.web_tabs, "web-tabs-menu") { dismiss(); page.tool = BrowserTool.Tabs }
+        }
+        Choice(G.TextSearch, R.string.web_find, "web-find", enabled = tab.loadedPage) {
+            dismiss()
+            page.search = true
+        }
+        Choice(G.ExternalLink, R.string.web_share, "web-share") {
+            dismiss()
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, tab.address.url)
+            try { context.startActivity(android.content.Intent.createChooser(send, null)) } catch (_: android.content.ActivityNotFoundException) {}
+        }
+        DropdownMenuItem(text = { Text(t(R.string.web_desktop)) }, leadingIcon = { Glyph(G.Monitor, tint = ink.muted, size = 20.dp) },
+            trailingIcon = { Checkbox(tab.desktop, null, colors = CheckboxDefaults.colors(checkedColor = ink.text, checkmarkColor = ink.base)) },
+            enabled = tab.ready, modifier = Modifier.testTag("web-desktop"), onClick = { tab.desktopMode(!tab.desktop) })
+        if (!private) Choice(G.PencilLine, R.string.web_markup, "web-capture", enabled = tab.loadedPage) { dismiss(); page.capture(fleet) }
+        Choice(G.Maximize, R.string.full_screen, "web-full") { dismiss(); page.full = true }
+        if (!private) {
+            HorizontalDivider(color = ink.hairline)
+            Choice(G.X, R.string.web_close, "web-close", danger = true) { dismiss(); page.closeTab(tab) }
         }
     }
 }
