@@ -27,7 +27,7 @@ also takes `--port`, `--identity`, `--host-key-alias` and `--bin`, for a
 Moonship that is not where its installer puts it.
 
 A Linux computer without Moonship is no obstacle. The card says so, and
-**Install and Connect** puts it there and goes on: one program of 7 MB, in
+**Install and Connect** puts it there and goes on: one program of 8 MB, in
 `~/.local/lib/moonship` with a link in `~/.local/bin`, for your account alone.
 It runs on any distribution, on Intel, AMD and Arm processors, and uses no
 administrator rights. Nothing is put on a computer without that press. A Mac

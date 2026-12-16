@@ -5,7 +5,7 @@ A Bridge needs Moonship at both ends (ADR-0010). Until 0.17.1 the card said that
 From 0.17.2 Moonship goes there over the SSH connection that the user already has:
 
 - **Only on a press.** The card says what is missing, how large it is and where it goes. Nothing is put on a computer by connecting to it, and nothing is updated there without a press either.
-- **One static program for Linux**, built for musl, without the window and the browser: 7 MB that run on every distribution, on x86-64 and Arm. It goes into `~/.local/lib/moonship` with a link in `~/.local/bin`, which is where the package puts itself. So either can follow the other.
+- **One static program for Linux**, built for musl, without the window and the browser: 8 MB that run on every distribution, on x86-64 and Arm. It goes into `~/.local/lib/moonship` with a link in `~/.local/bin`, which is where the package puts itself. So either can follow the other.
 - **Never above the account**: no administrator rights, nothing outside its home. A Moonship that someone else installed there for everybody is named, not replaced, and a newer one is left alone.
 - **A package updates itself** from its own signed releases. The Mac's app and the Linux desktop have their updater, so it is asked to do its work.
 - **The app says which program is the right one.** A release is built with the size and the SHA-256 of both programs in it, and is signed as a whole. They are downloaded from that very release, compared, kept for the next computer and sent through the connection. The other computer needs no way to the Internet.
