@@ -97,7 +97,7 @@ impl Viewer {
             return;
         }
         let words = std::mem::take(&mut self.starting.draft);
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, words));
+        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, words).with_form(self.settings.chat));
         self.pressed = None;
         view.request_frame();
     }
@@ -259,6 +259,8 @@ impl Viewer {
             new_workspace::Outcome::Close => self.put_card_away(view),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
+            // What was chosen last stands there next time.
+            new_workspace::Outcome::Form(chat) => self.set_open_as(view, chat),
         }
         true
     }
@@ -266,8 +268,8 @@ impl Viewer {
     fn start_card(&mut self, view: View) {
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
         let mut order = card.order();
-        // As a chat where the settings say so and the computer can.
-        let program = self.program_for(&order.agent, None);
+        // As a chat where the card says so and the computer can.
+        let program = self.program_for(&order.agent, Some(order.chat));
         let Some(bar) = &self.bar else { return };
         // Without a word to tell it by, work in the project's folder is a
         // tab of the row that folder has. An earlier Moonship keeps one row
@@ -280,7 +282,7 @@ impl Viewer {
             view.tool_tip(None);
             view.request_frame();
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
-                Some(agent) => self.open_agent_in(view, Some(ws), agent, None),
+                Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),
                 None => self.open_workspace_tab(view, ws.id),
             };
         }

@@ -357,9 +357,13 @@ impl<'a> Builder<'a> {
                 ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
                 ("stopped", _) => "Stopped".into(),
                 ("failed", _) => "Failed".into(),
+                // Lost unseen: no time can be told.
+                ("unknown", _) => "Ended unseen".into(),
                 _ => "Worked".into(),
             };
-            let hidden = inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user"));
+            // A turn that did nothing but answer folds to nothing; one that
+            // was stopped, failed or was lost says so, steps or not.
+            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user"));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
             }
@@ -916,6 +920,18 @@ mod tests {
         opened.toggle(&Act::Step("r".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built)[0], "step Ran cargo test");
+    }
+
+    #[test]
+    fn every_end_of_a_turn_can_be_told_apart_later() {
+        let ends = |end: &str, ms: &str| {
+            let line = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0{ms},"end":"{end}"}},{{"id":"x","kind":"text","turn":"t","at":2,"text":"Half an ans"}}]}}"#);
+            kinds(&build(&conversation(&[&line]), &mut Cache::default(), &Opened::default(), 600., 0.))
+        };
+        assert_eq!(ends("done", r#","ms":8000"#), ["text"]);
+        assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text"]);
+        assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "failed"]);
+        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "failed"]);
     }
 
     #[test]

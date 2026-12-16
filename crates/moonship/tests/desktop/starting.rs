@@ -64,20 +64,12 @@ const AGENT: &str = "#!/bin/sh\npwd > \"$HOME/told\"\nfor word in \"$@\"; do pri
 fn orbit(host: &Client) -> App {
     install_in(host, ".local/bin/claude", AGENT);
     install_in(host, ".local/bin/codex", AGENT);
-    in_terminals(host);
     github_fixture(host);
     git(host, &["commit", "-qm", "First", "--allow-empty"]);
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     app
-}
-
-/// The agents these tests start run in Terminals, as the settings of one
-/// who had Moonship before 0.18 say: Claude Code can be a chat here too.
-fn in_terminals(host: &Client) {
-    std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/settings"), "agents-open-as = terminal\n").unwrap();
 }
 
 fn new_card(app: &mut App) {
@@ -386,16 +378,17 @@ fn the_keyboard_alone_is_enough() {
     app.ask("command 81");
     see(&mut app, "new-workspace card ");
     let focus = |app: &mut App, name: &str| app.scene().lines().any(|line| line.starts_with(&format!("chip {name} ")) && line.contains(" focus "));
-    for name in ["project", "agent", "place"] {
+    // Claude Code can be a chat here: its form is a chip of its own.
+    for name in ["project", "agent", "form", "place"] {
         app.ask("key down 30 0 09 09 09");
         assert!(focus(&mut app, name), "{name}: {}", app.scene());
     }
     app.ask("key down 30 20000 19 09 19");
+    assert!(focus(&mut app, "form"));
+    app.ask("key down 30 20000 19 09 19");
     assert!(focus(&mut app, "agent"));
     app.ask("key down 31 0 20 20 20");
-    // Under the agents, the form they open in, Claude Code being one that
-    // can be a chat here.
-    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal", "As a Chat", "In a Terminal"]);
+    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal"]);
     app.choose("Codex");
     // After a choice, what is typed is the task again.
     app.ask("commit Say it");

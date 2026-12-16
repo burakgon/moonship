@@ -329,18 +329,10 @@ pub fn typed(name: &str, text: &str) -> Result<String, String> {
 }
 
 /// The settings the file says now, each line not understood leaving its
-/// setting as by default; those of a first launch if there is none, or it
-/// cannot be read.
+/// setting as by default; the defaults if there is none, or it cannot be
+/// read.
 pub fn current() -> Settings {
-    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::first, |(settings, _)| settings)
-}
-
-impl Settings {
-    /// The settings of someone who has none yet: a first launch opens agents
-    /// as chats. Who has a settings file keeps Terminals until they choose.
-    pub fn first() -> Settings {
-        Settings { chat: true, ..Settings::default() }
-    }
+    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::default, |(settings, _)| settings)
 }
 
 /// Where the settings are: `MOONSHIP_SETTINGS`, as tests say, or
@@ -495,7 +487,7 @@ pub fn run() -> Result<bool, String> {
         }
         None => {
             println!("# {} (there is none: the defaults)", path.display());
-            (Settings::first(), Vec::new())
+            (Settings::default(), Vec::new())
         }
     };
     print!("{settings}");
@@ -542,9 +534,6 @@ impl std::fmt::Display for Unwritten {
 pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unwritten> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        // A first setting keeps how agents open as a first launch has it,
-        // which a file without it would not.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "agents-open-as" => format!("{HEADER}agents-open-as = chat\n"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
         Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
     };
@@ -594,24 +583,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agents_open_as_chats_on_a_first_launch_and_as_before_for_who_has_settings() {
+    fn agents_open_in_terminals_until_one_chooses_chats() {
         let (settings, problems) = Settings::parse("agents-open-as = chat\n", &Settings::default());
         assert!(problems.is_empty() && settings.chat, "{problems:?}");
-        // A file of before 0.18 says nothing of it: Terminals, as then.
+        // No word of it, and no file: Terminals, as they always were.
         assert!(!Settings::parse("theme = dark\n", &Settings::default()).0.chat);
-        assert!(Settings::first().chat);
+        assert!(!Settings::default().chat);
         assert!(Settings::parse("agents-open-as = soon\n", &Settings::default()).1.len() == 1);
-        // A first setting written keeps the first launch's chats.
-        let dir = std::env::temp_dir().join(format!("ms-open-as-{}", std::process::id()));
-        let path = dir.join("settings");
-        let _ = std::fs::remove_dir_all(&dir);
-        let text = write_setting(&path, "sounds", "off").unwrap();
-        assert!(text.ends_with("agents-open-as = chat\nsounds = off\n"), "{text}");
-        assert!(Settings::parse(&text, &Settings::default()).0.chat);
-        std::fs::remove_file(&path).unwrap();
-        let text = write_setting(&path, "agents-open-as", "terminal").unwrap();
-        assert!(!text.contains("chat"), "{text}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

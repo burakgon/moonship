@@ -213,9 +213,6 @@ impl Viewer {
                 Line::Rule => menu.rule(),
             }
         }
-        if part == Part::Agent {
-            self.open_as_lines(&mut menu);
-        }
         if part == Part::Project {
             for (name, bar) in self.fleet.ready_bars() {
                 let projects: Vec<_> = bar.projects.mains().collect();
@@ -737,7 +734,7 @@ impl Viewer {
 
 impl Viewer {
     /// How agents open from now on: the setting, written as any other.
-    fn set_open_as(&mut self, view: View, chat: bool) {
+    pub(super) fn set_open_as(&mut self, view: View, chat: bool) {
         let _ = self.write_setting(view, "agents-open-as", if chat { "chat" } else { "terminal" });
     }
 

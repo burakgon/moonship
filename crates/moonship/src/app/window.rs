@@ -246,7 +246,7 @@ fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
             }
             Some((settings, problems))
         }
-        Ok(None) => Some((Settings::first(), Vec::new())),
+        Ok(None) => Some((Settings::default(), Vec::new())),
         Err(reason) => {
             eprintln!("moonship: {reason}");
             None

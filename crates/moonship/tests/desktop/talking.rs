@@ -457,27 +457,52 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     with_claude(&host);
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
-    // A first launch opens agents as chats.
+    let chats = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count();
+    let tabs = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
+    // Everybody starts with Terminals; under "+" the other form is a line.
     let menu = app.menu_of("button new-tab");
     assert!(menu.iter().filter(|m| *m == "Claude Code").count() == 1 && menu.iter().any(|m| m == "As a Chat") && menu.iter().any(|m| m == "In a Terminal"), "{menu:?}");
     app.choose("Claude Code");
+    until(|| tabs() == 2);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(chats(), 0, "{}", host.ok(&["layout"]));
+    assert!(!host.0.join("config/settings").exists());
+    // Chosen once, chats are what follows, and the settings say so.
+    app.menu_of("button new-tab");
+    app.choose("As a Chat");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    app.menu_of("button new-tab");
+    app.choose("Claude Code");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while !host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")) {
+    while chats() == 0 {
         assert!(std::time::Instant::now() < deadline, "no chat: {}\n{}", host.ok(&["layout"]), app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    // Chosen once, Terminal is what follows, and the settings say so.
-    app.menu_of("button new-tab");
-    app.choose("In a Terminal");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = terminal")));
-    let chats = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count();
-    let tabs = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
-    let before = (chats(), tabs());
-    app.menu_of("button new-tab");
-    app.choose("Claude Code");
-    until(|| tabs() > before.1);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(chats(), before.0, "{}", host.ok(&["layout"]));
+}
+
+#[test]
+fn the_new_workspace_card_shows_the_form_as_a_chip_that_switches() {
+    let host = Client::new();
+    with_claude(&host);
+    let mut app = open(&host);
+    see(&mut app, "\nbutton new-tab ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace card ");
+    // Claude Code can be both here: the chip says Terminal, as everybody
+    // starts; a press makes it Chat, no menu, and the settings follow.
+    let shown = app.scene();
+    assert!(shown.lines().any(|l| l.starts_with("chip agent ") && l.ends_with(" Claude Code")), "{shown}");
+    assert!(shown.lines().any(|l| l.starts_with("chip form ") && l.ends_with(" Terminal")), "{shown}");
+    app.click("chip form");
+    see(&mut app, " Chat\n");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    assert!(app.scene().lines().any(|l| l.starts_with("chip form ") && l.ends_with(" Chat")));
+    // The agent's menu has the agents alone.
+    app.click("chip agent");
+    let menu = app.menu();
+    assert!(!menu.iter().any(|m| m == "As a Chat"), "{menu:?}");
+    app.choose("Terminal");
+    assert!(!app.scene().contains("\nchip form "), "{}", app.scene());
 }
 
 #[test]
