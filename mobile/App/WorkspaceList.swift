@@ -75,7 +75,8 @@ extension Computer {
             // The computer's words for an agent that asks to trust its folder.
             case _ where facts.message == "Asks whether you trust this folder":
                 String(localized: "Asks whether you trust this folder")
-            default: facts.message
+            // The engine's words for a step at work ("Asking a sub-agent: …") in the phone's language.
+            default: ChatWords.local(facts.message)
             }
         let message =
             said.split(whereSeparator: \.isNewline).lazy

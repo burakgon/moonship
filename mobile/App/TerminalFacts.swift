@@ -211,7 +211,9 @@ struct FormButton: View {
 
     var body: some View {
         if let form = host.otherForm(of: terminal.id) {
-            let question = fleet.formQuestion.flatMap { $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil }
+            let question = fleet.formQuestion.flatMap {
+                $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil
+            }
             Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, terminal.id) }
                 .tint(.primary).disabled(!host.canInteract)
                 .accessibilityIdentifier("change-form")
