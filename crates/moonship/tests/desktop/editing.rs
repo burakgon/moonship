@@ -284,6 +284,15 @@ fn finding_in_a_terminal_answers_the_keys_text_has_everywhere() {
     check(&mut app, "finding in a terminal", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
+#[test]
+fn quick_open_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 25");
+    until(|| app.scene().contains("switcher card "));
+    check(&mut app, "Quick open", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+}
+
 /// Selects to the start of a line of text, with a key that only text has:
 /// AppKit keeps the Mac's, and on Linux it scrolls to the top.
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
@@ -689,4 +698,71 @@ fn a_search_in_copy_mode_answers_the_keys_text_has_everywhere() {
     app.ask("key down 2c 0 2f 2f 3f");
     until(|| app.scene().lines().any(|line| line.starts_with("copy bar ") && line.ends_with(" /")));
     check(&mut app, "a search in copy mode", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+}
+
+#[test]
+fn a_picker_goes_through_its_rows_and_its_text_with_keys_of_their_own() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 57");
+    until(|| app.scene().contains("switcher card "));
+    let says = |app: &mut App| said_in(&app.scene(), "switcher card ");
+    let chosen = |app: &mut App| {
+        let scene = app.scene();
+        let row = scene.lines().find(|line| line.starts_with("choice ") && line.ends_with(" chosen")).unwrap();
+        row.split(' ').nth(1).unwrap().to_string()
+    };
+    // Goes to an end of the rows, where a step further changes nothing.
+    let goes = |app: &mut App, (held, key): (usize, Press), further: Press| {
+        let before = chosen(app);
+        press(app, held, key);
+        let there = chosen(app);
+        press(app, 0, further);
+        (before != there, chosen(app) == there)
+    };
+    // With nothing typed, Home and End are the rows'.
+    let first = chosen(&mut app);
+    assert_eq!(goes(&mut app, (0, END), DOWN), (true, true));
+    assert_eq!(goes(&mut app, (0, HOME), UP), (true, true));
+    assert_eq!(chosen(&mut app), first);
+    // With something typed they are the text's, and the rows have others.
+    app.ask("commit te");
+    let first = chosen(&mut app);
+    press(&mut app, 0, HOME);
+    assert_eq!((says(&mut app), chosen(&mut app)), ("|te".into(), first.clone()));
+    let (top, bottom) = if cfg!(target_os = "macos") { ((COMMAND, UP), (COMMAND, DOWN)) } else { ((CONTROL, HOME), (CONTROL, END)) };
+    assert_eq!(goes(&mut app, bottom, DOWN), (true, true));
+    assert_eq!(goes(&mut app, top, UP), (true, true));
+    assert_eq!((says(&mut app), chosen(&mut app)), ("|te".into(), first.clone()));
+    // Moving in the text leaves the row chosen. Other text chooses anew.
+    press(&mut app, 0, DOWN);
+    let second = chosen(&mut app);
+    press(&mut app, 0, RIGHT);
+    assert_eq!((says(&mut app), chosen(&mut app)), ("t|e".into(), second.clone()));
+    assert_ne!(second, first);
+    press(&mut app, 0, BACKSPACE);
+    assert_eq!(says(&mut app), "|e");
+    let first = chosen(&mut app);
+    press(&mut app, 0, UP);
+    assert_eq!(chosen(&mut app), first);
+    // A press in the field puts the cursor there and runs nothing; what two
+    // clicks select is what Copy gives, and what is typed replaces it.
+    app.ask("select-all");
+    assert_eq!(says(&mut app), "[e]");
+    app.ask("commit new term");
+    click_in(&mut app, "switcher card ", (37, 40), 1);
+    assert_eq!(says(&mut app), "|new term");
+    click_in(&mut app, "switcher card ", (50, 40), 2);
+    assert_eq!(says(&mut app), "[new] term");
+    assert_eq!(copied(&mut app), "new");
+    app.ask("commit open");
+    assert_eq!(says(&mut app), "open| term");
+    // A drag that ends over a row does not run it.
+    let [x, y, ..] = rect_of(&app.scene(), "switcher card ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 37, y + 40));
+    app.ask(&format!("mouse drag 0 {} {} 1", x + 600, y + 140));
+    app.ask(&format!("mouse up 0 {} {} 1", x + 600, y + 140));
+    assert_eq!(says(&mut app), "[open term]");
+    press(&mut app, 0, ESCAPE);
+    assert!(!app.scene().contains("switcher card "));
 }

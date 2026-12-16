@@ -5429,15 +5429,19 @@ fn select_all_and_copy_reach_no_terminal_behind_the_switcher() {
     assert_eq!(app.ask("copy"), "ok behind");
     let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
     let typed = |app: &mut AppWindow| switcher_shown(app).map(|(typed, _, _)| typed);
-    // The switcher has no selection: Select All does nothing there. It
-    // stays, with what was typed, and what is typed next goes after it.
+    // With nothing typed there, Select All and Copy do nothing. Else they
+    // are for what is typed, and what is typed next replaces it.
     assert_eq!(app.ask(&go_to), "ok");
     app.describe_until(|d| cards(d) == ["switcher"]);
-    assert_eq!(app.ask("commit ca"), "ok");
     assert_eq!(app.ask("select-all"), "ok");
+    assert_eq!(app.ask("copy"), "ok behind");
+    assert_eq!(app.ask("commit ca"), "ok");
+    assert_eq!(app.ask("copy"), "ok behind");
+    assert_eq!(app.ask("select-all"), "ok");
+    assert_eq!(app.ask("copy"), "ok ca");
     assert_eq!(app.ask("commit t"), "ok");
-    assert_eq!(typed(&mut app).as_deref(), Some("cat"));
-    // Nor did it select the Terminal behind: there, the word still is.
+    assert_eq!(typed(&mut app).as_deref(), Some("t"));
+    // The Terminal behind was not selected: there, the word still is.
     key(&mut app, "down", 0x35, 0, ESCAPE);
     app.describe_until(|d| cards(d).is_empty());
     assert_eq!(app.ask("copy"), "ok behind");

@@ -436,7 +436,7 @@ impl Switcher {
                 launch.catalog = Some(c);
                 let enter = launch.enter;
                 let picked = launch.picked.take();
-                launch.filter(&self.text);
+                launch.filter(&self.text.value);
                 launch.enter = enter;
                 launch.picked = picked;
                 changed = true;
@@ -450,7 +450,7 @@ impl Switcher {
                 changed = true;
             }
             if changed {
-                launch.options(&self.text);
+                launch.options(&self.text.value);
                 if let Some(picked) = &launch.picked
                     && let Some(i) = launch.choices.iter().position(|choice| choice.action == *picked)
                 {

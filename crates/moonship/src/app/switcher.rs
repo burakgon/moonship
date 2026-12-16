@@ -20,6 +20,7 @@ use super::card;
 use super::glyphs::Style;
 use super::renderer::{Align, Mark};
 use super::sidebar::{Bar, Rect};
+use super::text_field::{Place, Shown, TextField};
 use super::theme::Theme;
 
 /// Sizes, in points.
@@ -60,7 +61,7 @@ pub struct Switcher {
     pub(super) link: Option<(u16, String)>,
     unread: bool,
     filtered: OnceCell<Arc<[u32]>>,
-    pub text: String,
+    pub text: TextField,
     pub parent: Option<u32>,
     pub commands: bool,
     scroll: f64,
@@ -95,12 +96,12 @@ impl Switcher {
                     if let Some((port, _)) = &self.link {
                         servers.match_port(*port).into()
                     } else {
-                        servers.matches(&self.text).into()
+                        servers.matches(&self.text.value).into()
                     }
                 } else if let Some(rows) = &self.ports {
-                    ports::matches(rows, &self.text).into()
+                    ports::matches(rows, &self.text.value).into()
                 } else {
-                    Jump::rank(&self.terminals, &self.text).into()
+                    Jump::rank(&self.terminals, &self.text.value).into()
                 }
             })
             .clone()
@@ -211,14 +212,22 @@ impl Switcher {
         Self { parent: Some(parent), ..Self::default() }
     }
 
-    /// What is typed is now `text`: the first match is chosen.
+    /// What is typed is now `text`.
     pub fn set_text(&mut self, text: String) {
-        if self.details.is_some() {
+        self.edit(|field| {
+            *field = TextField::new(text, false);
+            true
+        });
+    }
+
+    /// Changes what is typed, or moves in it: the first match of another
+    /// text is chosen. Nothing is typed while the details show.
+    pub fn edit(&mut self, change: impl FnOnce(&mut TextField) -> bool) {
+        if self.details.is_some() || !change(&mut self.text) {
             return;
         }
         self.link = None;
-        if let Some(launch)=&mut self.launcher{launch.filter(&text);}
-        self.text = text;
+        if let Some(launch)=&mut self.launcher{launch.filter(&self.text.value);}
         self.filtered.take();
         self.chosen = 0;
         self.scroll = 0.0;
@@ -527,20 +536,32 @@ impl Card {
             .map(|s| !s)
     }
 
-    pub fn text_room(&self) -> (i32, i32) {
-        let pad = self.px(size::PAD);
+    /// Where the field's text is.
+    pub fn text(&self) -> Place {
+        let (field, pad) = (self.typed_in(), self.px(size::PAD));
+        Place { x: field.x + pad, room: (field.width - pad).max(0), style: Style::Heading }
+    }
+
+    /// The part of the field that is typed in, before its buttons.
+    pub fn typed_in(&self) -> Rect {
         let end = self
             .reload_button()
             .or_else(|| self.protocol_button())
-            .map_or(self.field.x + self.field.width - pad, |r| r.x - self.px(9.));
-        (self.field.x + pad, (end - self.field.x - pad).max(0))
+            .map_or(self.field.x + self.field.width - self.px(size::PAD), |r| r.x - self.px(9.));
+        Rect { width: (end - self.field.x).max(0), ..self.field }
     }
 
-    /// The caret, after text `width` pixels wide.
-    pub fn caret(&self, width: i32) -> Rect {
-        let (x, room) = self.text_room();
-        let (caret_width, height) = (self.px(size::CARET.0).max(1), self.px(size::CARET.1));
-        Rect { x: x + width.min(room), y: self.field.y + (self.field.height - height) / 2, width: caret_width, height }
+    /// The caret at the start of the text.
+    fn caret(&self) -> Rect {
+        let (width, height) = (self.px(size::CARET.0).max(1), self.px(size::CARET.1));
+        Rect { x: self.text().x, y: self.field.y + (self.field.height - height) / 2, width, height }
+    }
+
+    /// Where input methods put their candidates: by the caret of the field
+    /// showing `typed`.
+    pub fn cursor(&self, typed: &Shown) -> Rect {
+        let caret = self.caret();
+        Rect { x: caret.x + typed.caret, ..caret }
     }
 
     /// The card, as lines: where it is and what is typed; then each row
@@ -551,7 +572,7 @@ impl Card {
         active: &Connection,
         chosen: Option<u32>,
     ) -> String {
-        let mut lines = format!("switcher card {} text {}\n", self.card, switcher.text);
+        let mut lines = format!("switcher card {}{} text {}\n", self.card, switcher.text.describe(), switcher.text.value);
         if let (Some(servers), Some(button)) = (&switcher.servers, self.protocol_button()) {
             lines += &format!("protocol {} {button}\n", servers.scheme());
             if let Some(reload) = self.reload_button() {
@@ -609,16 +630,14 @@ impl Card {
         lines
     }
 
-    /// What the card draws: the field, with `text` `width` pixels wide and
-    /// the caret after it, or the prompt; a hairline under it; and each
-    /// match shown as its row in the Sidebar is, the chosen one filled, or a
-    /// note that none matches.
+    /// What the card draws: the field, with what is `typed` in it, or the
+    /// prompt; a hairline under it; and each match shown as its row in the
+    /// Sidebar is, the chosen one filled, or a note that none matches.
     pub fn marks<'a>(
         &self,
         source: (&'a Bar, &Switcher),
         theme: &Theme,
-        text: Cow<'a, str>,
-        width: i32,
+        typed: Shown,
         chosen: Option<u32>,
         marks: &mut Vec<Mark<'a>>,
     ) {
@@ -650,10 +669,12 @@ impl Card {
                 chrome.label,
             );
         }
-        let (x, room) = self.text_room();
+        let Place { x, room, style } = self.text();
         let base = self.field.y + self.field.height / 2 + self.px(5.);
-        let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
-        match text.is_empty() {
+        let label = |text, color| Mark::Label { text, style, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
+        let caret = self.caret();
+        typed.behind(caret, self.scale, theme, marks);
+        match typed.text.is_empty() {
             true => {
                 let hint = if let Some(launch)=&switcher.launcher {
                     if launch.route.remote()||!desktop::browser::available(){"Search tabs, files and agents"}else{"Search tabs, files, agents or a URL"}
@@ -678,10 +699,9 @@ impl Card {
                 };
                 marks.push(label(Cow::Borrowed(hint), chrome.secondary));
             }
-            false => marks.push(label(text, chrome.label)),
+            false => marks.push(label(Cow::Owned(typed.text.clone()), chrome.label)),
         }
-        let [r, g, b] = theme.cursor;
-        marks.push(card::filled(self.caret(width), 0.0, self.scale, [r, g, b, 0xff]));
+        typed.caret(caret, self.scale, theme, marks);
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y + self.field.height - rule, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         if self.footer > 0 {
@@ -985,7 +1005,7 @@ mod tests {
             });
             card.show_protocol(&switcher);
             let toggle = card.protocol_button().unwrap();
-            let caret = card.caret(10000);
+            let caret = card.cursor(&Shown { caret: card.text().room, ..Shown::default() });
             let right_edge = card.reload_button().unwrap_or(toggle).x;
             assert!(caret.x + caret.width < right_edge);
             let (x, y) = (toggle.x as f64 + 1., toggle.y as f64 + 1.);
@@ -1055,7 +1075,7 @@ mod tests {
                         assert!(bounds.y >= 0 && bounds.y + bounds.height <= height);
                         assert!(card.visible().contains(&current));
                         assert!(card.page_size() >= 1 && card.page_size() <= 8);
-                        let caret = card.caret(i32::MAX);
+                        let caret = card.cursor(&Shown { caret: card.text().room, ..Shown::default() });
                         assert!(caret.x + caret.width <= card.field.x + card.field.width);
                         for (_, row) in card.rows {
                             assert!(

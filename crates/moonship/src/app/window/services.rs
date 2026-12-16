@@ -151,7 +151,7 @@ impl Services {
             let r = rect(x, y, w, h);
             p.text(r, message, Style::Entry, Align::Center, c.secondary);
             y += h + px(4.);
-            if targets.is_empty() && picker.has_ports() && picker.text.is_empty() {
+            if targets.is_empty() && picker.has_ports() && picker.text.value.is_empty() {
                 p.text(
                     rect(x, y, w, h),
                     "Forward a remote server to see it here.",

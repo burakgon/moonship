@@ -968,9 +968,6 @@ const ESCAPE: u16 = 0x35;
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 
-/// The delete key's code, which deletes backward (`kVK_Delete`).
-const DELETE: u16 = 0x33;
-
 /// What the Main area says when there is no Terminal.
 const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND | modifiers::CONTROL
@@ -1797,10 +1794,9 @@ impl Viewer {
                 }
                 // While a card is typed in, Select All is the card's, as in
                 // any text field, and selects nothing of the Terminal
-                // behind it: a field of the settings screen and the card
-                // that names a Terminal select what they say again, as the
-                // find bar does; the switcher, which has no selection, does
-                // nothing.
+                // behind it: a field of the settings screen, the switcher
+                // and the card that names a Terminal select what they say
+                // again, as the find bar does.
                 Some(Command::SelectAll) if let Some(screen) = self.screen.as_mut().filter(|screen| screen.typing().is_some()) => {
                     screen.select_all();
                     view.request_frame();
@@ -1809,7 +1805,13 @@ impl Viewer {
                     renaming.select_all();
                     view.request_frame();
                 }
-                Some(Command::SelectAll) if self.switching.is_some() => {}
+                Some(Command::SelectAll) if let Some(switcher) = &mut self.switching => {
+                    switcher.edit(|text| {
+                        text.select_all();
+                        false
+                    });
+                    view.request_frame();
+                }
                 Some(Command::SelectAll)
                     if self.screen.is_none() && self.closing.is_none() && self.hooking.is_none()
                         && let Some(text) = self.panes.get_mut(self.focused).and_then(Pane::sought) =>
@@ -3877,7 +3879,10 @@ impl Viewer {
             .filter(|s| s.on_route(&self.connection))
         {
             picker.set_https(old.https());
-            picker.set_text(old.text);
+            picker.edit(|text| {
+                *text = old.text;
+                true
+            });
             picker.link = old.link;
         }
         self.switching = Some(picker);
@@ -3890,7 +3895,7 @@ impl Viewer {
     fn switcher(&self) -> Option<(Card, std::sync::Arc<[u32]>)> {
         let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
         let matches = if switcher.commands {
-            let mut actions = super::switcher::matching_actions(&switcher.text);
+            let mut actions = super::switcher::matching_actions(&switcher.text.value);
             if self.connection.remote() {
                 actions.retain(|&n| {
                     Command::numbered(n as isize)
@@ -3899,7 +3904,7 @@ impl Viewer {
             }
             actions.into()
         } else if let Some(parent) = switcher.parent {
-            let mut helpers = bar.matching(&switcher.text);
+            let mut helpers = bar.matching(&switcher.text.value);
             helpers.retain(|&id| bar.parent(id) == Some(parent));
             helpers.into()
         } else {
@@ -3909,7 +3914,7 @@ impl Viewer {
         let details = !switcher.commands && switcher.parent.is_none();
         let main = Card::area(bar.main_area(), self.size, self.glyphs.scale);
         let mut card = if let Some(launch)=&switcher.launcher {
-            Card::launch(main,self.glyphs.scale,&matches,chosen,launch,switcher.text.trim().is_empty())
+            Card::launch(main,self.glyphs.scale,&matches,chosen,launch,switcher.text.value.trim().is_empty())
         } else if switcher.details.is_some() {
             Card::preview(main, self.glyphs.scale, &matches, chosen)
         } else {
@@ -4116,10 +4121,10 @@ impl Viewer {
     }
 
     /// What Copy copies where text is typed: what is selected in a field of
-    /// the settings screen or in the card that names a Terminal, and nothing
-    /// where nothing is, as in the switcher, which has no selection. `None`
-    /// where Copy is the Terminal's: with no card in front, and nothing
-    /// selected in the find bar.
+    /// the settings screen, in the switcher or in the card that names a
+    /// Terminal, and nothing where nothing is. `None` where Copy is the
+    /// Terminal's: with no card in front, and nothing selected in the find
+    /// bar.
     fn typed_in(&self) -> Option<Option<&str>> {
         if let Some(screen) = &self.screen {
             return screen.typing().map(|_| screen.selected());
@@ -4127,8 +4132,8 @@ impl Viewer {
         if let Some(renaming) = &self.renaming {
             return Some(renaming.copied());
         }
-        if self.switching.is_some() {
-            return Some(None);
+        if let Some(switcher) = &self.switching {
+            return Some(switcher.text.selected_text().filter(|_| switcher.details.is_none()));
         }
         let sought = self.panes.get(self.focused).and_then(Pane::says)?.text?;
         sought.selected_text().map(Some)
@@ -4292,6 +4297,8 @@ impl Viewer {
     fn switch_key(&mut self, view: View, key: &native::Key) {
         const UP: u16 = 0x7e;
         const DOWN: u16 = 0x7d;
+        const HOME: u16 = 0x73;
+        const END: u16 = 0x77;
         const P: u16 = 0x23;
         const N: u16 = 0x2d;
         if key.kind != Some(KeyKind::Down) {
@@ -4299,19 +4306,20 @@ impl Viewer {
         }
         let Some((card, matches)) = self.switcher() else { return };
         let Some(switcher) = &mut self.switching else { return };
-        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
         if key.repeat && matches!(key.code, RETURN | ENTER) && (switcher.has_ports() || switcher.has_servers()) {
             return;
         }
-        if key.composing {
-            if !typed.is_empty() {
-                switcher.set_text(switcher.text.clone() + &typed);
-            }
-            view.request_frame();
-            return;
-        }
+        // Home and End are the text's while there is any. These choose the
+        // first row and the last whatever is typed.
+        let (top, bottom) = if cfg!(target_os = "linux") {
+            ((HOME, modifiers::CONTROL), (END, modifiers::CONTROL))
+        } else {
+            ((UP, modifiers::COMMAND), (DOWN, modifiers::COMMAND))
+        };
+        let typed = switcher.details.is_none() && !switcher.text.value.is_empty();
         match key.code {
+            _ if key.composing => switcher.edit(|text| text.edit_key(view, key)),
             ESCAPE => return self.switch_to(view, None),
             LEFT if switcher.details.is_some() && held == 0 => return self.switch_to(view, None),
             LEFT | RIGHT if switcher.has_servers() && switcher.details.is_none() && held == 0 => {
@@ -4324,7 +4332,7 @@ impl Viewer {
                 return self.show_servers(view);
             }
             RETURN | ENTER => {
-                if matches.is_empty() && let Some(launch)=&mut switcher.launcher && !switcher.text.trim().is_empty() && launch.waiting(){
+                if matches.is_empty() && let Some(launch)=&mut switcher.launcher && !switcher.text.value.trim().is_empty() && launch.waiting(){
                     launch.enter=true;
                 }else if let Some(id) = switcher.chosen(&matches) {
                     self.switch_to(view, Some(id));
@@ -4333,30 +4341,15 @@ impl Viewer {
             }
             0x30 if held == 0 => switcher.step(1, matches.len()), // Tab
             0x30 if held == modifiers::SHIFT => switcher.step(-1, matches.len()),
-            0x73 if held == 0 => switcher.choose(0), // Home
-            0x77 if held == 0 => switcher.choose(matches.len().saturating_sub(1)), // End
+            code if (code, held) == top || (code, held) == (HOME, 0) && !typed => switcher.choose(0),
+            code if (code, held) == bottom || (code, held) == (END, 0) && !typed => switcher.choose(matches.len().saturating_sub(1)),
             0x74 if held == 0 => switcher.step(-card.page_size(), matches.len()), // Page Up
             0x79 if held == 0 => switcher.step(card.page_size(), matches.len()), // Page Down
             UP if held == 0 => switcher.step(-1, matches.len()),
             DOWN if held == 0 => switcher.step(1, matches.len()),
             P if held == modifiers::CONTROL => switcher.step(-1, matches.len()),
             N if held == modifiers::CONTROL => switcher.step(1, matches.len()),
-            DELETE => {
-                let mut text = switcher.text.clone();
-                if key.modifiers & modifiers::COMMAND != 0 {
-                    text.clear();
-                } else if key.modifiers & modifiers::OPTION != 0 {
-                    let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
-                    text.truncate(word.len());
-                } else {
-                    text.pop();
-                }
-                switcher.set_text(text);
-            }
-            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => {
-                switcher.set_text(switcher.text.clone() + &typed);
-            }
-            _ => return,
+            _ => switcher.edit(|text| text.edit_key(view, key)),
         }
         view.request_frame();
     }
@@ -4365,6 +4358,16 @@ impl Viewer {
     /// click on one shows it; a click off the card puts the card away.
     fn switch_mouse(&mut self, view: View, mouse: &native::Mouse) {
         let Some((card, matches)) = self.switcher() else { return };
+        if let Some(switcher) = self.switching.as_mut().filter(|switcher| switcher.details.is_none()) {
+            let dragging = switcher.text.dragging;
+            if mouse.kind == MouseKind::Moved {
+                native::set_pointer(if card.typed_in().contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
+            }
+            if switcher.text.mouse(&mut self.glyphs, card.text(), card.typed_in(), mouse) || dragging {
+                view.request_frame();
+                return;
+            }
+        }
         let row = card.row_at(mouse.x, mouse.y);
         match mouse.kind {
             MouseKind::Moved => {
@@ -4580,10 +4583,8 @@ impl Viewer {
             self.editors.draw(key, view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
         if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
-            let query = switcher.text.clone() + &self.marked.0;
-            let (_, room) = card.text_room();
-            let (text, width) = self.glyphs.tail(&query, Style::Heading, room as usize);
-            let caret = card.caret(width);
+            let typed = switcher.text.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
+            let caret = card.cursor(&typed);
             view.set_text_cursor(
                 caret.x.max(0) as usize,
                 caret.y.max(0) as usize,
@@ -4593,8 +4594,7 @@ impl Viewer {
             card.marks(
                 (bar, switcher),
                 &self.theme,
-                std::borrow::Cow::Owned(text),
-                width,
+                typed,
                 switcher.chosen(&matches),
                 &mut over,
             );

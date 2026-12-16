@@ -37,10 +37,8 @@ impl Viewer {
             }
             return true;
         }
-        let line = text.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control());
         if let Some(switcher) = &mut self.switching {
-            let text = switcher.text.chars().chain(line).collect();
-            switcher.set_text(text);
+            switcher.edit(|field| field.insert(text, pasted));
             view.request_frame();
             return true;
         }
