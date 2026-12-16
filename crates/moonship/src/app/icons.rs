@@ -51,9 +51,10 @@ pub enum Icon {
     Right,
     Up,
     Down,
-    /// In a chat: what an agent thought, Send, a turn
+    /// In a chat: what an agent thought, a picture to send, Send, a turn
     /// that failed, and a step of a plan to come.
     Thought,
+    Picture,
     Send,
     Warn,
     Dot,
@@ -331,6 +332,11 @@ fn shape(icon: Icon) -> Vec<Part> {
             let other: Vec<Point> = lobe.iter().map(|&(x, y)| (16.0 - x, y)).collect();
             vec![stroke(lobe), stroke(other), line([(8.0, 3.9), (8.0, 12.3)])]
         }
+        Icon::Picture => vec![
+            frame((2.2, 3.0), (11.6, 10.0), 2.2),
+            line([(2.6, 11.0), (5.8, 7.8), (8.4, 10.4), (10.2, 8.6), (13.4, 11.6)]),
+            ring((10.6, 6.0), 1.0),
+        ],
         Icon::Send => vec![line([(8.0, 13.0), (8.0, 3.4)]), line([(3.9, 7.4), (8.0, 3.3), (12.1, 7.4)])],
         Icon::Warn => vec![ring((8.0, 8.0), 5.7), line([(8.0, 5.0), (8.0, 8.6)]), disc((8.0, 10.95), 0.75)],
         Icon::Dot => vec![thick(ring((8.0, 8.0), 4.6), 1.4)],
@@ -341,7 +347,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 38] = [
+    const ALL: [Icon; 39] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -377,6 +383,7 @@ mod tests {
         Icon::Down,
         Icon::Spinner(9),
         Icon::Thought,
+        Icon::Picture,
         Icon::Send,
         Icon::Warn,
         Icon::Dot,

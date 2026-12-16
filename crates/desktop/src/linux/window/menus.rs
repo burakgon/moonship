@@ -25,6 +25,10 @@ library!(c"libgtk-4.so.1",
     gtk_file_dialog_set_accept_label(dialog:Ptr,label:*const c_char);
     gtk_file_dialog_select_folder(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
     gtk_file_dialog_select_folder_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
+    gtk_file_dialog_open_multiple(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
+    gtk_file_dialog_open_multiple_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
+    g_list_model_get_n_items(list:Ptr) -> u32;
+    g_list_model_get_item(list:Ptr,position:u32) -> Ptr;
     g_file_get_path(file:Ptr) -> *mut c_char;
 );
 
@@ -937,7 +941,48 @@ extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
     emit(Event::Folder(path));
 }
 
+/// Where the files chosen in the desktop's own dialog are told.
+extern "C" fn files_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
+    let mut paths = Vec::new();
+    // SAFETY: GTK calls this once with the dialog and the result of the
+    // request it was passed to. The list, its files and their paths are
+    // owned here.
+    unsafe {
+        let list = gtk_file_dialog_open_multiple_finish(dialog, result, ptr::null_mut());
+        if !list.is_null() {
+            for i in 0..g_list_model_get_n_items(list) {
+                let file = g_list_model_get_item(list, i);
+                if file.is_null() {
+                    continue;
+                }
+                let path = g_file_get_path(file);
+                if !path.is_null() {
+                    paths.push(CStr::from_ptr(path).to_string_lossy().into_owned());
+                    g_free(path.cast());
+                }
+                g_object_unref(file);
+            }
+            g_object_unref(list);
+        }
+    }
+    emit(Event::Files(paths));
+}
+
 impl View {
+    /// Asks for files of this computer in the desktop's own dialog, any
+    /// number of them. [`Event::Files`] tells the answer.
+    pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
+        // SAFETY: the dialog lives as long as its request, which holds it.
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            gtk_file_dialog_set_title(dialog, name(says).as_ptr());
+            gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
+            gtk_file_dialog_open_multiple(dialog, state().native, ptr::null_mut(), files_chosen as *const (), ptr::null_mut());
+            g_object_unref(dialog);
+        }
+        Ok(())
+    }
+
     /// Asks for a folder of this computer in the desktop's own dialog.
     /// [`Event::Folder`] tells the answer.
     pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {

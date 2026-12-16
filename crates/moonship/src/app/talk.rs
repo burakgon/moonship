@@ -4,12 +4,15 @@
 //! chat` (`crate::chat`), on this computer or over a Bridge; a Terminal
 //! whose program it is shows as its chat while the chat's form is a chat.
 
+mod asking;
+mod composer;
 mod feed;
 mod line;
 pub mod markdown;
 mod model;
 mod text;
 mod view;
+mod writing;
 
 use crate::app::{
     card::Paint,
@@ -18,7 +21,7 @@ use crate::app::{
     sidebar::{Bar, Shown},
     theme::Theme,
 };
-use desktop::window::{Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use view::{Frame, Hit, Talk};
@@ -41,6 +44,11 @@ impl Talks {
     /// The Panes shown that are chats, of the computer in front.
     fn shown(bar: &Bar) -> impl Iterator<Item = &Shown> {
         bar.panes().iter().filter(|s| bar.chat_of(s.id).is_some())
+    }
+
+    /// Where a chat's parts are in its Pane, its foot as high as it needs.
+    fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
+        Frame::of(shown, scale, |width| talk.dock_height(width, scale))
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -75,7 +83,7 @@ impl Talks {
                     }
                 }
                 None => {
-                    talks.push(Talk::new(view, route, id));
+                    talks.push(Talk::new(view, route, id, bar.chat_of(id)));
                     redraw = true;
                 }
             }
@@ -94,6 +102,13 @@ impl Talks {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             if talk.poll() && visible {
                 redraw = true;
+            }
+            if talk.files_coming.is_some() {
+                talk.read_files(view);
+                redraw |= talk.files.is_some();
+            }
+            if visible && let Some(end) = talk.guard_ends() {
+                view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
             if !visible && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
@@ -117,7 +132,10 @@ impl Talks {
 
     /// Takes an event for a chat, if one is its; Some(Some(id)) asks the
     /// window to bring Pane `id` in front.
-    pub fn input(&mut self, view: View, route: &Connection, bar: &Bar, event: &Event, scale: f64) -> Option<Option<u32>> {
+    /// Takes an event for a chat, if one is its; Some(Some(id)) asks the
+    /// window to bring Pane `id` in front. `files` are those of the
+    /// workspace in front, for "@".
+    pub fn input(&mut self, view: View, route: &Connection, bar: &Bar, event: &Event, scale: f64, files: Option<std::sync::Arc<crate::review::files::Catalog>>) -> Option<Option<u32>> {
         let point = match event {
             Event::Mouse(m) => Some((m.x, m.y)),
             Event::Scroll(s) => Some((s.x, s.y)),
@@ -125,7 +143,7 @@ impl Talks {
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Command(_) | Event::Marked { .. } => None,
             Event::Focus(false) | Event::Left => {
                 for t in self.talks.get_mut() {
-                    if t.hover.take().is_some() {
+                    if t.hover.take().is_some() | t.dock_hover.take().is_some() {
                         view.request_frame();
                     }
                 }
@@ -134,48 +152,67 @@ impl Talks {
             _ => return None,
         };
         let shown = *self.target(route, bar, point)?;
-        let frame = Frame::of(&shown, scale);
         let talks = self.talks.get_mut();
         let talk = talks.iter_mut().find(|t| t.terminal == shown.id && t.route.same(route))?;
+        if files.is_some() {
+            talk.files = files;
+        }
+        let frame = Self::frame(talk, &shown, scale);
         let mut focus = None;
         match event {
             Event::Mouse(m) => {
-                let hit = talk.hit(&frame, m.x, m.y);
-                match m.kind {
-                    MouseKind::Moved => {
-                        desktop::window::set_pointer(match &hit {
-                            Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Jump) => Pointer::Link,
-                            Some(Hit::Text(_)) => Pointer::Text,
-                            None => Pointer::Arrow,
-                        });
-                        let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
-                        if talk.hover != lit {
-                            talk.hover = lit;
-                            view.request_frame();
-                        }
-                        return Some(None);
+                if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
+                    focus = Some(shown.id);
+                }
+                let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y);
+                if m.kind == MouseKind::Moved {
+                    let card = talk.card_at(m.x, m.y);
+                    if talk.card_hover != card {
+                        talk.card_hover = card.clone();
+                        view.request_frame();
                     }
-                    MouseKind::Down if m.button == 0 => {
-                        if bar.selection() != Some(shown.id) {
-                            focus = Some(shown.id);
-                        }
-                        talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0);
+                    let dock = talk.dock_at(m.x, m.y);
+                    let hit = if dock.is_some() || card.is_some() { None } else { talk.hit(&frame, m.x, m.y) };
+                    desktop::window::set_pointer(match (&dock, &hit) {
+                        _ if card.is_some() => Pointer::Link,
+                        (Some(composer::Press::Field), _) => Pointer::Text,
+                        (Some(_), _) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Jump)) => Pointer::Link,
+                        (None, Some(Hit::Text(_))) => Pointer::Text,
+                        (None, None) => Pointer::Arrow,
+                    });
+                    let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
+                    let dock = dock.filter(|d| *d != composer::Press::Field);
+                    if talk.hover != lit || talk.dock_hover != dock {
+                        talk.hover = lit;
+                        talk.dock_hover = dock;
+                        view.request_frame();
                     }
-                    MouseKind::Dragged => {
-                        if !talk.mouse_drag(&frame, m.x, m.y) {
-                            return Some(None);
+                    return Some(None);
+                }
+                if (in_dock || talk.composer.editor.field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
+                } else {
+                    let hit = talk.hit(&frame, m.x, m.y);
+                    match m.kind {
+                        MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0),
+                        MouseKind::Dragged => {
+                            if !talk.mouse_drag(&frame, m.x, m.y) {
+                                return Some(None);
+                            }
                         }
+                        MouseKind::Up if m.button == 0 => talk.mouse_up(hit),
+                        _ => return Some(None),
                     }
-                    MouseKind::Up if m.button == 0 => talk.mouse_up(hit),
-                    _ => return Some(None),
                 }
             }
             Event::Scroll(s) => {
                 let step = if s.precise { 1. } else { 24. };
                 // Sideways, or with Shift, a wheel moves a wide table.
                 let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
-                if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
-                    if !talk.pan(&frame, s.x, s.y, dx * step / frame.scale.max(1.) * frame.scale) {
+                if talk.dock.field.contains(s.x, s.y) {
+                    talk.composer.editor.scroll(s.dy, s.precise, talk.dock.field, scale);
+                } else if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
+                    if !talk.pan(&frame, s.x, s.y, dx * step) {
                         return Some(None);
                     }
                 } else {
@@ -184,13 +221,20 @@ impl Talks {
                 }
             }
             Event::Copy => {
-                if let Some(text) = talk.copied() {
+                let text = talk.composer.editor.field.selected_text().map(str::to_owned).or_else(|| talk.copied());
+                if let Some(text) = text {
                     let _ = view.set_pasteboard_text(&text);
                 }
                 return Some(None);
             }
             Event::Command(n) => match Command::numbered(*n)? {
-                Command::SelectAll => talk.select_all(),
+                Command::SelectAll => {
+                    if talk.composer.empty() || talk.selection.is_some() {
+                        talk.select_all();
+                    } else {
+                        talk.composer.editor.select_all();
+                    }
+                }
                 Command::PageUp => talk.page_by(&frame, 1.),
                 Command::PageDown => talk.page_by(&frame, -1.),
                 Command::ScrollToTop => talk.scroll_top(),
@@ -199,19 +243,31 @@ impl Talks {
                 _ => return None,
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
-                // Until the composer has them, the keys scroll.
-                match k.code {
-                    0x7e => talk.scroll(&frame, 40.),
-                    0x7d => talk.scroll(&frame, -40.),
-                    0x74 => talk.page_by(&frame, 1.),
-                    0x79 => talk.page_by(&frame, -1.),
-                    _ => return Some(None),
-                }
-                talk.older(&frame);
+                talk.selection = None;
+                talk.key(view, k, scale);
             }
-            // Nothing typed, pasted or dropped reaches the Terminal under it.
+            Event::Text(text) => {
+                talk.selection = None;
+                talk.insert(text);
+            }
+            Event::Paste(text) => talk.insert(text),
+            Event::Marked { text, selected } => {
+                talk.composer.editor.field.composing = text.clone();
+                talk.composer.editor.field.composing_cursor = *selected;
+            }
+            Event::Drop { items, .. } => {
+                let paths: Vec<String> = items.iter().filter_map(|i| if let Dropped::File(p) = i { Some(p.clone()) } else { None }).collect();
+                talk.attach(&paths);
+                for item in items {
+                    if let Dropped::Text(t) = item {
+                        talk.insert(t);
+                    }
+                }
+            }
+            // Nothing else reaches the Terminal under it.
             _ => return Some(None),
         }
+        talk.read_files(view);
         for want in std::mem::take(&mut talk.wants) {
             match want {
                 Want::Clipboard(text) => {
@@ -224,19 +280,46 @@ impl Talks {
         Some(focus)
     }
 
-    pub fn draw(&self, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>) {
+    /// A choice of an option's menu, for the chat in Terminal `terminal`.
+    pub fn choose(&mut self, route: &Connection, terminal: u32, option: &str, value: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.choose(option, value);
+        }
+    }
+
+    /// Files chosen for the chat in front.
+    pub fn attach(&mut self, route: &Connection, bar: &Bar, paths: &[String]) {
+        let Some(id) = bar.selection() else { return };
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
+            talk.attach(paths);
+        }
+    }
+
+    /// The options of the chat in Terminal `terminal`: for its menus.
+    pub fn options(&self, route: &Connection, terminal: u32) -> Option<crate::chat::js::J> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| t.conv.state.clone())
+    }
+
+    /// Draws each chat shown; where the caret of the one with the keys is.
+    pub fn draw(&self, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>, keys: bool) -> Option<crate::app::sidebar::Rect> {
         let shown: Vec<Shown> = Self::shown(bar).copied().collect();
         let spin = bar.step();
+        let mut caret = None;
         for s in shown {
             if !self.covers(route, bar, s.id) {
                 continue;
             }
-            let frame = Frame::of(&s, p.scale);
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
+                talk.focused = keys && bar.selection() == Some(s.id);
+                let frame = Self::frame(talk, &s, p.scale);
                 talk.paint(&frame, p, theme, spin);
                 talk.older(&frame);
+                if talk.focused {
+                    caret = talk.caret;
+                }
             }
         }
+        caret
     }
 
     pub fn describe(&self, route: &Connection, bar: &Bar, scale: f64, rows: &mut String) {
@@ -249,8 +332,8 @@ impl Talks {
             if !self.covers(route, bar, s.id) {
                 continue;
             }
-            let frame = Frame::of(&s, scale);
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
+                let frame = Self::frame(talk, &s, scale);
                 talk.describe(&frame, rows);
             }
         }

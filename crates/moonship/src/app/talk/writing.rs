@@ -1,0 +1,512 @@
+//! What a person does in a chat's composer: writes, sends now or after,
+//! stops, takes back what waits, brings back what was said with ↑, names a
+//! file with "@" or a command with "/", and sends files along.
+
+use super::composer::{File, Press, Shown};
+use super::view::{Frame, Talk, Want};
+use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
+use crate::chat::js::J;
+use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
+use std::time::Instant;
+
+/// Codes of the keys the composer reads itself.
+const RETURN: u16 = 0x24;
+const ENTER: u16 = 0x4c;
+const ESCAPE: u16 = 0x35;
+const TAB: u16 = 0x30;
+const UP: u16 = 0x7e;
+const DOWN: u16 = 0x7d;
+
+impl Talk {
+    /// How high the dock is for a column `width` points wide.
+    pub fn dock_height(&self, width: f64, scale: f64) -> f64 {
+        let held = if self.conv.state.get("held").is_some() { 28. } else { 0. };
+        let cards = self.cards_height(width);
+        if self.question_shown() {
+            // A question takes the composer's place.
+            return cards - 8. + held;
+        }
+        self.composer.height(width, self.queued().len(), scale) + held + cards
+    }
+
+    /// The messages that wait, oldest first: their ids and words.
+    pub fn queued(&self) -> Vec<(String, String)> {
+        self.conv
+            .state
+            .arr("queue")
+            .iter()
+            .filter_map(|id| id.as_str())
+            .filter_map(|id| self.conv.get(id))
+            .map(|item| (item.id.clone(), item.str("text").to_owned()))
+            .collect()
+    }
+
+    fn working(&self) -> bool {
+        self.conv.running().is_some() || matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting")
+    }
+
+    fn can(&self, what: &str) -> bool {
+        self.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what))
+    }
+
+    /// Draws what stands at the foot: the queue and the composer. Where the
+    /// caret is, for the input method.
+    pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
+        let fresh = self.conv.ready && self.conv.items.is_empty();
+        let working = self.working();
+        let empty = self.composer.empty();
+        let files_ready = self.composer.files.iter().all(File::ready);
+        let queued = self.queued();
+        let held = self.conv.state.str("held").map(str::to_owned);
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow");
+        let placeholder = if fresh {
+            "What should it do?"
+        } else if approval {
+            "Or tell it what to do instead"
+        } else if self.composer.editing.is_some() {
+            "Change what waits"
+        } else if working {
+            "Say something to add"
+        } else {
+            "Ask for the next step"
+        };
+        let state = self.conv.state.clone();
+        let shown = Shown {
+            queued,
+            held,
+            fresh,
+            can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.text().trim().is_empty()),
+            stop: working && empty && self.can("stop") && !approval,
+            options: &state,
+            lost: self.lost.as_deref(),
+            placeholder,
+        };
+        if fresh {
+            let folder = self.conv.hello.str("folder").unwrap_or_default();
+            let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let lead = format!("{} in ", self.conv.agent_name());
+            let (a, b) = (super::text::wide(crate::app::glyphs::Style::Body, &lead), super::text::wide(crate::app::glyphs::Style::Strong, &name));
+            let px = |v: f64| frame.px(v);
+            let card_h = px(self.composer.card_height(f64::from(frame.column.width) / frame.scale, frame.scale));
+            let foot = frame.dock.y + frame.dock.height - px(18.);
+            let card_y = foot - (foot - frame.column.y) / 2 - card_h / 2 + px(20.);
+            let x = frame.column.x + (frame.column.width - px(a + b)) / 2;
+            let line = Rect { x, y: card_y - px(36.), width: px(a) + 2, height: px(22.) };
+            let c = &t.chrome;
+            p.text(line, &lead, crate::app::glyphs::Style::Body, crate::app::renderer::Align::Start, c.secondary);
+            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
+        }
+        let foot = frame.dock.y + frame.dock.height - frame.px(18.);
+        if self.question_shown() {
+            // The question stands where the composer was; its own words are
+            // written in its row.
+            self.dock = Default::default();
+            self.dock_hits = vec![];
+            let (hits, _) = self.paint_cards(p, t, frame.column, foot + frame.px(8.));
+            self.card_hits = hits;
+            return None;
+        }
+        let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused);
+        self.dock = dock;
+        self.dock_hits = hits;
+        let (cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.));
+        self.card_hits = cards;
+        caret
+    }
+
+    /// What of a card is at a point, in pixels.
+    pub fn card_at(&self, x: f64, y: f64) -> Option<super::asking::Pick> {
+        self.card_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(pick, _)| pick.clone())
+    }
+
+    /// The composer in words: its field and what it holds, its controls,
+    /// and what waits.
+    pub fn describe_writing(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        let r = self.dock.field;
+        let words = self.composer.text().replace('\n', "⏎");
+        let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.name, if f.ready() { "" } else { " (on its way)" })).collect();
+        let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
+        for (press, r) in &self.dock_hits {
+            let name = match press {
+                Press::Plus => "plus".to_owned(),
+                Press::Model => "model".to_owned(),
+                Press::Mode => "mode".to_owned(),
+                Press::Send => "send".to_owned(),
+                Press::Stop => "stop".to_owned(),
+                Press::Queued(id) => format!("queued-{id}"),
+                Press::Unqueue(id) => format!("unqueue-{id}"),
+                Press::Unfile(n) => format!("unfile-{n}"),
+                Press::Menu(n) => format!("menu-{n}"),
+                Press::Go => "go".to_owned(),
+                Press::Field => continue,
+            };
+            let said = match press {
+                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| i.0.clone()),
+                Press::Model | Press::Mode => {
+                    let id = if *press == Press::Model { "model" } else { "mode" };
+                    self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned()
+                }
+                _ => String::new(),
+            };
+            let _ = writeln!(out, "talk-dock {name} {} {} {} {} {said}", r.x, r.y, r.width, r.height);
+        }
+        if let Some(why) = &self.composer.warning {
+            let _ = writeln!(out, "talk-warning {} 0 0 0 0 {why}", self.terminal);
+        }
+    }
+
+    /// What in the dock is at a point, in pixels.
+    pub fn dock_at(&self, x: f64, y: f64) -> Option<Press> {
+        self.dock_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(press, _)| press.clone())
+    }
+
+    /// Takes an answer to something asked; whether to draw again.
+    pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
+        let error = answer.str("error").map(str::to_owned);
+        match request.str("do").unwrap_or_default() {
+            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "answer" | "form" | "compact" | "clear" => {
+                if let Some(error) = error {
+                    self.composer.warning = Some(error);
+                }
+                true
+            }
+            "commands" => {
+                let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned()))).collect();
+                self.composer.commands = Some(list);
+                self.composer.follow(None);
+                true
+            }
+            "file" => {
+                let key = answer.str("re").unwrap_or_default();
+                let Some(at) = self.composer.files.iter().position(|f| f.asking.as_deref() == Some(key)) else { return false };
+                self.composer.files[at].asking = None;
+                match (answer.str("file"), error) {
+                    (Some(id), None) => {
+                        self.composer.files[at].id = Some(id.to_owned());
+                        self.next_part(at);
+                    }
+                    (_, error) => self.composer.files[at].failed = Some(error.unwrap_or_else(|| "Not taken".into())),
+                }
+                true
+            }
+            "part" => {
+                let key = answer.str("re").unwrap_or_default();
+                let Some(at) = self.composer.files.iter().position(|f| f.asking.as_deref() == Some(key)) else { return false };
+                self.composer.files[at].asking = None;
+                match (answer.num("got"), error) {
+                    (Some(got), None) => {
+                        self.composer.files[at].sent = got as u64;
+                        self.next_part(at);
+                    }
+                    (_, error) => self.composer.files[at].failed = Some(error.unwrap_or_else(|| "Not taken".into())),
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sends the next part of a file, if it has more.
+    fn next_part(&mut self, at: usize) {
+        let file = &self.composer.files[at];
+        let (Some(id), true) = (file.id.clone(), file.sent < file.bytes) else { return };
+        match file.part() {
+            Some(data) => {
+                let key = self.ask(J::obj().with("do", "part").with("file", id).with("data", data));
+                self.composer.files[at].asking = Some(key);
+            }
+            None => self.composer.files[at].failed = Some("Could not be read".into()),
+        }
+    }
+
+    /// Puts files with the next message, and sends them on their way.
+    pub fn attach(&mut self, paths: &[String]) {
+        for path in paths {
+            let Some(file) = File::of(path) else { continue };
+            if self.composer.files.len() >= 20 {
+                self.composer.warning = Some("A message takes at most 20 files.".into());
+                break;
+            }
+            if file.bytes > 50 << 20 {
+                self.composer.warning = Some(format!("{} is larger than 50 MB.", file.name));
+                continue;
+            }
+            let request = J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes);
+            self.composer.files.push(file);
+            let key = self.ask(request);
+            if let Some(last) = self.composer.files.last_mut() {
+                last.asking = Some(key);
+            }
+        }
+    }
+
+    /// Sends what is written: now, read at the agent's next step while it
+    /// works, or after, in the queue.
+    pub fn send(&mut self, after: bool) {
+        if let Some(id) = self.composer.editing.clone() {
+            let text = self.composer.text().to_owned();
+            self.ask(J::obj().with("do", "edit").with("id", id).with("text", text));
+            self.composer.clear();
+            self.composer.keep();
+            return;
+        }
+        if self.composer.empty() {
+            return;
+        }
+        if !self.composer.files.iter().all(File::ready) {
+            self.composer.warning = Some("The files are still on their way.".into());
+            return;
+        }
+        let text = self.composer.text().to_owned();
+        let files: Vec<J> = self.composer.files.iter().filter_map(|f| f.id.clone()).map(J::from).collect();
+        self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", if after { "after" } else { "now" }));
+        self.composer.clear();
+        self.composer.keep();
+        self.follow_end();
+    }
+
+    pub fn stop(&mut self) {
+        let hard = self.can("hard");
+        self.ask(J::obj().with("do", "stop").with("hard", hard));
+    }
+
+    /// What the person said in this chat, newest first.
+    fn said(&self) -> Vec<String> {
+        self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting").map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect()
+    }
+
+    /// ↑ and ↓ in a field that is empty or holds what ↑ brought: what was
+    /// said before, and back.
+    fn recall(&mut self, older: bool) -> bool {
+        let said = self.said();
+        let text = self.composer.text().to_owned();
+        let (at, draft) = match &self.composer.recall {
+            Some((at, draft)) if said.get(*at).is_some_and(|s| *s == text) => (Some(*at), draft.clone()),
+            _ if text.is_empty() && older => (None, String::new()),
+            _ => return false,
+        };
+        let next = match (at, older) {
+            (None, true) => 0,
+            (Some(at), true) => (at + 1).min(said.len().saturating_sub(1)),
+            (Some(0), false) => {
+                self.composer.set(&draft);
+                self.composer.recall = None;
+                return true;
+            }
+            (Some(at), false) => at - 1,
+            (None, false) => return false,
+        };
+        let Some(words) = said.get(next).cloned() else { return false };
+        self.composer.set(&words);
+        self.composer.recall = Some((next, draft));
+        true
+    }
+
+    /// A key for the composer; whether it took it.
+    pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
+        if self.card_key(key) {
+            self.after_edit();
+            return true;
+        }
+        self.typed = Some(Instant::now());
+        let field = self.dock.field;
+        let held = key.modifiers;
+        let shift = held & modifiers::SHIFT != 0;
+        let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
+        if !key.composing {
+            match key.code {
+                RETURN | ENTER if !shift => {
+                    if !primary && self.composer.accept() {
+                        self.composer.follow(None);
+                    } else if !key.repeat {
+                        self.send(primary);
+                    }
+                    self.composer.keep();
+                    return true;
+                }
+                ESCAPE => {
+                    if self.composer.menu.take().is_some() {
+                    } else if self.composer.editing.is_some() {
+                        self.composer.clear();
+                    } else if let Some((_, draft)) = self.composer.recall.take() {
+                        self.composer.set(&draft);
+                    } else if self.composer.empty() && self.working() {
+                        self.stop();
+                    }
+                    self.composer.keep();
+                    return true;
+                }
+                TAB if self.composer.menu.is_some() => {
+                    self.composer.accept();
+                    self.composer.follow(None);
+                    self.composer.keep();
+                    return true;
+                }
+                UP | DOWN if !primary && !shift => {
+                    let older = key.code == UP;
+                    if let Some(menu) = &mut self.composer.menu {
+                        let n = menu.items.len().max(1);
+                        menu.chosen = if older { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
+                        return true;
+                    }
+                    let one_line = !self.composer.text().contains('\n');
+                    if (one_line || self.composer.recall.is_some()) && self.recall(older) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let before = self.composer.text().to_owned();
+        if !self.composer.editor.key(view, key, field, scale) {
+            self.composer.warning = Some("A message says at most 1 MB.".into());
+        }
+        if self.composer.text() != before {
+            self.composer.recall = None;
+            self.composer.warning = None;
+        }
+        self.after_edit();
+        true
+    }
+
+    /// Words typed or pasted in the field.
+    pub fn insert(&mut self, text: &str) {
+        self.typed = Some(Instant::now());
+        if !self.composer.editor.insert(text) {
+            self.composer.warning = Some("A message says at most 1 MB.".into());
+        }
+        self.composer.recall = None;
+        self.after_edit();
+    }
+
+    /// Reads the files of the chat's folder for "@", once, as the Files
+    /// panel does.
+    pub fn read_files(&mut self, view: View) {
+        if let Some(coming) = &self.files_coming
+            && let Ok(catalog) = coming.try_recv()
+        {
+            self.files = Some(std::sync::Arc::new(catalog));
+            self.files_coming = None;
+            self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+            return;
+        }
+        let wanted = self.composer.token().is_some_and(|(files, _, _)| files);
+        let folder = self.conv.hello.str("folder").unwrap_or_default().to_owned();
+        if !wanted || self.files.is_some() || self.files_coming.is_some() || folder.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.files_coming = Some(rx);
+        let (route, terminal, waker) = (self.route.clone(), self.terminal, view.waker());
+        let _ = std::thread::Builder::new().name("chat-files".into()).spawn(move || {
+            use crate::review::files::{self, Answer, Call};
+            let list = route.stream(false).ok().and_then(|s| files::run(s, route.remote(), Call::list(terminal, &folder)).ok());
+            if let Some(Answer::List(catalog)) = list
+                && tx.send(catalog).is_ok()
+            {
+                waker.wake();
+            }
+        });
+    }
+
+    fn after_edit(&mut self) {
+        if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
+            self.composer.asked_commands = true;
+            self.ask(J::obj().with("do", "commands"));
+        }
+        self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+        self.composer.keep();
+    }
+
+    /// A press, a drag or a release in the dock; whether it was there.
+    pub fn dock_mouse(&mut self, m: &Mouse, scale: f64) -> bool {
+        if let Some(pick) = self.card_at(m.x, m.y).or_else(|| self.card_pressed.clone().filter(|_| m.kind == MouseKind::Up)) {
+            match m.kind {
+                MouseKind::Down if m.button == 0 => self.card_pressed = Some(pick),
+                MouseKind::Up if m.button == 0 && self.card_pressed.take().is_some_and(|p| Some(&p) == self.card_at(m.x, m.y).as_ref()) => {
+                    self.card_press(&pick);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        let at = self.dock_at(m.x, m.y);
+        match m.kind {
+            MouseKind::Down if m.button == 0 => {
+                if at == Some(Press::Field) {
+                    self.composer.editor.mouse(m, self.dock.field, scale);
+                    self.dock_pressed = None;
+                    return true;
+                }
+                self.dock_pressed = at.clone();
+                at.is_some() || self.dock.card.contains(m.x, m.y)
+            }
+            MouseKind::Dragged if self.composer.editor.field.dragging => {
+                self.composer.editor.mouse(m, self.dock.field, scale);
+                true
+            }
+            MouseKind::Up if m.button == 0 => {
+                if self.composer.editor.field.dragging {
+                    self.composer.editor.mouse(m, self.dock.field, scale);
+                    return true;
+                }
+                let pressed = self.dock_pressed.take();
+                match pressed.filter(|p| Some(p) == at.as_ref()) {
+                    Some(press) => {
+                        self.dock_press(press);
+                        true
+                    }
+                    None => at.is_some(),
+                }
+            }
+            _ => at.is_some() || self.dock.card.contains(m.x, m.y),
+        }
+    }
+
+    fn dock_press(&mut self, press: Press) {
+        match press {
+            Press::Field => {}
+            Press::Plus => self.wants.push(Want::Choose),
+            Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
+            Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
+            Press::Send => {
+                if !self.instead() {
+                    self.send(false);
+                }
+            }
+            Press::Stop => self.stop(),
+            Press::Queued(id) => {
+                if let Some(item) = self.conv.get(&id) {
+                    let text = item.str("text").to_owned();
+                    self.composer.set(&text);
+                    self.composer.editing = Some(id);
+                }
+            }
+            Press::Unqueue(id) => {
+                self.ask(J::obj().with("do", "drop").with("id", id));
+            }
+            Press::Unfile(n) => {
+                if n < self.composer.files.len() {
+                    self.composer.files.remove(n);
+                }
+            }
+            Press::Menu(n) => {
+                if let Some(menu) = &mut self.composer.menu {
+                    menu.chosen = n;
+                }
+                self.composer.accept();
+                self.composer.follow(None);
+                self.composer.keep();
+            }
+            Press::Go => {
+                self.ask(J::obj().with("do", "go"));
+            }
+        }
+    }
+
+    /// A choice of a menu the window showed for an option.
+    pub fn choose(&mut self, option: &str, value: &str) {
+        self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
+    }
+}

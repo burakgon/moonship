@@ -235,6 +235,8 @@ methods! {
     fn set_panel_prompt(text: Id) = Instance c"NSSavePanel" c"setPrompt:";
     fn begin_sheet(window: Id, done: BlockPtr) = Instance c"NSSavePanel" c"beginSheetModalForWindow:completionHandler:";
     fn panel_url() -> Id = Instance c"NSSavePanel" c"URL";
+    fn panel_urls() -> Id = Instance c"NSOpenPanel" c"URLs";
+    fn set_allows_multiple_selection(allows: bool) = Instance c"NSOpenPanel" c"setAllowsMultipleSelection:";
     fn item_title() -> Id = Instance c"NSMenuItem" c"title";
     fn is_separator_item() -> bool = Instance c"NSMenuItem" c"isSeparatorItem";
     fn item_action() -> Sel = Instance c"NSMenuItem" c"action";
@@ -1131,6 +1133,42 @@ impl View {
                 let url = panel_url(open as Id);
                 let path = (answer == 1 && !url.is_null()).then(|| cf::text(url_path(url)));
                 deliver(view as Id, Event::Folder(path.filter(|path| !path.is_empty())));
+            });
+            begin_sheet(panel, view_window(self.0), done.as_ptr());
+            Ok(())
+        })
+    }
+
+    /// Asks for files of this computer in the system's own panel, any
+    /// number of them. [`Event::Files`] tells the answer.
+    pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
+        let class = objc::class(c"NSOpenPanel").ok_or("no NSOpenPanel")?;
+        let view = self.0 as usize;
+        // SAFETY: as for `choose_folder`: the panel on the live window, its
+        // block run once on the main thread with the panel it is given.
+        objc::autoreleasepool(|| unsafe {
+            let panel = open_panel(class);
+            if panel.is_null() {
+                return Err("no panel".into());
+            }
+            set_can_choose_files(panel, true);
+            set_can_choose_directories(panel, false);
+            set_allows_multiple_selection(panel, true);
+            set_panel_message(panel, cf::string(says)?.as_id());
+            set_panel_prompt(panel, cf::string(choose)?.as_id());
+            let open = panel as usize;
+            let done = HeapBlock::once1(move |answer: isize| {
+                let mut paths = Vec::new();
+                let urls = if answer == 1 { panel_urls(open as Id) } else { std::ptr::null_mut() };
+                if !urls.is_null() {
+                    for i in 0..array_count(urls) {
+                        let url = array_object_at(urls, i);
+                        if is_file_url(url) && !url_path(url).is_null() {
+                            paths.push(string_of(url_path(url)));
+                        }
+                    }
+                }
+                deliver(view as Id, Event::Files(paths));
             });
             begin_sheet(panel, view_window(self.0), done.as_ptr());
             Ok(())

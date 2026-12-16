@@ -76,6 +76,8 @@ pub(super) enum Offer {
     Page(u32, &'static str),
     PageTab(u32),
     PageBeside(u32),
+    /// A value of an option of the chat in a Terminal.
+    Talk(u32, String, String),
 }
 
 #[derive(Default)]
@@ -142,6 +144,32 @@ impl Viewer {
             Some(r) => view.pop_up_menu_at(menu.items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale),
             None => view.pop_up_menu(menu.items),
         }
+    }
+
+    /// The model of a chat, with its effort, or its mode: the agent's own
+    /// choices, the one that holds ticked.
+    pub(super) fn talk_menu(&mut self, view: View, id: u32, option: &str, under: Rect) {
+        let Some(state) = self.talks.options(&self.connection, id) else { return };
+        let mut menu = Menu::new();
+        let of = |name: &str| state.arr("options").iter().find(|o| o.str("id") == Some(name)).cloned();
+        let names: &[&str] = if option == "model" { &["model", "effort"] } else { &[option] };
+        for name in names {
+            let Some(o) = of(name) else { continue };
+            menu.rule();
+            if o.flag("locked") {
+                continue;
+            }
+            let value = o.str("value").unwrap_or_default().to_owned();
+            for choice in o.arr("choices") {
+                let (Some(choice_id), Some(title)) = (choice.str("id"), choice.str("name")) else { continue };
+                let title = match choice.str("about") {
+                    Some(about) if *name == "model" => format!("{title} — {about}"),
+                    _ => title.to_owned(),
+                };
+                menu.choose(title, choice_id == value, Offer::Talk(id, (*name).to_owned(), choice_id.to_owned()));
+            }
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     pub(super) fn server_menu(&mut self, view: View, route: &Connection, server: crate::bridge::preview::Server, row: Rect) {
@@ -567,6 +595,7 @@ impl Viewer {
                 self.open_preview(view, &preview, how);
             }
             Offer::Secure(secure) => self.secure_previews = secure,
+            Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {

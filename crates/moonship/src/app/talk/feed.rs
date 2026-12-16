@@ -234,6 +234,8 @@ struct Builder<'a> {
     opened: &'a Opened,
     width: f64,
     now: f64,
+    /// How this window signs its answers.
+    signature: String,
     rows: Vec<Row>,
     used: HashSet<(String, u8)>,
     y: f64,
@@ -262,27 +264,35 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
             children.entry(parent.as_str()).or_default().push(item);
         }
     }
-    let mut b = Builder { c, cache, opened, width, now, rows: vec![], used: HashSet::new(), y: 0., last: None, children };
-    let items = &c.items;
-    let mut i = 0;
-    while i < items.len() {
-        let item = &items[i];
-        if item.inside.is_some() {
-            i += 1;
+    // Each turn's items, wherever they lie: a message that waits may come
+    // between them.
+    let mut turns: HashMap<&str, Vec<&Item>> = HashMap::new();
+    for item in &c.items {
+        if item.kind == "turn" {
+            turns.entry(item.id.as_str()).or_default();
+        }
+    }
+    for item in &c.items {
+        if let Some(turn) = item.turn.as_deref()
+            && let Some(list) = turns.get_mut(turn)
+        {
+            list.push(item);
+        }
+    }
+    let known: HashSet<&str> = turns.keys().copied().collect();
+    let signature = super::line::signed();
+    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children };
+    for item in &c.items {
+        if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
         }
         if item.kind == "turn" {
-            let mut end = i + 1;
-            while end < items.len() && items[end].turn.as_deref() == Some(item.id.as_str()) {
-                end += 1;
-            }
-            b.turn(item, &items[i + 1..end]);
-            i = end;
+            let inside = turns.remove(item.id.as_str()).unwrap_or_default();
+            b.turn(item, &inside);
             continue;
         }
         // Items of a turn whose own item is not held: as they come.
         b.item(item, 0);
-        i += 1;
     }
     let used = std::mem::take(&mut b.used);
     let (rows, height) = (b.rows, b.y);
@@ -332,7 +342,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn turn(&mut self, turn: &'a Item, inside: &'a [Item]) {
+    fn turn(&mut self, turn: &'a Item, inside: &[&'a Item]) {
         let end = turn.j.str("end");
         let opened = self.opened.turns.contains(&turn.id);
         if let Some(end) = end {
@@ -393,20 +403,20 @@ impl<'a> Builder<'a> {
 
     /// The items of a turn that runs, or of one opened: steps in a row
     /// beyond the last three fold into one line while it runs.
-    fn run_of(&mut self, inside: &'a [Item], live: bool) {
+    fn run_of(&mut self, inside: &[&'a Item], live: bool) {
         let mut k = 0;
         while k < inside.len() {
-            let item = &inside[k];
+            let item = inside[k];
             if item.inside.is_some() {
                 k += 1;
                 continue;
             }
             if live && is_step(item) {
                 let mut end = k;
-                while end < inside.len() && (is_step(&inside[end]) || inside[end].inside.is_some()) {
+                while end < inside.len() && (is_step(inside[end]) || inside[end].inside.is_some()) {
                     end += 1;
                 }
-                let run: Vec<&Item> = inside[k..end].iter().filter(|i| i.inside.is_none()).collect();
+                let run: Vec<&'a Item> = inside[k..end].iter().copied().filter(|i| i.inside.is_none()).collect();
                 let finished = run.iter().filter(|i| !doing(i)).count();
                 let folded = finished.saturating_sub(3);
                 if folded > 1 && !self.opened.runs.contains(&run[0].id) {
@@ -513,7 +523,11 @@ impl<'a> Builder<'a> {
                     answered(item, &answer)
                 };
                 let code = if item.str("of") == "allow" { item.str("code").lines().next().unwrap_or_default().to_owned() } else { String::new() };
-                let by = answer.str("by").unwrap_or_default().to_owned();
+                let by = match answer.str("by").unwrap_or_default() {
+                    "" => String::new(),
+                    by if by == self.signature => "you, here".to_owned(),
+                    by => format!("you, on {by}"),
+                };
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, None);
             }
             "plan" => {
@@ -830,6 +844,13 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4"]);
+    }
+
+    #[test]
+    fn a_message_that_waits_between_a_turns_items_keeps_the_turn_whole() {
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":5000,"end":"done"},{"id":"s1","kind":"step","turn":"t","at":2,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"w","kind":"user","at":3,"text":"Later","state":"waiting"},{"id":"s2","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"b.rs","state":"done"},{"id":"x","kind":"text","turn":"t","at":5,"text":"Done."}]}"#]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(kinds(&built), ["fold Worked for 5 s", "text"]);
     }
 
     #[test]

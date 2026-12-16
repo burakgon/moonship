@@ -23,8 +23,7 @@ use std::time::Instant;
 /// The column's widest, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
-/// The composer: its height, and the room over and under it.
-const COMPOSER: f64 = 105.;
+/// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
 const DOCK_BOTTOM: f64 = 18.;
 /// Further than this from the end, a round button leads there.
@@ -44,14 +43,16 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn of(shown: &Shown, scale: f64) -> Frame {
+    /// Where a chat's parts are in its Pane: its dock as high as `dock`
+    /// asks, in points, for a column as wide as there is room for.
+    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
-        let dock_height = px(DOCK_TOP + COMPOSER + DOCK_BOTTOM);
+        let dock_height = px(DOCK_TOP + dock(width) + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
         let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
         Frame { area, room: shown.room, feed, column, dock, scale }
@@ -103,7 +104,23 @@ pub struct Talk {
     follow: bool,
     anchor: Option<(String, u8, f64)>,
     /// Requests asked and not answered, by key.
-    asked: Vec<(String, J)>,
+    pub(super) asked: Vec<(String, J)>,
+    /// Where a person writes, and where its parts were drawn last.
+    pub composer: super::composer::Composer,
+    pub(super) dock: super::composer::Dock,
+    pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
+    pub(super) dock_hover: Option<super::composer::Press>,
+    pub(super) dock_pressed: Option<super::composer::Press>,
+    /// When a key or a word was last typed in it.
+    pub typed: Option<Instant>,
+    /// Where the person is in the card the agent asks with, whether the
+    /// plan is open, and what of them can be pressed.
+    pub(super) asking: Option<super::asking::Asking>,
+    pub(super) plan_open: bool,
+    pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
+    pub(super) card_hover: Option<super::asking::Pick>,
+    pub(super) card_pressed: Option<super::asking::Pick>,
+    pub(super) spin: u8,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -121,12 +138,24 @@ pub struct Talk {
     ready: Option<std::time::Duration>,
     /// How far each table that moves sideways was moved, by its row.
     pans: std::collections::HashMap<(String, u8), Vec<f64>>,
+    /// Where the field's caret was drawn, for the input method.
+    pub caret: Option<Rect>,
+    /// The files of the workspace, for "@", as the window last knew them,
+    /// and their list being read.
+    pub files: Option<std::sync::Arc<crate::review::files::Catalog>>,
+    pub(super) files_coming: Option<std::sync::mpsc::Receiver<crate::review::files::Catalog>>,
+    /// Whether it has the keys: the Pane in front.
+    pub focused: bool,
 }
 
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
 pub enum Want {
     Open(String),
+    /// Files to choose, for the chat in front.
+    Choose,
+    /// A menu of an option of the chat in a Terminal, under a place.
+    Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
     File(u32, String, usize),
     Changes,
@@ -134,12 +163,24 @@ pub enum Want {
 }
 
 impl Talk {
-    pub fn new(view: View, route: &Connection, terminal: u32) -> Talk {
+    pub fn new(view: View, route: &Connection, terminal: u32, chat: Option<&str>) -> Talk {
         Talk {
             terminal,
             route: route.clone(),
             line: Some(Line::open(view, route, terminal)),
             conv: Conversation::default(),
+            composer: super::composer::Composer::new(chat),
+            dock: Default::default(),
+            dock_hits: vec![],
+            dock_hover: None,
+            dock_pressed: None,
+            typed: None,
+            asking: None,
+            plan_open: false,
+            card_hits: vec![],
+            card_hover: None,
+            card_pressed: None,
+            spin: 0,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -159,6 +200,10 @@ impl Talk {
             opened_at: Instant::now(),
             ready: None,
             pans: Default::default(),
+            caret: None,
+            focused: false,
+            files: None,
+            files_coming: None,
         }
     }
 
@@ -176,11 +221,15 @@ impl Talk {
         self.line = None;
     }
 
+    pub fn dock_pressed_any(&self) -> bool {
+        self.dock_pressed.is_some() || self.card_pressed.is_some()
+    }
+
     pub fn resting(&self) -> bool {
         self.line.is_none()
     }
 
-    fn key(&mut self) -> String {
+    fn new_key(&mut self) -> String {
         self.keys += 1;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         format!("w{:x}-{}-{}", nanos, std::process::id(), self.keys)
@@ -188,7 +237,7 @@ impl Talk {
 
     /// Asks the program; the answer comes back as a line with its key.
     pub fn ask(&mut self, request: J) -> String {
-        let key = self.key();
+        let key = self.new_key();
         let request = request.with("key", key.as_str());
         if let Some(line) = &self.line {
             line.say(&request);
@@ -225,7 +274,10 @@ impl Talk {
                 }
                 Heard::Line(value) => {
                     if let Some(key) = value.str("re").map(str::to_owned) {
-                        self.asked.retain(|(k, _)| *k != key);
+                        let asked = self.asked.iter().position(|(k, _)| *k == key).map(|at| self.asked.remove(at).1);
+                        if let Some(request) = &asked {
+                            redraw |= self.answered(request, &value);
+                        }
                         if self.page.as_deref() == Some(key.as_str()) {
                             self.page = None;
                             changed.older = true;
@@ -251,6 +303,7 @@ impl Talk {
             self.selection = None;
             self.follow = true;
         }
+        self.follow_ask();
         for id in std::mem::take(&mut self.conv.stale) {
             self.ask(J::obj().with("do", "item").with("id", id));
         }
@@ -444,6 +497,14 @@ impl Talk {
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
+                    // What may have arrived goes once more, as a message of
+                    // its own: the person chose to.
+                    Act::SendAgain(id) => {
+                        if let Some(text) = self.conv.get(id).map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()) {
+                            self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(vec![])).with("when", "now"));
+                            self.follow_end();
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -574,6 +635,7 @@ impl Talk {
 
     /// Draws the chat over its pane.
     pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
+        self.spin = spin;
         let (height, end) = self.settle(frame);
         let c = &t.chrome;
         p.fill(frame.room, 0., tint(t.background, 0xff));
@@ -605,60 +667,8 @@ impl Talk {
             card::small(r, 17., scale, t, p.marks);
             p.sized(r, Icon::Down, 16., c.label);
         }
-        self.paint_dock(frame, p, t);
-    }
-
-    /// The composer at the foot, and what stands over it.
-    fn paint_dock(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
-        let c = &t.chrome;
-        let px = |v: f64| frame.px(v);
-        let card = Rect { x: frame.column.x, y: frame.dock.y + px(DOCK_TOP), width: frame.column.width, height: px(COMPOSER) };
-        let fresh = self.conv.ready && self.conv.items.is_empty();
-        let card = if fresh { Rect { y: frame.area.y + (frame.area.height - card.height) / 2 + px(20.), ..card } } else { card };
-        if fresh {
-            let folder = self.conv.hello.str("folder").unwrap_or_default();
-            let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let lead = format!("{} in ", self.conv.agent_name());
-            let (a, b) = (text::wide(Style::Body, &lead), text::wide(Style::Strong, &name));
-            let x = card.x + (card.width - px(a + b)) / 2;
-            let line = Rect { x, y: card.y - px(36.), width: px(a) + 2, height: px(22.) };
-            p.text(line, &lead, Style::Body, Align::Start, c.secondary);
-            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, Style::Strong, Align::Start, c.label);
-        }
-        paint_card(card, frame.scale, t, p);
-        let words = Rect { x: card.x + px(16.), y: card.y + px(13.), width: card.width - px(26.), height: px(21.) };
-        let working = self.conv.running().is_some();
-        let placeholder = if fresh { "What should it do?" } else if working { "Say something to add" } else { "Ask for the next step" };
-        p.text(words, placeholder, Style::Body, Align::Start, c.tertiary);
-        let low = Rect { x: card.x + px(10.), y: card.y + px(13. + 42. + 8.), width: card.width - px(20.), height: px(32.) };
-        let mut x = low.x;
-        p.sized(Rect { x, width: px(31.), ..low }, Icon::Plus, 15., c.tertiary);
-        x += px(35.);
-        for option in ["model", "mode"] {
-            let Some(o) = self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(option)) else { continue };
-            let shown = o.str("shown").unwrap_or_default().to_owned();
-            let effort = (option == "model").then(|| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("effort")).and_then(|e| e.str("shown")).map(str::to_owned)).flatten();
-            let w = text::wide(Style::Tab, &shown) + effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
-            p.text(Rect { x: x + px(8.), width: px(w) + 4, ..low }, &shown, Style::Tab, Align::Start, c.secondary);
-            if let Some(effort) = &effort {
-                p.text(Rect { x: x + px(8. + text::wide(Style::Tab, &shown) + 6.), width: px(text::wide(Style::Entry, effort)) + 4, ..low }, effort, Style::Entry, Align::Start, c.tertiary);
-            }
-            p.sized(Rect { x: x + px(8. + w + 6.), width: px(11.), ..low }, Icon::Down, 11., c.tertiary);
-            x += px(8. + w + 6. + 11. + 8. + 4.);
-        }
-        let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
-        let button = c.label;
-        if working {
-            p.fill(send, 16., tint(button, 0xff));
-            p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
-        } else {
-            p.fill(send, 16., tint(button, 0x47));
-            p.sized(send, Icon::Send, 16., t.background);
-        }
-        if let Some(why) = &self.lost {
-            let r = Rect { x: card.x, y: card.y - px(26.), width: card.width, height: px(20.) };
-            p.text(r, why, Style::Message, Align::Center, c.tertiary);
-        }
+        let caret = self.paint_writing(frame, p, t);
+        self.caret = caret;
     }
 
     /// The chat in words, for the control channel.
@@ -681,6 +691,8 @@ impl Talk {
             let r = jump(frame);
             let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
         }
+        self.describe_writing(out);
+        self.describe_cards(out);
         let Some((_, built)) = &self.built else { return };
         let scale = frame.scale;
         for row in &built.rows {
@@ -741,17 +753,6 @@ fn rect_has(r: Rect, x: f64, y: f64) -> bool {
 fn jump(frame: &Frame) -> Rect {
     let side = frame.px(34.);
     Rect { x: frame.column.x + (frame.column.width - side) / 2, y: frame.feed.y + frame.feed.height - side - frame.px(10.), width: side, height: side }
-}
-
-/// The composer's card: its ring and shadow, as the drawings have it.
-fn paint_card(r: Rect, scale: f64, t: &Theme, p: &mut Paint<'_, '_>) {
-    let px = |v: f64| (v * scale).round() as i32;
-    let dark = t.is_dark();
-    p.marks.push(Mark::Shadow { x: r.x, y: r.y + px(6.), width: r.width as u16, height: r.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
-    let ring = px(0.5).max(1);
-    p.fill(Rect { x: r.x - ring, y: r.y - ring, width: r.width + 2 * ring, height: r.height + 2 * ring }, 18.5, if dark { t.chrome.edge } else { [0, 0, 0, 0x12] });
-    let face = composer_face(t);
-    p.fill(r, 18., tint(face, 0xff));
 }
 
 /// The face of a card in a chat: the drawings' `--card`.

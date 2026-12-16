@@ -60,18 +60,22 @@ fn a_chat_reads_in_place_of_its_terminal_and_its_turns_open() {
 }
 
 #[test]
-fn keys_typed_over_a_chat_never_reach_the_terminal_under_it() {
+fn keys_typed_over_a_chat_go_to_its_composer_and_never_to_the_terminal_under_it() {
     let host = Client::new();
     let id = play(&host, DONE);
     let mut app = open(&host);
+    app.ask("focus in");
     see(&mut app, "\ntalk-said i1 ");
+    app.ask("paste pasted words, ");
     app.ask("commit hello from the keys");
+    assert_eq!(composer(&mut app), "pasted words, hello from the keys");
     send_key(&mut app, 0x24, 0);
-    app.ask("paste pasted words");
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    let read = host.ok(&["chat", "read", &id]);
-    assert!(!read.contains("hello from the keys") && !read.contains("pasted words"), "{read}");
-    assert!(!host.ok(&["read", &id]).contains("hello from the keys"));
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("pasted words, hello from the keys"));
+    // Sent by the window: what the Terminal's own line sends is signed by it.
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    let sent = read.lines().find(|l| l.contains("hello from the keys")).unwrap();
+    assert!(!sent.contains(r#""by":"Terminal"#), "{sent}");
+    assert_eq!(read.matches("hello from the keys").count(), 1, "{read}");
 }
 
 #[test]
@@ -169,4 +173,250 @@ fn what_is_in_view_stays_while_the_panel_opens_and_the_window_narrows_as_an_answ
         assert!((now - at).abs() <= 2, "{row} moved from {at} to {now} after {change}");
     }
     assert!(app.scene().contains("follow false"));
+}
+
+/// A turn that works, until it is stopped.
+const RUNNING: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat","options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","choices":[{"id":"default","name":"Ask before edits"},{"id":"plan","name":"Plan first"}]}]}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go on with the bench","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"run","title":"Running","what":"cargo bench","state":"doing"}]}
+{"after":60000,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Done."}]}
+"#;
+
+/// A key as a keyboard sends it: its code, what is held, and what it types
+/// with them, alone and with Shift.
+fn press(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
+    let hex = |s: &str| if s.is_empty() { "-".to_owned() } else { s.bytes().map(|b| format!("{b:02x}")).collect() };
+    let [a, b, c] = typed.map(hex);
+    app.ask(&format!("key down {code:x} {held:x} {a} {b} {c}"));
+    app.ask(&format!("key up {code:x} {held:x} {a} {b} {c}"));
+}
+
+const COMMAND: usize = 1 << 20;
+const OPTION: usize = 1 << 19;
+
+fn composer(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find(|l| l.starts_with("talk-composer ")).unwrap_or_else(|| panic!("no composer: {scene}")).to_owned();
+    // The control channel writes a backslash twice.
+    line.splitn(7, ' ').nth(6).unwrap_or_default().replace("\\\\", "\\")
+}
+
+#[test]
+fn return_sends_into_the_turn_and_command_return_puts_it_in_the_queue() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    app.ask("commit Measure it too");
+    assert_eq!(composer(&mut app), "Measure it too");
+    press(&mut app, 0x24, 0, ["\r", "\r", "\r"]);
+    see(&mut app, "Measure it too");
+    assert_eq!(composer(&mut app), "");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"Measure it too""#));
+    // ⌘Return: after the turn, in the queue, with a way out of it.
+    app.ask("commit Then the changelog");
+    press(&mut app, 0x24, COMMAND, ["\r", "\r", "\r"]);
+    see(&mut app, "\ntalk-dock queued-");
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(read.contains(r#""text":"Then the changelog""#) && read.contains(r#""state":"waiting""#), "{read}");
+    let scene = app.scene();
+    let unqueue = scene.lines().find(|l| l.starts_with("talk-dock unqueue-")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("talk-dock {unqueue}"));
+    until(|| !app.scene().contains("talk-dock queued-"));
+    until(|| !host.ok(&["chat", "read", &id, "--json"]).contains("Then the changelog"));
+}
+
+#[test]
+fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-dock stop ");
+    press(&mut app, 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
+    see(&mut app, "Stopped");
+    assert!(!app.scene().contains("talk-dock stop "));
+    until(|| host.ok(&["chat", "read", &id]).contains("Stopped"));
+    press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    assert_eq!(composer(&mut app), "Go on with the bench");
+    press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
+    assert_eq!(composer(&mut app), "");
+}
+
+#[test]
+fn a_draft_stays_with_its_chat_when_the_window_closes() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit half a thought, ");
+    app.ask("commit then more");
+    assert_eq!(composer(&mut app), "half a thought, then more");
+    drop(app);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while composer(&mut app) != "half a thought, then more" {
+        assert!(std::time::Instant::now() < deadline, "the draft is {:?}", composer(&mut app));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_turkish_keyboard_types_its_signs_in_the_field() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    for (code, typed, base) in [(0x1a, "{", "7"), (0x1d, "}", "0"), (0x1c, "[", "8"), (0x19, "]", "9"), (0x0c, "@", "q"), (0x14, "#", "3"), (0x15, "$", "4"), (0x2a, "\\", ","), (0x1b, "|", "-")] {
+        press(&mut app, code, OPTION, [typed, base, base]);
+    }
+    assert_eq!(composer(&mut app), "{}[]@#$\\|");
+}
+
+#[test]
+fn a_dropped_file_goes_up_and_along_with_the_message() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let picture = host.0.join("window.png");
+    std::fs::write(&picture, vec![7u8; 300_000]).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+    see(&mut app, "| files window.png");
+    until(|| !app.scene().contains("(on its way)"));
+    app.ask("commit Why is the left edge cut?");
+    press(&mut app, 0x24, 0, ["\r", "\r", "\r"]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""name":"window.png""#));
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(read.contains(r#""bytes":300000"#) && read.contains("Why is the left edge cut?"), "{read}");
+}
+
+#[test]
+fn the_model_and_the_mode_are_chosen_in_menus_of_the_agents_own_choices() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-dock model ");
+    app.click("talk-dock model");
+    assert_eq!(app.menu(), ["Opus 5.5", "Sonnet 5"]);
+    app.choose("Sonnet 5");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("sonnet") || app.scene().contains("Sonnet 5"));
+    see(&mut app, "Sonnet 5");
+    app.click("talk-dock mode");
+    let modes = app.menu();
+    assert_eq!(modes, ["Ask before edits", "Plan first"]);
+}
+
+/// A turn that asks to run a command, after a moment, and holds there.
+fn approval(after: u64) -> String {
+    format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue","steer"],"form":"chat"}}}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":{after},"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"cargo bench","choices":[{{"id":"allow","name":"Allow","main":true}},{{"id":"always","name":"Always allow cargo bench","standing":true}},{{"id":"deny","name":"Don’t Allow","no":true}}],"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i4","kind":"text","turn":"i2","text":"Ran it."}}]}}
+"#
+    )
+}
+
+fn answer_of(host: &Client, id: &str, ask: &str) -> Option<String> {
+    let read = host.ok(&["chat", "read", id, "--json"]);
+    let line = read.lines().find(|l| l.contains(&format!(r#""id":"{ask}""#)))?.to_owned();
+    line.contains(r#""state":"answered""#).then_some(line)
+}
+
+#[test]
+fn return_alone_never_allows_and_command_return_does() {
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(answer_of(&host, &id, "i3").is_none(), "Return alone answered");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"allow""#)));
+    see(&mut app, "\ntalk-answered i3 ");
+    assert!(app.scene().contains("you, here"), "{}", app.scene());
+}
+
+#[test]
+fn a_card_that_comes_while_one_types_takes_no_key_for_a_moment() {
+    let host = Client::new();
+    let id = play(&host, &approval(1200));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    // Typing as the card comes: its keys wait a second and a half.
+    let started = std::time::Instant::now();
+    let shown = loop {
+        app.ask("commit a");
+        let scene = app.scene();
+        if scene.contains("talk-ask i3") {
+            break scene;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no card");
+    };
+    let seen = std::time::Instant::now();
+    assert!(shown.contains("guarded true"), "{shown}");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    // On a busy machine the moment may be over before the key comes.
+    if seen.elapsed() < std::time::Duration::from_millis(900) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(answer_of(&host, &id, "i3").is_none(), "a key went to the card while it was guarded");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1400));
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+}
+
+#[test]
+fn words_written_while_an_approval_waits_go_with_its_no() {
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    app.ask("commit Run only the idle bench");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""choice":"deny""#) && answer.contains(r#""words":"Run only the idle bench""#), "{answer}");
+    assert_eq!(composer(&mut app), "");
+}
+
+#[test]
+fn a_question_is_answered_by_its_numbers_one_at_a_time() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"How should a hidden pane behave?","questions":[{"id":"q1","title":"How should a hidden pane behave?","own":true,"choices":[{"id":"keep","name":"Keep its last frame"},{"id":"drop","name":"Drop its frame"}]},{"id":"q2","title":"Which panes count?","many":true,"choices":[{"id":"tabs","name":"Tabs"},{"id":"min","name":"Minimized"},{"id":"split","name":"Split"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(app.scene().contains("question 1 "), "{}", app.scene());
+    // The composer gives its place to the question.
+    assert!(!app.scene().contains("talk-dock send"));
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    see(&mut app, "question 2 ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    press(&mut app, 0x14, 0, ["3", "3", "^"]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""q1":["keep"]"#) && answer.contains(r#""q2":["tabs","split"]"#), "{answer}");
 }

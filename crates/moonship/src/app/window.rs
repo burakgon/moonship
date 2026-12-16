@@ -1377,13 +1377,20 @@ impl Viewer {
             if let Some(id) = select { self.look_at(view, id); }
             return true;
         }
-        if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale) {
+        let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, id));
+        if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale, files) {
             if let Some(id) = select { self.look_at(view, id); }
             for want in self.talks.take_wants() {
                 match want {
                     super::talk::Want::Open(uri) => self.open(&uri),
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                    super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
+                    super::talk::Want::Choose => {
+                        if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                            eprintln!("moonship: {reason}");
+                        }
+                    }
                     super::talk::Want::Clipboard(_) => {}
                 }
             }
@@ -1494,6 +1501,12 @@ impl Viewer {
             }
             Event::Open(path) => self.open_folder(view, &path),
             Event::Folder(_) => {}
+            Event::Files(paths) => {
+                if let Some(bar) = &self.bar {
+                    self.talks.attach(&self.connection, bar, &paths);
+                    view.request_frame();
+                }
+            }
             Event::FullScreen(full) => {
                 if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
                     self.place();
@@ -3097,8 +3110,12 @@ impl Viewer {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
-                self.talks.draw(&self.connection, bar, &self.theme,
-                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
+                let keys = self.key && !self.has_dialog();
+                if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
+                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
+                {
+                    view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
+                }
             }
             over.extend(bar.over(&self.theme));
         }
