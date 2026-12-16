@@ -104,8 +104,9 @@ pub enum Mark<'a> {
     /// Text in one of the App's styles, cut off with an ellipsis to fit
     /// `width` pixels from `x`, or centered in them; its baseline at `y`.
     Label { text: std::borrow::Cow<'a, str>, style: Style, x: i32, y: i32, width: u16, align: Align, color: Rgb },
-    /// One of the App's icons, its box's top left at a pixel, in a color.
-    Icon { icon: Icon, x: i32, y: i32, color: Rgba },
+    /// One of the App's icons in a square of `side` pixels, its top left at
+    /// a pixel, in a color.
+    Icon { icon: Icon, side: u16, x: i32, y: i32, color: Rgba },
 }
 
 /// Map the program's cells into this Pane. Only the interacting window
@@ -389,7 +390,6 @@ impl Renderer {
         glyphs: &mut Glyphs,
         marks: &[Mark<'_>],
         views: &[View<'_>],
-        popup: Option<&[Mark<'_>]>,
         over: &[Mark<'_>],
     ) -> Result<&Frame, String> {
         let mut colors: Vec<u32> = Vec::new();
@@ -398,8 +398,6 @@ impl Renderer {
         // How many quads are drawn before the views' text, and before the
         // marks over the views.
         let (mut under_views, mut under_over) = (0, 0);
-        let ordinary = views.len() - usize::from(popup.is_some());
-        let mut card = 0..0;
         let mut clips = Vec::new();
         glyphs.begin_frame();
         let emptied = glyphs.emptied;
@@ -416,16 +414,7 @@ impl Renderer {
                 draw_mark(mark, glyphs, &mut quads);
             }
             under_views = quads.len();
-            for (i, view) in views.iter().enumerate() {
-                if i == ordinary
-                    && let Some(marks) = popup
-                {
-                    let start = quads.len();
-                    for mark in marks {
-                        draw_mark(mark, glyphs, &mut quads);
-                    }
-                    card = start..quads.len();
-                }
+            for view in views {
                 let (offset, start) = (colors.len(), quads.len());
                 layout(view, theme, glyphs, &mut colors, &mut quads);
                 grids.push((offset, view.grid, start..quads.len()));
@@ -486,16 +475,15 @@ impl Renderer {
         let (backgrounds, ink, images, mono, color, kept) = (&self.backgrounds, &self.ink, &self.images, &self.mono, &self.color, &self.kept);
         let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
         let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
-        // The Helper and ordinary Panes clip all layers to the same grid.
+        // Every layer of a Pane is clipped to the same grid.
         let bounds = |i: usize| within(grids[i].1, size);
-        let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize, range: std::ops::Range<usize>| {
+        let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize| {
             if pictures.is_empty() {
                 return;
             }
             e.pipeline(images);
             e.vertex_bytes(0, bytes_of(&viewport));
-            for i in range {
-                let runs = &layers[i];
+            for (i, runs) in layers.iter().enumerate() {
                 let Some((x, y, width, height)) = bounds(i) else { continue };
                 e.scissor(x, y, width, height);
                 for run in &runs[layer] {
@@ -518,39 +506,30 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let draw_views = |e: &mut desktop::graphics::Encoder, range: std::ops::Range<usize>| {
+        let draw_views = |e: &mut desktop::graphics::Encoder| {
             e.pipeline(backgrounds);
-            for i in range.clone() {
-                let (offset, grid, _) = grids[i];
-                let Some((x, y, width, height)) = bounds(i) else {
-                    continue;
-                };
+            for (i, &(offset, grid, _)) in grids.iter().enumerate() {
+                let Some((x, y, width, height)) = bounds(i) else { continue };
                 e.scissor(x, y, width, height);
                 e.fragment_bytes(0, bytes_of(&grid.words()));
                 e.fragment_buffer(1, slot_colors, offset * 4);
                 e.triangles(3, 1);
             }
             e.scissor(0, 0, size.0, size.1);
-            draw_layer(e, 0, range.clone());
-            for i in range.clone() {
-                let Some((x, y, width, height)) = bounds(i) else {
-                    continue;
-                };
+            draw_layer(e, 0);
+            for (i, (_, _, quads)) in grids.iter().enumerate() {
+                let Some((x, y, width, height)) = bounds(i) else { continue };
                 e.scissor(x, y, width, height);
-                draw_ink(e, grids[i].2.clone());
+                draw_ink(e, quads.clone());
             }
             e.scissor(0, 0, size.0, size.1);
-            draw_layer(e, 1, range);
+            draw_layer(e, 1);
         };
         let frame = self
             .device
             .frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
                 draw_ink(e, 0..under_views);
-                draw_views(e, 0..ordinary);
-                if popup.is_some() {
-                    draw_ink(e, card.clone());
-                    draw_views(e, ordinary..views.len());
-                }
+                draw_views(e);
                 let mut start = under_over;
                 for &(end, rect) in &clips {
                     if start < end { draw_ink(e, start..end); }
@@ -859,8 +838,8 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
             }
         }
         Mark::Clip(_) => {}
-        &Mark::Icon { icon, x, y, color } => {
-            if let Some(g) = glyphs.icon(icon) {
+        &Mark::Icon { icon, side, x, y, color } => {
+            if let Some(g) = glyphs.icon(icon, side) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));
             }
         }

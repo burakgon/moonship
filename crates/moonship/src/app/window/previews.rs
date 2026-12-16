@@ -55,15 +55,10 @@ impl Viewer {
     }
 
     pub(super) fn refresh_previews(&mut self, view: View) {
-        let changed = self.forwards.retain_live();
-        if changed{self.services.refresh_ports(self.forwards.list());view.request_frame();}
+        self.forwards.retain_live();
         let Some(picker) = &mut self.switching else {
             return;
         };
-        if changed && picker.has_ports() {
-            picker.refresh_ports(self.forwards.list());
-            view.request_frame();
-        }
         if picker.refresh_servers() {
             // A link opens only its exact port, after an explicit browser
             // choice. Dismissed or edited searches can't launch anything.
@@ -98,10 +93,7 @@ impl Viewer {
                     if let Some(port) = &menu.port {
                         self.forwards.stop(port);
                     }
-                    if !picker.back() {
-                        return false;
-                    }
-                    picker.refresh_ports(self.forwards.list());
+                    return picker.back();
                 }
                 _ => match self.open_preview(view, menu, action) {
                     Ok(()) if action == PortAction::Copy => menu.feedback = Some("URL copied"),
@@ -112,23 +104,9 @@ impl Viewer {
             return true;
         }
 
-        let (route, server, secure, port) = if let Some(port) = picker.port(id) {
-            (
-                port.route.clone(),
-                port.server,
-                port.secure,
-                Some(port.clone()),
-            )
-        } else if let Some((route, server)) = picker.source(id) {
-            (
-                route.clone(),
-                server,
-                picker.https(),
-                self.forwards.find(route, &server),
-            )
-        } else {
-            return true;
-        };
+        let Some((route, server)) = picker.source(id) else { return true };
+        let (route, server, secure) = (route.clone(), server, picker.https());
+        let port = self.forwards.find(&route, &server);
         let mut menu = Menu {
             previous: 0,
             path: picker

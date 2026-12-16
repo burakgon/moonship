@@ -5,7 +5,6 @@ mod form;
 mod input;
 mod layout;
 mod rows;
-pub(super) use layout::compact_path;
 
 use super::{
     connection::Connection,

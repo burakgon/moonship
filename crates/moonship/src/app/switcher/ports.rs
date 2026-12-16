@@ -1,6 +1,7 @@
 //! One confirmation surface for a preview. No listener starts while browsing.
 use super::super::icons::Icon;
-use super::{Align, Card, Connection, Mark, Port, Rect, Style, Theme, card};
+use super::{Align, Card, Connection, Mark, Rect, Style, Theme, card};
+use crate::app::forwards::Port;
 use crate::bridge::preview::Server;
 
 pub(in crate::app) struct Local {
@@ -90,29 +91,6 @@ impl Menu {
     }
 }
 
-pub(super) fn matches(rows: &[Port], query: &str) -> Vec<u32> {
-    let query = super::super::search::fold(query);
-    rows.iter()
-        .enumerate()
-        .filter_map(|(i, port)| {
-            let haystack = super::super::search::fold(&format!(
-                "{} {} {} {} local:{} remote:{} localhost:{}",
-                port.route.name(),
-                port.server.runtime,
-                port.address(),
-                port.server.endpoint(),
-                port.local,
-                port.server.port,
-                port.server.port
-            ));
-            query
-                .split_whitespace()
-                .all(|term| haystack.contains(term))
-                .then_some(i as u32)
-        })
-        .collect()
-}
-
 struct Row<'a> {
     title: &'a str,
     note: &'a str,
@@ -171,31 +149,6 @@ impl Row<'_> {
             c.secondary,
         );
     }
-}
-
-pub(super) fn draw_port(
-    port: &Port,
-    rect: Rect,
-    chosen: bool,
-    theme: &Theme,
-    p: &mut card::Paint<'_, '_>,
-) {
-    Row {
-        title: &format!(
-            ":{}  ·  {}  ·  {}",
-            port.server.port,
-            port.route.name(),
-            port.server.runtime
-        ),
-        note: &if port.route.stale() {
-            format!("{}  ·  Offline", port.address())
-        } else {
-            port.address()
-        },
-        danger: false,
-        icon: Icon::Server,
-    }
-    .draw(rect, chosen, theme, p);
 }
 
 impl Card {

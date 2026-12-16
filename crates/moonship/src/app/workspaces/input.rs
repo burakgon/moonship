@@ -255,7 +255,7 @@ impl Workspaces {
                 }
             }
             Event::Command(n) => match Command::numbered(*n) {
-                Some(Command::CloseTerminal | Command::Workspaces) => act = Some(Close),
+                Some(Command::CloseTerminal) => act = Some(Close),
                 Some(Command::SelectAll | Command::Find) => {
                     if let Some(f) = self.field() {
                         f.select_all()

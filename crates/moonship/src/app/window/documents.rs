@@ -404,6 +404,33 @@ impl Viewer {
                 .is_some_and(|b| b.has_terminal(f.id) && b.works_in(f.id) == Some(f.folder.as_str()))
     }
 
+    /// The strip's split button puts the file in front beside the Terminal,
+    /// or back. Whether there is one to.
+    pub(super) fn split_document(&mut self, view: View, (x, y): (f64, f64)) -> bool {
+        let Some(action @ Action::Split(_)) = self.bar.as_ref().and_then(|bar| bar.document_at(x, y)) else { return false };
+        self.document_action(view, action);
+        true
+    }
+
+    /// Closes a document in the back. One with changes that are not saved
+    /// comes to the front, to ask about them.
+    fn close_behind(&mut self, view: View, key: u64) {
+        if let Some(i) = self.editors.reviews.iter().position(|review| review.tab == key)
+            && let Some(review) = self.editors.reviews.remove(i)
+        {
+            self.notebooks.store(review);
+        } else if let Some(i) = self.editors.parked.iter().position(|file| file.tab == key) {
+            if self.editors.parked[i].unsaved() {
+                self.show_document(view, key);
+            } else {
+                self.editors.parked.remove(i);
+            }
+        }
+        if self.behind() == Some(key) && self.active_document() != Some(key) {
+            self.editors.set_behind(None);
+        }
+    }
+
     fn document_action(&mut self, view: View, a: Action) {
         match a {
             Action::Split(key) => {
@@ -420,6 +447,9 @@ impl Viewer {
             }
             Action::Select(key) => self.show_document(view, key),
             Action::Close(key) => {
+                if self.active_document() != Some(key) && self.files.as_ref().is_none_or(|file| file.tab != key) {
+                    self.close_behind(view, key);
+                }
                 if self.changes.as_ref().is_some_and(|c| c.tab == key && c.can_switch()) {
                     self.put_away_changes();
                     self.document_closed(key);
@@ -430,28 +460,6 @@ impl Viewer {
                 {
                     self.files = None;
                     self.document_closed(key);
-                }
-            }
-            Action::More => {
-                let Some(bar) = &self.bar else { return };
-                self.editors.menu.clear();
-                let mut items = Vec::new();
-                for doc in bar.open_documents() {
-                    let i = self.editors.menu.len() as isize;
-                    self.editors.menu.push(doc.key);
-                    let prefix = if doc.edited {
-                        "●  "
-                    } else if doc.active {
-                        "✓  "
-                    } else {
-                        ""
-                    };
-                    items.push(MenuItem::Choice(format!("{prefix}{}", doc.path), MENU + i));
-                }
-                if self.control {
-                    self.context = Some(items)
-                } else {
-                    view.pop_up_menu(items);
                 }
             }
         }
@@ -527,7 +535,7 @@ impl Viewer {
         if covered && command.is_some_and(|c| c.reach() == Reach::Behind) {
             return true;
         }
-        if self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) || self.blocking_dialog() {
+        if self.blocking_dialog() {
             self.editors.pressed = None;
             return false;
         }
@@ -561,7 +569,7 @@ impl Viewer {
             return false;
         }
         if let Event::Command(n) = event
-            && (MENU..ROW_TAG).contains(n)
+            && (MENU..MENU << 1).contains(n)
         {
             if let Some(&key) = self.editors.menu.get((n - MENU) as usize) {
                 self.show_document(view, key);
@@ -571,20 +579,6 @@ impl Viewer {
             return true;
         }
         let Event::Mouse(m) = event else { return false };
-        if self.files.is_some() || self.changes.is_some() {
-            use sidebar::ProjectTarget::{Fold, ToggleTabs};
-            if self.project_actions.pressed.is_some()
-                || m.kind == MouseKind::Down && matches!(bar.project_target(m.x, m.y), Some(Fold(_) | ToggleTabs(_)))
-            {
-                return self.project_input(view, event);
-            }
-            if matches!(
-                bar.button_at(m.x, m.y),
-                Some(Button::Tool(sidebar::Tool::Back | sidebar::Tool::Forward | sidebar::Tool::Search))
-            ) {
-                return false;
-            }
-        }
         if let Some((from, width)) = self.editors.resize {
             if m.kind == MouseKind::Up {
                 self.editors.resize = None;
@@ -630,17 +624,7 @@ impl Viewer {
             }
             return true;
         }
-        if matches!(self.pressed, Some(Pressed::Button(Button::NewTerminal)))
-            && (self.files.is_some() || self.changes.is_some())
-            && m.kind == MouseKind::Up
-        {
-            self.pressed = None;
-            if bar.button_at(m.x, m.y) == Some(Button::NewTerminal) {
-                self.launch_tab(view);
-            }
-            return true;
-        }
-        if self.pressed.is_some() || self.pressed_tool.is_some() {
+        if self.pressed.is_some() || self.held.is_some() {
             return false;
         }
         if let Some(f) = &mut self.files
@@ -674,17 +658,9 @@ impl Viewer {
             return true;
         }
         if (self.files.is_some() || self.changes.is_some())
-            && m.button == 0
-            && m.kind == MouseKind::Down
-            && bar.button_at(m.x, m.y) == Some(Button::NewTerminal)
-        {
-            self.pressed = Some(Pressed::Button(Button::NewTerminal));
-            return true;
-        }
-        if (self.files.is_some() || self.changes.is_some())
             && m.kind == MouseKind::Down
             && m.button == 0
-            && (bar.tab_at(m.x, m.y).is_some() || bar.owns(m.x) || bar.button_at(m.x, m.y).is_some())
+            && bar.tab_at(m.x, m.y).is_some()
         {
             self.set_aside();
             view.request_frame();

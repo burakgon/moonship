@@ -1,6 +1,8 @@
-//! Sidebar navigation is independent from the terminal viewport and connection.
-//! A live terminal can refresh, resize or disconnect in the middle of a click.
+//! The list and the strip answer their own presses, whatever the card
+//! shows. A live terminal can refresh, resize or disconnect in the middle
+//! of a click.
 use super::*;
+use crate::app::sidebar::Action;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Spot {
@@ -8,24 +10,25 @@ pub(super) struct Spot {
     pub document: Option<u64>,
 }
 
+/// What in the list or the strip is pressed, until it is let go of there.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Held {
+    List(Action),
+    Button(Button),
+}
+
 impl Viewer {
     /// Record the result of a gesture, once both the terminal and the
     /// document have settled. Parking an editor on mouse-down must not
     /// insert a visit to the covered terminal behind it.
-    pub(super) fn remember_location(&mut self, view: View) {
+    pub(super) fn remember_location(&mut self) {
         let document = self.active_document();
-        let (pressing, tool) = (self.pressing(), self.tool_in_front());
-        let Some(bar) = &mut self.bar else { return };
-        if !pressing && !tool
+        if !self.pressing()
+            && !self.tool_in_front()
             && self.files.as_ref().is_none_or(|f| f.path().is_some())
-            && let Some(terminal) = bar.selection()
+            && let Some(terminal) = self.bar.as_ref().and_then(Bar::selection)
         {
-            self.trail.visit(Spot {terminal, document});
-        }
-        let history = self.trail.directions();
-        if bar.history != history {
-            bar.history = history;
-            view.request_frame();
+            self.trail.visit(Spot { terminal, document });
         }
     }
 
@@ -62,18 +65,14 @@ impl Viewer {
     /// Whether a button, a row or an edge is held down.
     pub(super) fn pressing(&self) -> bool {
         self.pressed.is_some()
-            || self.pressed_tool.is_some()
-            || self.project_actions.pressed.is_some()
-            || self.fleet.pressing()
+            || self.held.is_some()
             || self.bar.as_ref().is_some_and(Bar::dragging)
     }
 
-    /// Whether something is in front that goes away again: a page, a card,
+    /// Whether something is in front that goes away again: a card,
     /// a question. A file or a review is a place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
-        self.pages.visible()
-            || self.workspaces.as_ref().is_some_and(|w| w.visible)
-            || self.inbox.as_ref().is_some_and(|i| i.visible)
+        self.workspaces.as_ref().is_some_and(|w| w.visible)
             || self.computers.is_some()
             || self.screen.is_some()
             || self.switching.is_some()
@@ -103,27 +102,18 @@ impl Viewer {
             && self.changes.as_ref().is_none_or(|changes| !changes.can_switch())
     }
 
+    /// Whether an event is for the window rather than for what a Terminal
+    /// shows, whose size stays with whoever works in it.
     pub(super) fn navigating(&self, event: &Event) -> bool {
-        if self.pages.visible() || self.has_dialog() || self.inbox.as_ref().is_some_and(|i| i.visible) {
+        if self.has_dialog() {
             return true;
         }
         match event {
             Event::Mouse(m) => {
-                self.pressed_tool.is_some()
-                    || self.bar.as_ref().is_some_and(|b| {
-                        matches!(
-                            b.button_at(m.x, m.y),
-                            Some(
-                                Button::Tool(_)
-                                    | Button::Agents(_)
-                                    | Button::Review(_)
-                                    | Button::Workspaces(_)
-                                    | Button::Commands
-                                    | Button::Update
-                                    | Button::Computers
-                                    | Button::Terminals
-                            )
-                        )
+                self.held.is_some()
+                    || self.bar.as_ref().is_some_and(|bar| {
+                        bar.list_action_at(m.x, m.y).is_some()
+                            || bar.button_at(m.x, m.y).is_some_and(|button| !matches!(button, Button::Close(_)))
                     })
             }
             Event::Command(n) => matches!(
@@ -131,21 +121,12 @@ impl Viewer {
                 Some(
                     Command::WhatsNew
                         | Command::CheckForUpdates
-                        | Command::Projects
-                        | Command::TerminalList
-                        | Command::Board
-                        | Command::Tasks
-                        | Command::Bots
                         | Command::OpenFile
-                        | Command::AgentInbox
-                        | Command::AgentTab
-                        | Command::NewTask
+                        | Command::OpenFolder
                         | Command::Settings
                         | Command::Review
-                        | Command::Workspaces
                         | Command::NewWorkspace
                         | Command::DevelopmentServers
-                        | Command::ForwardedPorts
                         | Command::Computers
                         | Command::Commands
                         | Command::GoToTerminal
@@ -156,92 +137,123 @@ impl Viewer {
         }
     }
 
-    pub(super) fn open_task(&mut self, view: View, id: u32) {
-        self.open_agent_inbox(view);
-        if let Some(folder) = self.bar.as_ref().and_then(|bar| bar.works_in(id))
-            && let Some(inbox) = &mut self.inbox
-        {
-            inbox.set_source(&self.connection, id, folder);
-            inbox.new_task(view);
-            inbox.started_elsewhere();
-        }
-    }
-
-    pub(super) fn navigation_input(&mut self, view: View, event: &Event) -> bool {
-        if self.blocking_dialog()
-            || matches!(
-                event,
-                Event::Focus(false) | Event::Resized { .. } | Event::Command(_)
-            )
-        {
-            self.pressed_tool = None;
+    /// The list, the strip's buttons and the choice between the panel's
+    /// sides: before anything the card shows gets the event.
+    pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || self.blocking_dialog() {
+            self.held = None;
             return false;
         }
         let Event::Mouse(m) = event else { return false };
-        let Some(bar) = &self.bar else { return false };
-        let target = bar.button_at(m.x, m.y);
-        let tools = target.filter(|b| matches!(b, Button::Tool(_) | Button::Agents(_)));
-        let agents = self.inbox.as_ref().is_some_and(|i| i.visible);
-        if agents && m.kind == MouseKind::Moved && self.pressed_tool.is_none() {
-            let sidebar = bar.owns(m.x) || target.is_some() && !bar.main_area().contains(m.x, m.y);
-            if sidebar {
-                self.point_bar(view, m.x, m.y);
-                native::set_pointer(if target.is_some() {
-                    Pointer::Link
-                } else {
-                    Pointer::Arrow
-                });
-                return true;
-            }
-            self.forget_pointer(view);
-        }
-        let target = if agents {
-            tools.filter(|b| matches!(b, Button::Tool(_)))
-        } else {
-            tools
-        };
+        let Some(bar) = &mut self.bar else { return false };
+        let hit = bar.list_action_at(m.x, m.y).map(Held::List).or_else(|| bar.button_at(m.x, m.y).map(Held::Button));
+        let left = m.button == 0 && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0);
         match m.kind {
-            MouseKind::Down => {
-                self.pressed_tool = None;
-                if m.button == 0
-                    && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0)
-                    && let Some(button) = target
-                {
-                    self.pressed = None;
-                    self.context = None;
-                    self.pressed_tool = Some(button);
-                    return true;
+            MouseKind::Moved => {
+                self.held = None;
+                if hit.is_none() || self.pressed.is_some() {
+                    return false;
                 }
-            }
-            MouseKind::Up if m.button == 0 => {
-                if let Some(button) = self.pressed_tool.take() {
-                    if target == Some(button) && m.clicks == 1 {
-                        self.forget_pointer(view);
-                        match button {
-                            Button::Tool(tool) => {
-                                self.handle(view, Event::Command(tool.command() as isize))
-                            }
-                            Button::Agents(id) => self.open_task(view, id),
-                            _ => {}
-                        }
-                    }
-                    return true;
-                }
-            }
-            MouseKind::Moved | MouseKind::Dragged
-                if self.pressed_tool.is_some()
-                    || m.kind == MouseKind::Moved && target.is_some() && self.pressed.is_none() =>
-            {
+                self.hover(view, m.x, m.y, m.modifiers);
                 self.point_bar(view, m.x, m.y);
-                native::set_pointer(if target.is_some() {
-                    Pointer::Link
-                } else {
-                    Pointer::Arrow
-                });
-                return true;
+                self.explorer.forget_pointer();
+                native::set_pointer(Pointer::Link);
+                true
             }
-            _ => {}
+            MouseKind::Down => {
+                self.held = None;
+                // Beside the list that lies over a narrow window, a press
+                // puts it away and does nothing else.
+                if bar.peeking() && !bar.owns(m.x) {
+                    bar.peek(false);
+                    view.request_frame();
+                    return true;
+                }
+                if !left {
+                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some();
+                    return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
+                }
+                if let Some(Held::Button(button)) = hit
+                    && self.press_menu(view, button)
+                {
+                    return true;
+                }
+                if hit.is_none() {
+                    return false;
+                }
+                self.pressed = None;
+                self.context = None;
+                self.held = hit;
+                self.point_bar(view, m.x, m.y);
+                true
+            }
+            MouseKind::Up => {
+                let Some(held) = self.held.take() else { return false };
+                // The second click of a double click does nothing more:
+                // where the first one's was, something else may be now.
+                if left && m.clicks <= 1 && hit.as_ref() == Some(&held) {
+                    // Until the pointer moves, what slides under it stays
+                    // as it is.
+                    self.forget_pointer(view);
+                    match held {
+                        Held::List(action) => self.list_action(view, action),
+                        Held::Button(button) => self.use_button(view, button, (m.x, m.y)),
+                    }
+                }
+                true
+            }
+            MouseKind::Dragged => self.held.is_some(),
         }
-        false
+    }
+
+    fn use_button(&mut self, view: View, button: Button, at: (f64, f64)) {
+        let command = match button {
+            Button::Sidebar => Command::ToggleSidebar,
+            Button::Panel => Command::ToggleInspector,
+            Button::NewWorkspace => Command::NewWorkspace,
+            Button::OpenFolder => Command::OpenFolder,
+            Button::Split if self.split_document(view, at) => return,
+            Button::Split => Command::NewPaneRight,
+            Button::Section(panel) => return self.show_panel(view, panel),
+            Button::Close(id) => return self.close(view, id),
+            Button::Add | Button::More => return,
+        };
+        self.handle(view, Event::Command(command as isize));
+    }
+
+    /// Shows one side of the panel.
+    pub(super) fn show_panel(&mut self, view: View, panel: sidebar::Panel) {
+        let Some(bar) = &mut self.bar else { return };
+        bar.panel = panel;
+        if bar.panel_hidden {
+            self.toggle_panel(view);
+        }
+        view.request_frame();
+    }
+
+    pub(super) fn toggle_panel(&mut self, view: View) {
+        let Some(bar) = &mut self.bar else { return };
+        bar.panel_hidden = !bar.panel_hidden;
+        if !self.control {
+            native::remember(PANEL_HIDDEN, bar.panel_hidden);
+        }
+        self.place();
+        view.request_frame();
+    }
+
+    /// What the line above the list's foot says in full: how a new
+    /// workspace comes along, an update, or what is new.
+    pub(super) fn open_notice(&mut self, view: View) {
+        use crate::app::sidebar::Notice;
+        match self.bar.as_ref().and_then(Bar::notice).map(|(.., notice)| notice) {
+            Some(Notice::Creation) => {
+                if let Some(form) = &mut self.workspaces {
+                    form.visible = true;
+                }
+            }
+            Some(Notice::Update) => self.open_version(view),
+            Some(Notice::News) => self.show_notes(view, false),
+            None => {}
+        }
     }
 }

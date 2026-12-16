@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn loading_git_history_does_not_move_the_branch_tabs_or_filter_during_a_click() {
         for (w, h, scale) in [(364, 513, 1.), (800, 744, 2.), (420, 220, 1.5)] {
-            let area = Surface { main: box_at(10, 10, w, h), inspector: None };
+            let area = Surface { main: box_at(10, 10, w, h), panel: None };
             let g = Geometry::new(area, scale, false);
             let loading = g.history(0);
             for count in [1, 4, 32] {

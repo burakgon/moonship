@@ -13,7 +13,7 @@ impl Changes {
             g.header.height -= delta;
             g.code.y -= delta;
             g.code.height += delta;
-            if surface.inspector.is_none() {
+            if surface.panel.is_none() {
                 g.list_top -= delta;
                 g.list.y -= delta;
                 g.list.height += delta;

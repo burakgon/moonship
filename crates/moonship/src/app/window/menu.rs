@@ -1,0 +1,347 @@
+//! The menus the list, the strip and a Pane show. Each item is kept with
+//! what it does and the computer it was offered on: one chosen after that
+//! computer, its row or its Terminal went does nothing.
+use super::*;
+use crate::app::sidebar::{Action, Tab};
+
+/// The numbers of their items, beside the commands of the menu bar.
+const FIRST: isize = 1 << 18;
+const LAST: isize = (1 << 18) + 4095;
+
+#[derive(Debug, Clone)]
+enum Offer {
+    Command(Command),
+    List(Action),
+    /// Another tab of a workspace, with its shell.
+    Shell(String),
+    Agent(agents::Agent),
+    Tab(Tab),
+    /// A workspace that goes on from this one's branch.
+    From(String),
+    Pin(Vec<u32>, bool),
+    Reveal(String),
+    Connect(String, bool),
+    Manage(String),
+    Rename(u32),
+    Beside(u32, u32),
+    /// A Pane, a Helper or a browser page gets a tab of its own.
+    Detach(u32),
+    Close(u32),
+}
+
+#[derive(Default)]
+pub(super) struct Offers {
+    computer: Option<Connection>,
+    offers: Vec<Offer>,
+}
+
+struct Menu {
+    items: Vec<MenuItem>,
+    offers: Vec<Offer>,
+}
+
+impl Menu {
+    fn new() -> Self {
+        Self { items: Vec::new(), offers: Vec::new() }
+    }
+
+    fn add(&mut self, title: impl Into<String>, offer: Offer) {
+        self.items.push(MenuItem::Choice(title.into(), FIRST + self.offers.len() as isize));
+        self.offers.push(offer);
+    }
+
+    /// One the menu bar has too: with its shortcut.
+    fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
+        self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
+        self.offers.push(offer);
+    }
+
+    fn rule(&mut self) {
+        if !matches!(self.items.last(), None | Some(MenuItem::Separator)) {
+            self.items.push(MenuItem::Separator);
+        }
+    }
+}
+
+const COMMAND: usize = modifiers::COMMAND;
+const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
+
+impl Viewer {
+    fn offer(&mut self, view: View, mut menu: Menu) {
+        while matches!(menu.items.last(), Some(MenuItem::Separator)) {
+            menu.items.pop();
+        }
+        if menu.items.is_empty() {
+            return;
+        }
+        self.offers = Offers { computer: Some(self.connection.clone()), offers: menu.offers };
+        match self.control {
+            true => self.context = Some(menu.items),
+            false => view.pop_up_menu(menu.items),
+        }
+    }
+
+    /// What a button opens when it is pressed: what goes in a new tab, or
+    /// the tabs there is no room for.
+    pub(super) fn press_menu(&mut self, view: View, button: Button) -> bool {
+        let mut menu = Menu::new();
+        match button {
+            Button::Add => {
+                menu.command("Terminal", Offer::Command(Command::NewTerminal), "t", COMMAND);
+                for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
+                    menu.add(agent.title(), Offer::Agent(agent));
+                }
+                if !self.connection.remote() && desktop::browser::available() {
+                    menu.rule();
+                    menu.add("Browser", Offer::Command(Command::BrowserTab));
+                }
+            }
+            Button::More => {
+                let Some(bar) = &self.bar else { return false };
+                for (tab, title) in bar.more_tabs() {
+                    menu.add(title, Offer::Tab(tab));
+                }
+            }
+            _ => return false,
+        }
+        self.offer(view, menu);
+        true
+    }
+
+    /// What a right click shows: on a row or a heading of the list, on a
+    /// tab, the line over a Pane or a button of the strip, or on a Pane
+    /// whose program does not take the mouse, or does with Shift held.
+    pub(super) fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> bool {
+        let Some(bar) = &self.bar else { return false };
+        if let Some(action) = bar.list_action_at(x, y) {
+            let menu = self.list_menu(action);
+            self.offer(view, menu);
+            return true;
+        }
+        let mut menu = Menu::new();
+        match self.target(x, y) {
+            Some(Pressed::Tab { id, whole, .. }) => menu = self.tab_menu(id, whole),
+            Some(Pressed::Pane(i)) => {
+                let Some(pane) = self.panes.get(i) else { return false };
+                let modes = lock(&pane.live).screen.modes();
+                if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 {
+                    return false;
+                }
+                let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                if i != self.focused {
+                    self.look_at(view, id);
+                }
+                if selected {
+                    menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+                }
+                menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
+                menu.add("Select All", Offer::Command(Command::SelectAll));
+                menu.add("Clear Scrollback", Offer::Command(Command::ClearScrollback));
+                menu.rule();
+                self.beside_items(&mut menu, id);
+                menu.rule();
+                menu.command("Close", Offer::Close(id), "w", COMMAND);
+            }
+            _ => match self.bar.as_ref().and_then(|bar| bar.button_at(x, y)) {
+                Some(Button::Split) => match self.bar.as_ref().and_then(Bar::focus) {
+                    Some(id) => self.beside_items(&mut menu, id),
+                    None => return false,
+                },
+                Some(button) => return self.press_menu(view, button),
+                None => return false,
+            },
+        }
+        self.offer(view, menu);
+        true
+    }
+
+    fn beside_items(&self, menu: &mut Menu, id: u32) {
+        menu.command("Split Right", Offer::Beside(id, 1), "d", COMMAND);
+        menu.command("Split Down", Offer::Beside(id, 3), "d", SHIFTED);
+        if !self.connection.remote() && desktop::browser::available() {
+            let shown = self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id));
+            menu.command(if shown { "Hide Browser" } else { "Show Browser" }, Offer::Command(Command::Browser), "b", SHIFTED);
+        }
+    }
+
+    fn tab_menu(&self, id: u32, whole: bool) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        if let Some(page) = bar.browsers.anchor(id) {
+            if bar.browsers.tab(page) {
+                menu.add("Move Beside Terminal", Offer::Beside(id, 1));
+            } else {
+                menu.add("Move to Its Own Tab", Offer::Detach(id));
+            }
+            menu.rule();
+            menu.add("Close", Offer::Close(id));
+            return menu;
+        }
+        menu.add("Rename…", Offer::Rename(id));
+        if bar.parent(id).is_some() {
+            menu.add("Keep as Its Own Tab", Offer::Detach(id));
+        } else if !whole && bar.split_of(id).len() > 1 {
+            menu.add("Move to Its Own Tab", Offer::Detach(id));
+        }
+        menu.rule();
+        self.beside_items(&mut menu, id);
+        menu.rule();
+        menu.command("Close", Offer::Close(id), "w", COMMAND);
+        menu
+    }
+
+    fn list_menu(&self, action: Action) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        match action {
+            Action::Open { computer, workspace, terminal } => {
+                let here = computer == self.connection.name();
+                let other = || Action::Open { computer: computer.clone(), workspace: workspace.clone(), terminal };
+                // What a row's computer can do is known once it is in front.
+                if !here {
+                    menu.add("Open", Offer::List(other()));
+                    return menu;
+                }
+                let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
+                menu.add("New Tab", Offer::Shell(workspace.clone()));
+                if bar.projects.ready {
+                    menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
+                }
+                menu.rule();
+                let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
+                let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
+                if !pinned.is_empty() {
+                    menu.add("Unpin", Offer::Pin(pinned, false));
+                } else if let Some(&first) = open.first() {
+                    menu.add("Pin to Top", Offer::Pin(vec![first], true));
+                }
+                if !self.connection.remote() && !ws.folder.is_empty() {
+                    menu.add(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, Offer::Reveal(ws.folder.clone()));
+                }
+            }
+            Action::Helper { computer, terminal } => {
+                menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
+                if computer == self.connection.name() {
+                    menu.add("Keep as Its Own Tab", Offer::Detach(terminal));
+                    menu.rule();
+                    menu.add("Close", Offer::Close(terminal));
+                }
+            }
+            Action::Computer(name) => {
+                let connected = self.fleet.connected(&name);
+                if connected != Some(false) {
+                    menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
+                    menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
+                    menu.rule();
+                }
+                if let Some(connected) = connected {
+                    menu.add(if connected { "Disconnect" } else { "Connect" }, Offer::Connect(name.clone(), !connected));
+                    menu.add("Computer Settings…", Offer::Manage(name));
+                } else {
+                    menu.add("Computers…", Offer::List(Action::Computers));
+                }
+            }
+            _ => {}
+        }
+        menu
+    }
+
+    /// Whether an event was the choice of an item of such a menu.
+    pub(super) fn menu_input(&mut self, view: View, event: &Event) -> bool {
+        let Event::Command(number) = event else { return false };
+        if !(FIRST..=LAST).contains(number) {
+            return false;
+        }
+        let chosen = std::mem::take(&mut self.offers);
+        self.context = None;
+        let current = chosen.computer.is_some_and(|computer| computer.same(&self.connection));
+        if let Some(offer) = chosen.offers.into_iter().nth((number - FIRST) as usize).filter(|_| current) {
+            self.take_offer(view, offer);
+            view.request_frame();
+        }
+        true
+    }
+
+    fn take_offer(&mut self, view: View, offer: Offer) {
+        let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
+        let page = |id: u32| self.bar.as_ref().and_then(|bar| bar.browsers.anchor(id));
+        match offer {
+            Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
+            Offer::List(action) => self.list_action(view, action),
+            Offer::Shell(workspace) => {
+                self.set_aside();
+                self.open_workspace_tab(view, workspace);
+            }
+            Offer::Agent(agent) => {
+                self.set_aside();
+                self.open_agent(view, agent);
+            }
+            Offer::Tab(Tab::Panes(ids)) => {
+                if let Some(id) = ids.into_iter().find(there) {
+                    self.look_at(view, id);
+                }
+            }
+            Offer::Tab(Tab::File(key)) => self.show_document(view, key),
+            Offer::From(workspace) => self.new_workspace(view, workspace),
+            Offer::Pin(ids, pinned) => {
+                for id in ids.into_iter().filter(there) {
+                    let _ = self.requests.send((Request::Pin { id, pinned }, None));
+                }
+            }
+            Offer::Reveal(folder) => self.reveal(&folder),
+            Offer::Connect(name, connect) => {
+                self.fleet.change(view, name, connect);
+                self.refresh_machines(view);
+            }
+            Offer::Manage(name) => self.computers = Some(crate::app::computers::Map::manage(view, &name)),
+            Offer::Beside(id, _) if let Some(anchor) = page(id) => {
+                if let Some(bar) = &mut self.bar {
+                    bar.browsers.beside(anchor, anchor, Side::Right);
+                }
+                self.look_at(view, id);
+            }
+            Offer::Detach(id) if let Some(anchor) = page(id) => {
+                if let Some(bar) = &mut self.bar {
+                    bar.detach_browser(anchor);
+                }
+                self.look_at(view, id);
+            }
+            Offer::Close(id) => self.close(view, id),
+            Offer::Rename(id) if there(&id) => self.start_rename(view, id),
+            Offer::Beside(id, side) if there(&id) => {
+                self.set_aside();
+                self.open_beside(view, id, side);
+            }
+            Offer::Detach(id) if there(&id) => {
+                let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
+            }
+            _ => {}
+        }
+    }
+
+    /// Closes a Terminal, asking first if that would end a program's work,
+    /// or a browser page.
+    pub(super) fn close(&mut self, view: View, id: u32) {
+        let Some(bar) = &self.bar else { return };
+        if let Some(page) = bar.browsers.anchor(id) {
+            let _ = view.browser(&format!("close-pane {page}"));
+        } else if bar.ids().contains(&id) {
+            self.ask_to_close(id);
+        }
+    }
+
+    fn reveal(&mut self, folder: &str) {
+        if self.control {
+            self.opened = Some(PathBuf::from(folder));
+            return;
+        }
+        let folder = PathBuf::from(folder);
+        let _ = std::thread::Builder::new().name("reveal-folder".into()).spawn(move || {
+            let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" });
+            if cfg!(target_os = "macos") {
+                command.arg("-R");
+            }
+            let _ = command.arg(folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        });
+    }
+}

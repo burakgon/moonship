@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{menus::Command, text_field::TextField};
+use crate::app::menus::Command;
 use desktop::window::{self, Dropped, Event, KeyKind, MouseKind, Pointer, modifiers};
 
 impl Chats {
@@ -7,7 +7,7 @@ impl Chats {
     /// text.
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         let Some(shown) = bar.panes().iter().rev().find(|s| {
-            bar.conversation(s.id) && bar.popup().is_none_or(|p| p.id == s.id) && bar.selection() == Some(s.id)
+            bar.conversation(s.id) && bar.selection() == Some(s.id)
         }) else {
             return false;
         };
@@ -52,7 +52,6 @@ impl Chats {
         };
         let shown = bar.panes().iter().rev().find(|s| {
             bar.conversation(s.id)
-                && bar.popup().is_none_or(|p| p.id == s.id)
                 && point.map_or(bar.selection() == Some(s.id), |(x, y)| {
                     s.part.contains(x, y) && !s.header.contains(x, y)
                 })
@@ -196,8 +195,6 @@ impl Chats {
                         Some(Action::Keep)
                     } else if t.search.is_some() {
                         Some(Action::CloseSearch)
-                    } else if bar.popup().is_some() {
-                        return None;
                     } else {
                         None
                     };

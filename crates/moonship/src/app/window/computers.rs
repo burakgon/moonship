@@ -1,8 +1,8 @@
 //! A computer has its own subscription, writer and navigation history.
 //! Only the visible one attaches to screens. Looking at a Sidebar must
 //! never dial a saved SSH address or create a new Terminal.
-use super::super::sidebar::machines::{Action, Group};
 use super::*;
+use crate::app::sidebar::{Action, Group};
 use crate::bridge::{self, Computer};
 
 #[derive(Default)]
@@ -11,16 +11,22 @@ pub(super) struct Fleet {
     others: HashMap<String, Parked>,
     due: Option<Instant>,
     scan: Option<mpsc::Receiver<Option<Scan>>>,
-    pressed: Option<Action>,
     jobs: HashMap<String, mpsc::Receiver<Result<(), String>>>,
     errors: HashMap<String, String>,
-    after: Option<(String, bool, Instant)>,
+    after: Option<(String, Then, Instant)>,
+}
+
+/// What to do on a computer once it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    Show,
+    Start,
+    Folder,
 }
 
 struct Parked {
     connection: Connection,
     bar: Bar,
-    pages: pages::Pages,
     requests: mpsc::Sender<Ask>,
     alerts: Alerts,
     trail: Trail<Spot>,
@@ -41,7 +47,6 @@ impl Parked {
         Self {
             connection,
             bar,
-            pages: pages::Pages::default(),
             requests,
             alerts: Alerts::default(),
             trail: Trail::default(),
@@ -99,14 +104,6 @@ impl Scan {
 }
 
 impl Fleet {
-    pub(super) fn has_bot_drafts(&self) -> bool {
-        self.others.values().any(|other| other.pages.has_bot_drafts())
-    }
-
-    pub(super) fn pressing(&self) -> bool {
-        self.pressed.is_some()
-    }
-
     pub(super) fn connecting_to(&self) -> Option<&str> {
         self.after.as_ref().map(|(name, ..)| name.as_str())
     }
@@ -122,7 +119,17 @@ impl Fleet {
     pub(super) fn waiting(&self) -> usize {
         self.others.values().filter(|p| p.ready()).map(|p| p.bar.waiting()).sum()
     }
-    fn change(&mut self, view: View, name: String, connect: bool) {
+
+    fn ready(&self, name: &str) -> bool {
+        self.others.get(name).is_some_and(Parked::ready)
+    }
+
+    /// Whether a saved computer is one to connect to, or to disconnect.
+    pub(super) fn connected(&self, name: &str) -> Option<bool> {
+        self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
+    }
+
+    pub(super) fn change(&mut self, view: View, name: String, connect: bool) {
         if self.jobs.contains_key(&name) {
             return;
         }
@@ -173,7 +180,6 @@ impl Fleet {
                         forwards.stop_route(&old);
                         let name = old.name();
                         if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
-                            self.pressed = None;
                             self.others.remove(name);
                             old.retire();
                         }
@@ -184,7 +190,6 @@ impl Fleet {
                             continue;
                         }
                         if !self.others.contains_key(&name) {
-                            self.pressed = None;
                             self.errors.remove(&name);
                             self.others.insert(name, Parked::open(view, route, writer));
                         }
@@ -227,12 +232,16 @@ impl Fleet {
         }
         dirty
     }
-    fn groups(&self, active: &Connection, grouped: bool) -> Vec<Group> {
-        let rows =
-            |name: &str| self.others.get(name).filter(|p| p.ready()).map_or_else(Vec::new, |p| p.bar.previews(grouped));
-        let mut local = Group::local();
-        local.rows = rows("local");
-        let mut groups = vec![local];
+
+    /// Every computer's heading and rows, this one first. The one in front
+    /// fills in its own rows.
+    fn groups(&self, active: &Connection) -> Vec<Group> {
+        let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| p.ready()) {
+            Some(parked) => parked.bar.group(name, status, detail),
+            None => Group { name: name.into(), status: status.into(), detail: detail.into(), rows: vec![], bare: false },
+        };
+        let local = Group::local();
+        let mut groups = vec![group(&local.name, &local.status, &local.detail)];
         for h in &self.hosts {
             let (status, detail) = if self.jobs.contains_key(&h.name) {
                 ("connecting", "Updating…".to_owned())
@@ -262,12 +271,7 @@ impl Fleet {
                     ),
                 }
             };
-            groups.push(Group {
-                name: h.name.clone(),
-                status: status.into(),
-                detail,
-                rows: rows(&h.name),
-            });
+            groups.push(group(&h.name, status, &detail));
         }
         if active.remote() && !groups.iter().any(|g| g.name == active.name()) {
             groups.push(Group {
@@ -275,6 +279,7 @@ impl Fleet {
                 status: "removed".into(),
                 detail: "Removed".into(),
                 rows: vec![],
+                bare: false,
             });
         }
         groups
@@ -289,9 +294,6 @@ impl Viewer {
         let connecting = self.fleet.after.is_some();
         if self.fleet.poll(view, &self.connection, &mut self.forwards) {
             self.update_groups(view);
-            if let Some(picker) = self.switching.as_mut().filter(|s| s.has_ports()) {
-                picker.refresh_ports(self.forwards.list());
-            }
         }
         if connecting && self.fleet.after.is_none() {
             self.opening_failed(view, "Could not connect · input paused");
@@ -308,21 +310,18 @@ impl Viewer {
         if self.machine_blocked() {
             self.fleet.after = None;
         }
-        if let Some((name, create, until)) = self.fleet.after.clone() {
+        if let Some((name, then, until)) = self.fleet.after.clone() {
             if Instant::now() > until {
                 self.fleet.after = None;
                 self.opening_failed(view, "Connection timed out · input paused");
             } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) {
                 self.fleet.after = None;
-                if create {
-                    self.new_tab(view);
-                }
+                self.once_there(view, then);
             }
         }
     }
     pub(super) fn update_groups(&mut self, view: View) {
-        let grouped = self.bar.as_ref().is_some_and(|bar| !bar.projects.list_terminals);
-        let groups = self.fleet.groups(&self.connection, grouped);
+        let groups = self.fleet.groups(&self.connection);
         if let Some(bar) = &mut self.bar
             && bar.groups_changed(self.connection.name(), groups)
         {
@@ -375,27 +374,6 @@ impl Viewer {
         entries.extend(saved);
         entries.extend(super::super::switcher::Jump::commands(&self.connection));
         Some(Switcher::terminals(entries))
-    }
-
-    pub(super) fn sync_inbox(&mut self, view: View) {
-        let Some(inbox) = &mut self.inbox else { return };
-        if !inbox.ticking() { return; }
-        let Some(bar) = &self.bar else { return };
-        let mut sources = vec![(&self.connection, bar)];
-        for name in std::iter::once("local").chain(self.fleet.hosts.iter().map(|h| h.name.as_str())) {
-            if name != self.connection.name()
-                && let Some(p) = self.fleet.others.get(name).filter(|p| p.ready())
-            {
-                sources.push((&p.connection, &p.bar));
-            }
-        }
-        inbox.sync(view, &sources);
-        if let Some(id) = inbox.opened() {
-            native::set_pointer(Pointer::Arrow);
-            let _ = self.requests.send((Request::Focus { id }, None));
-            view.request_frame();
-        }
-        if !inbox.visible && !inbox.retain_drafts() { self.inbox = None; }
     }
 
     pub(super) fn show_waiting(&mut self, view: View) {
@@ -465,7 +443,7 @@ impl Viewer {
     pub(super) fn resume_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        // Another window may have reopened this while the picker or board was up.
+        // Another window may have reopened this while the search was up.
         if let Some(t) = bar.workspace_terminal(ws) {
             self.look_at(view, t);
             self.restore_workspace(view, t);
@@ -507,8 +485,6 @@ impl Viewer {
         next.bar.inherit(current);
         std::mem::swap(&mut self.connection, &mut next.connection);
         std::mem::swap(current, &mut next.bar);
-        self.pages.close();
-        std::mem::swap(&mut self.pages, &mut next.pages);
         std::mem::swap(&mut self.requests, &mut next.requests);
         std::mem::swap(&mut self.trail, &mut next.trail);
         std::mem::swap(&mut self.alerts, &mut next.alerts);
@@ -525,6 +501,7 @@ impl Viewer {
         }
         self.panes.clear();
         self.pressed = None;
+        self.held = None;
         self.marked = Default::default();
         self.link = None;
         self.context = None;
@@ -547,50 +524,85 @@ impl Viewer {
         self.hear(view);
         true
     }
-    fn machine_action(&mut self, view: View, action: Action) {
+
+    /// Does what a press in the list was for.
+    pub(super) fn list_action(&mut self, view: View, action: Action) {
         use super::super::computers::Map;
         self.fleet.after = None;
-        let create = matches!(action, Action::New(_));
+        let stays = matches!(action, Action::Computer(_));
+        // Over a narrow window, the list goes once something is chosen.
+        if !stays && let Some(bar) = &mut self.bar {
+            bar.peek(false);
+        }
+        if !matches!(action, Action::Hide | Action::Computer(_) | Action::Notice) {
+            self.set_aside();
+        }
         match action {
-            Action::Add => self.computers = Some(Map::adding(view)),
-            Action::Manage(name) => self.computers = Some(Map::manage(view, &name)),
-            Action::Fold(name) => {
-                if let Some(bar) = &mut self.bar {
-                    bar.fold_machine(name);
+            Action::Hide => self.toggle_sidebar(view),
+            Action::New => self.new_selected_workspace(view),
+            Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
+            Action::Computers => self.computers = Some(Map::manage(view, self.connection.name())),
+            Action::Settings => self.toggle_settings(view),
+            Action::Notice => self.open_notice(view),
+            Action::Computer(name) => match self.fleet.connected(&name) {
+                Some(false) => self.go_to_computer(view, name, Then::Show),
+                // What is wrong with its connection is told there.
+                Some(true) if !self.fleet.ready(&name) && name != self.connection.name() => {
+                    self.computers = Some(Map::manage(view, &name));
                 }
-            }
-            Action::Toggle(name, connect) => {
-                self.fleet.change(view, name, connect);
-                self.refresh_machines(view);
-            }
-            Action::Terminal(name, id) => {
-                if self.activate(view, &name, Some(id)) {
+                _ => {
+                    if let Some(bar) = &mut self.bar {
+                        bar.fold_computer(&name);
+                    }
+                }
+            },
+            Action::Start(name) => self.go_to_computer(view, name, Then::Start),
+            Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
+            Action::Open { computer, terminal: Some(id), .. } => {
+                if self.show_on(view, &computer, id) {
                     self.restore_workspace(view, id);
                 }
             }
-            Action::Tab(name, id) => {
-                self.activate(view, &name, Some(id));
-            }
-            Action::Saved(name, id) => {
-                self.visit_saved(view, &name, &id);
-            }
-            Action::Select(name) | Action::New(name) => {
-                if self.activate(view, &name, None) {
-                    if create {
-                        self.new_tab(view);
-                    }
-                } else {
-                    if name == "local" || self.fleet.hosts.iter().any(|h| h.name == name && h.state == "offline") {
-                        self.fleet.change(view, name.clone(), true);
-                    }
-                    self.fleet.due = None;
-                    self.fleet.after = Some((name, create, Instant::now() + Duration::from_secs(20)));
-                    view.waker().wake_after(Duration::from_millis(20001));
-                    self.refresh_machines(view);
-                }
+            Action::Open { computer, workspace, terminal: None } => self.visit_saved(view, &computer, &workspace),
+            Action::Helper { computer, terminal } => {
+                self.show_on(view, &computer, terminal);
             }
         }
         view.request_frame();
+    }
+
+    /// Shows a Terminal of a computer that is connected.
+    fn show_on(&mut self, view: View, computer: &str, id: u32) -> bool {
+        if computer == self.connection.name() && !self.connection.stale() {
+            let there = self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));
+            if there {
+                self.look_at(view, id);
+            }
+            return there;
+        }
+        self.activate(view, computer, Some(id))
+    }
+
+    /// Goes to a computer, connecting to it first if it has to.
+    fn go_to_computer(&mut self, view: View, name: String, then: Then) {
+        if self.activate(view, &name, None) {
+            return self.once_there(view, then);
+        }
+        if name == "local" || self.fleet.connected(&name) == Some(false) {
+            self.fleet.change(view, name.clone(), true);
+        }
+        self.fleet.due = None;
+        self.fleet.after = Some((name, then, Instant::now() + Duration::from_secs(20)));
+        view.waker().wake_after(Duration::from_millis(20001));
+        self.refresh_machines(view);
+    }
+
+    fn once_there(&mut self, view: View, then: Then) {
+        match then {
+            Then::Show => {}
+            Then::Start => self.new_selected_workspace(view),
+            Then::Folder => self.open_workspaces(view, 0, true),
+        }
     }
 
     fn machine_blocked(&self) -> bool {
@@ -602,57 +614,5 @@ impl Viewer {
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()
-            || self.inbox.as_ref().is_some_and(|i| i.visible)
-    }
-    pub(super) fn machine_input(&mut self, view: View, event: &Event) -> bool {
-        if self.machine_blocked() {
-            self.fleet.pressed = None;
-            self.fleet.after = None;
-            return false;
-        }
-        let Event::Mouse(mouse) = event else { return false };
-        if mouse.kind == MouseKind::Down {
-            self.fleet.after = None;
-            self.fleet.pressed = None;
-        }
-        if self.pressed.is_some() {
-            return false;
-        }
-        let hit = self.bar.as_ref().and_then(|bar| bar.machine_at(mouse.x, mouse.y));
-        match mouse.kind {
-            MouseKind::Down if mouse.button == 1 => match hit {
-                Some(Action::Manage(name) | Action::Select(name) | Action::New(name) | Action::Toggle(name, _))
-                    if name != "local" && self.fleet.hosts.iter().any(|h| h.name == name) =>
-                {
-                    self.machine_action(view, Action::Manage(name));
-                    true
-                }
-                _ => false,
-            },
-            MouseKind::Down if mouse.button == 0 && hit.is_some() => {
-                self.fleet.pressed = hit;
-                self.context = None;
-                self.point_bar(view, mouse.x, mouse.y);
-                true
-            }
-            MouseKind::Up if mouse.button == 0 && self.fleet.pressed.is_some() => {
-                let pressed = self.fleet.pressed.take();
-                if let Some(action) = hit
-                    && pressed.as_ref() == Some(&action)
-                    && (mouse.clicks <= 1 || matches!(action, Action::New(_)))
-                {
-                    self.machine_action(view, action);
-                }
-                true
-            }
-            MouseKind::Dragged if self.fleet.pressed.is_some() => true,
-            MouseKind::Moved if hit.is_some() => {
-                self.fleet.pressed = None;
-                self.hover(view, mouse.x, mouse.y, mouse.modifiers);
-                self.point_bar(view, mouse.x, mouse.y);
-                true
-            }
-            _ => false,
-        }
     }
 }

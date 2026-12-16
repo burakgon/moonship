@@ -12,7 +12,7 @@ mod changes;
 mod workspaces;
 mod projects;
 mod files;
-mod agent_inbox;
+mod chat;
 mod close_card;
 mod computers;
 mod connection;
@@ -89,7 +89,6 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -
         &mut glyphs,
         &[],
         &[view],
-        None,
         &[],
     )?;
     frame.commit();

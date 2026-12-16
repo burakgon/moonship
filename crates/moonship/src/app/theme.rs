@@ -21,13 +21,18 @@ pub struct Chrome {
     /// The window under everything: the Sidebar lies on it, and the cards
     /// the Main area shows its Terminals in.
     pub window: Rgb,
-    /// A row's title, and an Agent's message.
+    /// A name, what an Agent says under it, and what only helps to tell
+    /// two names apart.
     pub label: Rgb,
     pub secondary: Rgb,
-    /// The row of the Terminal keys go to, and the shadow under it.
+    pub tertiary: Rgb,
+    /// The workspace in front and its shadow, a row under the pointer, and
+    /// the tab in front, which lies on a card.
     pub focus: Rgba,
     pub focus_shadow: Rgba,
-    /// The square behind a row's icon, and the box a Split's rows share.
+    pub hover: Rgba,
+    pub tab: Rgba,
+    /// A control's face on a card, and a field's.
     pub tile: Rgba,
     pub group: Rgba,
     /// Lines that part things, and the edge of a Terminal's card.
@@ -86,17 +91,20 @@ pub const LIGHT: Theme = Theme {
         [0xf2, 0xf2, 0xf7],
     ],
     chrome: Chrome {
-        window: [0xf4, 0xf5, 0xf8],
+        window: [0xf3, 0xf4, 0xf7],
         label: [0x1d, 0x1d, 0x1f],
-        secondary: [0x63, 0x67, 0x76],
+        secondary: [0x64, 0x68, 0x76],
+        tertiary: [0x8d, 0x90, 0x9e],
         focus: [0xff, 0xff, 0xff, 0xff],
         focus_shadow: [15, 26, 55, 0x18],
+        hover: [15, 26, 55, 0x0c],
+        tab: [20, 40, 90, 0x13],
         tile: [0, 0, 0, 0x0e],
         group: [32, 48, 82, 0x0b],
-        rule: [0, 0, 0, 0x14],
+        rule: [0, 0, 0, 0x0f],
         edge: [0, 0, 0, 0x1a],
         dim: 0x52,
-        status: [[0x8e, 0x8e, 0x93], [0x00, 0x7a, 0xff], [0xff, 0x95, 0x00], [0x34, 0xc7, 0x59], [0xff, 0x3b, 0x30]],
+        status: [[0x8e, 0x8e, 0x93], [0x2f, 0x62, 0xf0], [0xe0, 0x7b, 0x00], [0x1f, 0x9d, 0x44], [0xe0, 0x34, 0x2b]],
         lifted: [0xff, 0xff, 0xff],
         shadow: [0, 0, 0, 0x2e],
         card: [0xff, 0xff, 0xff],
@@ -106,23 +114,26 @@ pub const LIGHT: Theme = Theme {
 
 pub const DARK: Theme = Theme {
     name: "dark",
-    background: [0x1c, 0x1c, 0x1e],
-    foreground: [0xf2, 0xf2, 0xf7],
+    background: [0x18, 0x19, 0x1c],
+    foreground: [0xf2, 0xf2, 0xf5],
     cursor: [0x0a, 0x84, 0xff],
     selection: [0x3f, 0x63, 0x8b],
     palette: DARK_PALETTE,
     chrome: Chrome {
-        window: [0x23, 0x24, 0x29],
-        label: [0xf5, 0xf5, 0xf7],
-        secondary: [0xab, 0xae, 0xba],
+        window: [0x1f, 0x20, 0x24],
+        label: [0xf2, 0xf2, 0xf5],
+        secondary: [0xa4, 0xa7, 0xb3],
+        tertiary: [0x7a, 0x7d, 0x89],
         focus: [0xff, 0xff, 0xff, 0x19],
         focus_shadow: [0, 0, 0, 0],
+        hover: [0xff, 0xff, 0xff, 0x0c],
+        tab: [0xff, 0xff, 0xff, 0x19],
         tile: [0xff, 0xff, 0xff, 0x14],
         group: [0xff, 0xff, 0xff, 0x0a],
         rule: [0xff, 0xff, 0xff, 0x14],
-        edge: [0xff, 0xff, 0xff, 0x12],
+        edge: [0xff, 0xff, 0xff, 0x14],
         dim: 0x52,
-        status: [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
+        status: [[0x8e, 0x8e, 0x93], [0x6b, 0x91, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
         lifted: [0x3d, 0x3d, 0x41],
         shadow: [0, 0, 0, 0x80],
         card: [0x2a, 0x2b, 0x31],
@@ -134,15 +145,20 @@ pub const DARK: Theme = Theme {
 pub const OLED: Theme = Theme {
     name: "oled",
     background: [0, 0, 0],
-    foreground: [0xe5, 0xe5, 0xea],
+    foreground: [0xe8, 0xe8, 0xed],
     chrome: Chrome {
         window: [0, 0, 0],
-        label: [0xe5, 0xe5, 0xea],
+        label: [0xe8, 0xe8, 0xed],
         secondary: [0x8e, 0x8e, 0x93],
+        tertiary: [0x6a, 0x6a, 0x71],
         focus: [0xff, 0xff, 0xff, 0x1c],
+        hover: [0xff, 0xff, 0xff, 0x13],
+        tab: [0xff, 0xff, 0xff, 0x1c],
         tile: [0xff, 0xff, 0xff, 0x1c],
         group: [0xff, 0xff, 0xff, 0x0d],
-        edge: [0xff, 0xff, 0xff, 0x26],
+        rule: [0xff, 0xff, 0xff, 0x16],
+        edge: [0xff, 0xff, 0xff, 0x24],
+        status: [[0x8e, 0x8e, 0x93], [0x4f, 0x7d, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
         lifted: [0x24, 0x24, 0x26],
         card: [0x16, 0x16, 0x17],
         chosen: [0x3a, 0x3a, 0x3c],
@@ -171,6 +187,9 @@ const DARK_PALETTE: [Rgb; 16] = [
 ];
 
 pub const THEMES: [Theme; 3] = [LIGHT, DARK, OLED];
+
+/// How many colors projects are told apart by.
+pub const HUES: usize = 8;
 
 /// Whether `name` is one of the built-in themes.
 pub fn is_builtin(name: &str) -> bool {
@@ -229,14 +248,14 @@ pub fn chrome_for(background: Rgb, foreground: Rgb) -> Chrome {
         // The window a little darker than the Terminals, and what lies on
         // it as light as they are.
         let [r, g, b] = background;
-        Chrome { window: toward(0.0575), label: foreground, secondary: toward(0.64), focus: [r, g, b, 0xff], lifted: background, card: background, chosen: toward(0.11), ..LIGHT.chrome }
+        Chrome { window: toward(0.048), label: foreground, secondary: toward(0.66), tertiary: toward(0.48), focus: [r, g, b, 0xff], lifted: background, card: background, chosen: toward(0.11), ..LIGHT.chrome }
     } else if background == [0, 0, 0] {
         // True black, which an OLED display leaves unlit: the window too.
-        Chrome { window: background, label: foreground, secondary: toward(0.62), lifted: toward(0.157), card: toward(0.096), chosen: toward(0.253), ..OLED.chrome }
+        Chrome { window: background, label: foreground, secondary: toward(0.615), tertiary: toward(0.46), lifted: toward(0.157), card: toward(0.096), chosen: toward(0.253), ..OLED.chrome }
     } else {
         // The window a little lighter than the Terminals, and what lies on
         // it lighter still.
-        Chrome { window: toward(0.075), label: foreground, secondary: toward(0.58), lifted: toward(0.15), card: toward(0.13), chosen: toward(0.3), ..DARK.chrome }
+        Chrome { window: toward(0.033), label: foreground, secondary: toward(0.65), tertiary: toward(0.46), lifted: toward(0.17), card: toward(0.087), chosen: toward(0.22), ..DARK.chrome }
     }
 }
 
@@ -502,8 +521,29 @@ impl Theme {
         is_dark_background(self.background)
     }
 
+    /// Moonship's blue, as light as the theme needs it.
     pub fn accent(&self) -> Rgb {
-        if self.is_dark() { [145, 184, 255] } else { [37, 86, 174] }
+        match self.is_dark() {
+            false => LIGHT.chrome.status[1],
+            true if self.background == [0, 0, 0] => OLED.chrome.status[1],
+            true => DARK.chrome.status[1],
+        }
+    }
+
+    /// A project's color, for the letters of its name and the tile under
+    /// them: one of `HUES`.
+    pub fn hue(&self, hue: usize) -> (Rgb, Rgba) {
+        let (dark, light, [r, g, b]) = [
+            ([0x7a, 0xa2, 0xff], [0x2f, 0x62, 0xf0], [0x4f, 0x7d, 0xff]),
+            ([0xff, 0xb8, 0x6b], [0xa3, 0x5a, 0x00], [0xff, 0x9f, 0x0a]),
+            ([0xd7, 0xa6, 0xff], [0x7a, 0x4f, 0xc0], [0xbf, 0x5a, 0xf2]),
+            ([0x8f, 0xe0, 0xff], [0x0b, 0x6f, 0x96], [0x4c, 0xbe, 0xf0]),
+            ([0xff, 0x9d, 0x95], [0xc4, 0x38, 0x2f], [0xff, 0x45, 0x3a]),
+            ([0x8b, 0xe3, 0xa4], [0x1c, 0x75, 0x39], [0x30, 0xd1, 0x58]),
+            ([0xff, 0x9c, 0xcf], [0xb2, 0x2e, 0x6b], [0xff, 0x5f, 0xa8]),
+            ([0xee, 0xd4, 0x72], [0x78, 0x5f, 0x00], [0xff, 0xcc, 0x00]),
+        ][hue % HUES];
+        if self.is_dark() { (dark, [r, g, b, 0x2b]) } else { (light, [r, g, b, 0x22]) }
     }
 
     // Small text is read over both the plain and the selected card.
@@ -557,18 +597,43 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn small_status_labels_contrast_with_plain_selected_and_tinted_cards() {
-        fn luminance(rgb: Rgb) -> f64 {
-            let [r, g, b] = rgb.map(|n| {
-                let x = f64::from(n) / 255.;
-                if x <= 0.04045 {
-                    x / 12.92
-                } else {
-                    ((x + 0.055) / 1.055).powf(2.4)
+    fn names_and_letters_can_be_read_on_what_they_lie_on() {
+        let on = |under: Rgb, [r, g, b, alpha]: Rgba| -> Rgb {
+            let over = [r, g, b];
+            std::array::from_fn(|i| ((u32::from(under[i]) * (255 - u32::from(alpha)) + u32::from(over[i]) * u32::from(alpha)) / 255) as u8)
+        };
+        let contrast = |a: Rgb, b: Rgb| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for theme in THEMES {
+            let c = &theme.chrome;
+            for paper in [c.window, on(c.window, c.focus), on(c.window, c.hover), theme.background, on(theme.background, c.tab), c.card] {
+                assert!(contrast(c.label, paper) >= 10., "{} label on {paper:?}", theme.name);
+                assert!(contrast(c.secondary, paper) >= 4.5, "{} secondary on {paper:?}: {}", theme.name, contrast(c.secondary, paper));
+                assert!(contrast(c.tertiary, paper) >= 2.7, "{} tertiary on {paper:?}: {}", theme.name, contrast(c.tertiary, paper));
+            }
+            for hue in 0..HUES {
+                let (ink, tint) = theme.hue(hue);
+                for row in [c.window, on(c.window, c.focus)] {
+                    assert!(contrast(ink, on(row, tint)) >= 4.5, "{} hue {hue}: {}", theme.name, contrast(ink, on(row, tint)));
                 }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            // White lies on the accent in a chosen menu row and a button.
+            assert!(contrast(theme.accent(), c.card) >= 3., "{} accent", theme.name);
         }
+    }
+
+    fn luminance(rgb: Rgb) -> f64 {
+        let [r, g, b] = rgb.map(|n| {
+            let x = f64::from(n) / 255.;
+            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    #[test]
+    fn small_status_labels_contrast_with_plain_selected_and_tinted_cards() {
         for theme in THEMES {
             let c = &theme.chrome;
             let tint = |index: usize, a: u32| -> Rgb {
@@ -644,6 +709,7 @@ mod tests {
                 ("window", made.window, own.window),
                 ("label", made.label, own.label),
                 ("secondary", made.secondary, own.secondary),
+                ("tertiary", made.tertiary, own.tertiary),
                 ("lifted", made.lifted, own.lifted),
                 ("card", made.card, own.card),
                 ("chosen", made.chosen, own.chosen),
@@ -652,7 +718,7 @@ mod tests {
             }
             let (made, own) = (made.focus, own.focus);
             assert!(made.iter().zip(own).all(|(&a, b)| a.abs_diff(b) <= 3), "{} focus: {made:?}, not {own:?}", theme.name);
-            let unmade = |chrome: Chrome| (chrome.focus_shadow, chrome.tile, chrome.group, chrome.rule, chrome.edge, chrome.dim, chrome.status, chrome.shadow);
+            let unmade = |chrome: Chrome| (chrome.focus_shadow, chrome.hover, chrome.tab, chrome.tile, chrome.group, chrome.rule, chrome.edge, chrome.dim, chrome.status, chrome.shadow);
             assert_eq!(unmade(chrome_for(theme.background, theme.foreground)), unmade(theme.chrome), "{}", theme.name);
         }
         // Another theme's is its own: tinted with its colors, lighter than its

@@ -101,18 +101,25 @@ impl Atlas {
 /// The App's own text, around its Terminals: in the system's font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Style {
-    /// A row's title.
+    /// An action's name.
     Title,
-    /// What an Agent says, under its title.
+    /// A shortcut, or a line of text in a card.
     Message,
-    /// The Main area's title.
+    /// A button's name.
     Heading,
     Dialog,
-    /// The Attention strip's heading; an Agent it points to, and that
-    /// Agent's Status.
     Caption,
     Entry,
+    /// What lies beside a name or under it.
     Note,
+    /// A workspace's name, the letters on its tile, and the computer above
+    /// them.
+    Name,
+    Tile,
+    Section,
+    /// A tab's name, and a Helper's.
+    Tab,
+    Helper,
     /// A file or a command, as the user would type it: in SF Mono.
     Code,
     Diff,
@@ -121,7 +128,24 @@ pub enum Style {
 }
 
 impl Style {
-    const ALL: [Style; 11] = [Style::Title, Style::Message, Style::Heading, Style::Caption, Style::Entry, Style::Note, Style::Code, Style::Dialog, Style::Diff, Style::Body, Style::Strong];
+    const ALL: [Style; 16] = [
+        Style::Title,
+        Style::Message,
+        Style::Heading,
+        Style::Dialog,
+        Style::Caption,
+        Style::Entry,
+        Style::Note,
+        Style::Name,
+        Style::Tile,
+        Style::Section,
+        Style::Tab,
+        Style::Helper,
+        Style::Code,
+        Style::Diff,
+        Style::Body,
+        Style::Strong,
+    ];
 
     /// Its size in points, and its weight.
     pub(super) fn font(self) -> (f64, f64) {
@@ -133,6 +157,11 @@ impl Style {
             Style::Caption => (11.0, 0.3),
             Style::Entry => (12.5, 0.0),
             Style::Note => (11.5, 0.0),
+            Style::Name => (13.0, 0.26),
+            Style::Tile => (12.0, 0.35),
+            Style::Section => (12.0, 0.3),
+            Style::Tab => (12.5, 0.23),
+            Style::Helper => (11.5, 0.23),
             Style::Code => (11.0, 0.0),
             Style::Diff => (12.5, 0.0),
             Style::Body => (14., 0.0),
@@ -195,7 +224,7 @@ pub struct Glyphs {
     labels: HashMap<LabelKey, Option<Glyph>>,
     /// For each style, how wide text in it is whole, in points.
     wholes: [HashMap<Box<str>, f64>; Style::ALL.len()],
-    icons: HashMap<Icon, Option<Glyph>>,
+    icons: HashMap<(Icon, u16), Option<Glyph>>,
     /// Counts the times the atlases were emptied, each time taking every
     /// glyph handed out before with them.
     pub emptied: u64,
@@ -372,16 +401,17 @@ impl Glyphs {
         glyph
     }
 
-    /// One of the App's icons, at the glyphs' scale: to be placed with its
-    /// box's top left at the point it is drawn at. None for one there is no
-    /// room for this frame.
-    pub fn icon(&mut self, icon: Icon) -> Option<Glyph> {
-        if let Some(&glyph) = self.icons.get(&icon) {
+    /// One of the App's icons in a square of `side` pixels: to be placed
+    /// with its box's top left at the point it is drawn at. None for one
+    /// there is no room for this frame.
+    pub fn icon(&mut self, icon: Icon, side: u16) -> Option<Glyph> {
+        if let Some(&glyph) = self.icons.get(&(icon, side)) {
             return glyph;
         }
-        let (width, height, data) = icons::draw(icon, self.scale);
+        let (width, height) = (usize::from(side), usize::from(side));
+        let data = icons::draw(icon, side);
         let glyph = self.store(&Bitmap { width, height, left: 0, top: 0, color: false, data }, 0, 0).ok()?;
-        self.icons.insert(icon, glyph);
+        self.icons.insert((icon, side), glyph);
         glyph
     }
 
@@ -685,24 +715,26 @@ mod tests {
     #[test]
     fn an_icon_is_drawn_once_kept_and_drawn_again_once_the_atlas_is_emptied() {
         let mut glyphs = test_glyphs();
-        let plus = glyphs.icon(Icon::Plus).expect("a plus");
+        let plus = glyphs.icon(Icon::Plus, 28).expect("a plus");
         assert_eq!((plus.width, plus.height, plus.left, plus.top, plus.color), (28, 28, 0, 0, false));
-        let (_, _, coverage) = icons::draw(Icon::Plus, 2.0);
+        let coverage = icons::draw(Icon::Plus, 28);
         let row = |y: usize| &glyphs.mono.pixels[(usize::from(plus.y) + y) * glyphs.mono.size + usize::from(plus.x)..][..28];
         assert!((0..28).all(|y| row(y) == &coverage[y * 28..(y + 1) * 28]));
         // Asked again, it is where it was, drawn no more.
         glyphs.mono.changed = None;
-        assert_eq!(glyphs.icon(Icon::Plus), Some(plus));
+        assert_eq!(glyphs.icon(Icon::Plus, 28), Some(plus));
         assert!(glyphs.mono.changed.is_none());
-        // Each step of the spinner is an icon of its own.
-        let (first, next) = (glyphs.icon(Icon::Spinner(0)).unwrap(), glyphs.icon(Icon::Spinner(1)).unwrap());
+        // Each step of the spinner is an icon of its own, and so is another
+        // size.
+        let (first, next) = (glyphs.icon(Icon::Spinner(0), 28).unwrap(), glyphs.icon(Icon::Spinner(1), 28).unwrap());
         assert_ne!((first.x, first.y), (next.x, next.y));
+        assert_eq!(glyphs.icon(Icon::Plus, 32).map(|plus| plus.width), Some(32));
         // Emptied, the atlas forgets it: it is drawn anew where it next fits.
         glyphs.mono.empty();
         glyphs.forget();
         assert!(glyphs.icons.is_empty());
         glyphs.mono.changed = None;
-        assert!(glyphs.icon(Icon::Plus).is_some());
+        assert!(glyphs.icon(Icon::Plus, 28).is_some());
         assert!(glyphs.mono.changed.is_some());
     }
 

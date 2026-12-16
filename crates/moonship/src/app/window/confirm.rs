@@ -1,13 +1,11 @@
 //! Only the selected action runs. Both confirmations keep private text
 //! out of the card, control descriptions and diagnostics.
-use super::quit::Drafts;
 use super::*;
 use crate::app::card::{self, Paint};
 use pane::{Input, PasteResult, Subscription};
 
 enum Question {
     Quit {
-        drafts: Drafts,
         location: Option<String>,
     },
     Paste {
@@ -87,7 +85,7 @@ impl Layout {
 impl Prompt {
     pub(super) fn describe(&self, size: (usize, usize), scale: f64, rows: &mut String) {
         let l = Layout::new(size, scale);
-        let Question::Quit { drafts, .. } = &self.question else {
+        let Question::Quit { .. } = &self.question else {
             let focus = if self.selected == Choice::Stay {
                 "cancel"
             } else {
@@ -99,18 +97,13 @@ impl Prompt {
             ));
             return;
         };
-        let what = match drafts {
-            Drafts::Conversations => "conversations",
-            Drafts::Bots => "bots",
-            Drafts::Both => "both",
-        };
         let focus = if self.selected == Choice::Stay {
             "stay"
         } else {
             "discard"
         };
         rows.push_str(&format!(
-            "quit {what} {} {focus}\nquit stay {}\nquit discard {}\n",
+            "quit conversations {} {focus}\nquit stay {}\nquit discard {}\n",
             l.card, l.stay, l.accept
         ));
     }
@@ -181,21 +174,16 @@ impl Prompt {
                     format!("Terminal #{terminal} · {computer}")
                 }),
             ),
-            Question::Quit { drafts, location } => {
-                let caption = match drafts {
-                    Drafts::Conversations => "Unsent agent drafts",
-                    Drafts::Bots => "Unsaved bot drafts",
-                    Drafts::Both => "Agent and bot drafts",
-                };
+            Question::Quit { location } => {
                 if narrow {
-                    (caption.to_owned(), Some("will be lost.".into()))
+                    ("Unsent agent drafts".into(), Some("will be lost.".into()))
                 } else if let Some(location) = location {
                     (
                         "Your unsent reply will be lost.".into(),
                         Some(location.clone()),
                     )
                 } else {
-                    (format!("{caption} will be lost."), None)
+                    ("Unsent agent drafts will be lost.".into(), None)
                 }
             }
         };
@@ -354,13 +342,10 @@ impl Viewer {
             if quitting
                 && !self.changes.as_ref().is_some_and(Changes::writing)
                 && !self.unsaved_files()
-                && let Some(drafts) = self.unsent()
+                && self.unsent()
             {
                 self.confirmation = Some(Prompt {
-                    question: Question::Quit {
-                        drafts,
-                        location: self.draft_location(drafts),
-                    },
+                    question: Question::Quit { location: self.draft_location() },
                     selected: Choice::Stay,
                     pressed: None,
                 });

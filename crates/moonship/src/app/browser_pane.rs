@@ -75,6 +75,23 @@ impl Slot {
         if matches!(self.side, Side::Right | Side::Down) { 1.0 - first } else { first }
     }
 
+    /// Whether a pixel is where its divider is taken hold of. The page is a
+    /// view over the window that keeps its own pointer, so this reaches into
+    /// the Terminal beside it, not into the page.
+    pub fn grabbed(self, x: f64, y: f64, scale: f64) -> bool {
+        if self.zoom {
+            return false;
+        }
+        let (d, reach) = (self.divider, (5. * scale).round() as i32);
+        match self.side {
+            Side::Right => Rect { x: d.x - reach, width: d.width + reach, ..d },
+            Side::Left => Rect { width: d.width + reach, ..d },
+            Side::Down => Rect { y: d.y - reach, height: d.height + reach, ..d },
+            Side::Up => Rect { height: d.height + reach, ..d },
+        }
+        .contains(x, y)
+    }
+
     pub fn grip(self, scale: f64) -> Rect {
         let d = self.divider;
         let (w, h) = ((3.0 * scale).round() as i32, (34.0 * scale).round() as i32);

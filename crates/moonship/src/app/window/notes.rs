@@ -200,7 +200,7 @@ impl Viewer {
 
     pub(super) fn block_restart(&self) -> bool {
         self.unsaved_files()
-            || self.unsent().is_some()
+            || self.unsent()
             || self.changes.as_ref().is_some_and(Changes::writing)
     }
 
@@ -294,35 +294,6 @@ impl Viewer {
     }
 
     pub(super) fn notes_input(&mut self, view: View, event: &Event) -> bool {
-        // The footer is part of the window, not a workspace destination.
-        // Consume the complete click before documents or pages interpret
-        // it as a request to return to the terminal behind them.
-        if self.notes.is_none()
-            && let Event::Mouse(m) = event
-            && m.button == 0
-            && matches!(m.kind, MouseKind::Down | MouseKind::Up | MouseKind::Dragged)
-        {
-            let over = self
-                .bar
-                .as_ref()
-                .is_some_and(|b| b.button_at(m.x, m.y) == Some(Button::Update));
-            if m.kind == MouseKind::Down && over && !self.blocking_dialog() {
-                self.pressed = Some(Pressed::Button(Button::Update));
-                return true;
-            }
-            if matches!(self.pressed, Some(Pressed::Button(Button::Update))) {
-                if m.kind == MouseKind::Up {
-                    self.pressed = None;
-                    if over && !self.blocking_dialog() {
-                        self.open_version(view);
-                    }
-                    return true;
-                }
-                if m.kind == MouseKind::Dragged {
-                    return true;
-                }
-            }
-        }
         let command = match event {
             Event::Command(n) => Command::numbered(*n),
             _ => None,

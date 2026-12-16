@@ -4,12 +4,10 @@ use super::*;
 mod opening;
 use opening::Opening;
 pub(super) use opening::Shortcut;
-use crate::app::sidebar::ProjectTarget;
 
 #[derive(Default)]
 pub(super) struct ProjectActions {
     pub(super) startup: Option<Connection>,
-    pub(super) pressed: Option<(Connection, ProjectTarget)>,
     pub(super) pressed_launch: Option<Opening>,
     opening: Option<Opening>,
     failure: Option<String>,
@@ -38,50 +36,42 @@ impl Viewer {
         }
     }
 
-    pub(super) fn project_input(&mut self, view: View, event: &Event) -> bool {
-        let state = &mut self.project_actions;
-        if matches!(event, Event::Focus(false) | Event::Command(_) | Event::Resized { .. }) {
-            state.pressed = None;
+    /// The form for a new workspace, for the project in front or the one
+    /// used last.
+    pub(super) fn new_selected_workspace(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let id = bar.focus().unwrap_or(0);
+        if let Some(ws) = bar.creation_source() {
+            self.compose_workspace(view, ws.id.clone(), false);
+        } else if bar.projects.ready || bar.projects.error.is_some() {
+            // No project yet, or a computer that does not keep any: there
+            // the branches of the folder in front have a list.
+            self.open_workspaces(view, id, bar.projects.ready || id == 0);
         }
-        let Event::Mouse(m) = event else { return false };
-        if self.blocking_dialog()
-            || self.inbox.as_ref().is_some_and(|i| i.visible) {
-            return false;
+    }
+
+    /// From a row: a checkout of its own goes on from its branch. The
+    /// project's own folder starts where the project does.
+    pub(super) fn new_workspace(&mut self, view: View, id: String) {
+        let Some(bar) = &self.bar else { return };
+        let here = bar.projects.workspaces.iter().any(|ws| ws.id == id && ws.linked());
+        self.compose_workspace(view, id, here);
+    }
+
+    fn compose_workspace(&mut self, view: View, id: String, here: bool) {
+        let Some(bar) = &self.bar else { return };
+        if self.connection.stale() || self.connection.retired() || !bar.projects.ready {
+            return;
         }
-        let Some(bar) = &mut self.bar else { return false };
-        let target = bar.project_target(m.x, m.y);
-        match m.kind {
-            MouseKind::Down if m.button == 0 && target.is_some() => {
-                self.project_actions.pressed = target.map(|t| (self.connection.clone(), t));
-                true
-            }
-            MouseKind::Up if let Some((route, action)) = self.project_actions.pressed.take() => {
-                if m.button == 0 && m.clicks == 1 && Some(&action) == target.as_ref() && route.same(&self.connection) {
-                    match action {
-                        ProjectTarget::Fold(root) => {
-                            if !bar.projects.folded.remove(&root) {
-                                bar.projects.folded.insert(root);
-                            }
-                            bar.lay_out(self.size, self.glyphs.scale);
-                            view.request_frame();
-                        }
-                        ProjectTarget::Pinned(id) => self.select(view, id, false),
-                        ProjectTarget::NewInProject(root) => self.new_project_workspace(view, root),
-                        ProjectTarget::NewWorkspace(id) => self.new_workspace(view, id),
-                        ProjectTarget::ToggleTabs(id) => {
-                            if !bar.projects.collapsed_tabs.remove(&id) {
-                                bar.projects.collapsed_tabs.insert(id);
-                            }
-                            bar.lay_out(self.size, self.glyphs.scale);
-                            view.request_frame();
-                        }
-                        ProjectTarget::Resume(id) => self.resume_workspace(view, &id),
-                        ProjectTarget::AddTab(id) => self.open_workspace_tab(view, id),
-                    }
-                }
-                true
-            }
-            _ => false,
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
+        if let Some(w) = &mut self.workspaces
+            && w.connection.same(&self.connection) && w.making().is_some()
+        {
+            w.visible = true;
+        } else {
+            self.workspaces = Some(Workspaces::create(view, bar, ws, self.connection.clone(), None, here));
         }
+        self.pressed = None;
+        view.request_frame();
     }
 }

@@ -138,7 +138,7 @@ impl Jump {
             context += " pinned sabitlenmiş";
         }
         if let Some(ws) = bar.projects.workspace(id) {
-            for value in [&ws.project, &ws.name, &ws.branch, &ws.issue] {
+            for value in [&ws.project, &ws.name, &ws.branch] {
                 context.push(' ');
                 context.push_str(value);
             }
@@ -246,11 +246,10 @@ impl Jump {
     pub fn saved(route: &Connection, bar: &Bar, ws: &Workspace) -> Self {
         let title = ws.title();
         let context = format!(
-            "{} {} {} {} saved project workspace proje",
+            "{} {} {} saved project workspace proje",
             route.name(),
             computer(route),
-            ws.branch,
-            ws.issue
+            ws.branch
         );
         let folder = bar.abbreviate(&ws.folder);
         Self {
@@ -289,7 +288,7 @@ impl Jump {
                     app: String::new(),
                     status: String::new(),
                     status_label: "",
-                    icon: Icon::Palette,
+                    icon: Icon::Right,
                     unread: false,
                     resume: None,
                 }

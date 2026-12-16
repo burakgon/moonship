@@ -23,7 +23,7 @@ use std::sync::{Arc, mpsc};
 #[derive(Clone, Copy)]
 pub struct Surface {
     pub main: super::sidebar::Rect,
-    pub inspector: Option<super::sidebar::Rect>,
+    pub panel: Option<super::sidebar::Rect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

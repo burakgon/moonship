@@ -406,7 +406,7 @@ impl Workspaces {
             if browsing || self.page == Page::Projects {
                 Icon::Folder
             } else if sharing {
-                Icon::Workspace
+                Icon::Branch
             } else {
                 Icon::Branch
             },

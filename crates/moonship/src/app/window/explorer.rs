@@ -252,6 +252,11 @@ impl Explorer {
         self.filter = None;
         self.menu = None;
     }
+    /// Nothing is under the pointer here any more.
+    pub(super) fn forget_pointer(&mut self) {
+        self.hover = None;
+    }
+
     fn leave(&mut self) {
         self.clear_details();
         self.revealed = None;
@@ -399,7 +404,7 @@ impl Layout {
         let px = |n: f64| (scale * n).round() as i32;
         let title = Rect {
             x: panel.x + px(12.),
-            y: panel.y + px(48.),
+            y: panel.y + px(4.),
             width: panel.width - px(52.),
             height: px(26.),
         };
@@ -633,23 +638,8 @@ impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
         let (behind, reviewing) = (self.behind(), self.reviewing());
         if let Some(bar) = &self.bar {
-            if let Some(picker) = &mut self.switching
-                && let Some(launch) = &picker.launcher
-            {
-                self.explorer.sync(bar, &self.connection, view);
-                let current = launch.current(&self.connection, bar);
-                let catalog = self.explorer.catalog(&self.connection, bar, launch.terminal);
-                if picker.update_launch(
-                    view,
-                    catalog,
-                    self.explorer.pending.is_some(),
-                    &self.recent_files,
-                    current,
-                ) {
-                    self.switch_to(view, Some(0));
-                }
-            } else if let Some(panel) = bar.inspector() {
-                if !self.pages.visible() && !reviewing {
+            if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
+                if !reviewing {
                     self.explorer.sync(bar, &self.connection, view);
                     if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
                         if self.explorer.follow_document(file, panel, self.glyphs.scale) {
@@ -665,7 +655,7 @@ impl Viewer {
         }
     }
     pub(super) fn explorer_input(&mut self, view: View, event: &Event) -> bool {
-        if self.services.tool().is_some() {
+        if self.reviewing() {
             return false;
         }
         if matches!(
@@ -677,12 +667,12 @@ impl Viewer {
         }
         if (self.has_dialog() && !self.files.as_ref().is_some_and(|f| f.alongside_tree()))
             || self.pressed.is_some()
-            || self.pressed_tool.is_some()
+            || self.held.is_some()
         {
             return false;
         }
         let Some(bar) = &self.bar else { return false };
-        let Some(panel) = bar.inspector() else { return false };
+        let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) else { return false };
         let layout = Layout::new(panel, self.glyphs.scale);
         let tree = &mut self.explorer;
         if let Event::Scroll(scroll) = event
@@ -700,7 +690,7 @@ impl Viewer {
             return true;
         }
         let Event::Mouse(m) = event else { return false };
-        let inside = panel.contains(m.x, m.y) && !bar.inspector_grip(m.x, m.y);
+        let inside = panel.contains(m.x, m.y) && !bar.panel_grip(m.x, m.y);
         if !inside && tree.pressed.is_none() {
             if tree.hover.take().is_some() {
                 view.request_frame();
@@ -758,7 +748,6 @@ impl Viewer {
                             tree.rebuild();
                             tree.offset = layout.offset(tree) as f64;
                         } else {
-                            self.hide_inbox();
                             self.open_file(view, id, Some((path, 1)));
                         }
                     }
@@ -768,63 +757,5 @@ impl Viewer {
             _ => {}
         }
         true
-    }
-}
-
-impl Viewer {
-    pub(super) fn launch_tab(&mut self, view: View) {
-        let Some(bar) = self.bar.as_ref() else {
-            return;
-        };
-        let Some(launcher) = super::super::switcher::Launcher::new(view, &self.connection, bar) else {
-            self.new_tab(view);
-            return;
-        };
-        self.set_aside();
-        self.switching = Some(Switcher::launch(launcher));
-        self.pressed = None;
-        self.sync_explorer(view);
-        view.request_frame();
-    }
-
-    pub(super) fn launch_choice(
-        &mut self,
-        view: View,
-        launcher: Box<super::super::switcher::Launcher>,
-        index: Option<u32>,
-    ) {
-        use crate::app::switcher::Open;
-        let current = self.bar.as_ref().is_some_and(|b| launcher.current(&self.connection, b));
-        let source = launcher.terminal;
-        let op = index.and_then(|i| launcher.take(i));
-        let Some(op) = op.filter(|_| current) else {
-            view.request_frame();
-            return;
-        };
-        match op {
-            Open::Run(cmd) => self.handle(view, Event::Command(cmd as isize)),
-            Open::Tab(id) => {
-                if self.bar.as_ref().is_some_and(|b| b.has_terminal(id)) {
-                    self.look_at(view, id);
-                }
-            }
-            Open::Agent(name) => {
-                self.open_task(view, source);
-                if let Some(inbox) = &mut self.inbox {
-                    inbox.prefer_agent(view, name);
-                }
-            }
-            Open::File(path, line) => self.open_file(view, source, Some((path, line))),
-            Open::Url(url) => {
-                self.leave_document();
-                if !self.connection.remote()
-                    && desktop::browser::available()
-                    && let Err(e) = view.browser(&format!("open {source} {url}"))
-                {
-                    eprintln!("moonship: {e}");
-                }
-            }
-        }
-        view.request_frame();
     }
 }

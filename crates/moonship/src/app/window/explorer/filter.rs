@@ -1,4 +1,4 @@
-//! Search in the inspector without parking a document or taking a key
+//! Search in the panel without parking a document or taking a key
 //! outside the field. The worker's names never leave the viewer.
 use super::*;
 use crate::app::{
@@ -201,7 +201,6 @@ impl Viewer {
         let Some(catalog) = self.explorer.catalog.clone() else {
             return;
         };
-        self.hide_inbox();
         self.explorer.filter = Filter::new(view, catalog, scope, &self.recent_files);
         self.explorer.pressed = None;
         self.explorer.hover = None;
@@ -218,15 +217,13 @@ impl Viewer {
             return false;
         }
         let Some(bar) = &self.bar else { return false };
-        let panel = bar.inspector();
+        let panel = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files);
         let source = self
             .explorer
             .source
             .as_ref()
             .filter(|s| s.current(&self.connection, bar));
         if self.blocking_dialog()
-            || self.pages.visible()
-            || self.services.tool().is_some()
             || source.is_none()
             || panel.is_none()
             || matches!(event, Event::Focus(false) | Event::Close | Event::Open(_))

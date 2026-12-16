@@ -1,13 +1,10 @@
 //! The switcher: ⌘P's card over the Main area, where the user types to
 //! find a Terminal or reopen a saved workspace on any connected computer.
 
-mod launcher;
-pub(super) use launcher::{Launcher,Open};
 mod ports;
 mod servers;
 mod terminals;
 
-use super::forwards::Port;
 pub(super) use ports::{Local, Menu, PortAction};
 
 use super::connection::Connection;
@@ -20,7 +17,7 @@ use super::card;
 use super::glyphs::Style;
 use super::menus::{self, Command};
 use super::renderer::{Align, Mark};
-use super::sidebar::{Bar, Rect};
+use super::sidebar::Rect;
 use super::text_field::{Place, Shown, TextField};
 use super::theme::Theme;
 
@@ -47,23 +44,19 @@ mod size {
 }
 
 /// What the field says with nothing typed, and the list with nothing found.
-const PROMPT: &str = "Find a terminal, project or command";
-const NONE: &str = "No matching terminal, project or command";
+const PROMPT: &str = "Search workspaces, terminals and commands";
+const NONE: &str = "Nothing found";
 
 /// The switcher's state: what is typed, and which of what it matches is
 /// chosen, counted from the first.
 #[derive(Default)]
 pub struct Switcher {
-    pub(super) launcher:Option<Box<Launcher>>,
     terminals: Vec<Jump>,
     servers: Option<servers::Servers>,
-    ports: Option<Vec<Port>>,
     pub(super) details: Option<Menu>,
     pub(super) link: Option<(u16, String)>,
-    unread: bool,
     filtered: OnceCell<Arc<[u32]>>,
     pub text: TextField,
-    pub parent: Option<u32>,
     pub commands: bool,
     scroll: f64,
     chosen: usize,
@@ -77,30 +70,18 @@ impl Switcher {
         }
     }
 
-    pub fn unread(terminals: Vec<Jump>) -> Self {
-        Self {
-            terminals,
-            unread: true,
-            ..Self::default()
-        }
-    }
-
     pub fn targets(&self) -> Arc<[u32]> {
         if let Some(menu) = &self.details {
             return menu.actions().into();
         }
         self.filtered
             .get_or_init(|| {
-                if let Some(launch)=&self.launcher {
-                    (0..launch.choices.len() as u32).collect()
-                }else if let Some(servers) = &self.servers {
+                if let Some(servers) = &self.servers {
                     if let Some((port, _)) = &self.link {
                         servers.match_port(*port).into()
                     } else {
                         servers.matches(&self.text.value).into()
                     }
-                } else if let Some(rows) = &self.ports {
-                    ports::matches(rows, &self.text.value).into()
                 } else {
                     Jump::rank(&self.terminals, &self.text.value).into()
                 }
@@ -123,25 +104,6 @@ impl Switcher {
         }
     }
 
-    pub(super) fn ports(rows: Vec<Port>) -> Self {
-        Self {
-            ports: Some(rows),
-            ..Self::default()
-        }
-    }
-    pub(super) fn has_ports(&self) -> bool {
-        self.ports.is_some()
-    }
-    pub(super) fn refresh_ports(&mut self, rows: Vec<Port>) {
-        if self.has_ports() {
-            self.ports = Some(rows);
-            self.filtered.take();
-        }
-    }
-    pub(super) fn port(&self, index: u32) -> Option<&Port> {
-        self.ports.as_ref()?.get(index as usize)
-    }
-
     pub(super) fn source(&self, index: u32) -> Option<(&Connection, crate::bridge::preview::Server)> {
         let rows = self.servers.as_ref()?;
         Some((&rows.route, *rows.row(index)?))
@@ -151,11 +113,6 @@ impl Switcher {
         self.servers.as_ref().is_some_and(|s| s.route.same(route))
     }
 
-    pub(super) fn empty_services(&self)->&'static str{
-        if let Some(s)=&self.servers{s.empty()}
-        else if self.ports.as_ref().is_some_and(|p|p.is_empty()){"No forwarded ports"}
-        else{"No matching ports"}
-    }
     pub fn has_servers(&self) -> bool {
         self.servers.is_some()
     }
@@ -194,11 +151,7 @@ impl Switcher {
     }
 
     pub fn scroll(&mut self, dy: f64, precise: bool, count: usize) {
-        let row = if self.commands || self.parent.is_some() {
-            size::ROW
-        } else {
-            size::TERMINAL_ROW
-        };
+        let row = if self.commands { size::ROW } else { size::TERMINAL_ROW };
         self.scroll -= if precise {
             dy / (row + size::ROW_GAP)
         } else {
@@ -207,10 +160,6 @@ impl Switcher {
         let step = self.scroll.trunc();
         self.scroll -= step;
         self.step(step as isize, count);
-    }
-
-    pub fn helpers(parent: u32) -> Self {
-        Self { parent: Some(parent), ..Self::default() }
     }
 
     /// What is typed is now `text`.
@@ -228,7 +177,6 @@ impl Switcher {
             return;
         }
         self.link = None;
-        if let Some(launch)=&mut self.launcher{launch.filter(&self.text.value);}
         self.filtered.take();
         self.chosen = 0;
         self.scroll = 0.0;
@@ -262,10 +210,6 @@ impl Switcher {
     /// Chooses the match at `index`.
     pub fn choose(&mut self, index: usize) {
         self.chosen = index;
-        if let Some(launch)=&mut self.launcher {
-            launch.enter=false;
-            launch.picked=launch.choices.get(index).map(|c|c.action.clone());
-        }
     }
 
     pub fn chosen_index(&self, count: usize) -> usize {
@@ -338,12 +282,10 @@ pub struct Card {
     total: usize,
     footer: i32,
     scale: f64,
-    pub helpers: bool,
     pub commands: bool,
     pub unavailable: Vec<u32>,
     https: Option<bool>,
     row_height: i32,
-    quick:usize,
 }
 
 impl Card {
@@ -458,12 +400,10 @@ impl Card {
             total: matches.len(),
             footer,
             scale,
-            helpers: false,
             commands: false,
             unavailable: Vec::new(),
             https: None,
             row_height,
-            quick:0,
         }
     }
 
@@ -486,7 +426,7 @@ impl Card {
 
     /// The index among the matches of the row at a pixel, if a row is there.
     pub fn row_at(&self, x: f64, y: f64) -> Option<usize> {
-        self.rows.iter().position(|(_, rect)| rect.contains(x, y)).map(|i| if self.quick>0{self.rows[i].0 as usize}else{self.first+i})
+        self.rows.iter().position(|(_, rect)| rect.contains(x, y)).map(|i| self.first + i)
     }
 
     /// Where the field's text starts, and the room it has.
@@ -605,19 +545,6 @@ impl Card {
             } else {
                 ""
             };
-            if let Some(op)=switcher.launcher.as_ref().and_then(|l|l.choices.get(*id as usize)){
-                lines+=&format!("launch {} {rect}{mark}\n",op.key);
-                continue;
-            }
-            if let Some(port) = switcher.port(*id) {
-                lines += &format!(
-                    "forward {} {rect} {}:{}{mark}\n",
-                    port.local,
-                    port.route.name(),
-                    port.server.port
-                );
-                continue;
-            }
             let key = switcher.server_url(*id).unwrap_or_else(|| {
                 switcher
                     .target(*id)
@@ -634,15 +561,14 @@ impl Card {
     /// What the card draws: the field, with what is `typed` in it, or the
     /// prompt; a hairline under it; and each match shown as its row in the
     /// Sidebar is, the chosen one filled, or a note that none matches.
-    pub fn marks<'a>(
+    pub fn marks(
         &self,
-        source: (&'a Bar, &Switcher),
+        switcher: &Switcher,
         theme: &Theme,
         typed: Shown,
         chosen: Option<u32>,
-        marks: &mut Vec<Mark<'a>>,
+        marks: &mut Vec<Mark<'_>>,
     ) {
-        let (bar, switcher) = source;
         let chrome = &theme.chrome;
         card::frame(self.card, self.scale, theme, marks);
         if let Some(menu) = &switcher.details {
@@ -677,22 +603,14 @@ impl Card {
         typed.behind(caret, self.scale, theme, marks);
         match typed.text.is_empty() {
             true => {
-                let hint = if let Some(launch)=&switcher.launcher {
-                    if launch.route.remote()||!desktop::browser::available(){"Search tabs, files and agents"}else{"Search tabs, files, agents or a URL"}
-                }else if switcher.has_servers() {
+                let hint = if switcher.has_servers() {
                     if room < self.px(249.) {
                         "App or port"
                     } else {
                         "Find a server by app or port"
                     }
-                } else if switcher.has_ports() {
-                    "Search forwarded ports"
                 } else if self.commands {
                     "Search commands"
-                } else if self.helpers {
-                    "Go to a Helper"
-                } else if switcher.unread {
-                    "Search unread terminals"
                 } else {
                     PROMPT
                 };
@@ -712,7 +630,7 @@ impl Card {
                 .rows
                 .iter()
                 .position(|&(id, _)| chosen == Some(id))
-                .map_or(0, |index| if self.quick>0{self.rows[index].0 as usize+1}else{self.first + index + 1});
+                .map_or(0, |index| self.first + index + 1);
             let hint = if switcher.has_servers() && self.rows.is_empty() && room >= self.px(270.) {
                 if cfg!(target_os = "linux") {
                     "Ctrl+R  Refresh    Esc  Close"
@@ -727,8 +645,6 @@ impl Card {
                 } else {
                     "Choose another terminal      Esc  Close"
                 }
-            } else if switcher.has_ports() && room >= self.px(344.) {
-                "↑↓  Select      ↩  Manage      Esc  Close"
             } else if switcher.has_servers()
                 && self.card.width >= self.px(428.)
                 && switcher.servers.as_ref().is_some_and(|s| s.route.remote())
@@ -755,16 +671,8 @@ impl Card {
                 height: self.row_height,
             };
             marks.push(Mark::Label {
-                text: Cow::Borrowed(if let Some(launch)=&switcher.launcher {
-                    launch.empty()
-                }else if let Some(servers) = &switcher.servers {
+                text: Cow::Borrowed(if let Some(servers) = &switcher.servers {
                     servers.empty()
-                } else if let Some(ports) = &switcher.ports {
-                    if ports.is_empty() {
-                        "No forwarded ports"
-                    } else {
-                        "No matching ports"
-                    }
                 } else if self.commands {
                     "No matching command"
                 } else {
@@ -784,21 +692,6 @@ impl Card {
                 if let Some(action) = actions().find(|a| a.command as u32 == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
-            } else if let Some(choice)=switcher.launcher.as_ref().and_then(|l|l.choices.get(id as usize)){
-                let mut p=card::Paint{marks,scale:self.scale};
-                if (id as usize)<self.quick{choice.button(rect,Some(id)==chosen,theme,&mut p);}
-                else{choice.draw(rect,Some(id)==chosen,theme,&mut p);}
-            } else if let Some(port) = switcher.port(id) {
-                ports::draw_port(
-                    port,
-                    rect,
-                    Some(id) == chosen,
-                    theme,
-                    &mut card::Paint {
-                        marks,
-                        scale: self.scale,
-                    },
-                );
             } else if let Some((route, row)) = switcher.source(id) {
                 row.draw(
                     rect,
@@ -821,8 +714,6 @@ impl Card {
                         scale: self.scale,
                     },
                 );
-            } else {
-                bar.choice(id, rect, Some(id) == chosen, chrome.card, theme, marks);
             }
         }
     }
@@ -841,12 +732,10 @@ struct Action {
 
 /// What the palette offers before anything is typed, and the order of
 /// commands that match as well as each other.
-const FIRST: [Command; 10] = [
+const FIRST: [Command; 8] = [
     Command::GoToTerminal,
     Command::NewWorkspace,
     Command::NewTerminal,
-    Command::NewTask,
-    Command::NewHelper,
     Command::Browser,
     Command::NewPaneRight,
     Command::NewPaneBelow,
@@ -892,29 +781,16 @@ fn aliases(command: Command) -> &'static str {
     match command {
         Command::Browser => "chromium chrome web split panel",
         Command::BrowserTab => "chromium web open link url",
-        Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python",
-        Command::ForwardedPorts => "manage open copy stop close port forwards remote ssh tunnels",
+        Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::OpenFile => "open file quick find project source code edit lines text search recent path",
-        Command::Projects => "folders workspace tree projects jobs projeler",
-        Command::TerminalList => "list tree helpers sessions pin order terminals",
-        Command::Board => "kanban projects board stage review tasks durum pano",
-        Command::Tasks => "github tasks issues pull requests board",
-        Command::Bots => "bots assistants routines local schedules recurring",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
         Command::OpenFolder => "browse directory files project open new terminal path git",
-        Command::NewTask => "new task ask an agent send message assign compose prompt question ajan sor yeni görev",
-        Command::NewWorkspace => "create start worktree branch project separate task agent yeni çalışma alanı dal",
-        Command::AgentTab => "new agent tab interactive tools mcp claude codex opencode pi ajan araçları yeni sekme",
-        Command::AgentInbox => {
-            "agents replies reply pending questions tasks results alerts attention approval sorular yanıt bekleyen görevler"
-        }
-        Command::Workspaces => "git worktree project new workspace folder branch start agent switch",
+        Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare",
         Command::Direct => "quic sharing access permissions devices settings iphone mobile wifi tailscale",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device",
         Command::Computers => "bridge remote ssh connect network machines",
         Command::MarkupBrowser => "annotate feedback capture draw",
-        Command::RestoreBrowser => "recover session group",
         Command::NewPaneBelow => "split bottom horizontal",
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",

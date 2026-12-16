@@ -165,6 +165,7 @@ impl Scene {
             if banner.tone == BannerTone::Busy {
                 out.push(Mark::Icon {
                     icon: Icon::Spinner(spin_step),
+                    side: px(14.0).max(1) as u16,
                     x: r.x + px(10.0),
                     y: r.y + (r.height - px(14.0)) / 2,
                     color: tint(fg, 255),
@@ -719,6 +720,7 @@ impl Scene {
                     }
                     out.push(Mark::Icon {
                         icon: Icon::Close,
+                        side: px(14.0).max(1) as u16,
                         x: r.x + (r.width - px(14.0)) / 2,
                         y: r.y + (r.height - px(14.0)) / 2,
                         color: tint(if hot { ink } else { dim }, 255),

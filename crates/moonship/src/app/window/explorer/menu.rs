@@ -77,7 +77,6 @@ impl Viewer {
         let Some(bar) = self.bar.as_ref() else { return true };
         if !target.source.current(&self.connection, bar)
             || self.blocking_dialog()
-            || self.pages.visible()
             || !self
                 .explorer
                 .catalog
@@ -99,7 +98,6 @@ impl Viewer {
             }
             ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),
             OPEN | SIDE if !target.directory => {
-                self.hide_inbox();
                 self.open_file(view, id, Some((target.path, 1)));
                 if *n == SIDE
                     && let Some(file) = &mut self.files
@@ -109,7 +107,6 @@ impl Viewer {
                 }
             }
             REVIEW if !target.directory => {
-                self.hide_inbox();
                 self.park_editor();
                 self.open_changes(view, id);
                 if let Some(review) = &mut self.changes {

@@ -67,17 +67,11 @@ impl Viewer {
             return false;
         }
         let choosing = self.workspaces.as_ref().filter(|w| w.visible);
-        if self.pages.visible() && choosing.is_none() {
-            return self.page_scene().is_some_and(|page| page.cursor.is_some());
-        }
-        if !self.blocking_dialog() && (self.explorer.searching() || self.services.typing()) {
+        if !self.blocking_dialog() && self.explorer.searching() {
             return true;
         }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
-        }
-        if let Some(inbox) = self.inbox.as_ref().filter(|i| i.visible) {
-            return inbox.typing(self.main_workspace(), scale, &self.theme);
         }
         if let Some(choosing) = choosing {
             return self.bar.as_ref().is_some_and(|bar| choosing.typing(bar, self.size, scale, &self.theme));

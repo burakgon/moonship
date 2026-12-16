@@ -2,15 +2,22 @@
 //! the same helper. A hidden pane neither polls nor owns a worker thread.
 mod input;
 mod scene;
+mod transport;
 
-use super::{Bar, Call, Connection, Editor, Job, Pending, Request, State, Turn, View, consult};
 use crate::app::{
     card::Paint,
-    sidebar::{Rect, Shown},
+    connection::Connection,
+    multiline::Editor,
+    sidebar::{Bar, Rect, Shown},
+    text_field::TextField,
     theme::Theme,
 };
+use crate::consult::{self, Call, State, Turn};
+use crate::wire::Request;
+use desktop::window::View;
 use scene::Scene;
 use std::cell::RefCell;
+use transport::{Job, Pending};
 
 #[derive(Default)]
 pub(crate) struct Chats {
@@ -69,7 +76,7 @@ struct Thread {
     refreshing: bool,
     copied: Option<usize>,
     transcript: RefCell<scene::Transcript>,
-    search: Option<super::TextField>,
+    search: Option<TextField>,
     match_index: usize,
 }
 
@@ -430,11 +437,8 @@ impl Chats {
             }
         }
     }
-    pub fn draw(&self, view: View, route: &Connection, bar: &Bar, theme: &Theme, behind: bool, p: &mut Paint<'_, '_>) {
+    pub fn draw(&self, view: View, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>) {
         self.each(route, bar, |thread, shown| {
-            if bar.popup().is_some_and(|s| s.id != shown.id) != behind {
-                return;
-            }
             let active = bar.selection() == Some(shown.id);
             let scene = thread.scene(shown, p.scale, theme, active);
             if active && let Some(r) = scene.cursor {

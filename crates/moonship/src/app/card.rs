@@ -91,9 +91,15 @@ impl Paint<'_, '_> {
         }
     }
 
+    /// An icon in the middle of `rect`, as large as most are drawn.
     pub fn icon(&mut self, rect: Rect, icon: super::icons::Icon, color: [u8; 3]) {
-        let x = rect.x + (rect.width - self.px(14.)) / 2;
-        let y = rect.y + (rect.height - self.px(14.)) / 2;
-        self.marks.push(Mark::Icon { icon, x, y, color: tint(color, 255) });
+        self.sized(rect, icon, 16., color);
+    }
+
+    /// An icon in the middle of `rect`, in a box of `points`.
+    pub fn sized(&mut self, rect: Rect, icon: super::icons::Icon, points: f64, color: [u8; 3]) {
+        let side = self.px(points);
+        let (x, y) = (rect.x + (rect.width - side) / 2, rect.y + (rect.height - side) / 2);
+        self.marks.push(Mark::Icon { icon, side: side.max(1) as u16, x, y, color: tint(color, 255) });
     }
 }

@@ -26,7 +26,6 @@ enum EarlierFocus {
 pub(in super::super) enum Shortcut {
     Tab,
     Split(u32),
-    Helper,
 }
 
 enum Launch {
@@ -136,7 +135,7 @@ impl Viewer {
         // On a fresh profile the project list can arrive after the user
         // entered Settings or opened a picker. Let the first shell finish
         // behind that screen without taking its text, shortcuts or IME.
-        if self.blocking_dialog() || self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible) {
+        if self.blocking_dialog() {
             return false;
         }
         self.project_actions.opening.is_some()
@@ -154,10 +153,6 @@ impl Viewer {
         match shortcut {
             Shortcut::Tab => self.new_tab(view),
             Shortcut::Split(side) => self.new_pane(view, side),
-            Shortcut::Helper => match self.bar.as_ref().and_then(Bar::focus) {
-                Some(id) => self.new_helper(view, id, None),
-                None => self.new_terminal(view),
-            },
         }
     }
 
@@ -165,7 +160,6 @@ impl Viewer {
         self.bar.as_ref().is_some_and(|bar| {
             !self.told
                 || (matches!(shortcut, Shortcut::Tab)
-                    && bar.project_mode()
                     && !bar.projects.ready
                     && bar.projects.busy())
         })
@@ -306,7 +300,7 @@ impl Viewer {
         }
         if self.project_actions.opening.is_some()
             && matches!(event, Event::Command(n) if matches!(Command::numbered(*n),
-                Some(Command::NewTerminal | Command::NewPaneRight | Command::NewPaneBelow | Command::NewHelper)))
+                Some(Command::NewTerminal | Command::NewPaneRight | Command::NewPaneBelow)))
         {
             // Let begin_opening replace the pending launch, preserving
             // any focus changes that are already in flight.
@@ -501,19 +495,7 @@ impl Viewer {
     fn opening_area(&self) -> Rect {
         let main = self.main_workspace();
         let height = (self.glyphs.scale * 28.0).round() as i32;
-        self.bar
-            .as_ref()
-            .and_then(Bar::status_bar)
-            .map(|status| Rect {
-                x: main.x,
-                width: main.width,
-                ..status
-            })
-            .unwrap_or(Rect {
-                y: main.y + main.height - height,
-                height,
-                ..main
-            })
+        Rect { y: main.y + main.height - height, height, ..main }
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {

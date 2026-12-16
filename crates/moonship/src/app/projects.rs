@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
+#[derive(Clone)]
 pub struct Workspace {
     pub id: String,
     pub root: String,
@@ -21,8 +22,6 @@ pub struct Workspace {
     pub shared: bool,
     /// The folder's own workspace: not one that shares it with another.
     pub own: bool,
-    pub stage: String,
-    pub issue: String,
     pub terminals: Vec<u32>,
 }
 
@@ -47,7 +46,7 @@ impl Workspace {
     }
 
     pub fn matches(&self, lower: &str) -> bool {
-        [&self.project, &self.name, &self.branch, &self.issue, &self.folder].iter()
+        [&self.project, &self.name, &self.branch, &self.folder].iter()
             .any(|s| s.to_lowercase().contains(lower))
     }
 }
@@ -76,25 +75,9 @@ pub fn read(body: &str) -> Option<Value> {
     (number(body, value.get("version")?) == Some(1)).then_some(value)
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Bot {
-    pub id: String,
-    pub revision: Option<String>,
-    pub workspace: String,
-    pub name: String,
-    pub instructions: String,
-    pub agent: String,
-    pub minutes: u32,
-    pub next: u64,
-    pub status: String,
-    pub turn: Option<String>,
-    pub terminal: u32,
-}
-
 struct Directory {
     workspaces: Vec<Workspace>,
     named_workspaces: bool,
-    bots: Vec<Bot>,
     agents: Vec<String>,
 }
 
@@ -223,8 +206,6 @@ fn decode(body: &str) -> Option<Directory> {
                 shared: v.get("shared")
                     .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 own: true,
-                stage: text(v, "stage")?,
-                issue: text(v, "issue")?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -235,46 +216,6 @@ fn decode(body: &str) -> Option<Directory> {
         ws.own = own;
     }
     distinguish_projects(&mut workspaces);
-    let mut bot_ids = HashSet::new();
-    let bots = array(&root, "bots")?;
-    if bots.len() > 64 {
-        return None;
-    }
-    let bots = bots
-        .iter()
-        .map(|v| {
-            let id = text(v, "id")?;
-            let workspace = text(v, "workspace")?;
-            if id.is_empty() || !bot_ids.insert(id.clone()) || !ids.contains(&workspace) {
-                return None;
-            }
-            let next = v.get("next")?;
-            if !matches!(next.kind, Kind::Number) {
-                return None;
-            }
-            Some(Bot {
-                id,
-                workspace,
-                name: text(v, "name")?,
-                agent: text(v, "agent")?,
-                revision: if v.get("revision").is_some() {
-                    let rev = text(v, "revision")?;
-                    if rev.is_empty() || !rev.is_ascii() {
-                        return None;
-                    }
-                    Some(rev)
-                } else {
-                    None
-                },
-                instructions: v.get("instructions")?.as_str()?.to_string(),
-                minutes: number(body, v.get("minutes")?)?,
-                next: body[next.start..next.end].parse().ok()?,
-                turn: text(v, "turn").filter(|t| !t.is_empty()),
-                status: text(v, "status")?,
-                terminal: number(body, v.get("terminal")?)?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
     let agents = array(&root, "agents")?
         .iter()
         .map(|v| {
@@ -286,7 +227,6 @@ fn decode(body: &str) -> Option<Directory> {
         workspaces,
         named_workspaces: root.get("sharedWorkspaces")
             .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
-        bots,
         agents,
     })
 }
@@ -316,12 +256,8 @@ pub struct Projects {
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
-    pub folded: HashSet<String>,
-    pub collapsed_tabs: HashSet<String>,
     pub error: Option<String>,
     pub ready: bool,
-    pub list_terminals: bool,
-    pub bots: Vec<Bot>,
     pub generation: u64,
     pub agents: Vec<String>,
     requested: bool,
@@ -372,8 +308,6 @@ impl Projects {
                     git: false,
                     shared: false,
                     own: true,
-                    stage: String::new(),
-                    issue: String::new(),
                     terminals: vec![],
                 });
                 rows.len() - 1
@@ -406,8 +340,17 @@ impl Projects {
         self.workspace(id)
     }
 
-    pub fn grouped(&self) -> bool {
-        self.ready || !self.workspaces.is_empty()
+    /// Which workspace each Terminal is in.
+    pub(super) fn index(&mut self) {
+        self.by_terminal.clear();
+        for (i, ws) in self.workspaces.iter().enumerate() {
+            self.by_terminal.extend(ws.terminals.iter().map(|&id| (id, i)));
+        }
+    }
+
+    /// The one used last of some Terminals.
+    pub fn most_recent(&self, ids: &[u32]) -> Option<u32> {
+        ids.iter().filter_map(|&id| Some((*self.last_used.get(&id)?, id))).max().map(|(_, id)| id)
     }
 
     pub fn workspace_index(&self, id: u32) -> Option<usize> {
@@ -428,20 +371,15 @@ impl Projects {
     // Only Terminal IDs are stable between the immediate folder preview
     // and the full listing. Several folders may become one workspace.
     pub fn last_used(&self, ws: &Workspace) -> Option<u32> {
-        ws.terminals
-            .iter()
-            .filter_map(|&id| Some((*self.last_used.get(&id)?, id)))
-            .max()
-            .map(|(_, id)| id)
+        self.most_recent(&ws.terminals)
     }
 
     pub fn remember(&mut self, id: u32) {
-        if let Some(&i) = self.by_terminal.get(&id)
+        if self.by_terminal.contains_key(&id)
             && self.last_used.get(&id) != Some(&self.sequence)
         {
             self.sequence = self.sequence.wrapping_add(1);
             self.last_used.insert(id, self.sequence);
-            self.folded.remove(&self.workspaces[i].root);
         }
     }
 
@@ -477,18 +415,12 @@ impl Projects {
                     Err(message) => self.error = Some(message),
                     Ok(rows) => {
                         self.generation = self.generation.wrapping_add(1);
-                        self.bots = rows.bots;
                         self.agents = rows.agents;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;
                         self.error = None;
                         self.workspaces = rows.workspaces;
-                        let current = self.workspaces.iter().map(|ws| ws.id.as_str()).collect::<HashSet<_>>();
-                        self.collapsed_tabs.retain(|id| current.contains(id.as_str()));
-                        self.by_terminal.clear();
-                        for (i, ws) in self.workspaces.iter().enumerate() {
-                            self.by_terminal.extend(ws.terminals.iter().map(|&id| (id, i)));
-                        }
+                        self.index();
                         self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
                     }
                 }

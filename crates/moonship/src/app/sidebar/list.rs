@@ -1,0 +1,1033 @@
+//! The one list: a heading for each computer, its workspaces under it, and
+//! under a workspace the Helpers its agents have at work. What a press
+//! does carries names: two computers may use the same numbers.
+use super::*;
+use crate::app::projects::{self, Workspace};
+use std::fmt::Write as _;
+
+/// What goes on in a workspace or a Terminal, by how much it asks of the
+/// user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum State {
+    #[default]
+    Quiet,
+    /// An answer the user has not looked at yet.
+    Done,
+    Working,
+    Waiting,
+    Failed,
+}
+
+impl State {
+    fn word(self) -> &'static str {
+        match self {
+            State::Quiet => "quiet",
+            State::Done => "done",
+            State::Working => "working",
+            State::Waiting => "waiting",
+            State::Failed => "failed",
+        }
+    }
+
+    /// Its icon and ink: none for one that asks nothing. A state that was
+    /// only guessed is drawn as quietly as the text beside it.
+    pub(super) fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
+        let status = &theme.chrome.status;
+        let (icon, ink) = match self {
+            State::Quiet => return None,
+            State::Working => (Icon::Spinner(step), theme.accent()),
+            State::Waiting => (Icon::Question, status[2]),
+            State::Done => (Icon::Complete, status[3]),
+            State::Failed => (Icon::Problem, status[4]),
+        };
+        Some((icon, if inferred { theme.chrome.secondary } else { ink }))
+    }
+}
+
+/// A Helper at work, under the workspace of the agent that opened it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Helper {
+    pub terminal: u32,
+    name: String,
+    line: String,
+    state: State,
+    inferred: bool,
+}
+
+/// A workspace as the list shows it, on whichever computer it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub workspace: String,
+    /// The Terminal to show for it: none while it is closed.
+    pub terminal: Option<u32>,
+    letters: String,
+    hue: usize,
+    pub name: String,
+    /// How much of the name it shares with another project's.
+    shared: usize,
+    /// Its branch, or the project it belongs to.
+    aside: String,
+    folder: String,
+    line: String,
+    pub state: State,
+    inferred: bool,
+    pub helpers: Vec<Helper>,
+    /// How many of its agents wait for the user.
+    pub waiting: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    pub status: String,
+    pub detail: String,
+    pub rows: Vec<Entry>,
+    /// It has no project to start a branch in yet.
+    pub bare: bool,
+}
+
+impl Group {
+    pub fn local() -> Self {
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false }
+    }
+
+    pub fn title(&self) -> &str {
+        match self.name.as_str() {
+            "local" if cfg!(target_os = "macos") => "This Mac",
+            "local" => "This computer",
+            name => name,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        matches!(self.status.as_str(), "local" | "online")
+    }
+
+    /// What stands beside the name of a computer that is not connected. The
+    /// full reason belongs in the tip and in Computers.
+    fn state(&self) -> &str {
+        match self.status.as_str() {
+            "local" | "online" => "",
+            "offline" => "Connect",
+            "retrying" => "Retrying…",
+            _ => self.detail.split(" · ").next().unwrap_or_default(),
+        }
+    }
+}
+
+/// What a press in the list, or on what stays in place around it, does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Hide,
+    New,
+    Search,
+    Computer(String),
+    /// A new workspace on one computer.
+    Start(String),
+    Open { computer: String, workspace: String, terminal: Option<u32> },
+    Helper { computer: String, terminal: u32 },
+    Folder(String),
+    Notice,
+    Computers,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Computer(usize),
+    Start(usize),
+    Entry(usize, usize),
+    Helper(usize, usize, usize),
+    Folder(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    rect: Rect,
+    kind: Kind,
+}
+
+pub struct List {
+    groups: Vec<Group>,
+    /// The computer this window looks at: its rows are its own Bar's.
+    active: String,
+    folded: HashSet<String>,
+    places: Vec<Place>,
+    scroll: f64,
+    most: f64,
+    /// Bring the row in front into view once.
+    pub(super) reveal: bool,
+    /// What's New was not read since the last update.
+    pub unread: bool,
+}
+
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            groups: vec![Group::local()],
+            active: "local".into(),
+            folded: HashSet::new(),
+            places: Vec::new(),
+            scroll: 0.,
+            most: 0.,
+            reveal: true,
+            unread: crate::app::releases::unread(),
+        }
+    }
+}
+
+impl List {
+    pub(super) fn computer(&self) -> &str {
+        &self.active
+    }
+
+    pub(super) fn is_local(&self) -> bool {
+        self.active == "local"
+    }
+
+    fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
+        let (Kind::Entry(group, row) | Kind::Helper(group, row, _)) = kind else { return None };
+        let group = self.groups.get(group)?;
+        Some((group, group.rows.get(row)?))
+    }
+
+    fn action(&self, kind: Kind) -> Option<Action> {
+        let name = |group: usize| Some(self.groups.get(group)?.name.clone());
+        Some(match kind {
+            Kind::Computer(group) => Action::Computer(name(group)?),
+            Kind::Start(group) => Action::Start(name(group)?),
+            Kind::Folder(group) => Action::Folder(name(group)?),
+            Kind::Entry(..) => {
+                let (group, row) = self.entry(kind)?;
+                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal: row.terminal }
+            }
+            Kind::Helper(_, _, at) => {
+                let (group, row) = self.entry(kind)?;
+                Action::Helper { computer: group.name.clone(), terminal: row.helpers.get(at)?.terminal }
+            }
+        })
+    }
+
+    /// How many agents on every computer wait for the user.
+    pub fn waiting(&self) -> usize {
+        self.groups.iter().flat_map(|group| &group.rows).map(|row| row.waiting).sum()
+    }
+}
+
+/// The first letters of a project's name: of its first two words, or the
+/// first two of its only one.
+fn letters(name: &str) -> String {
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let mut words = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+    let (Some(first), second) = (words.next(), words.next()) else { return "·".into() };
+    let mut own = vt::graphemes(first);
+    let one = own.next().unwrap_or_default();
+    let upper = |s: &str| s.to_uppercase();
+    match second.and_then(|word| vt::graphemes(word).next()) {
+        Some(two) => upper(one) + &upper(two),
+        // A wide character fills the tile alone.
+        None if vt::cluster_width(one) > 1 => one.to_owned(),
+        None => upper(one) + own.next().unwrap_or_default(),
+    }
+}
+
+/// A color for each project that stays with its name, the next free one
+/// where two would look the same.
+fn hues<'a>(roots: impl Iterator<Item = &'a Workspace>) -> HashMap<&'a str, usize> {
+    let mut taken = Vec::<usize>::new();
+    let mut found = HashMap::new();
+    for ws in roots {
+        let name = ws.project.bytes().fold(2166136261u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16777619));
+        let first = (name >> 8) as usize % HUES;
+        let uses = |hue: usize| taken.iter().filter(|&&used| used == hue).count();
+        let hue = (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| uses(hue)).unwrap_or(first);
+        taken.push(hue);
+        found.insert(ws.root.as_str(), hue);
+    }
+    found
+}
+
+/// One line of what a program or an agent says.
+fn first_line(text: &str) -> &str {
+    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
+}
+
+impl Bar {
+    pub(super) fn state(&self, id: u32) -> State {
+        let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
+        match facts.attention_status() {
+            "working" => State::Working,
+            "blocked" => State::Waiting,
+            "error" => State::Failed,
+            "done" if self.needs(id) => State::Done,
+            _ => State::Quiet,
+        }
+    }
+
+    /// The second line of a row: what the agent asks or says, or what runs
+    /// there.
+    fn says(&self, id: u32) -> String {
+        let Some(facts) = self.facts.get(&id) else { return String::new() };
+        let folder = || self.abbreviate(&facts.folder);
+        if self.agent(id).is_none() && !facts.conversation {
+            let shell = facts.title.is_empty() || facts.title == facts.program;
+            return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
+        }
+        if facts.exited.is_some() {
+            return "Ended".into();
+        }
+        let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
+        if !message.is_empty() && !facts.inferred {
+            return message.to_owned();
+        }
+        match (facts.attention_status(), facts.attention_kind()) {
+            ("blocked", "auth") => "Sign in to continue".into(),
+            ("blocked", "permission") => "Needs your approval".into(),
+            ("blocked", _) => "Needs your answer".into(),
+            ("error", _) => "Stopped with an error".into(),
+            _ => {
+                let name = self.name(id);
+                if name.is_empty() { folder() } else { name.into_owned() }
+            }
+        }
+    }
+
+    /// A Helper is listed while it works, asks something or has an answer
+    /// nobody read, and while it is the one in front.
+    pub(super) fn helper_shows(&self, id: u32) -> bool {
+        let running = self.facts.get(&id).is_some_and(|f| f.exited.is_none());
+        let plain = self.agent(id).is_none() && !self.conversation(id);
+        self.focus() == Some(id) || self.state(id) != State::Quiet || self.needs(id) || running && plain
+    }
+
+    /// This computer's rows, in the order of its projects, with those that
+    /// hold a pinned Terminal first.
+    pub fn entries(&self) -> Vec<Entry> {
+        let listed = &self.projects.workspaces;
+        let mut roots = Vec::<(&str, Vec<&Workspace>)>::new();
+        let mut at = HashMap::<&str, usize>::new();
+        for ws in listed {
+            let index = *at.entry(&ws.root).or_insert_with(|| {
+                roots.push((&ws.root, Vec::new()));
+                roots.len() - 1
+            });
+            roots[index].1.push(ws);
+        }
+        let hues = hues(roots.iter().map(|(_, all)| all[0]));
+        let mut rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
+        let pins: Vec<_> = self.sidebar.pinned.iter().map(|&id| self.sidebar.helpers.root(id)).collect();
+        if !pins.is_empty() {
+            rows.sort_by_key(|ws| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX));
+        }
+        rows.into_iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect()
+    }
+
+    fn entry(&self, ws: &Workspace, hue: usize) -> Entry {
+        let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
+        let last = self.projects.last_used(ws).filter(|id| open.contains(id)).or_else(|| open.first().copied());
+        // The one that asks most of the user speaks for the workspace, and
+        // a press goes there. Of two that ask the same, the last used does.
+        let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
+        let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        let helpers = open
+            .iter()
+            .flat_map(|&id| self.helpers_of(id))
+            .filter(|&id| self.helper_shows(id))
+            .map(|id| {
+                let name = self.name(id).into_owned();
+                let line = Some(self.says(id)).filter(|line| *line != name).unwrap_or_default();
+                Helper { terminal: id, name, line, state: self.state(id), inferred: self.guessed(id) }
+            })
+            .collect::<Vec<_>>();
+        let asks = |state: State| usize::from(state >= State::Waiting);
+        let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
+            + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
+        let main = ws.main() || ws.name == ws.project;
+        Entry {
+            workspace: ws.id.clone(),
+            terminal: if state == State::Quiet { last } else { speaks },
+            letters: letters(&ws.project),
+            hue,
+            name: if main { ws.project.clone() } else { ws.name.clone() },
+            shared: if main { ws.shared_prefix } else { 0 },
+            aside: if main { ws.branch.clone() } else { ws.project.clone() },
+            folder: self.abbreviate(&ws.folder),
+            line: speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder)),
+            state,
+            inferred: speaks.is_some_and(|id| self.guessed(id)),
+            helpers,
+            waiting,
+        }
+    }
+
+    /// What the window tells of this computer to the others' lists.
+    pub fn group(&self, name: &str, status: &str, detail: &str) -> Group {
+        Group {
+            name: name.to_owned(),
+            status: status.to_owned(),
+            detail: detail.to_owned(),
+            rows: self.entries(),
+            bare: self.projects.ready && !self.projects.workspaces.iter().any(|ws| ws.git),
+        }
+    }
+
+    pub fn groups_changed(&mut self, active: &str, groups: Vec<Group>) -> bool {
+        if self.list.active == active && self.list.groups == groups {
+            return false;
+        }
+        self.list.active = active.to_owned();
+        self.list.groups = groups;
+        self.list.folded.retain(|name| self.list.groups.iter().any(|group| &group.name == name));
+        self.lay_out(self.size, self.scale);
+        true
+    }
+
+    pub fn fold_computer(&mut self, name: &str) {
+        if !self.list.folded.remove(name) {
+            self.list.folded.insert(name.to_owned());
+        }
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// Shows the rows of the computer in front.
+    pub fn expand_active(&mut self) {
+        if self.list.folded.remove(&self.list.active) {
+            self.lay_out(self.size, self.scale);
+        }
+    }
+
+    /// Where the list starts and ends: the lines above and below it stay.
+    /// A very low window gives the first ones up for it.
+    fn list_top(&self) -> i32 {
+        self.px(if self.size.1 as f64 >= 330. * self.scale { 120. } else { 46. })
+    }
+
+    fn list_bottom(&self) -> i32 {
+        let notice = if self.notice().is_some() { 38. } else { 0. };
+        (self.size.1 as i32 - self.px(44. + notice)).max(self.list_top())
+    }
+
+    /// What a line above the foot says: what became of a new workspace, an
+    /// update, or that there is something to read about the last one.
+    pub fn notice(&self) -> Option<(Icon, Cow<'_, str>, Notice)> {
+        match self.making {
+            Some(Making::Failed) => return Some((Icon::Problem, "Workspace not created".into(), Notice::Creation)),
+            Some(Making::Underway) => return Some((Icon::Spinner(self.spin), "Creating workspace…".into(), Notice::Creation)),
+            None => {}
+        }
+        if let Some((stage, text, _)) = &self.update {
+            let icon = match *stage {
+                "failed" => Icon::Problem,
+                "fetching" => Icon::Spinner(self.spin),
+                _ => Icon::Refresh,
+            };
+            return Some((icon, text.as_str().into(), Notice::Update));
+        }
+        self.list.unread.then(|| (Icon::Agent, concat!("What’s new in ", env!("CARGO_PKG_VERSION")).into(), Notice::News))
+    }
+
+    /// What stays in place around the list, where each is pressed.
+    fn fixed(&self) -> Vec<(Rect, Action)> {
+        let (side, bottom) = (self.side(), self.size.1 as i32);
+        let line = |y, height| Rect { x: self.px(10.), y, width: side - self.px(20.), height: self.px(height) };
+        let mut fixed = vec![(self.toggle(), Action::Hide)];
+        if self.list_top() >= self.px(120.) {
+            fixed.push((line(self.px(52.), 34.), Action::New));
+            fixed.push((line(self.px(86.), 34.), Action::Search));
+        }
+        if self.notice().is_some() {
+            fixed.push((line(bottom - self.px(82.), 34.), Action::Notice));
+        }
+        let square = self.px(30.);
+        let settings = Rect { x: side - self.px(10.) - square, y: bottom - self.px(39.), width: square, height: square };
+        fixed.push((Rect { width: settings.x - self.px(14.), ..line(settings.y, 30.) }, Action::Computers));
+        fixed.push((settings, Action::Settings));
+        fixed
+    }
+
+    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    pub fn row_action(&self, number: usize) -> Option<Action> {
+        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.into_iter().nth(number)?)
+    }
+
+    pub(super) fn lay_out_list(&mut self) {
+        if let Some(at) = self.list.groups.iter().position(|group| group.name == self.list.active) {
+            let (status, detail) = (&self.list.groups[at].status, &self.list.groups[at].detail);
+            self.list.groups[at] = self.group(&self.list.active, status, detail);
+        }
+        self.list.places.clear();
+        if !self.listed() {
+            return;
+        }
+        let (px, side) = (|n: f64| (n * self.scale).round() as i32, self.side());
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let mut places = Vec::new();
+        let mut y = top;
+        let mut put = |y: &mut i32, left: f64, height: f64, kind| {
+            places.push(Place { rect: Rect { x: px(left), y: *y, width: side - px(left + 10.), height: px(height) }, kind });
+            *y += px(height) + px(1.);
+        };
+        for (at, group) in self.list.groups.iter().enumerate() {
+            y += px(if at == 0 && top < px(120.) { 0. } else { 12. });
+            put(&mut y, 10., 30., Kind::Computer(at));
+            if self.list.folded.contains(&group.name) {
+                continue;
+            }
+            for (row, entry) in group.rows.iter().enumerate() {
+                put(&mut y, 10., 50., Kind::Entry(at, row));
+                for helper in 0..entry.helpers.len() {
+                    put(&mut y, 34., 26., Kind::Helper(at, row, helper));
+                }
+            }
+            if group.bare && group.connected() {
+                put(&mut y, 10., 34., Kind::Folder(at));
+            }
+        }
+        // The place to start something, at the end of each heading.
+        let starts: Vec<_> = places
+            .iter()
+            .filter_map(|place| {
+                let Kind::Computer(at) = place.kind else { return None };
+                let square = px(26.);
+                let rect = Rect { x: side - px(27.) - square / 2, y: place.rect.y + px(2.), width: square, height: square };
+                self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Start(at) })
+            })
+            .collect();
+        places.extend(starts);
+        self.list.most = f64::from((y + px(8.) - bottom).max(0));
+        if std::mem::take(&mut self.list.reveal)
+            && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
+        {
+            let (start, end) = (row.rect.y - top, row.rect.y + row.rect.height + px(8.) - bottom);
+            self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
+        }
+        self.list.scroll = self.list.scroll.clamp(0., self.list.most);
+        let offset = self.list.scroll.round() as i32;
+        for place in &mut places {
+            place.rect.y -= offset;
+        }
+        self.list.places = places;
+    }
+
+    pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
+        let before = self.list.scroll;
+        let points = if precise { dy } else { dy * 51. };
+        self.list.scroll = (before - points * self.scale).clamp(0., self.list.most);
+        if before.round() == self.list.scroll.round() {
+            return false;
+        }
+        self.lay_out_list();
+        true
+    }
+
+    /// Whether a row is of what the Main area shows.
+    fn in_front(&self, kind: Kind) -> bool {
+        let Some((group, entry)) = self.list.entry(kind) else { return false };
+        if group.name != self.list.active {
+            return false;
+        }
+        let Some(focus) = self.focus() else { return false };
+        match kind {
+            Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| helper.terminal == focus),
+            _ => {
+                // A Helper that has a row of its own stands for itself.
+                !entry.helpers.iter().any(|helper| helper.terminal == focus)
+                    && self.projects.workspace(self.sidebar.helpers.root(focus)).is_some_and(|ws| ws.id == entry.workspace)
+            }
+        }
+    }
+
+    fn place_at(&self, x: f64, y: f64) -> Option<&Place> {
+        if !self.owns(x) || y < f64::from(self.list_top()) || y >= f64::from(self.list_bottom()) {
+            return None;
+        }
+        self.list.places.iter().rev().find(|place| place.rect.contains(x, y))
+    }
+
+    pub fn list_action_at(&self, x: f64, y: f64) -> Option<Action> {
+        if !self.owns(x) {
+            return None;
+        }
+        let fixed = self.fixed().into_iter().find(|(rect, _)| rect.contains(x, y)).map(|(_, action)| action);
+        fixed.or_else(|| self.list.action(self.place_at(x, y)?.kind))
+    }
+
+    pub(super) fn list_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {
+        let keys = |mac: &'static str, linux: &'static str| if cfg!(target_os = "linux") { linux } else { mac };
+        if let Some(place) = self.place_at(x, y) {
+            return Some(Cow::Owned(match place.kind {
+                Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
+                Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
+                Kind::Computer(at) => {
+                    let group = &self.list.groups[at];
+                    match group.status.as_str() {
+                        "local" => return None,
+                        "offline" => format!("Connect to {}", group.name),
+                        _ => format!("{} · {}", group.name, group.detail),
+                    }
+                }
+                Kind::Entry(..) => {
+                    let (_, entry) = self.list.entry(place.kind)?;
+                    [&entry.name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+                }
+                Kind::Helper(_, _, at) => {
+                    let helper = self.list.entry(place.kind)?.1.helpers.get(at)?;
+                    if helper.line.is_empty() { helper.name.clone() } else { format!("{} · {}", helper.name, helper.line) }
+                }
+            }));
+        }
+        Some(Cow::Borrowed(match self.list_action_at(x, y)? {
+            Action::Hide => keys("Hide the sidebar (⌘B)", "Hide the sidebar (Ctrl+Alt+Shift+B)"),
+            Action::New => keys("New workspace (⌘N)", "New workspace (Ctrl+Shift+N)"),
+            Action::Search => keys("Find a workspace, a terminal or a command (⌘P)", "Find a workspace, a terminal or a command (Ctrl+Shift+O)"),
+            Action::Computers => "Connect computers and phones",
+            Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
+            Action::Notice => match self.notice()?.2 {
+                Notice::Creation => "See how the new workspace stands",
+                Notice::Update => "See what changed, and update",
+                Notice::News => "See what changed in this version",
+            },
+            _ => return None,
+        }))
+    }
+
+    /// The list, on the window's own color.
+    pub(super) fn list_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let hovered = self.pointer.and_then(|(x, y)| self.place_at(x, y)).map(|place| place.kind);
+        for place in &self.list.places {
+            if place.rect.y < bottom && place.rect.y + place.rect.height > top {
+                self.place_marks(place, hovered, theme, marks);
+            }
+        }
+        // Rows pass under the lines that stay.
+        let [r, g, b] = theme.chrome.window;
+        let width = self.side() - self.px(1.);
+        marks.push(filled(Rect { x: 0, y: 0, width, height: top }, 0., self.scale, [r, g, b, 255]));
+        marks.push(filled(Rect { x: 0, y: bottom, width, height: self.size.1 as i32 - bottom }, 0., self.scale, [r, g, b, 255]));
+        self.fixed_marks(theme, marks);
+    }
+
+    fn place_marks(&self, place: &Place, hovered: Option<Kind>, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let r = place.rect;
+        let over = hovered == Some(place.kind);
+        let mut p = Paint { marks, scale: self.scale };
+        let end = r.x + r.width - p.px(10.);
+        match place.kind {
+            Kind::Computer(at) => {
+                let group = &self.list.groups[at];
+                let x = r.x + p.px(10.);
+                let width = self.wide(Style::Section, group.title()).min(end - x - p.px(70.));
+                p.text(Rect { x, width: width + 1, ..r }, group.title(), Style::Section, Align::Start, if over { c.label } else { c.secondary });
+                let beside = x + width + p.px(7.);
+                let ink = match group.status.as_str() {
+                    "local" => None,
+                    "online" => Some(c.status[3]),
+                    "error" => Some(c.status[4]),
+                    "offline" | "removed" => None,
+                    _ => Some(c.status[2]),
+                };
+                if let Some(ink) = ink {
+                    let side = p.px(6.);
+                    p.fill(Rect { x: beside, y: r.y + (r.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
+                }
+                let state = group.state();
+                if !state.is_empty() {
+                    let from = beside + p.px(13.);
+                    let ink = if group.status == "error" { theme.status_label("error") } else if over { c.label } else { c.secondary };
+                    p.text(Rect { x: from, width: end - from, ..r }, state, Style::Note, Align::End, ink);
+                }
+                // Put away, it still tells who waits.
+                let waiting = if self.list.folded.contains(&group.name) { group.rows.iter().map(|row| row.waiting).sum() } else { 0 };
+                if waiting > 0 {
+                    let at = Rect { x: end - p.px(48.), width: p.px(16.), ..r };
+                    p.icon(at, Icon::Question, c.status[2]);
+                }
+            }
+            Kind::Start(_) => {
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
+            }
+            Kind::Folder(_) => {
+                if over {
+                    p.fill(r, 9., c.hover);
+                }
+                p.icon(Rect { x: r.x + p.px(10.), width: p.px(30.), ..r }, Icon::Folder, c.secondary);
+                let x = r.x + p.px(51.);
+                p.text(Rect { x, width: end - x, ..r }, "Open a project folder…", Style::Title, Align::Start, if over { c.label } else { c.secondary });
+            }
+            Kind::Entry(..) => {
+                let Some((_, entry)) = self.list.entry(place.kind) else { return };
+                if self.in_front(place.kind) {
+                    if c.focus_shadow[3] > 0 {
+                        let (radius, soft) = (p.px(11.) as u16, p.px(3.) as u16);
+                        p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius, soft, color: c.focus_shadow });
+                    }
+                    p.fill(r, 11., c.focus);
+                } else if over {
+                    p.fill(r, 11., c.hover);
+                }
+                self.entry_marks(entry, r, theme, &mut p);
+            }
+            Kind::Helper(_, _, at) => {
+                let Some(helper) = self.list.entry(place.kind).and_then(|(_, entry)| entry.helpers.get(at)) else { return };
+                p.fill(Rect { width: p.px(1.5).max(1), height: r.height + p.px(1.), ..r }, 0., c.edge);
+                let face = Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r };
+                if self.in_front(place.kind) {
+                    p.fill(face, 8., c.focus);
+                } else if over {
+                    p.fill(face, 8., c.hover);
+                }
+                let mut end = end;
+                if let Some((icon, ink)) = helper.state.icon(helper.inferred, self.spin, theme) {
+                    p.sized(Rect { x: end - p.px(15.), width: p.px(14.), ..r }, icon, 14., ink);
+                    end -= p.px(21.);
+                }
+                p.sized(Rect { x: r.x + p.px(16.), width: p.px(12.), ..r }, Icon::Agent, 12., c.tertiary);
+                let x = r.x + p.px(36.);
+                let name = self.wide(Style::Helper, &helper.name).min(end - x);
+                p.text(Rect { x, width: name + 1, ..r }, &helper.name, Style::Helper, Align::Start, c.label);
+                let x = x + name + p.px(8.);
+                if end - x >= p.px(26.) {
+                    let ink = if helper.state == State::Waiting { theme.status_label("blocked") } else { c.secondary };
+                    p.text(Rect { x, width: end - x, ..r }, &helper.line, Style::Note, Align::Start, ink);
+                }
+            }
+        }
+    }
+
+    /// A workspace's tile, name and line, and what goes on there.
+    pub(super) fn entry_marks(&self, entry: &Entry, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let c = &theme.chrome;
+        let (ink, under) = theme.hue(entry.hue);
+        let side = p.px(30.);
+        let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - side) / 2, width: side, height: side };
+        let closed = entry.terminal.is_none();
+        p.fill(tile, 8.5, if closed { c.hover } else { under });
+        p.text(tile, &entry.letters, Style::Tile, Align::Center, if closed { c.secondary } else { ink });
+        let x = tile.x + side + p.px(11.);
+        let mut end = r.x + r.width - p.px(10.);
+        if let Some((icon, ink)) = entry.state.icon(entry.inferred, self.spin, theme) {
+            p.icon(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, ink);
+            end -= p.px(25.);
+        }
+        let room = (end - x).max(0);
+        let upper = Rect { x, y: r.y + p.px(8.), width: room, height: p.px(18.) };
+        let wide = self.wide(Style::Name, &entry.name);
+        let cells = (f64::from(room) / (7.4 * self.scale)) as usize;
+        let name = if wide > room { projects::project_name(&entry.name, entry.shared, cells) } else { Cow::Borrowed(entry.name.as_str()) };
+        p.text(Rect { width: room.min(wide + 1), ..upper }, &name, Style::Name, Align::Start, if closed { c.secondary } else { c.label });
+        let from = x + wide + p.px(6.);
+        if !entry.aside.is_empty() && end - from >= p.px(26.) {
+            p.text(Rect { x: from, width: end - from, ..upper }, &entry.aside, Style::Note, Align::Start, c.tertiary);
+        }
+        let ink = match entry.state {
+            State::Waiting if !entry.inferred => theme.status_label("blocked"),
+            State::Failed if !entry.inferred => theme.status_label("error"),
+            _ => c.secondary,
+        };
+        p.text(Rect { y: r.y + p.px(27.), height: p.px(15.), ..upper }, &entry.line, Style::Note, Align::Start, ink);
+    }
+
+    fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let mut p = Paint { marks, scale: self.scale };
+        for (r, action) in self.fixed() {
+            let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            let quiet = if over { c.label } else { c.secondary };
+            let lead = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
+            let text = Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r };
+            if over {
+                p.fill(r, if r.width == r.height { 8. } else { 9. }, c.hover);
+            }
+            match action {
+                Action::Hide => p.icon(r, Icon::Sidebar, quiet),
+                Action::Settings => p.icon(r, Icon::Settings, quiet),
+                Action::New | Action::Search => {
+                    let (icon, label, mac, linux) = if action == Action::New {
+                        (Icon::Plus, "New workspace", "⌘N", "Ctrl+Shift+N")
+                    } else {
+                        (Icon::Search, "Search", "⌘P", "Ctrl+Shift+O")
+                    };
+                    p.icon(lead, icon, c.secondary);
+                    p.text(text, label, Style::Title, Align::Start, c.label);
+                    p.text(text, if cfg!(target_os = "linux") { linux } else { mac }, Style::Message, Align::End, c.tertiary);
+                }
+                Action::Computers => {
+                    p.icon(lead, Icon::Computers, quiet);
+                    p.text(Rect { x: r.x + p.px(34.), ..text }, "Computers", Style::Message, Align::Start, quiet);
+                }
+                Action::Notice => {
+                    let Some((icon, says, _)) = self.notice() else { continue };
+                    let failed = icon == Icon::Problem;
+                    let ink = if failed { c.status[4] } else { theme.accent() };
+                    p.fill(r, 9., tint(ink, if over { 0x38 } else { 0x22 }));
+                    p.icon(lead, icon, ink);
+                    p.text(text, &says, Style::Title, Align::Start, c.label);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The texts the list has to know the width of.
+    pub(super) fn list_texts(&self) -> impl Iterator<Item = (Style, &str)> {
+        self.list.groups.iter().flat_map(|group| {
+            let names = group.rows.iter().flat_map(|row| {
+                let helpers = row.helpers.iter().map(|helper| (Style::Helper, helper.name.as_str()));
+                std::iter::once((Style::Name, row.name.as_str())).chain(helpers)
+            });
+            std::iter::once((Style::Section, group.title())).chain(names)
+        })
+    }
+
+    /// Whether something in the list turns.
+    pub(super) fn list_turns(&self) -> bool {
+        let rows = self.list.groups.iter().flat_map(|group| &group.rows);
+        self.listed()
+            && (rows.into_iter().any(|row| row.state == State::Working || row.helpers.iter().any(|h| h.state == State::Working))
+                || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
+    }
+
+    pub(super) fn describe_list(&self, out: &mut String) {
+        let _ = writeln!(out, "active-computer {} 0 0 0 0", self.list.active);
+        if !self.listed() {
+            return;
+        }
+        let word = |text: &str| text.replace(char::is_whitespace, "_");
+        for (rect, action) in self.fixed() {
+            let (name, text) = match action {
+                Action::Hide => ("sidebar", Cow::Borrowed("")),
+                Action::New => ("new-workspace", "New workspace".into()),
+                Action::Search => ("search", "Search".into()),
+                Action::Computers => ("computers", "Computers".into()),
+                Action::Settings => ("settings", "Settings".into()),
+                Action::Notice => ("notice", self.notice().map(|(_, text, _)| text).unwrap_or_default()),
+                _ => continue,
+            };
+            let _ = writeln!(out, "button {name} {rect} {text}");
+        }
+        for place in &self.list.places {
+            let rect = place.rect;
+            match place.kind {
+                Kind::Computer(at) => {
+                    let group = &self.list.groups[at];
+                    let _ = writeln!(out, "computer {} {rect} {} {}", group.name, group.status, group.title());
+                }
+                Kind::Start(at) => {
+                    let _ = writeln!(out, "computer-new {} {rect}", self.list.groups[at].name);
+                }
+                Kind::Folder(at) => {
+                    let _ = writeln!(out, "open-folder {} {rect}", self.list.groups[at].name);
+                }
+                Kind::Entry(..) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let front = if self.in_front(place.kind) { "front" } else { "back" };
+                    let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
+                    let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
+                }
+                Kind::Helper(_, _, at) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let Some(helper) = entry.helpers.get(at) else { continue };
+                    let _ = writeln!(out, "helper {}.{} {rect} {} {} | {}", group.name, helper.terminal, helper.state.word(), helper.name, helper.line);
+                }
+            }
+        }
+    }
+}
+
+/// What the line above the foot is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Creation,
+    Update,
+    News,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listing(rows: &[(&str, &str, &str, &str, &[u32])]) -> Bar {
+        let mut bar = Bar::new(Default::default());
+        for &(project, folder, name, branch, terminals) in rows {
+            let own = format!("/code/{project}");
+            bar.projects.workspaces.push(Workspace {
+                id: format!("id-{name}"),
+                root: own.clone(),
+                project: project.into(),
+                shared_prefix: 0,
+                folder: if folder.is_empty() { own } else { folder.into() },
+                name: name.into(),
+                branch: branch.into(),
+                git: !branch.is_empty(),
+                shared: false,
+                own: true,
+                terminals: terminals.to_vec(),
+            });
+            bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
+        }
+        bar.projects.index();
+        bar.projects.ready = true;
+        bar
+    }
+
+    fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {
+        let facts = Facts { id, status: status.into(), message: message.into(), app: "claude".into(), program: "claude".into(), ..Facts::default() };
+        bar.facts.insert(id, facts);
+    }
+
+    #[test]
+    fn a_project_goes_by_its_first_letters() {
+        for (name, tile) in [
+            ("orbit", "Or"),
+            ("api-server", "AS"),
+            ("karargah-hq2", "KH"),
+            ("moonship.dev", "MD"),
+            ("work/orbit", "Or"),
+            ("x", "X"),
+            ("日本語", "日"),
+            ("--", "·"),
+        ] {
+            assert_eq!(letters(name), tile, "{name}");
+        }
+    }
+
+    #[test]
+    fn projects_keep_their_color_and_two_next_to_each_other_differ() {
+        let bar = listing(&[("orbit", "", "orbit", "main", &[]), ("atlas", "", "atlas", "main", &[]), ("notes", "", "notes", "", &[])]);
+        let rows = bar.entries();
+        let colors: HashSet<_> = rows.iter().map(|row| row.hue).collect();
+        assert_eq!(colors.len(), 3);
+        // Another project before it changes nothing unless they clash.
+        let alone = listing(&[("atlas", "", "atlas", "main", &[])]).entries()[0].hue;
+        assert!(rows[1].hue == alone || rows[0].hue == alone);
+    }
+
+    #[test]
+    fn a_row_names_the_branch_of_the_project_itself_and_the_project_of_the_others() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[2]), ("notes", "", "notes", "", &[])]);
+        agent(&mut bar, 1, "working", "Measuring frame times");
+        agent(&mut bar, 2, "blocked", "Allow edit to retry.rs?");
+        let rows = bar.entries();
+        let said = |row: &Entry| (row.name.clone(), row.aside.clone(), row.line.clone(), row.state);
+        assert_eq!(said(&rows[0]), ("orbit".into(), "main".into(), "Measuring frame times".into(), State::Working));
+        assert_eq!(said(&rows[1]), ("Flaky test".into(), "orbit".into(), "Allow edit to retry.rs?".into(), State::Waiting));
+        assert_eq!(said(&rows[2]), ("notes".into(), String::new(), "/code/notes".into(), State::Quiet));
+        assert_eq!((rows[1].terminal, rows[2].terminal, rows[1].waiting), (Some(2), None, 1));
+        assert_eq!(rows[0].hue, rows[1].hue);
+    }
+
+    #[test]
+    fn the_terminal_that_asks_most_speaks_for_its_workspace_and_a_press_goes_there() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
+        bar.projects.remember(1);
+        for (id, status, message) in [(1, "idle", "Ready"), (2, "working", "Building"), (3, "blocked", "Which port?"), (4, "done", "Pushed")] {
+            agent(&mut bar, id, status, message);
+        }
+        let row = |bar: &Bar| {
+            let row = bar.entries().remove(0);
+            (row.terminal, row.line, row.state)
+        };
+        assert_eq!(row(&bar), (Some(3), "Which port?".into(), State::Waiting));
+        agent(&mut bar, 3, "error", "Out of credit");
+        assert_eq!(row(&bar), (Some(3), "Out of credit".into(), State::Failed));
+        agent(&mut bar, 3, "idle", "");
+        assert_eq!(row(&bar), (Some(2), "Building".into(), State::Working));
+        // An answer counts until it was looked at, then the one used last does.
+        agent(&mut bar, 2, "idle", "Built");
+        bar.sidebar.unseen.push(4);
+        assert_eq!(row(&bar), (Some(4), "Pushed".into(), State::Done));
+        bar.sidebar.unseen.clear();
+        assert_eq!(row(&bar), (Some(1), "Ready".into(), State::Quiet));
+    }
+
+    #[test]
+    fn a_shell_shows_its_folder_and_another_program_its_title() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        let facts = |title: &str, program: &str| Facts { id: 1, title: title.into(), program: program.into(), folder: "/code/orbit/src".into(), ..Facts::default() };
+        bar.facts.insert(1, facts("", "zsh"));
+        assert_eq!(bar.entries()[0].line, "/code/orbit/src");
+        bar.facts.insert(1, facts("cargo test", "cargo"));
+        assert_eq!(bar.entries()[0].line, "cargo test");
+        bar.facts.insert(1, facts("", "htop"));
+        assert_eq!(bar.entries()[0].line, "htop");
+    }
+
+    #[test]
+    fn every_computer_has_a_heading_and_the_rows_follow_it_wherever_the_list_is_scrolled() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
+        let studio = listing(&[("ingest", "", "ingest", "main", &[1])]).group("studio", "online", "12 ms");
+        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), rows: vec![], bare: false };
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", vec![Group::local(), studio, offline]);
+        let scene = bar.describe();
+        let order: Vec<_> = scene
+            .lines()
+            .filter(|line| line.starts_with("computer ") || line.starts_with("workspace "))
+            .map(|line| line.split(' ').nth(1).unwrap())
+            .collect();
+        assert_eq!(order, ["local", "local.orbit", "local.atlas", "studio", "studio.ingest", "attic"]);
+        assert!(scene.contains("computer-new studio ") && !scene.contains("computer-new attic "));
+        // The same number on two computers is two places.
+        let rows: Vec<_> = (0..3).map(|n| bar.row_action(n).unwrap()).collect();
+        assert_eq!(rows[0], Action::Open { computer: "local".into(), workspace: "id-orbit".into(), terminal: Some(1) });
+        assert_eq!(rows[2], Action::Open { computer: "studio".into(), workspace: "id-ingest".into(), terminal: Some(1) });
+        assert!(bar.row_action(3).is_none());
+        // A press finds what is drawn there, and nothing under the foot.
+        let at = |bar: &Bar, name: &str| {
+            let scene = bar.describe();
+            let line = scene.lines().find(|line| line.starts_with(&format!("workspace {name} "))).unwrap().to_owned();
+            let n: Vec<f64> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+            (n[0] + n[2] / 2., n[1] + n[3] / 2.)
+        };
+        let (x, y) = at(&bar, "local.atlas");
+        assert_eq!(bar.list_action_at(x, y), Some(Action::Open { computer: "local".into(), workspace: "id-atlas".into(), terminal: Some(2) }));
+        bar.lay_out((1280, 340), 1.);
+        assert!(bar.scroll_list(-60., true));
+        let (_, below) = at(&bar, "studio.ingest");
+        assert!(below >= 296. || bar.list_action_at(x, below).is_some());
+        assert_eq!(bar.list_action_at(x, 320.), Some(Action::Computers));
+    }
+
+    #[test]
+    fn a_folded_computer_keeps_its_heading_and_tells_who_waits() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "blocked", "Which port?");
+        bar.lay_out((1280, 800), 1.);
+        bar.fold_computer("local");
+        assert!(!bar.describe().contains("workspace local.orbit"));
+        let marks = bar.marks(&DARK);
+        assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
+        bar.fold_computer("local");
+        assert!(bar.describe().contains("workspace local.orbit"));
+    }
+
+    #[test]
+    fn a_helper_is_listed_while_it_works_or_is_in_front() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "working", "Asking codex");
+        bar.sidebar.helpers = crate::helpers::Helpers::from_pairs(&[(2, 1)]);
+        agent(&mut bar, 2, "working", "Reading render.rs");
+        let helpers = |bar: &Bar| bar.entries()[0].helpers.iter().map(|h| (h.terminal, h.line.clone())).collect::<Vec<_>>();
+        assert_eq!(helpers(&bar), [(2, "Reading render.rs".into())]);
+        agent(&mut bar, 2, "idle", "Looks right");
+        assert!(helpers(&bar).is_empty());
+        bar.look_at(2);
+        assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+    }
+
+    #[test]
+    fn a_computer_without_a_project_offers_to_open_a_folder() {
+        let mut bar = listing(&[("notes", "", "notes", "", &[1])]);
+        bar.lay_out((1280, 800), 1.);
+        assert!(bar.describe().contains("open-folder local "));
+        bar.projects.workspaces[0].git = true;
+        bar.lay_out((1280, 800), 1.);
+        assert!(!bar.describe().contains("open-folder"));
+    }
+}

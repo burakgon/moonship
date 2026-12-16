@@ -8,121 +8,109 @@ use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Settings = 1,
-    NewTerminal,
-    NextTerminal,
-    PreviousTerminal,
-    NextPane,
-    PreviousPane,
-    CloseTerminal,
+    NewTerminal = 2,
+    NextTerminal = 3,
+    PreviousTerminal = 4,
+    NextPane = 5,
+    PreviousPane = 6,
+    CloseTerminal = 7,
     /// Open the find bar of the Pane keys go to; find what it looks for
     /// further up, or further down.
-    Find,
-    FindNext,
-    FindPrevious,
+    Find = 8,
+    FindNext = 9,
+    FindPrevious = 10,
     /// Make the Terminals' text a point bigger or smaller, or as the
     /// settings have it.
-    Bigger,
-    Smaller,
-    ActualSize,
+    Bigger = 11,
+    Smaller = 12,
+    ActualSize = 13,
     /// Forget what scrolled off the Terminal keys go to.
-    ClearScrollback,
+    ClearScrollback = 14,
     /// Show the history of the Terminal keys go to from its oldest row, a
     /// screen further back or on, or the screen again.
-    ScrollToTop,
-    PageUp,
-    PageDown,
-    ScrollToBottom,
+    ScrollToTop = 15,
+    PageUp = 16,
+    PageDown = 17,
+    ScrollToBottom = 18,
     /// Open a shell beside the Terminal keys go to, in its folder: on its
     /// right, or below it.
-    NewPaneRight,
-    NewPaneBelow,
+    NewPaneRight = 19,
+    NewPaneBelow = 20,
     /// Select the whole of the Terminal keys go to: its history and screen.
-    SelectAll,
+    SelectAll = 21,
     /// Look for a newer Moonship now.
-    CheckForUpdates,
+    CheckForUpdates = 22,
     /// Quit, installing first an update that is ready.
-    Quit,
+    Quit = 23,
     /// Show the first Agent in the Attention strip: the next that waits
     /// for the user.
-    ShowWaitingAgent,
+    ShowWaitingAgent = 24,
     /// Open the switcher, to choose by typing a Terminal to show; or put
     /// it away.
-    GoToTerminal,
+    GoToTerminal = 25,
     /// Put the Sidebar away, or show it again.
-    ToggleSidebar,
+    ToggleSidebar = 26,
     /// Show the Sidebar's first to eighth Terminal, or its last.
-    Terminal1,
-    Terminal2,
-    Terminal3,
-    Terminal4,
-    Terminal5,
-    Terminal6,
-    Terminal7,
-    Terminal8,
-    LastTerminal,
+    Terminal1 = 27,
+    Terminal2 = 28,
+    Terminal3 = 29,
+    Terminal4 = 30,
+    Terminal5 = 31,
+    Terminal6 = 32,
+    Terminal7 = 33,
+    Terminal8 = 34,
+    LastTerminal = 35,
     /// Give keys to the Pane bordering the focused one on that side.
-    PaneLeft,
-    PaneRight,
-    PaneUp,
-    PaneDown,
+    PaneLeft = 36,
+    PaneRight = 37,
+    PaneUp = 38,
+    PaneDown = 39,
     /// Fill the Main area with the focused Pane of a Split, or put it back.
-    ZoomPane,
+    ZoomPane = 40,
     /// Open Moonship's README, which tells how to use it.
-    Help,
+    Help = 41,
     /// Keep the keys typed from every other app, or stop.
-    SecureKeyboardEntry,
+    SecureKeyboardEntry = 42,
     /// Look in the find bar for what is selected, from where it is.
-    UseSelectionForFind,
+    UseSelectionForFind = 43,
     /// Name the Terminal keys go to, in place of its title.
-    RenameTerminal,
+    RenameTerminal = 44,
     /// Give keys back to the Terminal they went to before, in any Tab or
     /// Split, or forward again to the one Navigate Back left.
-    NavigateBack,
-    NavigateForward,
+    NavigateBack = 45,
+    NavigateForward = 46,
     /// Move a divider of the focused Pane a step that way.
-    DividerLeft,
-    DividerRight,
-    DividerUp,
-    DividerDown,
+    DividerLeft = 47,
+    DividerRight = 48,
+    DividerUp = 49,
+    DividerDown = 50,
     /// Give each part of the Split shown the same share.
-    BalanceSplit,
+    BalanceSplit = 51,
     /// Ask whether to set up the agents on this Mac to use Moonship, as
     /// `moonship skill setup` does.
-    SetUpAgents,
+    SetUpAgents = 52,
     /// Go through the focused Terminal and select text from the keyboard.
-    CopyMode,
-    NewHelper,
-    Browser,
-    FocusBrowser,
-    Commands,
-    BrowserTab,
-    RestoreBrowser,
-    ReopenBrowser,
-    MarkupBrowser,
-    Computers,
-    DevelopmentServers,
-    ForwardedPorts,
-    Direct,
-    PairPhone,
-    Review,
-    Workspaces,
-    OpenFolder,
-    AgentInbox,
-    AgentTab,
-    OpenFile,
-    NewTask,
-    Projects,
-    TerminalList,
-    Board,
-    Tasks,
-    Bots,
-    ToggleInspector,
-    WhatsNew,
-    NewWorkspace,
+    CopyMode = 53,
+    Browser = 55,
+    FocusBrowser = 56,
+    Commands = 57,
+    BrowserTab = 58,
+    ReopenBrowser = 60,
+    MarkupBrowser = 61,
+    Computers = 62,
+    DevelopmentServers = 63,
+    Direct = 65,
+    PairPhone = 66,
+    Review = 67,
+    OpenFolder = 69,
+    OpenFile = 72,
+    ToggleInspector = 79,
+    WhatsNew = 80,
+    NewWorkspace = 81,
 }
 
 impl Command {
-    const ALL: [Command; 81] = [
+    const ALL: [Command; 69] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -176,31 +164,19 @@ impl Command {
         Command::BalanceSplit,
         Command::SetUpAgents,
         Command::CopyMode,
-        Command::NewHelper,
         Command::Browser,
         Command::FocusBrowser,
         Command::Commands,
         Command::BrowserTab,
-        Command::RestoreBrowser,
         Command::ReopenBrowser,
         Command::MarkupBrowser,
         Command::Computers,
         Command::DevelopmentServers,
-        Command::ForwardedPorts,
         Command::Direct,
         Command::PairPhone,
         Command::Review,
-        Command::Workspaces,
         Command::OpenFolder,
-        Command::AgentInbox,
-        Command::AgentTab,
         Command::OpenFile,
-        Command::NewTask,
-        Command::Projects,
-        Command::TerminalList,
-        Command::Board,
-        Command::Tasks,
-        Command::Bots,
         Command::ToggleInspector,
         Command::WhatsNew,
         Command::NewWorkspace,
@@ -211,7 +187,6 @@ impl Command {
             Self::Browser => "toggle",
             Self::FocusBrowser => "focus",
             Self::BrowserTab => "new",
-            Self::RestoreBrowser => "restore-tabs",
             Self::ReopenBrowser => "reopen",
             Self::MarkupBrowser => "annotate",
             _ => return None,
@@ -231,20 +206,17 @@ impl Command {
         match self {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
-            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Projects | TerminalList
-            | SecureKeyboardEntry | Help | CheckForUpdates | WhatsNew => Reach::Window,
+            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | SecureKeyboardEntry | Help
+            | CheckForUpdates | WhatsNew => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
-            CopyMode | Browser | FocusBrowser | BrowserTab | RestoreBrowser | ReopenBrowser | MarkupBrowser => {
-                Reach::Terminal
-            }
-            Settings | NewTerminal | NewHelper | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal
-            | NextPane | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3
-            | Terminal4 | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent
-            | NavigateBack | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers
-            | DevelopmentServers | ForwardedPorts | Direct | PairPhone | Review | Workspaces | OpenFolder | AgentInbox
-            | AgentTab | OpenFile | NewTask | NewWorkspace | Board | Tasks | Bots => Reach::Front,
+            CopyMode | Browser | FocusBrowser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
+            | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
+            | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
+            | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
+            | Direct | PairPhone | Review | OpenFolder | OpenFile | NewWorkspace => Reach::Front,
         }
     }
 }
@@ -275,8 +247,6 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
-        #[cfg(target_os = "macos")]
-        Do("Moonship Direct…", Command::Direct as isize, "", 0),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]
@@ -342,100 +312,60 @@ macro_rules! view {
 }
 const VIEW: Menu = view!();
 
-/// The App's View menu, which puts the Sidebar away with Rex's key, its
-/// title saying what it does next, as Finder's and Mail's.
+/// The App's View menu: what can be put away around the Terminals. The
+/// Sidebar's title says what it does next, as Finder's and Mail's. ⌘B is
+/// what editors have for it, ⌘/ what Moonship had before.
 const APP_VIEW: Menu = view!(
-    #[cfg(target_os = "macos")]
-    Do("Connect Phone…", Command::PairPhone as isize, "", 0),
-    Do("Computers…", Command::Computers as isize, "", 0),
-    Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
-    Do("Hide Sidebar", Command::ToggleSidebar as isize, "/", COMMAND),
-    Do("Show Projects", Command::Projects as isize, "", 0),
-    Do("Show Terminal List", Command::TerminalList as isize, "", 0),
-    Do("Workspace Board", Command::Board as isize, "", 0),
-    Do("GitHub Tasks", Command::Tasks as isize, "", 0),
-    Do("Bots", Command::Bots as isize, "", 0),
+    Do("Hide Sidebar", Command::ToggleSidebar as isize, "b", COMMAND),
+    Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
-    Do("Toggle Browser Pane", Command::Browser as isize, "b", COMMAND | SHIFT),
+    Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Separator,
+    Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("Switch Between Browser and Terminal", Command::FocusBrowser as isize, "b", COMMAND | OPTION),
+    Do("New Browser Page", Command::BrowserTab as isize, "", 0),
+    Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
+    Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
     Separator,
 );
 
-/// The App's menus: the Sidebar's Terminals are opened and gone through
-/// from them.
-pub const APP: [Menu; 8] = [
+/// The App's menus, in the order of a day's work: start something, go to
+/// it, arrange it.
+pub const APP: [Menu; 7] = [
     MOONSHIP,
     Menu {
         title: "File",
         items: &[
-            Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
-            Do("New Workspace…", Command::NewWorkspace as isize, "", 0),
-            Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
-            Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
-            Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
+            Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
+            Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
+            Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
+            Separator,
             Do("Open File…", Command::OpenFile as isize, "o", COMMAND),
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND | OPTION),
             Separator,
-            Do("Rename Terminal…", Command::RenameTerminal as isize, "", 0),
-            Separator,
-            Do("Close Terminal", Command::CloseTerminal as isize, "w", COMMAND),
+            Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
+            Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
         ],
     },
     EDIT,
     APP_VIEW,
     Menu {
-        title: "Agents",
+        title: "Go",
         items: &[
-            Do("New Task…", Command::NewTask as isize, "n", COMMAND | SHIFT),
-            Do("New Agent Tab…", Command::AgentTab as isize, "", 0),
+            Do("Search…", Command::GoToTerminal as isize, "p", COMMAND),
+            Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
+            Do("Next Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
-            Do("Agent Inbox…", Command::AgentInbox as isize, "i", COMMAND | OPTION),
-            Do("Show Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
-        ],
-    },
-    Menu {
-        title: "Project",
-        items: &[
-            Do("Workspaces…", Command::Workspaces as isize, "j", COMMAND | OPTION),
-            Do("Review Changes…", Command::Review as isize, "g", COMMAND | OPTION),
+            Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
+            Do("Forward", Command::NavigateForward as isize, "]", COMMAND | OPTION),
             Separator,
-            Do("New Browser Tab", Command::BrowserTab as isize, "", 0),
-            Do(
-                "Open Development Server…",
-                Command::DevelopmentServers as isize,
-                "",
-                0,
-            ),
-            Do("Forwarded Ports…", Command::ForwardedPorts as isize, "", 0),
-            Do(
-                "Reopen Closed Browser Tab",
-                Command::ReopenBrowser as isize,
-                "t",
-                COMMAND | SHIFT,
-            ),
-            Do(
-                "Restore Saved Browser Tabs",
-                Command::RestoreBrowser as isize,
-                "",
-                0,
-            ),
-        ],
-    },
-    Menu {
-        title: "Window",
-        items: &[
-            Action("Minimize", c"performMiniaturize:", "m", COMMAND),
-            Action("Zoom", c"performZoom:", "", 0),
-            Separator,
-            Do("Show Next Terminal", Command::NextTerminal as isize, "\t", CONTROL),
+            Do("Next Tab", Command::NextTerminal as isize, "\t", CONTROL),
             Hidden(Command::NextTerminal as isize, "]", COMMAND | SHIFT),
             // Shift and Tab type the back tab.
-            Do("Show Previous Terminal", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
+            Do("Previous Tab", Command::PreviousTerminal as isize, "\u{19}", CONTROL | SHIFT),
             Hidden(Command::PreviousTerminal as isize, "[", COMMAND | SHIFT),
-            Do("Go to Terminal…", Command::GoToTerminal as isize, "p", COMMAND),
-            Do("Navigate Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
-            Do("Navigate Forward", Command::NavigateForward as isize, "]", COMMAND | OPTION),
             Hidden(Command::Terminal1 as isize, "1", COMMAND),
             Hidden(Command::Terminal2 as isize, "2", COMMAND),
             Hidden(Command::Terminal3 as isize, "3", COMMAND),
@@ -448,12 +378,25 @@ pub const APP: [Menu; 8] = [
             Separator,
             Do("Next Pane", Command::NextPane as isize, "]", COMMAND),
             Do("Previous Pane", Command::PreviousPane as isize, "[", COMMAND),
-            Do("Focus Pane Left", Command::PaneLeft as isize, "\u{f702}", COMMAND | OPTION),
-            Do("Focus Pane Right", Command::PaneRight as isize, "\u{f703}", COMMAND | OPTION),
-            Do("Focus Pane Up", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
-            Do("Focus Pane Down", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
-            Do("Zoom Pane", Command::ZoomPane as isize, "\r", COMMAND | SHIFT),
+            Do("Pane on the Left", Command::PaneLeft as isize, "\u{f702}", COMMAND | OPTION),
+            Do("Pane on the Right", Command::PaneRight as isize, "\u{f703}", COMMAND | OPTION),
+            Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
+            Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Separator,
+            Do("Computers…", Command::Computers as isize, "", 0),
+            #[cfg(target_os = "macos")]
+            Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            #[cfg(target_os = "macos")]
+            Do("Moonship Direct…", Command::Direct as isize, "", 0),
+        ],
+    },
+    Menu {
+        title: "Window",
+        items: &[
+            Action("Minimize", c"performMiniaturize:", "m", COMMAND),
+            Action("Zoom", c"performZoom:", "", 0),
+            Separator,
+            Do("Zoom Pane", Command::ZoomPane as isize, "\r", COMMAND | SHIFT),
             // Ghostty's keys.
             Do("Move Divider Left", Command::DividerLeft as isize, "\u{f702}", CONTROL | COMMAND),
             Do("Move Divider Right", Command::DividerRight as isize, "\u{f703}", CONTROL | COMMAND),
@@ -472,7 +415,10 @@ const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::H
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.
-pub const DOCK: [desktop::window::MenuItem; 1] = [Do("New Terminal", Command::NewTerminal as isize, "", 0)];
+pub const DOCK: [desktop::window::MenuItem; 2] = [
+    Do("New Workspace…", Command::NewWorkspace as isize, "", 0),
+    Do("New Tab", Command::NewTerminal as isize, "", 0),
+];
 
 /// The menus of a window that shows one Terminal, with no Sidebar.
 pub const ONE: [Menu; 5] = [

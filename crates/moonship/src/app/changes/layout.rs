@@ -51,12 +51,12 @@ impl Geometry {
     pub fn new(surface: super::Surface, scale: f64, detail: bool) -> Self {
         let px = |n| size(scale, n);
         let mut panel = surface.main;
-        if let Some(dock) = surface.inspector {
+        if let Some(dock) = surface.panel {
             panel.width = end(dock) - panel.x;
         }
         let width = panel.width;
-        let narrow = surface.inspector.is_none() && width < px(708.);
-        let split = if let Some(dock) = surface.inspector {
+        let narrow = surface.panel.is_none() && width < px(708.);
+        let split = if let Some(dock) = surface.panel {
             dock.width
         } else if narrow {
             if detail { 0 } else { width }
@@ -64,13 +64,14 @@ impl Geometry {
             (width * 28 / 100).clamp(px(222.), px(320.))
         };
         let header =
-            Rect { width: if surface.inspector.is_some() { width - split } else { width }, height: px(62.), ..panel };
+            Rect { width: if surface.panel.is_some() { surface.main.width } else { width }, height: px(62.), ..panel };
         let y = bottom(header);
         let bot = bottom(panel) - px(52.);
         let tabs = if bot - y >= px(156.) { px(36.) } else { 0 };
-        let list_top = surface.inspector.map_or(y, |r| (r.y + px(44.)).max(panel.y));
+        let list_top = surface.panel.map_or(y, |r| r.y);
         let list = box_at(end(panel)-split, list_top + px(51.) + tabs, split, bot - list_top - px(51.) - tabs);
-        let code = box_at(panel.x,y+px(51.),width-split,bot-y-px(51.));
+        let shown = if surface.panel.is_some() { surface.main.width } else { width - split };
+        let code = box_at(panel.x, y + px(51.), shown, bot - y - px(51.));
         let gutter = if code.width < px(480.) {
             px(87.)
         } else {

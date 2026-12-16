@@ -9,15 +9,14 @@
 //! instead, for tests, and answers each on standard output. The explicit
 //! --window-input variant gives the isolated test a real key window.
 
-mod computers_sidebar;
+mod computers;
 mod previews;
 mod navigation;
+mod menu;
 mod files;
 mod documents;
 mod explorer;
-mod services;
 mod projects;
-mod pages;
 mod confirm;
 mod quit;
 mod notes;
@@ -47,7 +46,6 @@ use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
 use super::workspaces::{Workspaces, Outcome as WorkspaceOutcome};
-use super::agent_inbox::{Inbox, Outcome as InboxOutcome};
 use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use navigation::Spot;
@@ -74,13 +72,13 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 
 /// The user's default that keeps the Sidebar put away, and the View
 /// menu's item's titles for what it does next.
-const INSPECTOR_HIDDEN: &str = "InspectorHidden";
+const PANEL_HIDDEN: &str = "InspectorHidden";
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 
 /// The user's default that keeps how wide the Sidebar's edge made it, in
 /// points, as Rex keeps its.
 const SIDEBAR_WIDTH: &str = "SidebarWidth";
-const INSPECTOR_WIDTH: &str = "InspectorWidth";
+const PANEL_WIDTH: &str = "InspectorWidth";
 
 /// The user's defaults' flag for Secure Keyboard Entry, which is kept on
 /// once asked for, as Terminal.app, iTerm2 and Ghostty keep it.
@@ -282,9 +280,9 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // must leave the user's defaults alone.
     if !control {
         bar.hide(native::remembered(SIDEBAR_HIDDEN));
-        bar.inspector_hidden = native::remembered(INSPECTOR_HIDDEN);
-        if let Some(width) = native::remembered_number(INSPECTOR_WIDTH).filter(|w| w.is_finite()) {
-            bar.inspector_width = width.clamp(220., 480.);
+        bar.panel_hidden = native::remembered(PANEL_HIDDEN);
+        if let Some(width) = native::remembered_number(PANEL_WIDTH).filter(|w| w.is_finite()) {
+            bar.panel_width = Bar::remembered_panel(width);
         }
         if let Some(width) = native::remembered_number(SIDEBAR_WIDTH) {
             bar.set_width(width);
@@ -428,7 +426,7 @@ fn open(
         requests,
         size: (0, 0),
         pressed: None,
-        pressed_tool: None,
+        held: None,
         key: false,
         // Control mode never puts its window on screen, so assume visible
         // until `visible off` simulates hiding/minimization.
@@ -465,7 +463,7 @@ fn open(
         renaming: None,
         trail: Trail::default(),
         context: None,
-        provider_choices: Vec::new(),
+        offers: Default::default(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
         // defaults alone.
@@ -474,15 +472,12 @@ fn open(
         hooking: None,
         computers: None,
         explorer: Default::default(),
-        services: Default::default(),
         project_actions: Default::default(),
-        pages: Default::default(),
         files: None,
         editors: Default::default(),
         recent_files: Default::default(),
         changes: None,
         workspaces: None,
-        inbox: None,
         chats: Default::default(),
         notebooks: Notebooks::default(),
         foregrounds: Arc::default(),
@@ -906,12 +901,11 @@ fn read_controls(controls: &Controls, waker: &Waker) {
 /// too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pressed {
-    /// The Sidebar, at a Terminal's row or not, or a Pane's header: where it
-    /// was pressed; a drag once the pointer has gone far enough from there.
-    Row { id: Option<u32>, at: (f64, f64), dragged: bool, by_row: bool },
+    /// A tab, with every Pane in it, or one Pane by the line over it:
+    /// where it was pressed; a drag once the pointer has gone far enough
+    /// from there.
+    Tab { id: u32, at: (f64, f64), dragged: bool, whole: bool },
     Pane(usize),
-    /// The dimmed area behind a Helper. Consume the whole click.
-    Dismiss(u32),
     /// The find bar, which a press leaves open.
     Find,
     /// A divider between Panes, dragged to divide its row or column anew.
@@ -924,11 +918,6 @@ enum Pressed {
         width: f64,
         right: bool,
     },
-    /// An entry in the Attention strip, which looks at its Agent when let
-    /// go of.
-    Entry(u32),
-    /// A button at the Sidebar's head, used when let go of over it.
-    Button(Button),
     /// Where the window has nothing but its title bar would: a press there
     /// moves the window.
     Chrome,
@@ -944,35 +933,16 @@ enum Pressed {
 }
 
 /// The escape key's code (`kVK_Escape`).
-/// The commands of a row's menu: told as a number from `ROW_TAG` on, its
-/// Terminal's number and a 16-bit command or provider index.
-const ROW_TAG: isize = 1 << 24;
-const ROW_FOCUS: isize = 0;
-const ROW_PIN: isize = 1;
-const ROW_RIGHT: isize = 2;
-const ROW_BELOW: isize = 3;
-const ROW_CLOSE: isize = 4;
-const ROW_RENAME: isize = 5;
-const ROW_HELPER: isize = 6;
-const ROW_DETACH: isize = 7;
-const ROW_AGENT: isize = 8;
-const ROW_TOOLS: isize = 12;
-const ROW_PROVIDER: isize = 16;
-
-fn row_tag(id: u32, action: isize) -> isize {
-    ROW_TAG + ((id as isize) << 16) + action
-}
-
 const ESCAPE: u16 = 0x35;
 /// Return's, and the keypad's Enter (`kVK_Return`, `kVK_ANSI_KeypadEnter`).
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 
-/// What the Main area says when there is no Terminal.
 const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND | modifiers::CONTROL
-} else {modifiers::COMMAND};
-const HINT: &str = if cfg!(target_os = "linux") { "Ctrl+Shift+T opens a Terminal" } else { "⌘T opens a Terminal" };
+} else {
+    modifiers::COMMAND
+};
 
 /// Tab's key, the brackets' and the equals sign's, in their places on a
 /// U.S. keyboard.
@@ -1000,7 +970,7 @@ struct Delivered {
 }
 
 struct Viewer {
-    fleet: computers_sidebar::Fleet,
+    fleet: computers::Fleet,
     forwards: super::forwards::Forwards,
     connection: Connection,
     /// The Terminals shown, in the order they are drawn.
@@ -1018,7 +988,7 @@ struct Viewer {
     /// The window's size, in pixels.
     size: (usize, usize),
     pressed: Option<Pressed>,
-    pressed_tool: Option<Button>,
+    held: Option<navigation::Held>,
     /// The window is at the front, taking keys; whether it is on screen (in
     /// control mode, simulated via `visible`); and the Terminal last told that
     /// keys go to it.
@@ -1090,9 +1060,8 @@ struct Viewer {
     /// The menu a right click showed last, in control mode, which shows
     /// none: for the tests to read and choose from.
     context: Option<Vec<MenuItem>>,
-    // Keep the exact choices shown, even if an agent is installed while
-    // this menu is open.
-    provider_choices: Vec<crate::directory::Provider>,
+    /// What the items of the menu shown last do.
+    offers: menu::Offers,
     /// What the window was last called: after the Terminal with keys.
     titled: String,
     /// Whether Secure Keyboard Entry was asked for, and whether the keys
@@ -1104,16 +1073,13 @@ struct Viewer {
     hooking: Option<HookCard>,
     computers: Option<super::computers::Map>,
     explorer: explorer::Explorer,
-    services: services::Services,
     project_actions: projects::ProjectActions,
-    pages: pages::Pages,
     files: Option<Box<super::files::Files>>,
     editors: documents::Editors,
     recent_files: super::files::Recent,
     changes: Option<Changes>,
     workspaces: Option<Workspaces>,
-    inbox: Option<Inbox>,
-    chats: super::agent_inbox::chat::Chats,
+    chats: super::chat::Chats,
     notebooks: Notebooks,
     foregrounds: pane::Foregrounds,
     app: App,
@@ -1161,7 +1127,6 @@ struct Stats {
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
-        let helper = self.bar.as_ref().and_then(Bar::popup).is_some();
         // Hit-test the screen the pointer actually entered. A resize can
         // be answered before the rest of this event has been handled.
         // Tracking areas can report a stationary pointer on every redraw.
@@ -1218,7 +1183,7 @@ impl Handler for Viewer {
             }
             self.sync_document_tabs(view);
             if !press {
-                self.remember_location(view);
+                self.remember_location();
             }
         }
         if let Some(bar) = &mut self.bar && self.chats.sync(view, &self.connection, bar, wake) {
@@ -1230,13 +1195,7 @@ impl Handler for Viewer {
         }
         let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
-            bar.browsers.sync(view, covered, self.glyphs.scale, bar.dragging());
-        }
-        if self.bar.as_ref().and_then(Bar::popup).is_some() != helper {
-            let title = if helper { "Close Terminal" } else { "Hide Helper" };
-            if let Err(reason) = view.retitle(Command::CloseTerminal as isize, title) {
-                eprintln!("moonship: {reason}");
-            }
+            bar.browsers.sync(view, covered || bar.peeking(), self.glyphs.scale, bar.dragging());
         }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
@@ -1256,78 +1215,6 @@ impl Viewer {
         for pane in &mut self.panes {
             pane.reclaim_size();
         }
-    }
-
-    fn open_agent_inbox(&mut self, view: View) {
-        if self.bar.is_none() { return; }
-        if let Some(inbox) = &mut self.inbox { inbox.reopen(); }
-        else { self.inbox = Some(Inbox::new()); }
-        self.pressed = None;
-        let id = self.bar.as_ref().and_then(Bar::focus);
-        if (!self.told || id.is_some()) && let Some(inbox) = &mut self.inbox {
-            inbox.await_source(&self.connection, id);
-        }
-        self.sync_inbox(view);
-        view.request_frame();
-    }
-
-    fn new_agent_tab(&mut self, view: View, id: u32) {
-        self.open_agent_inbox(view);
-        if let Some(folder) = self.bar.as_ref().and_then(|bar| bar.works_in(id))
-            && let Some(inbox) = &mut self.inbox {
-            inbox.set_source(&self.connection, id, folder);
-            inbox.launch(view);
-            inbox.started_elsewhere();
-        }
-    }
-
-    fn hide_inbox(&mut self) {
-        if let Some(inbox) = &mut self.inbox {
-            inbox.visible = false;
-            if !inbox.retain_drafts() {
-                self.inbox = None;
-            }
-        }
-    }
-
-    fn inbox_input(&mut self, view: View, event: &Event) -> bool {
-        let area = self.main_workspace();
-        let Some(inbox) = self.inbox.as_mut().filter(|i| i.visible) else { return false };
-        let mut handled = true;
-        let response = match event {
-            Event::Mouse(m) if m.kind == MouseKind::Down && !area.contains(m.x, m.y)
-                && self.bar.as_ref().is_some_and(|bar| bar.owns(m.x) || bar.button_at(m.x,m.y).is_some()) => {
-                handled = false;
-                InboxOutcome::Close
-            }
-            Event::Scroll(s) if self.bar.as_ref().is_some_and(|b| b.owns(s.x)) => return false,
-            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::AgentInbox | Command::Find | Command::SelectAll | Command::CloseTerminal)) => {
-                handled = false;
-                InboxOutcome::Close
-            }
-            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. }
-            | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Command(_) | Event::Left => {
-                inbox.input(view, event, area, self.glyphs.scale, &self.theme)
-            }
-            _ => return false,
-        };
-        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default());
-        }
-        if matches!(response, InboxOutcome::Start) {
-            if let Some(bar)=&self.bar {
-                inbox.submit(&self.connection,bar,&self.settings,&self.requests);
-                view.request_frame();
-            }
-        } else if !matches!(response, InboxOutcome::Stay) {
-            self.hide_inbox();
-            native::set_pointer(Pointer::Arrow);
-            if let InboxOutcome::Visit(connection, id) = response {
-                self.visit_terminal(view, &connection, id);
-            }
-            view.request_frame();
-        }
-        handled
     }
 
     fn open_workspaces(&mut self, view: View, id: u32, browse: bool) {
@@ -1361,7 +1248,7 @@ impl Viewer {
             _ if !w.visible => return false,
             // It is open already, with what was written in it.
             Event::Command(n) if w.creating() && Command::numbered(*n) == Some(Command::NewWorkspace) => return true,
-            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Workspaces | Command::Find | Command::SelectAll | Command::CloseTerminal)) => WorkspaceOutcome::Close,
+            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Find | Command::SelectAll | Command::CloseTerminal)) => WorkspaceOutcome::Close,
             _ if interactive => {
                 handled = true;
                 w.input(view, event, self.bar.as_ref().unwrap(), self.size, self.glyphs.scale, &self.theme)
@@ -1397,7 +1284,6 @@ impl Viewer {
             WorkspaceOutcome::Opened(id) => {
                 let label = w.opened();
                 self.workspaces = None;
-                self.pages.close();
                 self.park_editor();
                 self.leave_document();
                 if let Some(bar)=&mut self.bar {bar.projects.refresh();}
@@ -1431,7 +1317,7 @@ impl Viewer {
 
     fn review_surface(&self) -> super::changes::Surface {
         let main = self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace());
-        super::changes::Surface { main, inspector: self.bar.as_ref().and_then(Bar::inspector) }
+        super::changes::Surface { main, panel: self.bar.as_ref().and_then(Bar::panel_area) }
     }
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
@@ -1503,10 +1389,10 @@ impl Viewer {
     }
 
     fn chat_input(&mut self, view: View, event: &Event) -> bool {
-        if (self.pressed.is_some() && matches!(event, Event::Mouse(_))) || self.pages.visible() || self.inbox.as_ref().is_some_and(|i| i.visible)
+        if (self.pressed.is_some() && matches!(event, Event::Mouse(_)))
             || self.has_dialog() && !self.for_terminal(event) {return false;}
         let Some(bar) = &self.bar else {return false};
-        if bar.dragging() || self.pressed_tool.is_some() {return false;}
+        if bar.dragging() || self.held.is_some() {return false;}
         if let Some(select) = self.chats.input(view, &self.connection, bar, event, self.glyphs.scale, &self.theme) {
             if let Some(id) = select { self.look_at(view, id); }
             return true;
@@ -1516,7 +1402,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) {
@@ -1528,13 +1414,10 @@ impl Viewer {
             return;
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
-        if self.services_input(view, &event) { return; }
+        if self.chrome_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
-        if self.page_input(view, &event) { return; }
-        if self.navigation_input(view, &event) { return; }
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
-            || self.inbox_input(view, &event)
             || self.workspace_input(view, &event)
             || self.changes_input(view, &event)
         {
@@ -1545,16 +1428,12 @@ impl Viewer {
                 && self.bar.as_ref().is_some_and(|bar| bar.owns(m.x) || bar.button_at(m.x, m.y).is_some()));
             if !destination
                 || self.has_dialog()
-                || self.inbox.as_ref().is_some_and(|i| i.visible)
-                || self.navigation_input(view, &event)
+                || self.chrome_input(view, &event)
             {
                 return;
             }
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
-            return;
-        }
-        if self.project_input(view, &event) {
             return;
         }
         if let Some(map) = &mut self.computers {
@@ -1633,18 +1512,17 @@ impl Viewer {
                 self.pressed = None;
                 view.request_frame();
             }
-            if matches!(event, Event::Wake) && !matches!(self.pressed, Some(Pressed::Button(Button::Computers))) {
+            if matches!(event, Event::Wake) {
                 self.pressed = None;
             }
         }
-        if self.machine_input(view,&event) { return; }
         if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
         if self.connection.stale() {
             // A lost connection must not trap an open preview or block stopping a port.
             if self
                 .switching
                 .as_ref()
-                .is_some_and(|s| s.has_servers() || s.has_ports())
+                .is_some_and(Switcher::has_servers)
             {
                 match &event {
                     Event::Key(k) => return self.switch_key(view, k),
@@ -1653,11 +1531,11 @@ impl Viewer {
                 }
             }
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::AgentInbox | Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::ForwardedPorts | Command::Direct | Command::PairPhone)) => return,
+                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::DevelopmentServers | Command::Direct | Command::PairPhone)) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
-                Event::Mouse(m) if self.bar.as_ref().and_then(|bar| bar.button_at(m.x, m.y)) != Some(Button::Computers) => return,
+                Event::Mouse(_) => return,
                 Event::Wake => view.request_frame(),
                 _ => {}
             }
@@ -1676,9 +1554,6 @@ impl Viewer {
                     self.place();
                 }
                 self.settle_startup(view);
-                if self.pages.visible() {
-                    self.refresh_page(view);
-                }
                 self.sync_explorer(view);
             }
             Event::Browser { id, action: 10 } => {
@@ -1793,10 +1668,6 @@ impl Viewer {
                     view.request_frame();
                 }
             }
-            Event::Command(number) if number >= ROW_TAG => {
-                let (id, action) = (((number - ROW_TAG) >> 16) as u32, (number - ROW_TAG) & 0xffff);
-                self.row_command(view, id, action);
-            }
             Event::Command(number) => match Command::numbered(number) {
                 // Asked already.
                 Some(Command::CloseTerminal) if self.closing.is_some() => {}
@@ -1859,8 +1730,6 @@ impl Viewer {
                         Command::CloseTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
                                 let _ = view.browser(&format!("close-tab {id}"));
-                            } else if let Some(popup) = self.bar.as_ref().and_then(Bar::popup) {
-                                self.dismiss(view, popup.id);
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(id);
                             }
@@ -1868,41 +1737,13 @@ impl Viewer {
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
                         Command::Quit => self.quit(view),
                         Command::NewTerminal => self.open_from_selection(view, projects::Shortcut::Tab),
-                        Command::NewHelper => self.open_from_selection(view, projects::Shortcut::Helper),
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.start_rename(view, id);
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
-                        Command::Bots => self.show_page(view, sidebar::Tool::Bots),
-                        Command::Tasks => self.show_page(view, sidebar::Tool::Tasks),
-                        Command::Board => self.show_page(view, sidebar::Tool::Board),
-                        Command::Projects | Command::TerminalList => {
-                            if let Some(bar) = &mut self.bar {
-                                bar.projects.list_terminals = command == Command::TerminalList;
-                                if !bar.projects.list_terminals {
-                                    bar.projects.refresh();
-                                }
-                                if bar.hidden() {
-                                    self.toggle_sidebar(view);
-                                }
-                                self.update_groups(view);
-                                self.place();
-                                view.request_frame();
-                                view.waker().wake();
-                            }
-                        }
-                        Command::ToggleInspector => {
-                            if let Some(bar) = &mut self.bar {
-                                bar.inspector_hidden = !bar.inspector_hidden;
-                                if !self.control {
-                                    native::remember(INSPECTOR_HIDDEN, bar.inspector_hidden);
-                                }
-                                self.place();
-                                view.request_frame();
-                            }
-                        }
+                        Command::ToggleInspector => self.toggle_panel(view),
                         Command::Direct | Command::PairPhone => {
                             #[cfg(target_os = "macos")]
                             if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
@@ -1916,9 +1757,9 @@ impl Viewer {
                             }
                         }
                         Command::NewWorkspace => self.new_selected_workspace(view),
-                        Command::Workspaces | Command::OpenFolder => {
+                        Command::OpenFolder => {
                             let id = self.bar.as_ref().and_then(Bar::focus);
-                            self.open_workspaces(view, id.unwrap_or(0), id.is_none() || command == Command::OpenFolder);
+                            self.open_workspaces(view, id.unwrap_or(0), true);
                         }
                         Command::Review => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
@@ -1926,12 +1767,6 @@ impl Viewer {
                             }
                         }
                         Command::DevelopmentServers => self.show_servers(view),
-                        Command::ForwardedPorts => {
-                            self.forwards.retain_live();
-                            self.switching = Some(Switcher::ports(self.forwards.list()));
-                            self.pressed = None;
-                            view.request_frame();
-                        }
                         Command::Computers => {
                             self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                             self.pressed = None;
@@ -1953,27 +1788,20 @@ impl Viewer {
                             }
                             view.request_frame();
                         }
-                        Command::AgentInbox => self.open_agent_inbox(view),
-                        Command::NewTask => {
-                            if let Some(id)=self.bar.as_ref().and_then(Bar::focus){ self.open_task(view,id); }
-                        }
-                        Command::AgentTab => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) { self.new_agent_tab(view, id); }
-                        }
                         Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.open_from_selection(view, projects::Shortcut::Split(1)),
                         Command::NewPaneBelow => self.open_from_selection(view, projects::Shortcut::Split(3)),
                         Command::NextTerminal => self.step_terminal(view, 1),
                         Command::PreviousTerminal => self.step_terminal(view, -1),
-                        Command::Terminal1 => self.show_terminal(view, Some(0)),
-                        Command::Terminal2 => self.show_terminal(view, Some(1)),
-                        Command::Terminal3 => self.show_terminal(view, Some(2)),
-                        Command::Terminal4 => self.show_terminal(view, Some(3)),
-                        Command::Terminal5 => self.show_terminal(view, Some(4)),
-                        Command::Terminal6 => self.show_terminal(view, Some(5)),
-                        Command::Terminal7 => self.show_terminal(view, Some(6)),
-                        Command::Terminal8 => self.show_terminal(view, Some(7)),
-                        Command::LastTerminal => self.show_terminal(view, None),
+                        Command::Terminal1 => self.show_row(view, 0),
+                        Command::Terminal2 => self.show_row(view, 1),
+                        Command::Terminal3 => self.show_row(view, 2),
+                        Command::Terminal4 => self.show_row(view, 3),
+                        Command::Terminal5 => self.show_row(view, 4),
+                        Command::Terminal6 => self.show_row(view, 5),
+                        Command::Terminal7 => self.show_row(view, 6),
+                        Command::Terminal8 => self.show_row(view, 7),
+                        Command::LastTerminal => self.show_row(view, 8),
                         Command::DividerLeft => self.nudge(view, Side::Left),
                         Command::DividerRight => self.nudge(view, Side::Right),
                         Command::DividerUp => self.nudge(view, Side::Up),
@@ -2002,7 +1830,7 @@ impl Viewer {
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
                         Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
-                        | Command::ReopenBrowser | Command::RestoreBrowser => {
+                        | Command::ReopenBrowser => {
                             if !self.connection.remote() && let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
                                 let _ = view.browser(&format!("{action} {id}"));
                             }
@@ -2212,13 +2040,7 @@ impl Viewer {
             Event::Mouse(mouse)
                 if mouse.kind == MouseKind::Down
                     && (mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
-                    && let Some(items) = self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) =>
-            {
-                match self.control {
-                    true => self.context = Some(items),
-                    false => view.pop_up_menu(items),
-                }
-            }
+                    && self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) => {}
             Event::Mouse(mouse) => {
                 // A press puts away the menu a right click showed.
                 if mouse.kind == MouseKind::Down {
@@ -2292,7 +2114,7 @@ impl Viewer {
                 // A neutral press makes the parent key, but has no pane
                 // action of its own. Give its visible Terminal the keyboard.
                 if mouse.kind == MouseKind::Down
-                    && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. } | Pressed::Row { id: None, .. }))
+                    && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. }))
                     && let Some(bar) = &self.bar
                     && let Some(id) = bar.browsers.active
                     && !bar.browsers.needs_browser_focus(id)
@@ -2301,13 +2123,13 @@ impl Viewer {
                 }
                 self.point(mouse.x, mouse.y);
                 match target {
-                    // A row is looked at when it is let go of where it was
+                    // A tab is looked at when it is let go of where it was
                     // pressed: pressed and dragged, it is moved.
-                    Some(Pressed::Row { id, at, dragged, by_row }) => match mouse.kind {
+                    Some(Pressed::Tab { id, at, dragged, whole }) => match mouse.kind {
                         MouseKind::Dragged if !dragged && (mouse.x - at.0).hypot(mouse.y - at.1) >= DRAG * self.glyphs.scale => {
-                            self.pressed = Some(Pressed::Row { id, at, dragged: true, by_row });
-                            if let (Some(id), Some(bar)) = (id, &mut self.bar) {
-                                bar.start_drag(id, at, (mouse.x, mouse.y), by_row);
+                            self.pressed = Some(Pressed::Tab { id, at, dragged: true, whole });
+                            if let Some(bar) = &mut self.bar {
+                                bar.start_drag(id, (mouse.x, mouse.y), whole);
                                 view.request_frame();
                             }
                         }
@@ -2330,126 +2152,15 @@ impl Viewer {
                             }
                             view.request_frame();
                         }
-                        MouseKind::Up => {
-                            if let Some(id) = id {
-                                let workspace = by_row && self.bar.as_ref().is_some_and(|b| b.workspace_row_at(at.0, at.1));
-                                self.look_at(view, id);
-                                if workspace {
-                                    self.restore_workspace(view, id);
-                                }
-                            }
-                        }
+                        MouseKind::Up => self.look_at(view, id),
                         _ => {}
                     },
-                    Some(Pressed::Entry(id)) => {
-                        if mouse.kind == MouseKind::Up
-                            && mouse.button == 0
-                            && mouse.clicks == 1
-                            && self
-                                .bar
-                                .as_ref()
-                                .and_then(|bar| bar.entry_at(mouse.x, mouse.y))
-                                == Some(id)
-                        {
-                            self.look_at(view, id);
-                        }
-                    }
                     Some(Pressed::Chrome) => {
                         if mouse.kind == MouseKind::Down {
                             self.move_window(view, mouse.clicks);
                         }
                     }
-                    // With the left button alone: a right click on × is no
-                    // way to close a Terminal. The second click of a double
-                    // click uses no card's or row's button: where the
-                    // first's was, another Terminal's may be now.
-                    Some(Pressed::Button(button)) => {
-                        let again = mouse.clicks > 1;
-                        if mouse.kind == MouseKind::Up && mouse.button == 0 && !again && self.bar.as_ref().and_then(|bar| bar.button_at(mouse.x, mouse.y)) == Some(button) {
-                            // Until the pointer moves, what slides under it
-                            // shows no buttons.
-                            self.forget_pointer(view);
-                            match button {
-                                Button::Tool(tool) => self.handle(view, Event::Command(tool.command() as isize)),
-                                Button::Terminals => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
-                                Button::NewTerminal => self.launch_tab(view),
-                                Button::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
-                                Button::Commands => self.handle(view, Event::Command(Command::Commands as isize)),
-                                Button::Unread => {
-                                    if let Some(bar) = &self.bar {
-                                        let rows = bar
-                                            .attention()
-                                            .into_iter()
-                                            .map(|id| {
-                                                super::switcher::Jump::new(
-                                                    &self.connection,
-                                                    bar,
-                                                    id,
-                                                )
-                                            })
-                                            .collect();
-                                        self.switching = Some(Switcher::unread(rows));
-                                        view.request_frame();
-                                    }
-                                }
-                                Button::Workspaces(id) => {
-                                    if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
-                                    self.open_workspaces(view, id, false);
-                                }
-                                Button::Review(id) => {
-                                    if self.bar.as_ref().and_then(Bar::focus) != Some(id) { self.look_at(view, id); }
-                                    self.open_changes(view, id);
-                                }
-                                Button::Browser(id) => {
-                                    self.look_at(view, id);
-                                    let _ = view.browser(&format!("toggle {id}"));
-                                }
-                                Button::NewHelper(id) => self.new_helper(view, id, None),
-                                Button::Agents(id) => self.open_task(view, id),
-                                Button::Mode(id) | Button::Send(id) | Button::Stop(id) => {
-                                    let byte = match button {
-                                        Button::Send(_) => b'\r',
-                                        Button::Stop(_) => 3,
-                                        _ => b'\t',
-                                    };
-                                    if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
-                                        pane.send(vec![byte]);
-                                    }
-                                }
-                                Button::Hide(id) => self.dismiss(view, id),
-                                Button::Detach(id) => self.detach_helper(id),
-                                Button::Peek(id) => {
-                                    if self.bar.as_ref().and_then(Bar::focus) == Some(id) {
-                                        self.dismiss(view, id);
-                                    } else {
-                                        self.look_at(view, id);
-                                    }
-                                }
-                                Button::More(id, _) => {
-                                    self.switching = Some(Switcher::helpers(id));
-                                    view.request_frame();
-                                }
-                                Button::Fold(id) => {
-                                    if self.bar.as_mut().is_some_and(|bar| bar.fold(id)) {
-                                        self.look_at(view, id);
-                                    }
-                                    view.request_frame();
-                                }
-                                Button::Right(id) => self.open_beside(view, id, 1),
-                                Button::Below(id) => self.open_beside(view, id, 3),
-                                Button::Close(id) | Button::RowClose(id) => self.row_command(view, id, ROW_CLOSE),
-                                Button::Update => self.open_version(view),
-                            }
-                        }
-                    }
                     Some(Pressed::Setting(_)) => {} // Handled by the local settings card.
-                    Some(Pressed::Dismiss(id)) => {
-                        if mouse.kind == MouseKind::Up && mouse.button == 0
-                            && matches!(self.target(mouse.x, mouse.y), Some(Pressed::Dismiss(now)) if now == id)
-                        {
-                            self.dismiss(view, id);
-                        }
-                    }
                     Some(Pressed::Backdrop) => {
                         if mouse.kind == MouseKind::Up {
                             if self.hooking.is_some() {
@@ -2506,17 +2217,17 @@ impl Viewer {
                             MouseKind::Down if mouse.clicks > 1 => {
                                 self.pressed = None;
                                 let moved = if right {
-                                    std::mem::replace(&mut bar.inspector_width, 248.) != 248.
+                                    bar.resize_panel(sidebar::panel::WIDTH)
                                 } else {
                                     bar.reset_width()
                                 };
                                 self.remember_width(right, None);
                                 moved
                             }
-                            MouseKind::Dragged if right => bar.resize_inspector(width + (at - mouse.x) / scale),
+                            MouseKind::Dragged if right => bar.resize_panel(width + (at - mouse.x) / scale),
                             MouseKind::Dragged => bar.set_width(width + (mouse.x - at) / scale),
                             MouseKind::Up => {
-                                let now = if right { bar.inspector_width } else { bar.width() };
+                                let now = if right { bar.panel_width } else { bar.width() };
                                 if now != width {
                                     self.remember_width(right, Some(now));
                                 }
@@ -2635,7 +2346,6 @@ impl Viewer {
             Event::Drop { items, x, y } => {
                 let target = match self.target(x, y) {
                     Some(Pressed::Pane(i)) => i,
-                    _ if self.bar.as_ref().and_then(Bar::popup).is_some() => return,
                     _ => self.focused,
                 };
                 let text: Vec<String> = items
@@ -3118,7 +2828,6 @@ impl Viewer {
                 // Wait for the first project snapshot before adding a shell.
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                     // A later shell is a separate choice, even on this computer.
-                    if let Some(inbox) = &mut self.inbox { inbox.cancel_pending_source(); }
                     self.project_actions.startup = Some(self.connection.clone());
                 }
                 if !self.connection.remote() {
@@ -3128,7 +2837,6 @@ impl Viewer {
             self.show_update(view, update);
             self.hear(view);
         }
-        self.sync_inbox(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(view, &self.connection.clone(), alert);
         }
@@ -3275,8 +2983,7 @@ impl Viewer {
     fn hear(&mut self, view: View) {
         let front = self.in_front(view);
         let Some(bar) = &self.bar else { return };
-        let shown = bar.popup().map_or_else(|| bar.panes(), std::slice::from_ref);
-        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && shown.iter().any(|pane| pane.id == id), Instant::now()) {
+        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && bar.panes().iter().any(|pane| pane.id == id), Instant::now()) {
             view.waker().wake_after(alerts::MERGE);
         }
     }
@@ -3306,33 +3013,26 @@ impl Viewer {
         }
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
-            Some(bar) if let Some(id) = bar.entry_at(x, y) => Some(Pressed::Entry(id)),
+            Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width(), right: false }),
+            Some(bar) if bar.owns(x) => bar.moves_window(x, y).then_some(Pressed::Chrome),
             Some(bar) if let Some(id) = bar.browsers.header_at(x, y, self.glyphs.scale) => {
-                Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false })
+                Some(Pressed::Tab { id, at: (x, y), dragged: false, whole: false })
             }
-            Some(bar) if let Some(button) = bar.button_at(x, y) => Some(Pressed::Button(button)),
-            // Before the head, which moves the window, and the rows' margin.
-            Some(bar) if let Some(slot) = bar.browsers.slots.iter().find(|s| s.divider.contains(x,y)) => Some(Pressed::BrowserDivider(*slot)),
-            Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width(), right:false }),
-            Some(bar) if bar.inspector_grip(x,y) => Some(Pressed::Edge {
-                at:x, width:f64::from(bar.inspector()?.width)/self.glyphs.scale, right:true
-            }),
-            Some(bar) if let Some(id) = bar.tab_at(x,y) => Some(Pressed::Row { id:Some(id), at:(x,y), dragged:false, by_row:false }),
+            // `chrome_input` answers for it.
+            Some(bar) if bar.button_at(x, y).is_some() => None,
+            Some(bar) if bar.panel_grip(x, y) => {
+                Some(Pressed::Edge { at: x, width: f64::from(bar.panel()?.width) / self.glyphs.scale, right: true })
+            }
+            Some(bar) if let Some(slot) = bar.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.glyphs.scale)) => {
+                Some(Pressed::BrowserDivider(*slot))
+            }
+            Some(bar) if let Some(id) = bar.tab_at(x, y) => {
+                let whole = bar.browsers.anchor(id).is_none();
+                Some(Pressed::Tab { id, at: (x, y), dragged: false, whole })
+            }
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
-            Some(bar) if bar.owns(x) => Some(Pressed::Row { id: bar.hit(x, y), at: (x, y), dragged: false, by_row: true }),
-            Some(bar) if let Some(shown) = bar.popup() => {
-                if shown.room.contains(x, y) {
-                    self.panes.iter().position(|pane| pane.id == shown.id).map(Pressed::Pane)
-                } else if shown.header.contains(x, y) {
-                    Some(Pressed::Row { id: Some(shown.id), at: (x, y), dragged: false, by_row: false })
-                } else if shown.part.contains(x, y) {
-                    None
-                } else {
-                    Some(Pressed::Dismiss(shown.id))
-                }
-            }
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
-            Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Row { id: Some(id), at: (x, y), dragged: false, by_row: false }),
+            Some(bar) if let Some(id) = bar.header_at(x, y) => Some(Pressed::Tab { id, at: (x, y), dragged: false, whole: false }),
             Some(_) => self
                 .panes
                 .iter()
@@ -3352,7 +3052,7 @@ impl Viewer {
     /// over it; any other press shows none.
     fn point_bar(&mut self, view: View, x: f64, y: f64) {
         let at = match self.pressed {
-            Some(Pressed::Button(_)) => return,
+            _ if self.held.is_some() => return,
             Some(_) => None,
             None => (self.closing.is_none() && self.hooking.is_none() && self.screen.is_none()).then_some((x, y)),
         };
@@ -3425,7 +3125,7 @@ impl Viewer {
     /// program takes the mouse; else an arrow.
     fn point(&mut self, x: f64, y: f64) {
         self.pointer = match self.pressed.or_else(|| self.target(x, y)) {
-            None if self.bar.as_ref().is_some_and(|b| b.machine_at(x, y).is_some()) => Pointer::Link,
+            None if self.bar.as_ref().is_some_and(|bar| bar.list_action_at(x, y).is_some() || bar.button_at(x, y).is_some()) => Pointer::Link,
             Some(Pressed::Pane(_)) if self.link.is_some() => Pointer::Link,
             Some(Pressed::BrowserDivider(slot)) if slot.across() => Pointer::ResizeAcross,
             Some(Pressed::BrowserDivider(_)) => Pointer::ResizeDown,
@@ -3462,6 +3162,11 @@ impl Viewer {
     /// the View menu's item says what it does next.
     fn toggle_sidebar(&mut self, view: View) {
         let Some(bar) = &mut self.bar else { return };
+        // A narrow window shows it over the card, until something is chosen.
+        if bar.narrow() {
+            bar.peek(!bar.peeking());
+            return view.request_frame();
+        }
         let hidden = !bar.hidden();
         bar.hide(hidden);
         if !self.control {
@@ -3478,7 +3183,7 @@ impl Viewer {
     /// the width it starts at; in control mode, which must leave the user's
     /// defaults alone, it keeps what it would tell them instead.
     fn remember_width(&mut self, right: bool, width: Option<f64>) {
-        let key = if right { INSPECTOR_WIDTH } else { SIDEBAR_WIDTH };
+        let key = if right { PANEL_WIDTH } else { SIDEBAR_WIDTH };
         if self.control {
             self.told_defaults.push(format!("{key} {}", width.map_or("-".into(), |width| width.to_string())));
         } else {
@@ -3539,8 +3244,7 @@ impl Viewer {
         let (argv, start, env) = self.connection.shell(&self.settings);
         let here = self.panes.get(self.focused).and_then(|pane| {
             let bar = self.bar.as_ref()?;
-            if bar.project_mode()
-                && !bar.projects.ready
+            if !bar.projects.ready
                 && let Some(ws) = bar.projects.workspace(pane.id).filter(|w| !w.folder.is_empty())
             {
                 return Some(ws.folder.as_str());
@@ -3552,25 +3256,23 @@ impl Viewer {
         self.start_terminal(view, Request::Open { argv, cwd, env }, None);
     }
 
-    fn new_helper(&mut self, view: View, parent: u32, agent: Option<agents::Agent>) {
-        let settings = agent.map(|agent| Settings { command: agent.name().into(), ..self.settings.clone() });
-        let (mut argv, cwd, env) = self.connection.shell(settings.as_ref().unwrap_or(&self.settings));
-        if self.connection.remote()
-            && let Some(agent) = agent
-        {
+    /// Opens a coding agent in a tab of its own, in the workspace in front.
+    fn open_agent(&mut self, view: View, agent: agents::Agent) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
+        let named = bar.projects.named_workspaces;
+        let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
+        if self.connection.remote() {
             argv.push(agent.name().to_owned());
         }
-        self.start_terminal(view, Request::Helper { parent, argv, cwd, env, focus: true }, agent.map(|a| a.title()));
-    }
-
-    fn dismiss(&mut self, view: View, id: u32) {
-        if let Some(parent) = self.bar.as_ref().and_then(|bar| bar.parent(id)) {
-            self.look_at(view, parent);
-        }
-    }
-
-    fn detach_helper(&self, id: u32) {
-        let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
+        let request = match workspace {
+            Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
+            // A computer of before 0.16 finds the workspace by its folder.
+            Some(ws) if !ws.folder.is_empty() => Request::Open { argv, cwd: ws.folder, env },
+            _ => Request::Open { argv, cwd: if here.is_empty() { start } else { here }, env },
+        };
+        self.start_terminal(view, request, Some(agent.title()));
     }
 
     /// Opens a shell beside the Terminal keys go to, on a side as `Join`
@@ -3583,10 +3285,9 @@ impl Viewer {
         }
     }
 
-    /// The computer header, tab strip and keyboard shortcut all open
-    /// the saved workspace. Terminal List follows the shell directory.
+    /// Another shell in the workspace in front, in its own folder.
     fn new_tab(&mut self, view: View) {
-        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.project_mode() && bar.projects.ready)
+        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
             && let Some(workspace) = bar.focus().and_then(|id| bar.projects.workspace(id))
         {
             self.open_workspace_tab(view, workspace.id.clone());
@@ -3611,12 +3312,10 @@ impl Viewer {
         self.look_at(view, id);
     }
 
-    /// Show the tab at `place`, or the last for `None`. Ignore missing tabs.
-    fn show_terminal(&mut self, view: View, place: Option<usize>) {
-        let Some(bar) = &self.bar else { return };
-        let ids = bar.tab_order();
-        if let Some(&id) = place.map_or_else(|| ids.last(), |place| ids.get(place)) {
-            self.look_at(view, id);
+    /// Goes to a row of the list by its place there.
+    fn show_row(&mut self, view: View, place: usize) {
+        if let Some(action) = self.bar.as_ref().and_then(|bar| bar.row_action(place)) {
+            self.list_action(view, action);
         }
     }
 
@@ -3819,11 +3518,11 @@ impl Viewer {
             rows.push_str(&format!("behind {name} {}\n", self.review_surface().main));
         }
         if !self.reviewing()
-            && !self.pages.visible()
-            && let Some(panel) = self.bar.as_ref().and_then(Bar::inspector)
+            && let Some(bar) = &self.bar
+            && bar.panel == sidebar::Panel::Files
+            && let Some(panel) = bar.panel_area()
         {
-            if self.services.tool().is_some(){self.services.describe(panel,self.glyphs.scale,&self.theme,&mut rows);}
-            else{self.explorer.describe(panel, self.glyphs.scale, &mut rows);}
+            self.explorer.describe(panel, self.glyphs.scale, &mut rows);
         }
         if let Some(host) = self.connection.host() {
             let state = host.state();
@@ -3843,10 +3542,6 @@ impl Viewer {
             .map(|(id, thumb)| format!("scroller {id} {} {} {} {}\n", thumb.x, thumb.y, thumb.width, thumb.height))
             .collect();
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
-        let mut hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
-        for (tool, at) in self.bar.as_ref().and_then(Bar::empty_projects).into_iter().flatten() {
-            hint.push_str(&format!("empty {} {at}\n", tool.label().to_lowercase().replace(' ', "-")));
-        }
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
         let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
         let finding = self.panes.get(self.focused).and_then(|pane| {
@@ -3875,15 +3570,13 @@ impl Viewer {
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
-        if let Some(scene) = self.page_scene() { rows.push_str(&scene.description); }
-        if let Some(i) = &self.inbox { rows.push_str(&i.describe(self.main_workspace(), self.glyphs.scale, &self.theme)); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(prompt) = &self.confirmation { prompt.describe(self.size, self.glyphs.scale, &mut rows); }
-        rows + &panes + &scrollers + &hint + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
+        rows + &panes + &scrollers + &screen + &closing + &hooking + &finding + &switching + &renaming + &context
     }
 
     fn show_servers(&mut self, view: View) {
@@ -3921,26 +3614,20 @@ impl Viewer {
                 });
             }
             actions.into()
-        } else if let Some(parent) = switcher.parent {
-            let mut helpers = bar.matching(&switcher.text.value);
-            helpers.retain(|&id| bar.parent(id) == Some(parent));
-            helpers.into()
         } else {
             switcher.targets()
         };
         let chosen = switcher.chosen_index(matches.len());
-        let details = !switcher.commands && switcher.parent.is_none();
+        let details = !switcher.commands;
         let main = Card::area(bar.main_area(), self.size, self.glyphs.scale);
-        let mut card = if let Some(launch)=&switcher.launcher {
-            Card::launch(main,self.glyphs.scale,&matches,chosen,launch,switcher.text.value.trim().is_empty())
-        } else if switcher.details.is_some() {
+        let mut card = if switcher.details.is_some() {
             Card::preview(main, self.glyphs.scale, &matches, chosen)
         } else {
             Card::new(main, self.glyphs.scale, &matches, chosen, details)
         };
-        if switcher.has_servers() || switcher.has_ports() {
+        if switcher.has_servers() {
             card.show_protocol(switcher);
-        } else if details && switcher.launcher.is_none() {
+        } else if details {
             for &index in &matches[card.visible()] {
                 if switcher
                     .target(index)
@@ -3950,180 +3637,8 @@ impl Viewer {
                 }
             }
         }
-        card.helpers = switcher.parent.is_some();
         card.commands = switcher.commands;
         Some((card, matches))
-    }
-
-    fn provider_items(&mut self, id: u32) -> Vec<MenuItem> {
-        self.provider_choices = crate::directory::Provider::choices(self.connection.programs());
-        self.provider_choices.iter().take(65536 - ROW_PROVIDER as usize).enumerate()
-            .map(|(i, provider)| MenuItem::Choice(format!("Message {}…", provider.title()), row_tag(id, ROW_PROVIDER + i as isize)))
-            .collect()
-    }
-
-    fn agent_menu(&mut self, id: u32) -> Vec<MenuItem> {
-        let mut items = Vec::new();
-        if let Some(bar) = &self.bar {
-            for child in bar.helpers_of(id) {
-                if bar.parent(child) == Some(id) && bar.conversation(child) {
-                    items.push(MenuItem::Choice(format!("Continue {}", bar.untitled(child)), row_tag(child, ROW_FOCUS)));
-                }
-            }
-        }
-        if !items.is_empty() { items.push(MenuItem::Separator); }
-        items.push(MenuItem::Command("New Agent Tab…", row_tag(id, ROW_TOOLS), "", 0));
-        items.extend(self.provider_items(id));
-        if matches!(items.last(), Some(MenuItem::Choice(..))) { items.push(MenuItem::Separator); }
-        items.push(MenuItem::Command("Agent Inbox…", Command::AgentInbox as isize, "i", modifiers::COMMAND | modifiers::OPTION));
-        items.push(MenuItem::Command("New Helper", row_tag(id, ROW_HELPER), "", 0));
-        items
-    }
-
-    /// The menu a right click at a pixel shows, if any: on a Pane whose
-    /// program does not take the mouse, or does with Shift held, what can
-    /// be done to it, keys given to it first, as in Ghostty and
-    /// Terminal.app; on a row of the Sidebar, or a Pane's header, what can
-    /// be done to its Terminal, which keeps where keys go.
-    fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> Option<Vec<MenuItem>> {
-        use MenuItem::{Action, Command as Do, Separator};
-        match self.target(x, y)? {
-            Pressed::Button(Button::Agents(id)) => Some(self.agent_menu(id)),
-            Pressed::Button(Button::Tool(sidebar::Tool::NewAgent)) => {
-                let id = self.bar.as_ref()?.focus()?;
-                Some(self.agent_menu(id))
-            }
-            Pressed::Button(Button::NewHelper(id)) => {
-                // Look for agents only on demand, never as a header draws.
-                let mut items = vec![Do("New Agent Tab…", row_tag(id, ROW_TOOLS), "", 0), Do("New Helper", row_tag(id, ROW_HELPER), "", 0)];
-                let choices = self.provider_items(id);
-                if !choices.is_empty() {
-                    items.push(Separator);
-                    items.extend(choices);
-                }
-                let interactive = agents::AGENTS.into_iter().enumerate().filter(|(_, a)| self.connection.available(*a))
-                    .map(|(i, agent)| Do(agent.title(), row_tag(id, ROW_AGENT + i as isize), "", 0));
-                let mut interactive = interactive.peekable();
-                if interactive.peek().is_some() {
-                    items.push(Separator);
-                    items.extend(interactive);
-                }
-                Some(items)
-            }
-            Pressed::Pane(i) => {
-                let pane = self.panes.get(i)?;
-                let modes = lock(&pane.live).screen.modes();
-                if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 {
-                    return None;
-                }
-                let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
-                if i != self.focused {
-                    self.look_at(view, id);
-                }
-                let mut items = Vec::new();
-                if selected {
-                    items.push(Action("Copy", c"copy:", "", 0));
-                }
-                items.extend([
-                    Action("Paste", c"paste:", "", 0),
-                    Do("Select All", Command::SelectAll as isize, "", 0),
-                    Separator,
-                    Do("New Helper", Command::NewHelper as isize, "", 0),
-                    Do("New Pane to the Right", Command::NewPaneRight as isize, "", 0),
-                    Do("New Pane Below", Command::NewPaneBelow as isize, "", 0),
-                    Separator,
-                    Do("Clear Scrollback", Command::ClearScrollback as isize, "", 0),
-                    Separator,
-                    Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
-                ]);
-                if !self.connection.remote() && desktop::browser::available() {
-                    let title = if self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id)) { "Hide Browser Pane" } else { "Show Browser Pane" };
-                    items.insert(items.len() - 4, Do(title, Command::Browser as isize, "", 0));
-                }
-                Some(items)
-            }
-            Pressed::Row { id: Some(id), .. } => {
-                if let Some(bar) = &self.bar
-                    && let Some(anchor) = bar.browsers.anchor(id)
-                {
-                    let (label, action) =
-                        if bar.browsers.tab(anchor) { ("Move Beside Terminal", ROW_RIGHT) } else { ("Move to Tab", ROW_DETACH) };
-                    return Some(vec![
-                        Do("Focus Browser Pane", row_tag(id, ROW_FOCUS), "", 0),
-                        Do(label, row_tag(id, action), "", 0),
-                        Separator,
-                        Do("Close Browser Pane", row_tag(id, ROW_CLOSE), "", 0),
-                    ]);
-                }
-                let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
-                let mut items = vec![
-                    Do(if pinned { "Unpin" } else { "Pin" }, row_tag(id, ROW_PIN), "", 0),
-                    Do("Rename…", row_tag(id, ROW_RENAME), "", 0),
-                    Separator,
-                    Do("New Helper", row_tag(id, ROW_HELPER), "", 0),
-                    Do("New Pane to the Right", row_tag(id, ROW_RIGHT), "", 0),
-                    Do("New Pane Below", row_tag(id, ROW_BELOW), "", 0),
-                    Separator,
-                    Do("Close Terminal", row_tag(id, ROW_CLOSE), "", 0),
-                ];
-                if self.bar.as_ref().and_then(|bar| bar.parent(id)).is_some() {
-                    items.insert(2, Do("Move to Tab", row_tag(id, ROW_DETACH), "", 0));
-                }
-                Some(items)
-            }
-            _ => None,
-        }
-    }
-
-    /// Does to Terminal `id` what its row's menu was chosen for.
-    fn row_command(&mut self, view: View, id: u32, action: isize) {
-        if let Some(bar) = &mut self.bar
-            && let Some(anchor) = bar.browsers.anchor(id)
-        {
-            match action {
-                ROW_CLOSE => {
-                    let _ = view.browser(&format!("close-pane {anchor}"));
-                    return;
-                }
-                ROW_DETACH => bar.detach_browser(anchor),
-                ROW_RIGHT => bar.browsers.beside(anchor, anchor, Side::Right),
-                ROW_FOCUS => {}
-                _ => return,
-            }
-            self.look_at(view, id);
-            return;
-        }
-        if !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
-            return;
-        }
-        match action {
-            ROW_PIN => {
-                let pinned = self.bar.as_ref().is_some_and(|bar| bar.pinned(id));
-                let _ = self.requests.send((Request::Pin { id, pinned: !pinned }, None));
-            }
-            ROW_HELPER => self.new_helper(view, id, None),
-            ROW_DETACH => self.detach_helper(id),
-            ROW_FOCUS => self.look_at(view, id),
-            ROW_TOOLS => self.new_agent_tab(view, id),
-            ROW_PROVIDER.. => {
-                if let Some(provider) = self.provider_choices.get((action - ROW_PROVIDER) as usize) {
-                    let folder = self.bar.as_ref().and_then(|bar| bar.works_in(id)).unwrap_or("Terminal folder");
-                    let mut prompt = Prompt::provider(id, provider.clone(), folder);
-                    let waker = view.waker();
-                    prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
-                    self.renaming = Some(prompt);
-                }
-            }
-            ROW_AGENT.. if let Some(agent) = agents::AGENTS.get((action - ROW_AGENT) as usize) => {
-                self.new_helper(view, id, Some(*agent));
-            }
-            ROW_RIGHT => self.open_beside(view, id, 1),
-            ROW_BELOW => self.open_beside(view, id, 3),
-            ROW_CLOSE => self.ask_to_close(id),
-            ROW_RENAME => self.start_rename(view, id),
-            _ => {}
-        }
-        view.request_frame();
     }
 
     /// Opens the card that names Terminal `id`, with the name the Sidebar
@@ -4269,10 +3784,7 @@ impl Viewer {
         let Some(switcher) = self.switching.take() else {
             return;
         };
-        if let Some(launch)=switcher.launcher {
-            return self.launch_choice(view,launch,id);
-        }
-        if switcher.has_servers() || switcher.has_ports() {
+        if switcher.has_servers() {
             return self.choose_preview(view, switcher, id);
         }
         if let Some(target) = id.and_then(|index| switcher.target(index)) {
@@ -4331,7 +3843,7 @@ impl Viewer {
         let Some((card, matches)) = self.switcher() else { return };
         let Some(switcher) = &mut self.switching else { return };
         let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
-        if key.repeat && matches!(key.code, RETURN | ENTER) && (switcher.has_ports() || switcher.has_servers()) {
+        if key.repeat && matches!(key.code, RETURN | ENTER) && switcher.has_servers() {
             return;
         }
         // Home and End are the text's while there is any. These choose the
@@ -4356,9 +3868,7 @@ impl Viewer {
                 return self.show_servers(view);
             }
             RETURN | ENTER => {
-                if matches.is_empty() && let Some(launch)=&mut switcher.launcher && !switcher.text.value.trim().is_empty() && launch.waiting(){
-                    launch.enter=true;
-                }else if let Some(id) = switcher.chosen(&matches) {
+                if let Some(id) = switcher.chosen(&matches) {
                     self.switch_to(view, Some(id));
                 }
                 return;
@@ -4428,15 +3938,6 @@ impl Viewer {
         }
     }
 
-    /// Where the Main area says how to open a Terminal: when there is none.
-    fn hint(&self) -> Option<Rect> {
-        let bar = self.bar.as_ref().filter(|bar| self.told && bar.ids().is_empty())?;
-        let main = bar.main_area();
-        let line = (20.0 * self.glyphs.scale).round() as i32;
-        let shift = if bar.empty_projects().is_some() { (34. * self.glyphs.scale).round() as i32 } else { 0 };
-        Some(Rect { x: main.x, y: main.y + (main.height - line) / 2 + shift, width: main.width, height: line })
-    }
-
     fn draw(&mut self, view: View) {
         self.sync_explorer(view);
         // The window is called after the Terminal with keys, as Terminal.app's,
@@ -4500,28 +4001,11 @@ impl Viewer {
             let (x, y, cw, ch) = shown.grid.cursor(shown.screen.cursor());
             view.set_text_cursor(x, y, cw, ch);
         }
-        // Rows that move glide to their places, a step each frame.
-        let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         let reviewing = self.reviewing();
         if let Some(bar) = &mut self.bar {
-            use sidebar::Tool;
-            let previous = bar.section;
-            bar.making = self.workspaces.as_ref().and_then(Workspaces::making);
-            // A review has the Inspector, behind a tool as well.
-            bar.inspector_section = if reviewing { Some(Tool::Changes) } else { self.services.tool() };
-            bar.section = if self.pages.visible() { self.pages.active }
-                else if self.inbox.as_ref().is_some_and(|i| i.visible) { Some(Tool::Agents) }
-                else if self.files.is_some() { Some(Tool::Files) }
-                else if self.changes.is_some() { Some(Tool::Changes) }
-                else if self.screen.is_some() { Some(Tool::Settings) }
-                else if let Some(w) = self.workspaces.as_ref().filter(|w| w.visible) {
-                    Some(if w.creating() { Tool::NewWorkspace } else { Tool::Workspaces })
-                }
-                else if self.switching.as_ref().is_some_and(|s| s.has_servers()) { Some(Tool::Servers) }
-                else if self.switching.as_ref().is_some_and(|s| s.has_ports()) { Some(Tool::Ports) }
-                else { None };
-            if previous != bar.section {
+            let making = self.workspaces.as_ref().and_then(Workspaces::making);
+            if std::mem::replace(&mut bar.making, making) != making {
                 bar.lay_out(self.size, self.glyphs.scale);
             }
             bar.spin(step);
@@ -4531,38 +4015,18 @@ impl Viewer {
         let behind = self.behind();
         let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         if !reviewing
-            && !self.pages.visible()
-            && let Some(panel) = self.bar.as_ref().and_then(Bar::inspector)
+            && let Some(bar) = &self.bar
+            && bar.panel == sidebar::Panel::Files
+            && let Some(panel) = bar.panel_area()
         {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| f.path());
-            if self.services.tool().is_some(){
-                self.services.draw(view,panel,self.glyphs.scale,&self.theme,&mut marks);
-            }else{
-                self.explorer.draw(view,panel, selected, self.glyphs.scale, &self.theme, &mut marks);
-            }
-        }
-        let popup = self.bar.as_ref().filter(|_| !waiting).and_then(|bar| {
-            let pane = self.panes.last()?;
-            if pane.id != bar.popup()?.id {
-                return None;
-            }
-            let mut marks = vec![];
-            self.chats.draw(view, &self.connection, bar, &self.theme, true,
-                &mut super::card::Paint { marks: &mut marks, scale: self.glyphs.scale });
-            marks.extend(bar.popup_marks(&self.theme)?);
-            Some(marks)
-        });
-        if popup.is_some() && let Some((_, behind)) = views.split_last_mut() {
-            for pane in behind {
-                pane.cursor = false;
-                pane.copy_cursor = None;
-            }
+            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, &mut marks);
         }
         let mut over = Vec::new();
         if let Some(bar) = &self.bar {
             if !waiting {
-                self.chats.draw(view, &self.connection, bar, &self.theme, false,
+                self.chats.draw(view, &self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
             over.extend(bar.over(&self.theme));
@@ -4572,21 +4036,10 @@ impl Viewer {
             over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, x: main.x,
                 y: main.y + main.height / 2, width: main.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
         }
-        if let Some(hint) = self.hint() {
-            if let Some(bar) = &self.bar {
-                bar.empty_project_marks(&self.theme, &mut over);
-            }
-            let baseline = (14.0 * self.glyphs.scale).round() as i32;
-            let text = std::borrow::Cow::Borrowed(HINT);
-            over.push(Mark::Label { text, style: Style::Entry, x: hint.x, y: hint.y + baseline, width: hint.width.max(0) as u16, align: Align::Center, color: self.theme.chrome.secondary });
-        }
         // The scroll bars out, over their Terminals, in their text's color,
         // as macOS's overlay ones: drawn on while they fade.
         let mut fading = false;
         for (pane, live) in self.panes.iter().zip(&lives) {
-            if popup.is_some() && self.panes.last().is_some_and(|last| last.id != pane.id) {
-                continue;
-            }
             if let Some(thumb) = pane.thumb(live, started) {
                 let [r, g, b] = self.theme.foreground;
                 let alpha = (f64::from(SCROLLER_ALPHA) * thumb.opacity).round() as u8;
@@ -4609,7 +4062,7 @@ impl Viewer {
         } else if let Some(key) = behind {
             self.editors.draw(key, view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
-        if let (Some((card, matches)), Some(switcher), Some(bar)) = (self.switcher(), &self.switching, &self.bar) {
+        if let (Some((card, matches)), Some(switcher)) = (self.switcher(), &self.switching) {
             let typed = switcher.text.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
             let caret = card.cursor(&typed);
             view.set_text_cursor(
@@ -4619,7 +4072,7 @@ impl Viewer {
                 caret.height as usize,
             );
             card.marks(
-                (bar, switcher),
+                switcher,
                 &self.theme,
                 typed,
                 switcher.chosen(&matches),
@@ -4675,8 +4128,6 @@ impl Viewer {
                 align: Align::Center,
             });
         }
-        if let Some(scene) = self.page_scene() { scene.draw(view, &mut over); }
-        if let Some(i) = &self.inbox { i.draw(view, self.main_workspace(), self.glyphs.scale, &self.theme, &mut over); }
         if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
             w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -4703,7 +4154,6 @@ impl Viewer {
         } else {
             self.theme.background
         };
-        let popup = popup.as_deref();
         let drawn = self.renderer.draw(
             Target::Borrowed(drawable.texture()),
             (width, height),
@@ -4712,7 +4162,6 @@ impl Viewer {
             &mut self.glyphs,
             &marks,
             &views,
-            popup,
             &over,
         );
         drop((views, marks, over));
@@ -4740,9 +4189,6 @@ impl Viewer {
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();
-        if gliding {
-            view.request_frame();
-        }
         if self.control {
             let stats = &mut self.stats;
             stats.first.get_or_insert_with(SystemTime::now);
@@ -5030,37 +4476,8 @@ impl Viewer {
                 view.pretend_layout(layout);
                 reply(Ok(()));
             }
-            ["projects"] | ["terminal-list"] => {
-                let command = if line == "projects" { Command::Projects } else { Command::TerminalList };
-                self.handle(view, Event::Command(command as isize));
-                reply(Ok(()));
-            }
-            ["bots"] => {
-                self.handle(view, Event::Command(Command::Bots as isize));
-                reply(Ok(()));
-            }
-            ["github-tasks"] => {
-                self.handle(view, Event::Command(Command::Tasks as isize));
-                reply(Ok(()));
-            }
-            ["workspace-board"] => {
-                self.handle(view, Event::Command(Command::Board as isize));
-                reply(Ok(()));
-            }
             ["browse-folders"] => {
                 self.handle(view, Event::Command(Command::OpenFolder as isize));
-                reply(Ok(()));
-            }
-            ["agent-tab"] => {
-                self.handle(view, Event::Command(Command::AgentTab as isize));
-                reply(Ok(()));
-            }
-            ["agent-inbox"] => {
-                self.handle(view, Event::Command(Command::AgentInbox as isize));
-                reply(Ok(()));
-            }
-            ["workspaces"] => {
-                self.handle(view, Event::Command(Command::Workspaces as isize));
                 reply(Ok(()));
             }
             ["open-file"] => {
@@ -5307,9 +4724,6 @@ fn shortcut_of(key: &native::Key) -> Option<Command> {
     ];
     Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
         (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-        (held, 0x11) if held == COMMAND | OPTION => Command::NewHelper,
-        (held, 0x26) if held == COMMAND | OPTION => Command::Workspaces,
-        (held, 0x22) if held == COMMAND | OPTION => Command::AgentInbox,
         (COMMAND, 0x1f) => Command::OpenFile,
         (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
         (held, 0x05) if held == COMMAND | OPTION => Command::Review,

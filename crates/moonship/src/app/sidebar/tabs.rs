@@ -1,32 +1,41 @@
-//! The focused workspace supplies the strip. One pane shares its header
-//! with the tabs. Each visible pane owns its title. Other tabs share
-//! the first pane's header so opening one never shrinks a split.
+//! The strip along the top of the card: the tabs of the workspace in front.
+//! A tab shows one Terminal, browser page or Helper, or the Panes of a
+//! Split; open files and the review of changes come after them.
 use super::*;
-use crate::app::card::Paint;
 use std::fmt::Write as _;
+
+/// What a tab shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tab {
+    Panes(Vec<u32>),
+    File(u64),
+}
+
+struct Item {
+    tab: Tab,
+    rect: Rect,
+}
 
 #[derive(Default)]
 pub(super) struct Strip {
-    pub(super) files: documents::Strip,
-    pub bounds: Option<Rect>,
+    items: Vec<Item>,
     pub actions: Vec<(Button, Rect)>,
-    inline: Option<u32>,
-    pub local: bool,
-    items: Vec<(u32, Rect)>,
-    panes: Vec<(u32, Rect)>,
+    /// The tabs there was no room for, and Helpers that are done.
+    more: Vec<Tab>,
 }
 
-/// Reserve the same room for the close target in active and inactive
-/// tabs. Selection changes must never move the next tab under the pointer.
-pub(super) fn preferred(name: &str, scale: f64) -> i32 {
-    let cells: usize = vt::graphemes(name).take(26).map(|s| vt::cluster_width(s).max(1)).sum();
-    (scale * (56. + (cells as f64) * 7.25).clamp(86., 192.)).round() as i32
-}
+/// The least and the most a tab is made, and the room it needs beside its
+/// name: the icon before it, and the cross after it, whether that shows or
+/// not. A tab never moves as the one in front changes.
+const LEAST: f64 = 84.0;
+const MOST: f64 = 220.0;
+const AROUND: f64 = 62.0;
+const GAP: f64 = 4.0;
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
-pub(super) fn fit(ideal: impl Iterator<Item = i32>, available: i32) -> Vec<i32> {
-    let mut widths: Vec<_> = ideal.collect();
+fn fit(ideal: &[i32], available: i32) -> Vec<i32> {
+    let mut widths = ideal.to_vec();
     let mut left = available.max(0);
     let mut order: Vec<_> = (0..widths.len()).collect();
     order.sort_unstable_by_key(|&i| widths[i]);
@@ -38,366 +47,338 @@ pub(super) fn fit(ideal: impl Iterator<Item = i32>, available: i32) -> Vec<i32> 
 }
 
 impl Bar {
-    pub(super) fn tab_header(&self, shown: &Shown) -> bool {
-        self.tabs.inline == Some(shown.id)
+    /// The tabs of the workspace in front: each with its Panes, a Helper
+    /// right after the one that opened it while it has something to tell.
+    /// Those that are done come apart.
+    fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
+        let (mut tabs, mut done) = (Vec::new(), Vec::new());
+        let Some(focus) = self.focus() else { return (tabs, done) };
+        let root = self.sidebar.helpers.root(focus);
+        let known = self.projects.workspace(root).is_some();
+        for (_, ids) in self.groups() {
+            // Until the listing names its workspace, a new Terminal's tab
+            // stands alone.
+            let here = if known { ids.iter().any(|&id| self.same_workspace(root, id)) } else { ids.contains(&root) };
+            if !here {
+                continue;
+            }
+            let openers = ids.clone();
+            tabs.push(ids);
+            for helper in openers.into_iter().flat_map(|id| self.helpers_of(id)) {
+                if self.helper_shows(helper) {
+                    let mut ids = vec![helper];
+                    self.browsers.in_order(&mut ids);
+                    tabs.push(ids);
+                } else {
+                    done.push(helper);
+                }
+            }
+        }
+        (tabs, done)
     }
 
-    /// Keyboard navigation uses the same sequence as the strip, including
-    /// tabs outside its visible range. Terminal List keeps the host order.
+    /// The Pane of a tab that a press on it goes to: the one used last.
+    fn tab_choice(&self, ids: &[u32]) -> u32 {
+        let selected = self.selection().filter(|id| ids.contains(id));
+        selected.or_else(|| self.projects.most_recent(ids)).unwrap_or(ids[0])
+    }
+
+    /// The tabs the keys step through, a Terminal for each.
     pub fn tab_order(&self) -> Vec<u32> {
-        let mut ids = self.ids();
-        if self.project_mode()
-            && let Some(id) = self.focus()
-            && self.projects.workspace(self.sidebar.helpers.root(id)).is_some()
-        {
-            ids.retain(|&key| self.same_workspace(id, key));
-        }
-        ids
+        self.workspace_tabs().0.iter().map(|ids| self.tab_choice(ids)).collect()
     }
 
-    fn displayed_tab(&self) -> Option<u32> {
-        let selected = self.selection()?;
-        Some(self.sidebar.helpers.root(selected))
+    pub(super) fn same_workspace(&self, a: u32, b: u32) -> bool {
+        let workspace = |id| self.projects.workspace(self.sidebar.helpers.root(self.browsers.anchor(id).unwrap_or(id)));
+        matches!((workspace(a), workspace(b)), (Some(a), Some(b)) if a.id == b.id)
     }
 
-    // The popup owns its own title and the chips for its children.
-    // The strip behind it still belongs to the opener.
-    fn strip_tabs(&self) -> Vec<u32> {
-        let mut ids = self.tab_order();
-        if let Some(overlay) = self.focus().filter(|&id| self.parent(id).is_some()) {
-            ids.retain(|&id| id != overlay && self.parent(id) != Some(overlay));
-        }
-        ids
+    fn strip(&self) -> Rect {
+        let card = self.card();
+        Rect { height: self.px(size::STRIP).min(card.height), ..card }
     }
 
-    pub(super) fn arrange_tabs(&mut self, area: &mut Rect) {
-        self.tabs = Strip::default();
-        let Some(id) = self.focus() else { return };
-        let root = self.sidebar.helpers.root(id);
-        if self.projects.workspace(root).is_none() {
-            return;
+    pub(super) fn arrange_tabs(&mut self) {
+        let mut strip = Strip::default();
+        let bounds = self.strip();
+        let px = |n: f64| self.px(n);
+        let side = px(size::TAB);
+        let y = px(size::LINE) - side / 2;
+        let square = |x: i32| Rect { x, y, width: side, height: side };
+        let mut x = bounds.x + px(8.);
+        if !self.beside() {
+            strip.actions.push((Button::Sidebar, self.toggle()));
+            x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
         }
-        let px = |n: f64| (self.scale * n).round() as i32;
-        if (self.projects.list_terminals || self.hidden) && self.documents.is_empty()
-            || area.height < px(100.)
-            || area.width < px(180.)
-        {
-            return;
+        let mut end = bounds.x + bounds.width - px(8.);
+        if self.panel_fits() {
+            end -= side;
+            strip.actions.push((Button::Panel, square(end)));
+            end -= px(GAP);
         }
-        let selection = self.displayed_tab().unwrap_or(root);
-        if let Some(group) = self.sidebar.rows.iter().find(|r| r.contains(root))
-            && !matches!(group, Node::Terminal(_))
-            && (self.documents.is_empty() || self.file_dock().is_some())
-            && self.zoomed.is_none()
-            && selection == root
-            && self.browsers.active.is_none()
-        {
-            self.tabs.local = true;
-            return;
+        let (tabs, done) = self.workspace_tabs();
+        let panes = !tabs.is_empty();
+        let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
+        tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
+        if panes && end - x >= px(230.) {
+            end -= side;
+            strip.actions.push((Button::Split, square(end)));
+            end -= px(GAP);
         }
-        let ids = self.strip_tabs();
-        let inline = self.browsers.active.is_none()
-            && !self.browsers.visible(root)
-            && !self.console_chats.contains(&root)
-            && matches!(
-                self.sidebar.rows.iter().find(|r| r.contains(root)),
-                Some(Node::Terminal(_))
-            );
-        let head = Rect {
-            height: px(size::HEADER),
-            ..*area
-        };
-        if !inline {
-            area.y += head.height + px(2.);
-            area.height -= head.height + px(2.);
-        }
-        self.strip_at(head, &ids, selection, inline);
-    }
-
-    fn strip_at(&mut self, head: Rect, ids: &[u32], selection: u32, inline: bool) {
-        let Some(selected) = ids.iter().position(|&i| i == selection) else {
-            return;
-        };
-        let px = |n: f64| (self.scale * n).round() as i32;
-        self.tabs.bounds = Some(head);
-        if inline {
-            self.tabs.inline = Some(selection);
-        }
-        let mut end = head.x + head.width - px(4.);
-        let side = px(26.);
-        let y = head.y + (head.height - side) / 2;
-        if inline {
-            for b in [
-                Button::Right(selection),
-                Button::Below(selection),
-                Button::Browser(selection),
-                Button::NewHelper(selection),
-            ] {
-                if matches!(b, Button::Browser(_)) && (!self.machines.is_local() || !desktop::browser::available()) {
-                    continue;
-                }
-                let space = if !self.documents.is_empty() {
-                    300.
-                } else if self.tabs.local && ids.len() > 1 {
-                    256.
-                } else {
-                    180.
-                };
-                if end - side < head.x + px(space) {
-                    break;
-                }
-                end -= side;
-                self.tabs.actions.push((
-                    b,
-                    Rect {
-                        x: end,
-                        y,
-                        width: side,
-                        height: side,
-                    },
-                ));
-            }
-        }
-        let mut x = head.x + px(5.);
-        let available = end - x - side - px(6.);
-        let mut ideal = 0;
-        for &key in ids {
-            ideal += preferred(&self.pane_title(key), self.scale);
-            if ideal >= available {
-                break;
-            }
-        }
-        let document_space = self.document_space(available, ids.len(), ideal);
-        let available = available - document_space;
-        let max = (available / px(94.).max(1)).max(1) as usize;
-        let count = max.min(ids.len());
-        let more = count < ids.len();
-        let skip = (selected + 1).saturating_sub(count);
-        let visible = &ids[skip..skip + count];
-        let widths = fit(
-            visible.iter().map(|&key| preferred(&self.pane_title(key), self.scale)),
-            available - if more { side } else { 0 },
-        );
-        for (&key, width) in visible.iter().zip(widths) {
-            let mut r = Rect {
-                x,
-                y,
-                width: width - px(3.),
-                height: side,
+        // What opens another stays in reach, however many there are.
+        let room = end - x - side - px(GAP);
+        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
+        let least = px(LEAST + GAP);
+        let all = ideal.iter().sum::<i32>() <= room || tabs.len() as i32 * least <= room;
+        let space = if all && done.is_empty() { room } else { room - side - px(GAP) };
+        let count = if all && tabs.len() as i32 * least <= space.max(ideal.iter().sum()) { tabs.len() } else { (space / least).max(1) as usize };
+        let front = tabs.iter().rposition(|tab| self.tab_in_front(tab)).unwrap_or(0);
+        let skip = (front + 1).saturating_sub(count);
+        let widths = fit(&ideal[skip.min(ideal.len())..(skip + count).min(ideal.len())], space);
+        for (at, tab) in tabs.into_iter().enumerate() {
+            let Some(width) = at.checked_sub(skip).and_then(|at| widths.get(at)) else {
+                strip.more.push(tab);
+                continue;
             };
-            if key == selection && !self.file_replaces_terminal() {
-                let close = px(22.);
-                r.width -= close;
-                let button = if self.parent(key).is_some() {
-                    Button::Hide(key)
-                } else {
-                    Button::Close(key)
-                };
-                self.tabs.actions.push((
-                    button,
-                    Rect {
-                        x: r.x + r.width,
-                        width: close,
-                        ..r
-                    },
-                ));
-            }
-            self.tabs.items.push((key, r));
+            let rect = Rect { x, y, width: (width - px(GAP)).max(1), height: side };
+            strip.items.push(Item { tab, rect });
             x += width;
         }
-        if more {
-            self.tabs.actions.push((
-                Button::Tool(Tool::Search),
-                Rect {
-                    x,
-                    y,
-                    width: side,
-                    height: side,
-                },
-            ));
-            x += side;
+        strip.more.extend(done.into_iter().map(|id| Tab::Panes(vec![id])));
+        if !strip.more.is_empty() {
+            strip.actions.push((Button::More, square(x)));
+            x += side + px(GAP);
         }
-        x = self.place_documents(Rect {
-            x,
-            y,
-            width: document_space,
-            height: side,
-        });
-        self.tabs.actions.push((
-            Button::NewTerminal,
-            Rect {
-                x,
-                y,
-                width: side,
-                height: side,
-            },
-        ));
+        // Nothing opens beside nothing: an empty window has its own buttons.
+        if panes {
+            strip.actions.push((Button::Add, square(x)));
+        }
+        self.tabs = strip;
     }
 
-    pub(super) fn per_pane_tabs(&mut self) {
-        if !self.tabs.local && (self.tabs.bounds.is_none() || self.popup().is_none()) {
-            return;
-        }
-        // Keep this anchor independent of focus. Moving between panes
-        // must never move a tab under the pointer.
-        if self.tabs.local
-            && let Some(first) = self.shown.first()
-            && !self.console_chats.contains(&first.id)
-            && self.focus().is_some_and(|key| self.same_workspace(first.id, key))
-            && first.header.width >= (172. * self.scale).round() as i32
-            && first.header.height >= (size::HEADER * self.scale).round() as i32
-        {
-            let mut tabs = vec![first.id];
-            tabs.extend(
-                self.strip_tabs()
-                    .into_iter()
-                    .filter(|&id| !self.shown.iter().any(|p| p.id == id)),
-            );
-            if tabs.len() > 1 {
-                self.strip_at(first.header, &tabs, first.id, true);
-            }
-        }
-        // A helper's one tab is the header on the popup itself. Keep
-        // the tab hit area clear of its child chips and action buttons.
-        self.tabs.panes = self
-            .shown
-            .iter()
-            .filter(|pane| (self.tabs.local || self.parent(pane.id).is_some()) && !self.tab_header(pane))
-            .map(|pane| {
-                let actions = self.card_buttons(pane);
-                let right = self
-                    .chips(pane, &actions)
-                    .last()
-                    .or_else(|| actions.last())
-                    .map_or(pane.header.x + pane.header.width, |(_, r)| r.x);
-                (
-                    pane.id,
-                    Rect {
-                        width: (right - pane.header.x).max(0),
-                        ..pane.header
-                    },
-                )
-            })
-            .collect();
+    /// The tabs a menu offers: those there is no room for, with their names.
+    pub fn more_tabs(&self) -> Vec<(Tab, String)> {
+        self.tabs.more.iter().map(|tab| (tab.clone(), self.tab_title(tab).into_owned())).collect()
     }
 
-    /// A tab strip is a filtered view of the host's ordered groups.
-    /// Convert the two halves of a displayed tab into a slot in that
-    /// order, before translating browser slots back to host positions.
-    pub(super) fn tab_slot(&self, drag: &Drag, (x, y): (f64, f64)) -> Option<(u32, Rect)> {
-        let head = self.tabs.bounds?;
-        if !head.contains(x, y) {
+    fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
+        match tab {
+            Tab::Panes(ids) if ids.len() > 1 => Cow::Owned(ids.iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · ")),
+            Tab::Panes(ids) => self.pane_title(ids[0]),
+            Tab::File(key) => Cow::Borrowed(self.document(*key).map_or("", |document| document.label(&self.documents))),
+        }
+    }
+
+    pub(super) fn tab_texts(&self) -> Vec<(Style, String)> {
+        let (tabs, _) = self.workspace_tabs();
+        let files = self.documents.iter().map(|document| Tab::File(document.key));
+        let titles = tabs.into_iter().map(Tab::Panes).chain(files).map(|tab| (Style::Tab, self.tab_title(&tab).into_owned()));
+        titles.chain(Bar::panel_texts()).collect()
+    }
+
+    /// Whether a tab is of what the card shows.
+    fn tab_in_front(&self, tab: &Tab) -> bool {
+        match tab {
+            Tab::Panes(ids) => !self.file_replaces_terminal() && self.selection().is_some_and(|id| ids.contains(&id)),
+            Tab::File(key) => self.document(*key).is_some_and(|document| document.active),
+        }
+    }
+
+    fn item_at(&self, x: f64, y: f64) -> Option<&Item> {
+        if self.owns(x) {
             return None;
         }
-        let px = |n: f64| (self.scale * n).round() as i32;
-        let (target, r) = self.tabs.items.iter().find_map(|&(id, r)| {
-            let extend = if Some(id) == self.displayed_tab() { px(22.) } else { 0 };
-            let hit = Rect {
-                width: r.width + extend + px(3.),
-                ..r
-            };
-            hit.contains(x, y).then_some((id, hit))
-        })?;
+        self.tabs.items.iter().find(|item| item.rect.contains(x, y))
+    }
+
+    /// The Terminal a press on a tab goes to.
+    pub fn tab_at(&self, x: f64, y: f64) -> Option<u32> {
+        match &self.item_at(x, y)?.tab {
+            Tab::Panes(ids) => Some(self.tab_choice(ids)),
+            Tab::File(_) => None,
+        }
+    }
+
+    pub(super) fn file_at(&self, x: f64, y: f64) -> Option<(u64, bool)> {
+        let item = self.item_at(x, y)?;
+        let Tab::File(key) = item.tab else { return None };
+        Some((key, self.cross(item.rect).contains(x, y)))
+    }
+
+    pub(super) fn file_tabs(&self) -> impl Iterator<Item = (u64, Rect, Rect)> {
+        self.tabs.items.iter().filter_map(|item| match item.tab {
+            Tab::File(key) => Some((key, item.rect, self.cross(item.rect))),
+            Tab::Panes(_) => None,
+        })
+    }
+
+    pub(super) fn split_button(&self) -> Option<Rect> {
+        self.tabs.actions.iter().find(|(button, _)| *button == Button::Split).map(|&(_, rect)| rect)
+    }
+
+    /// Where a tab is closed, at its end.
+    fn cross(&self, tab: Rect) -> Rect {
+        let side = self.px(20.);
+        Rect { x: tab.x + tab.width - side - self.px(4.), y: tab.y + (tab.height - side) / 2, width: side, height: side }
+    }
+
+    /// A Split is closed Pane by Pane, at the lines over them.
+    pub(super) fn tab_close_at(&self, x: f64, y: f64) -> Option<Button> {
+        let item = self.item_at(x, y)?;
+        match &item.tab {
+            Tab::Panes(ids) if ids.len() == 1 && self.cross(item.rect).contains(x, y) => Some(Button::Close(ids[0])),
+            _ => None,
+        }
+    }
+
+    pub(super) fn tab_width(&self, id: u32) -> Option<i32> {
+        self.tabs.items.iter().find(|item| matches!(&item.tab, Tab::Panes(ids) if ids.contains(&id))).map(|item| item.rect.width)
+    }
+
+    pub(super) fn tab_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {
+        let item = self.item_at(x, y)?;
+        match &item.tab {
+            Tab::Panes(ids) => {
+                let folder = self.works_in(ids[0]).map(|folder| self.abbreviate(folder)).unwrap_or_default();
+                let title = self.tab_title(&item.tab);
+                Some(if folder.is_empty() { title } else { Cow::Owned(format!("{title} · {folder}")) })
+            }
+            Tab::File(_) => self.document_tip(x, y).map(Cow::Borrowed),
+        }
+    }
+
+    /// The strip is a part of the Core's one order. Where something let go
+    /// of at a point of the strip goes in it, and the line that shows so.
+    pub(super) fn tab_slot(&self, drag: &Drag, (x, y): (f64, f64)) -> Option<(u32, Rect)> {
+        if !self.strip().contains(x, y) {
+            return None;
+        }
+        // A Helper stays with the one that opened it.
+        let mut tabs = self.tabs.items.iter().filter_map(|item| match &item.tab {
+            Tab::Panes(ids) if self.parent(ids[0]).is_none() => Some((ids[0], item.rect)),
+            _ => None,
+        });
+        let first = tabs.next()?;
+        let (target, r) = tabs.filter(|(_, r)| x >= f64::from(r.x)).last().unwrap_or(first);
         let groups = self.groups();
         let from = groups.iter().position(|(_, ids)| ids.contains(&drag.id))?;
         let to = groups.iter().position(|(_, ids)| ids.contains(&target))?;
-        if from == to || groups[from].0 != groups[to].0 {
+        if groups[from].0 != groups[to].0 {
             return None;
         }
         let after = x >= f64::from(r.x + r.width / 2);
         let mut slot = to + usize::from(after);
-        if groups[from].1.len() == 1 && from < slot {
-            slot -= 1;
+        if drag.whole || groups[from].1.len() == 1 {
+            slot -= usize::from(from < slot);
+            if slot == from {
+                return None;
+            }
         }
-        if drag.home == Some(slot) {
-            return None;
-        }
-        let side = px(2.).max(1);
-        let mark = Rect {
-            x: r.x + if after { r.width } else { 0 } - side,
-            width: side,
-            ..r
-        };
-        Some((slot as u32 + 1, mark))
+        let width = self.px(2.).max(1);
+        let gap = self.px(GAP) / 2;
+        let line = Rect { x: if after { r.x + r.width + gap } else { r.x - gap } - width / 2, width, ..r };
+        Some((slot as u32 + 1, line))
     }
 
-    pub(super) fn same_workspace(&self, a: u32, b: u32) -> bool {
-        let key = |id| self.browsers.anchor(id).unwrap_or(id);
-        let workspace = |id| self.projects.workspace(self.sidebar.helpers.root(key(id)));
-        matches!((workspace(a),workspace(b)),(Some(a),Some(b)) if a.id==b.id)
+    /// Whether an arc turns in the strip or over a Pane.
+    pub(super) fn tabs_turn(&self) -> bool {
+        let working = |id: u32| self.state(id) == State::Working;
+        self.tabs.items.iter().any(|item| matches!(&item.tab, Tab::Panes(ids) if ids.iter().any(|&id| working(id))))
     }
 
-    pub fn tab_at(&self, x: f64, y: f64) -> Option<u32> {
-        self.tabs
-            .items
-            .iter()
-            .chain(&self.tabs.panes)
-            .find_map(|&(id, r)| r.contains(x, y).then_some(id))
+    /// The icon and name of a tab, in its colors.
+    pub(super) fn tab_face(&self, ids: &[u32], r: Rect, ink: Rgb, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        // The one that asks most of the user speaks for the others.
+        let Some(&id) = ids.iter().max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id))) else { return };
+        let (icon, color) = self.icon(id, theme);
+        let mut p = Paint { marks, scale: self.scale };
+        p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., color);
+        let x = r.x + p.px(32.);
+        let title = self.tab_title(&Tab::Panes(ids.to_vec())).into_owned();
+        p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, &title, Style::Tab, Align::Start, ink);
     }
 
     pub(super) fn tab_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let Some(head) = self.tabs.bounds else { return };
         let c = &theme.chrome;
-        let scale = self.scale;
-        let px = |n: f64| (scale * n).round() as i32;
-        let mut p = Paint { marks, scale };
-        p.fill(
-            Rect {
-                y: head.y + head.height,
-                height: px(0.5).max(1),
-                ..head
-            },
-            0.,
-            c.rule,
-        );
-        for &(key, r) in &self.tabs.items {
-            let selected = Some(key) == self.displayed_tab() && !self.file_replaces_terminal();
-            let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-            if selected {
-                p.fill(
-                    Rect {
-                        width: r.width + px(22.),
-                        ..r
-                    },
-                    5.,
-                    c.focus,
-                );
-            } else if hover {
-                p.fill(r, 5., c.group);
-            }
-            let (icon, color) = if self.browsers.anchor(key).is_some() {
-                (Icon::Browser, c.secondary)
-            } else {
-                self.icon(key, theme)
-            };
-            p.icon(Rect { width: px(28.), ..r }, icon, color);
-            let ink = if selected || hover { c.label } else { c.secondary };
-            p.text(
-                Rect {
-                    x: r.x + px(27.),
-                    width: r.width - px(31.),
-                    ..r
-                },
-                &self.pane_title(key),
-                Style::Entry,
-                Align::Start,
-                ink,
-            );
+        let bounds = self.strip();
+        let line = self.px(0.5).max(1);
+        if !self.tabs.items.is_empty() {
+            marks.push(filled(Rect { y: bounds.y + bounds.height - line, height: line, ..bounds }, 0., self.scale, c.rule));
         }
-        for &(b, r) in &self.tabs.actions {
-            self.button_mark(b, r, theme, marks);
+        let pointed = self.pointer.and_then(|(x, y)| self.item_at(x, y)).map(|item| item.rect);
+        for item in &self.tabs.items {
+            let r = item.rect;
+            let front = self.tab_in_front(&item.tab);
+            let over = pointed == Some(r);
+            if front || over {
+                marks.push(filled(r, 8., self.scale, if front { c.tab } else { c.hover }));
+            }
+            let ink = if front || over { c.label } else { c.secondary };
+            let cross = self.cross(r);
+            let closes = !matches!(&item.tab, Tab::Panes(ids) if ids.len() > 1);
+            let shows = closes && (front || over);
+            // The name ends where the cross starts, whether that shows or not.
+            let face = Rect { width: cross.x - r.x + self.px(8.), ..r };
+            match &item.tab {
+                Tab::Panes(ids) => self.tab_face(ids, if closes { face } else { r }, ink, theme, marks),
+                Tab::File(key) => self.document_face(*key, face, ink, theme, marks),
+            }
+            if shows {
+                let hot = self.pointer.is_some_and(|(x, y)| cross.contains(x, y));
+                let mut p = Paint { marks, scale: self.scale };
+                if hot {
+                    p.fill(cross, 6., c.tab);
+                }
+                p.sized(cross, Icon::Close, 13., if hot { c.label } else { c.secondary });
+            }
+        }
+        for &(button, r) in &self.tabs.actions {
+            if button == Button::Sidebar && self.listed() {
+                continue;
+            }
+            let chosen = match button {
+                Button::Panel => self.panel().is_some(),
+                Button::Split => self.file_dock().is_some(),
+                _ => false,
+            };
+            self.button_mark(button, r, 16., theme, marks);
+            if chosen {
+                let mut p = Paint { marks, scale: self.scale };
+                p.sized(r, button.icon(), 16., c.label);
+            }
         }
     }
 
     pub(super) fn describe_tabs(&self, out: &mut String) {
-        self.describe_documents(out);
-        for &(key, r) in self.tabs.items.iter().chain(&self.tabs.panes) {
-            let _ = writeln!(out, "tab {key} {r} {}", self.pane_title(key));
-        }
-        if self.tabs.inline.is_none() {
-            for &(b, r) in &self.tabs.actions {
-                let _ = writeln!(out, "button {} {r}", b.name());
+        for item in &self.tabs.items {
+            let Tab::Panes(ids) = &item.tab else { continue };
+            let title = self.tab_title(&item.tab);
+            let front = if self.tab_in_front(&item.tab) { "front" } else { "back" };
+            for id in ids {
+                let _ = writeln!(out, "tab {id} {} {front} {title}", item.rect);
+            }
+            if let [id] = ids[..] {
+                let _ = writeln!(out, "button {id}.close {}", self.cross(item.rect));
             }
         }
+        self.describe_documents(out);
+        for (button, rect) in &self.tabs.actions {
+            if *button != Button::Sidebar || !self.listed() {
+                let _ = writeln!(out, "button {} {rect}", button.name());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names_leave_their_room_to_long_ones() {
+        assert_eq!(fit(&[60, 200, 200], 300), [60, 120, 120]);
+        assert_eq!(fit(&[60, 80], 300), [60, 80]);
+        assert_eq!(fit(&[100, 100, 100], 120), [40, 40, 40]);
+        assert!(fit(&[], 120).is_empty());
     }
 }
