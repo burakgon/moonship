@@ -75,6 +75,9 @@ pub enum Command {
     UseSelectionForFind = 43,
     /// Name the Terminal keys go to, in place of its title.
     RenameTerminal = 44,
+    /// Put the number of the Terminal keys go to on the pasteboard, for an
+    /// agent to address it by.
+    CopyPaneId = 82,
     /// Give keys back to the Terminal they went to before, in any Tab or
     /// Split, or forward again to the one Navigate Back left.
     NavigateBack = 45,
@@ -112,7 +115,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 66] = [
+    const ALL: [Command; 67] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -157,6 +160,7 @@ impl Command {
         Command::SecureKeyboardEntry,
         Command::UseSelectionForFind,
         Command::RenameTerminal,
+        Command::CopyPaneId,
         Command::NavigateBack,
         Command::NavigateForward,
         Command::DividerLeft,
@@ -212,7 +216,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
+            | CheckForUpdates | WhatsNew | CopyPaneId => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
@@ -349,6 +353,7 @@ pub const APP: [Menu; 7] = [
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
+            Do("Copy Pane ID", Command::CopyPaneId as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
         ],
     },
