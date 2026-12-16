@@ -363,15 +363,23 @@ impl Files {
         let first = if self.on_disk { (Draft, "Show Mine") } else { (Disk, "Compare") };
         let full = [first, (Keep, "Keep Mine"), (UseDisk, "Use the New One")];
         let short = [first, (Keep, "Mine"), (UseDisk, "New")];
-        let fits = |buttons: &[(Action, &str)]| buttons.iter().map(|(_, title)| wide(title) + p(6.)).sum::<i32>() + p(16.) <= bar.width;
-        let buttons = if fits(&full) { full } else { short };
+        // The buttons in full where that leaves room to say why they are
+        // there, else in a word each, with fewer words before them.
+        let fits = |buttons: &[(Action, &str)]| buttons.iter().map(|(_, title)| wide(title) + p(6.)).sum::<i32>() + p(196.) <= bar.width;
+        let roomy = fits(&full);
+        let buttons = if roomy { full } else { short };
         let mut end = right(bar) - p(10.);
         for (action, title) in buttons.iter().rev() {
             let r = rect(end - wide(title), bar.y + (bar.height - p(26.)) / 2, wide(title), p(26.));
             c.button(*action, r, title, Style::Tab, ch.label);
             end = r.x - p(6.);
         }
-        let says = if self.on_disk { "This is the file on disk now, read only." } else { "This file changed on disk while you were editing it." };
+        let says = match (self.on_disk, roomy) {
+            (true, true) => "This is the file on disk now, read only.",
+            (true, false) => "On disk, read only.",
+            (false, true) => "This file changed on disk while you were editing it.",
+            (false, false) => "Changed on disk.",
+        };
         let x = bar.x + p(16.);
         c.p.text(rect(x, bar.y, end - x - p(6.), bar.height), says, Style::Tab, Align::Start, ch.label);
     }
