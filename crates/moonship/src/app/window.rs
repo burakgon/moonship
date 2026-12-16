@@ -1616,12 +1616,6 @@ impl Viewer {
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
                         Command::PairPhone => self.pair_phone(view),
-                        Command::Direct => {
-                            #[cfg(target_os = "macos")]
-                            if !desktop::direct::show() {
-                                self.open_computers(view, None);
-                            }
-                        }
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::Review => {
