@@ -46,6 +46,8 @@ impl Viewer {
         match event {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
             Event::Drop { .. } => return true,
+            // Copy is a field's while one is typed in, else the Terminal's.
+            Event::Copy if !card.typing() => return false,
             Event::Copy => {
                 if let Some(text) = card.selected() {
                     let _ = view.set_pasteboard_text(text);
@@ -75,6 +77,9 @@ impl Viewer {
         }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         let Answer { writes, then } = card.input(view, event, &now, self.size, self.glyphs.scale);
+        if let Event::Mouse(mouse) = event {
+            self.pointer = card.pointer(&now, self.size, self.glyphs.scale, mouse.x, mouse.y);
+        }
         view.request_frame();
         for (name, value) in writes {
             if self.write_setting(view, name, &value).is_err() {
