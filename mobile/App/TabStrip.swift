@@ -5,14 +5,17 @@ import SwiftUI
 enum AgentName {
     static func title(_ program: String) -> String {
         switch program {
-        case "claude": "Claude Code"
+        case "claude", "claude-code": "Claude Code"
         case "codex": "Codex"
         case "opencode": "OpenCode"
         case "pi": "Pi"
-        case "agy": "Antigravity"
+        case "agy", "antigravity": "Antigravity"
         default: program
         }
     }
+    /// The agent in a tab, by the name it tells of itself: a chat's program
+    /// is Moonship's own.
+    static func title(_ facts: Facts) -> String { title(facts.app.isEmpty ? facts.program : facts.app) }
     static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
     /// The name a chat knows an agent by: Antigravity's program is agy.
     static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }
@@ -42,7 +45,7 @@ extension Computer {
 }
 
 /// The strip of tabs under the title, as the desktop's: an icon that says
-/// what goes on there, the name, and "+" at its end.
+/// what goes on there, and the name. "+" stays at its end while it scrolls.
 struct TabStrip: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
@@ -94,17 +97,20 @@ struct TabStrip: View {
                     HStack(spacing: 4) {
                         ForEach(tabs) { tab($0).id($0.id) }
                         ForEach(files) { fileTab($0).id($0.id) }
-                        if host.online { newTab }
                     }
                     .padding(.horizontal, 10)
                 }
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                 .scrollEdgeEffectHidden(true, for: .all)
                 .accessibilityIdentifier("workspace-tabs")
-                .onChange(of: host.selected, initial: true) { _, id in
-                    if let id, let tab = tabs.first(where: { $0.target == id }) { reader.scrollTo(tab.id) }
+                // The tab in front, also when it joins the strip after it is chosen.
+                .onChange(of: tabs.first { $0.target == host.selected }?.id, initial: true) { _, id in
+                    // In the middle: its width changes with what goes on there.
+                    if let id { reader.scrollTo(id, anchor: .center) }
                 }
             }
+            // Always in sight, however many tabs there are.
+            if host.online { newTab.padding(.trailing, 4) }
         }
         .frame(height: 44)
     }
@@ -182,14 +188,24 @@ struct TabStrip: View {
                 Button("Terminal", systemImage: "apple.terminal") { fleet.newTerminal(on: host) }
                 if host.profile.mode == .moonship {
                     ForEach(host.installedAgents, id: \.self) { agent in
-                        Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
-                        // Where the computer can, the same agent as a chat too.
+                        // Where the computer can talk with it, as a chat first.
                         if host.canChat(agent) {
-                            Button(
-                                "\(AgentName.title(agent)) as a Chat", systemImage: "bubble.left.and.text.bubble.right"
-                            ) {
+                            Button {
                                 host.openAgent("chat:" + AgentName.chatName(agent))
+                            } label: {
+                                Text(verbatim: AgentName.title(agent))
+                                Text("Chat")
+                                Image(systemName: ConversationForm.chat.symbol)
                             }
+                            Button {
+                                host.openAgent(agent)
+                            } label: {
+                                Text(verbatim: AgentName.title(agent))
+                                Text("Terminal")
+                                Image(systemName: "sparkle")
+                            }
+                        } else {
+                            Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
                         }
                     }
                     Divider()
@@ -217,6 +233,8 @@ struct TabIcon: View {
         Group {
             if state != .quiet {
                 WorkspaceSignal(state: state, size: 16)
+            } else if host.layout.chats[id] != nil {
+                Image(systemName: "bubble.left").font(.system(size: 13))
             } else if !facts.status.isEmpty || facts.conversation {
                 Image(systemName: "sparkle").font(.system(size: 13))
             } else {

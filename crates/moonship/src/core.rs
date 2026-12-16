@@ -479,6 +479,14 @@ impl Core {
         let Some((_, pid, session, folder)) = found else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
+        // Its program ends for this: never in the middle of its work, nor
+        // over what it asks.
+        let status = self.terminals.get(&id).and_then(|t| agent(id, t, &self.layout)).map(|agent| agent.status).unwrap_or_default();
+        match status.as_str() {
+            "working" => return Reply::Failed { reason: "Claude Code is working: stop it first.".into() },
+            "blocked" => return Reply::Failed { reason: "Claude Code asks something: answer it first.".into() },
+            _ => {}
+        }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
         let argv: Vec<String> = [exe.as_str(), "chat", "--agent", "claude", "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
