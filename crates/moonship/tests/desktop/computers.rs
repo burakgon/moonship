@@ -36,8 +36,8 @@ fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
     app.ask(&format!("commit {text}"));
     let (host, other) = if computer == "local" { (&pair.here, &pair.there) } else { (&pair.there, &pair.here) };
     until(|| host.ok(&["read", id]).contains(text));
-    for id in ["1", "2"] {
-        assert!(!other.ok(&["read", id]).contains(text), "{text} reached the other computer");
+    for id in other.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")) {
+        assert!(!other.ok(&["read", id.trim()]).contains(text), "{text} reached the other computer");
     }
 }
 
@@ -196,4 +196,147 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
     let text = pair.there.ok(&["read", "1"]);
     assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
+}
+
+#[test]
+fn a_computer_nobody_asked_for_is_not_dialed_and_its_heading_connects_to_it_alone() {
+    let pair = Pair::new();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    pair.here.ok(&["bridge", "add", "spare", "different"]);
+    terminal_in(&pair.here, "Orbit", "Shell");
+    let path = pair.there.0.join("Atlas");
+    std::fs::create_dir_all(&path).unwrap();
+    pair.there.ok(&["projects", "add", path.to_str().unwrap()]);
+    let dialed = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| offline(&mut app) && app.row("local.Orbit").is_some());
+    // To look at its menu is not to ask for it.
+    assert_eq!(app.menu_of("computer spare"), ["Connect", "Computer Settings…"]);
+    send_key(&mut app, 0x35, 0);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(dialed(), 1);
+    app.click("computer studio");
+    until(|| !offline(&mut app) && app.row("studio.Atlas").is_some());
+    see(&mut app, "active-computer studio ");
+    assert_eq!(dialed(), 2);
+    assert!(pair.here.ok(&["bridge", "status", "spare"]).contains("offline"));
+    // To look at it opens nothing on it.
+    assert!(!pair.there.ok(&["layout"]).contains("tab "));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
+}
+
+#[test]
+fn the_list_put_away_comes_back_while_the_computer_in_front_is_lost() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    app.ask("command 26"); // Sidebar
+    until(|| rows(&mut app).is_empty());
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.scene().contains("bridge studio 0 0 0 0 offline"));
+    app.click("button sidebar");
+    until(|| offline(&mut app) && app.row("local.Orbit").is_some());
+    app.click("workspace local.Orbit");
+    works_in(&mut app, &pair, "local.Orbit", "1", "still-local");
+}
+
+#[test]
+fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Orbit", "Shell");
+    std::fs::create_dir(pair.here.0.join("Atlas")).unwrap();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    assert!(app.row("local.Orbit").is_none());
+    app.right_click("computer local");
+    app.choose("Open Folder…");
+    see(&mut app, "folders local ");
+    app.pick("Atlas");
+    until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
+    app.click("button pick-done");
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    assert_terminal_folder(&pair.here, "1", "Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there-again");
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
+}
+
+#[test]
+fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    pair.here.ok(&["shutdown"]);
+    until(|| app.row("local.Orbit").is_none());
+    app.click("computer-new local");
+    until(|| app.scene().contains("new-workspace card ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
+    send_key(&mut app, 0x35, 0);
+    app.click("workspace local.Orbit");
+    see(&mut app, "active-computer local ");
+    until(|| pair.here.ok(&["layout"]).matches("tab ").count() == 1);
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
+#[test]
+fn the_first_keys_after_a_row_of_another_computer_wait_for_its_screen() {
+    let pair = Pair::new();
+    for host in [&pair.here, &pair.there] {
+        std::fs::create_dir(host.0.join("Orbit")).unwrap();
+        let out = host.command(&["open", "--", "sh", "-c", "stty raw -echo; echo ready; exec cat"]).current_dir(host.0.join("Orbit")).output().unwrap();
+        assert!(out.status.success());
+        until(|| host.ok(&["read", "1"]).contains("ready"));
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    until(|| app.row("studio.Orbit").is_some());
+    // Stop just the stand-in's transport, so that the row is in front
+    // before its first screen. A real round trip can take much longer.
+    let paused = pause_bridge(&pair);
+    app.click("workspace studio.Orbit");
+    see(&mut app, "bridge studio 0 0 0 0 syncing");
+    app.ask("commit first-");
+    app.ask("commit İkinci");
+    drop(paused);
+    until(|| pair.there.ok(&["read", "1"]).contains("first-İkinci"));
+    app.ask("commit -last");
+    until(|| pair.there.ok(&["read", "1"]).contains("first-İkinci-last"));
+    assert_eq!(pair.there.ok(&["read", "1"]).matches("first-").count(), 1);
+    assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
+}
+
+#[test]
+fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back() {
+    let pair = Pair::new();
+    github_fixture(&pair.there);
+    let commit = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "First"];
+    let out = Command::new("git").args(commit).current_dir(pair.there.0.join("Orbit")).env("HOME", &pair.there.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    terminal_in(&pair.here, "Atlas", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front) && app.row("local.Atlas").is_some());
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| offline(&mut app));
+    let says = |app: &mut App, what: &str| app.scene().lines().any(|line| line.starts_with(what) && line.ends_with(" studio is not connected."));
+    let off = |app: &mut App| app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off"));
+    for way in ["command 81", "button new-workspace"] {
+        if way.starts_with("command") { app.ask(way); } else { app.click(way); }
+        see(&mut app, "new-workspace card ");
+        assert!(says(&mut app, "new-note ") && off(&mut app), "{}", app.scene());
+        send_key(&mut app, 0x35, 0);
+        assert!(!app.scene().contains("new-workspace card "));
+    }
+    app.ask("command 81");
+    app.ask("commit Fix the paste");
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("new-workspace card "), "{}", app.scene());
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| !off(&mut app) && app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
+    send_key(&mut app, 0x24, 0);
+    until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }

@@ -420,3 +420,25 @@ fn a_small_window_shows_the_whole_card() {
         app.ask(ESCAPE);
     }
 }
+
+#[test]
+fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let rows = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("workspace ")).count();
+    let before = rows(&mut app);
+    new_card(&mut app);
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask(RETURN);
+    until(|| host.0.join("told").exists());
+    assert_eq!(std::path::Path::new(std::fs::read_to_string(host.0.join("told")).unwrap().trim()), host.0.join("Orbit").canonicalize().unwrap());
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    assert_eq!(rows(&mut app), before, "{}", app.scene());
+    // With words it is something of its own, in the same folder.
+    new_card(&mut app);
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask("commit Read the docs");
+    app.ask(RETURN);
+    until(|| app.row("local.Read_the_docs").is_some_and(|row| row.front));
+    assert_eq!(rows(&mut app), before + 1, "{}", app.scene());
+}

@@ -259,19 +259,26 @@ impl Bar {
             return None;
         }
         // A Helper stays with the one that opened it.
-        let mut tabs = self.tabs.items.iter().filter_map(|item| match &item.tab {
+        let tabs: Vec<_> = self.tabs.items.iter().filter_map(|item| match &item.tab {
             Tab::Panes(ids) if self.parent(ids[0]).is_none() => Some((ids[0], item.rect)),
             _ => None,
-        });
-        let first = tabs.next()?;
-        let (target, r) = tabs.filter(|(_, r)| x >= f64::from(r.x)).next_back().unwrap_or(first);
+        }).collect();
         let groups = self.groups();
-        let from = groups.iter().position(|(_, ids)| ids.contains(&drag.id))?;
-        let to = groups.iter().position(|(_, ids)| ids.contains(&target))?;
-        if groups[from].0 != groups[to].0 {
-            return None;
-        }
-        let after = x >= f64::from(r.x + r.width / 2);
+        let place = |id: u32| groups.iter().position(|(_, ids)| ids.contains(&id));
+        let from = place(drag.id)?;
+        let over = tabs.iter().rfind(|(_, r)| x >= f64::from(r.x)).or(tabs.first())?;
+        let mut after = x >= f64::from(over.1.x + over.1.width / 2);
+        // Pinned ones stay before the others: over one of those it goes as
+        // near as it may.
+        let pinned = groups[from].0;
+        let alike = |(id, _): &&(u32, Rect)| place(*id).is_some_and(|at| groups[at].0 == pinned);
+        let (target, r) = if alike(&over) {
+            *over
+        } else {
+            after = pinned;
+            *if pinned { tabs.iter().rfind(alike) } else { tabs.iter().find(alike) }?
+        };
+        let to = place(target)?;
         let mut slot = to + usize::from(after);
         if drag.whole || groups[from].1.len() == 1 {
             slot -= usize::from(from < slot);

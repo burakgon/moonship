@@ -700,6 +700,11 @@ impl Bar {
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
     }
 
+    /// Where a button of the strip is.
+    pub fn place_of(&self, button: Button) -> Option<Rect> {
+        self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
+    }
+
     /// Where a Pane of a Split is closed, at the end of the line over it.
     fn pane_close(&self, shown: &Shown) -> Option<Rect> {
         let side = self.px(20.);
@@ -1761,6 +1766,8 @@ impl Bar {
         if self.narrow() && self.peeking {
             let rect = Rect { x: 0, y: 0, width: self.side(), height: self.size.1 as i32 };
             let soft = self.px(24.) as u16;
+            let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
+            marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
             marks.push(Mark::Shadow { x: 0, y: 0, width: rect.width as u16, height: rect.height as u16, radius: 0, soft, color: [0, 0, 0, 0x60] });
             marks.push(filled(rect, 0., self.scale, tint(c.window, 255)));
             self.list_marks(theme, &mut marks);
