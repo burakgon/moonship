@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** Pictures of the real screens with the sample host (`sample` in run.py),
@@ -126,7 +128,6 @@ internal class ShotsTest : ProjectClient() {
         press("next-step")
         waitFor("commit sheet") { (fleet.panel as? ReviewPage)?.desk?.committing != null }
         ui.onNodeWithTag("commit-message").performTextInput("Wait for the server in the retry test")
-        click("commit-file-CHANGELOG.md")
         Thread.sleep(700)
         capture("commit-$theme")
         press("commit-confirm")
@@ -150,6 +151,34 @@ internal class ShotsTest : ProjectClient() {
         waitFor("delete question") { (fleet.panel as? DeleteWorkspace)?.preview != null }
         Thread.sleep(600)
         capture("delete-$theme")
+    }
+
+    /** A computer that takes chosen files commits only those and leaves the rest as it was. */
+    @Test fun commitChosenFiles() {
+        home()
+        val id = open("Flaky test")
+        waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
+        press("workspace-changes")
+        waitFor("files", 20_000) { (fleet.panel as? ReviewPage)?.desk?.counts?.size?.let { it >= 2 } == true }
+        press("next-step")
+        waitFor("commit sheet") { (fleet.panel as? ReviewPage)?.desk?.committing != null }
+        val choice = ui.runOnUiThread { (fleet.panel as ReviewPage).desk.committing!! }
+        assumeTrue("This computer commits only what is staged", choice.choosable)
+        ui.onNodeWithTag("commit-message").performTextInput("Wait for the server in the retry test")
+        click("commit-file-CHANGELOG.md")
+        Thread.sleep(500)
+        capture("commit-chosen-$theme")
+        press("commit-confirm")
+        waitFor("committed one file", 20_000) {
+            val desk = (fleet.panel as? ReviewPage)?.desk
+            desk?.committing == null && desk?.working == null && desk?.status?.files == 1 && (desk.status?.ahead ?: 0) >= 1
+        }
+        val left = ui.runOnUiThread { (fleet.panel as ReviewPage).repo?.changes?.map { it.path } }
+        assertEquals(listOf("CHANGELOG.md"), left)
+        Thread.sleep(800)
+        // No read begun before the commit answers after it.
+        assertEquals(1, ui.runOnUiThread { (fleet.panel as ReviewPage).desk.status?.files })
+        capture("committed-chosen-$theme")
     }
 
     @Test fun pullRequest() {

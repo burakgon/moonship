@@ -5,6 +5,8 @@ enum class AgentProgram(val command: String, val label: String) {
     Antigravity("agy", "Antigravity");
 
     val hook get() = this == Claude || this == Codex
+    /** Opens as an agent tab of its own: Antigravity only starts a workspace with a task. */
+    val tab get() = this != Antigravity
     internal fun accepts(id: String) = when (this) {
         OpenCode -> OPEN_CODE.matches(id)
         Antigravity -> false

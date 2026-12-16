@@ -12,7 +12,25 @@ data class ShipStatus(
     val files: Int, val added: Int, val removed: Int, val linesComplete: Boolean,
     val ahead: Int, val published: Boolean, val remote: String, val target: String, val repo: String,
     val refresh: Boolean, val checked: Boolean, val pr: PullRequest?, val next: String, val reason: String,
+    /** Each changed file once with its lines, where the computer tells them (since 0.17). */
+    val changes: List<ShipFile>? = null,
+    /** This branch's own commits since its base, where the computer tells them (since 0.17). */
+    val commits: OwnCommits? = null,
 )
+
+/** [added] and [removed] are null where the computer could not count a file's lines. */
+data class ShipFile(
+    val path: String, val from: String, val status: Char, val staged: Boolean, val unstaged: Boolean,
+    val added: Int?, val removed: Int?,
+)
+
+data class OwnCommit(val key: String, val subject: String, val time: Long) {
+    /** The same commit's key as a review's history gives it. */
+    val reviewKey: String get() = ByteArray(32) { key.substring(it * 2, it * 2 + 2).toInt(16).toByte() }.base64()
+}
+
+/** [more] says there are older ones than [list] holds. */
+data class OwnCommits(val key: String, val list: List<OwnCommit>, val more: Boolean, val added: Int, val removed: Int)
 
 class PushPreview internal constructor(
     val workspace: String, internal val key: String, val branch: String, val head: String, val remote: String,
@@ -131,5 +149,32 @@ private fun JSONObject.ship(workspace: String): ShipStatus {
         workspace, text("branch"), text("head"), text("base"), count("files"), count("added"), count("removed"),
         flag("linesComplete"), count("ahead"), flag("published"), text("remote"), text("target"), text("repo"),
         flag("refresh"), flag("checked"), pr, next, text("reason").take(1024),
+        if (has("changes") && !isNull("changes")) shipFiles(getJSONArray("changes")) else null,
+        if (has("commits") && !isNull("commits")) getJSONObject("commits").own() else null,
     )
+}
+
+private fun JSONObject.lines(name: String) = if (!has(name) || isNull(name)) null else count(name)
+
+private fun shipFiles(rows: JSONArray): List<ShipFile> {
+    verify(rows.length() <= 10_000, Failure.Overflow)
+    return List(rows.length()) { i ->
+        val row = rows.get(i) as? JSONObject ?: throw LinkException(Failure.Invalid)
+        val path = row.text("path").also { verify(it.safeLabel(4096)) }
+        val status = row.text("status").singleOrNull() ?: throw LinkException(Failure.Invalid)
+        ShipFile(path, row.optString("from", "").take(4096), status, row.flag("staged"), row.flag("unstaged"),
+            row.lines("added"), row.lines("removed"))
+    }
+}
+
+private fun String.key() = also { verify(length == 64 && all { it in '0'..'9' || it in 'a'..'f' }) }
+
+private fun JSONObject.own(): OwnCommits {
+    val rows = getJSONArray("list")
+    verify(rows.length() <= 10_000, Failure.Overflow)
+    val list = List(rows.length()) { i ->
+        val row = rows.get(i) as? JSONObject ?: throw LinkException(Failure.Invalid)
+        OwnCommit(row.text("key").key(), row.text("subject").take(2048), row.number("time"))
+    }
+    return OwnCommits(text("key").key(), list, flag("more"), count("added"), count("removed"))
 }

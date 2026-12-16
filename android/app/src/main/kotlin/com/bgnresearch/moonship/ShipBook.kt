@@ -41,7 +41,8 @@ internal class ShipBook(private val host: Computer) {
             try {
                 val api = Shipping(host::request)
                 val local = api.status(workspace)
-                if (host.bridge !== bridge) return@launch
+                // A read that began before a commit or push must not answer after it.
+                if (host.bridge !== bridge || reading[workspace] != ticket) return@launch
                 if (local == null) {
                     supported = false
                     return@launch
@@ -51,7 +52,8 @@ internal class ShipBook(private val host: Computer) {
                 // What GitHub said stays while Git tells the same: same tip, files and commits.
                 val same = before != null && before.checked && before.head == local.head && before.branch == local.branch &&
                     before.files == local.files && before.ahead == local.ahead && before.published == local.published
-                answers[workspace] = if (same) before!!.copy(added = local.added, removed = local.removed) else local
+                answers[workspace] = if (same) before!!.copy(added = local.added, removed = local.removed,
+                    changes = local.changes, commits = local.commits) else local
                 val now = android.os.SystemClock.elapsedRealtime()
                 val stale = now - (checkedAt[workspace] ?: Long.MIN_VALUE / 2) > 60_000
                 if (local.refresh && (force || github && stale || before?.checked == true && !same)) {

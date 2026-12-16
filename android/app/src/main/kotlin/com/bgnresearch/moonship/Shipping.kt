@@ -83,16 +83,32 @@ internal class ShipDesk(private val page: ReviewPage) {
     fun details(files: List<ChangedFile>) {
         val repo = page.repo ?: return
         page.scope.launch {
+            val ship = status
+            val own = ship?.commits
             try {
-                val history = page.api().history()
-                val ship = status
-                val count = sinceBase(history.commits.map { it.short }, history.branches.map { it.name to it.short },
-                    ship?.base?.ifEmpty { null } ?: "main", ship?.ahead, ship?.published ?: false)
-                commits = history.commits.take(count.coerceAtMost(50))
+                commits = if (own != null && own.list.isEmpty()) emptyList() else {
+                    val history = page.api().history()
+                    if (own != null) {
+                        // The computer names this branch's own commits; the history opens them.
+                        val byKey = history.commits.associateBy { it.key }
+                        own.list.mapNotNull { byKey[it.reviewKey] }.take(50)
+                    } else {
+                        val count = sinceBase(history.commits.map { it.short }, history.branches.map { it.name to it.short },
+                            ship?.base?.ifEmpty { null } ?: "main", ship?.ahead, ship?.published ?: false)
+                        history.commits.take(count.coerceAtMost(50))
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 commits = emptyList()
+            }
+            val rows = ship?.changes
+            if (rows != null) {
+                // Lines per file as the computer counted them, no patch read for it.
+                counts.clear()
+                for (row in rows) if (row.added != null && row.removed != null) counts[row.path] = row.added!! to row.removed!!
+                return@launch
             }
             for (file in files.take(25)) {
                 if (page.repo !== repo) return@launch

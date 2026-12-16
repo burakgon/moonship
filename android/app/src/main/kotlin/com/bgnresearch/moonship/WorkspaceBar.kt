@@ -275,7 +275,7 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
         if (host.profile.isBridge && session != null) {
             val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
             for (command in names) {
-                val program = AgentProgram.named(command) ?: continue
+                val program = AgentProgram.named(command)?.takeIf { it.tab } ?: continue
                 DropdownMenuItem(text = { Text(program.label) }, leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
                     modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
             }
