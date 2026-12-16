@@ -65,6 +65,16 @@ pub trait Driver {
     fn rest(&mut self) -> bool {
         false
     }
+    /// The agent's own program, to go on in the Terminal: its process here
+    /// is ended first, and proven gone.
+    fn terminal(&mut self) -> Result<std::process::Command, String> {
+        Err("This agent cannot go on as a Terminal.".into())
+    }
+    /// Back from the Terminal: what was said there since the message with
+    /// key `after`, as items.
+    fn back(&mut self, _after: Option<&str>) -> Vec<J> {
+        Vec::new()
+    }
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

@@ -106,6 +106,10 @@ pub struct Host {
     exe: Option<(PathBuf, u64)>,
     /// What keeps the computer from sleeping while a turn runs.
     awake: Option<std::process::Child>,
+    /// The Terminal's own mode, kept while the chat reads its keys.
+    raw: Option<sys::RawMode>,
+    /// While the form is Terminal: the agent's own program, in front.
+    front: Option<std::process::Child>,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -114,7 +118,8 @@ fn identity(path: &Path) -> Option<u64> {
 }
 
 impl Host {
-    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, interactive: bool) -> Result<Host, String> {
+    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
+        let interactive = raw.is_some();
         let kq = Kqueue::new().map_err(|e| e.to_string())?;
         kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         if interactive {
@@ -138,6 +143,8 @@ impl Host {
             rested: false,
             exe,
             awake: None,
+            raw,
+            front: None,
         })
     }
 
@@ -152,7 +159,11 @@ impl Host {
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
                 let fd = event.ident as RawFd;
-                if fd == self.listener.as_raw_fd() {
+                if event.filter == sys::EVFILT_PROC {
+                    if self.front.as_ref().is_some_and(|f| f.id() as usize == event.ident) {
+                        self.come_back();
+                    }
+                } else if fd == self.listener.as_raw_fd() {
                     self.accept();
                 } else if fd == 0 && self.interactive && event.filter == sys::EVFILT_READ {
                     self.keys();
@@ -180,6 +191,80 @@ impl Host {
                 self.replace_if_updated();
             }
         }
+    }
+
+    /// Changes the form: the agent's own program in the Terminal, or the
+    /// chat; only while nothing runs.
+    fn form(&mut self, request: &J) -> String {
+        let key = request.str("key").unwrap_or_default();
+        let result = match request.str("form") {
+            Some("terminal") => self.go_to_terminal(),
+            Some("chat") => {
+                self.come_back();
+                Ok(())
+            }
+            _ => Err("Chat or terminal.".to_owned()),
+        };
+        match result {
+            Ok(()) => J::obj().with("re", key).with("ok", true),
+            Err(why) => J::obj().with("re", key).with("error", why),
+        }
+        .text()
+    }
+
+    /// The agent goes on as its own program in the Terminal, from where
+    /// the chat is: the chat's agent is proven gone first. The program
+    /// still serves windows and phones meanwhile.
+    fn go_to_terminal(&mut self) -> Result<(), String> {
+        if self.front.is_some() {
+            return Ok(());
+        }
+        if self.talk.working() {
+            return Err("It works now: stop it first.".into());
+        }
+        let mut command = self.driver.terminal()?;
+        self.settle();
+        if self.raw.is_some() {
+            let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        }
+        self.raw = None;
+        self.show.items(vec![J::obj().with("id", "to-terminal").with("kind", "note").with("tone", "plain").with("text", "It goes on here as its own program; a window or a phone can bring the chat back.")]);
+        self.show.pause(true);
+        let child = sys::in_front(&mut command).map_err(|e| format!("It did not start ({e})."))?;
+        let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
+        self.front = Some(child);
+        self.talk.apply(super::drive::Event::State(J::obj().with("form", "terminal")), self.driver.as_mut());
+        self.settle();
+        Ok(())
+    }
+
+    /// Back to the chat: the Terminal's program is ended the same way, the
+    /// Terminal taken back, and what was said there read in.
+    fn come_back(&mut self) {
+        let Some(mut child) = self.front.take() else { return };
+        let group = child.id() as sys::Pid;
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = sys::signal_group(group, sys::SIGTERM);
+            let until = Instant::now() + super::drive::process::GRACE;
+            while Instant::now() < until && child.try_wait().ok().flatten().is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = sys::signal_group(group, sys::SIGKILL);
+            let _ = child.wait();
+        }
+        let _ = sys::foreground(0, sys::own_group());
+        if self.interactive || sys::window_size(0).is_ok() {
+            self.raw = sys::RawMode::editor(0).ok();
+            if self.raw.is_some() {
+                self.interactive = true;
+                let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0);
+            }
+        }
+        self.show.pause(false);
+        let items = self.driver.back(self.talk.last_key().as_deref());
+        self.talk.import(items);
+        self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+        self.settle();
     }
 
     /// Quiet, and the app was updated meanwhile: the program goes on as the
@@ -237,13 +322,15 @@ impl Host {
         self.awake = command.spawn().ok();
     }
 
-    /// Waits on the descriptors the driver has now.
+    /// Waits on the descriptors the driver has now. A new agent's pipes
+    /// may have the numbers its last one had, whose closing took them off
+    /// the queue: each is added again every round, which costs nothing.
     fn watch_driver(&mut self) {
         let fds = self.driver.fds();
         for &fd in self.watched.iter().filter(|fd| !fds.contains(fd)) {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
         }
-        for &fd in fds.iter().filter(|fd| !self.watched.contains(fd)) {
+        for &fd in &fds {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
         }
         self.watched = fds;
@@ -363,7 +450,11 @@ impl Host {
                 continue;
             };
             if ready {
-                let answer = self.talk.request(&who, &value, self.driver.as_mut());
+                let answer = if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
+                    self.form(&value)
+                } else {
+                    self.talk.request(&who, &value, self.driver.as_mut())
+                };
                 // What the request changed goes first, then its answer.
                 self.settle();
                 if let Some(client) = self.clients.get_mut(&fd) {
@@ -456,6 +547,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.come_back();
         self.awake(false);
         self.driver.end();
         let _ = std::fs::remove_file(&self.path);

@@ -93,6 +93,8 @@ pub struct Claude {
     /// Begin under the session's id however Claude's files look.
     fresh: bool,
     limit_until: Option<f64>,
+    /// The agent of the Terminal this chat took over from, to be gone first.
+    after: Option<crate::sys::Pid>,
     /// Claude runs work in the background: a command or a sub-agent.
     background: bool,
 }
@@ -136,8 +138,14 @@ impl Claude {
             tried_fresh: false,
             fresh: false,
             limit_until: None,
+            after: None,
             background: false,
         }
+    }
+
+    /// Starts the agent only once process `pid` is gone.
+    pub fn after(&mut self, pid: Option<i32>) {
+        self.after = pid;
     }
 
     /// What every chat with Claude can do.
@@ -149,6 +157,17 @@ impl Claude {
     pub fn start(&mut self) -> Result<(), String> {
         if self.process.is_some() {
             return Ok(());
+        }
+        // One conversation, at most one agent: the Terminal's goes first.
+        if let Some(pid) = self.after {
+            let until = Instant::now() + Duration::from_secs(10);
+            while crate::sys::process(pid).is_some() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if crate::sys::process(pid).is_some() {
+                return Err("Claude Code still runs in the Terminal this chat came from.".into());
+            }
+            self.after = None;
         }
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
         // Claude keeps its transcript once a message went: from then on it
@@ -835,7 +854,7 @@ impl Claude {
         for (_, ask) in std::mem::take(&mut self.asks) {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
-        let unconfirmed: Vec<String> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(_, (item, _))| item).collect();
+        let unconfirmed: Vec<(String, String)> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(uuid, (item, _))| (uuid, item)).collect();
         if last.contains("No conversation found") && !self.tried_fresh {
             // A resume that found no transcript: begin again under the same
             // id, and say that what came before is not known to Claude.
@@ -845,13 +864,13 @@ impl Claude {
             let held = std::mem::take(&mut self.held);
             if self.start().is_ok() {
                 self.held = held;
-                for item in unconfirmed {
-                    self.sent.insert(item.clone(), (item, false));
+                for (uuid, item) in unconfirmed {
+                    self.sent.insert(uuid, (item, false));
                 }
                 return;
             }
         }
-        for item in unconfirmed {
+        for (_, item) in unconfirmed {
             self.events.push(Event::Unsure(item));
         }
         self.held.clear();
@@ -1123,6 +1142,32 @@ impl Driver for Claude {
         self.working || self.background || (self.process.is_some() && !self.ready)
     }
 
+    fn terminal(&mut self) -> Result<std::process::Command, String> {
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        // Only once this agent is proven gone does the other start.
+        if let Some(mut process) = self.process.take() {
+            process.rest();
+        }
+        self.ready = false;
+        let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
+        let mut command = crate::agents::command(&path);
+        match transcript(&self.session) {
+            Some(_) => command.args(["--resume", &self.session]),
+            None => command.args(["--session-id", &self.session]),
+        };
+        if let Some(model) = &self.model {
+            command.args(["--model", model]);
+        }
+        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
+        Ok(command)
+    }
+
+    fn back(&mut self, after: Option<&str>) -> Vec<J> {
+        said_since(&self.session, after.map(uuid_of).as_deref(), &self.folder)
+    }
+
     fn rest(&mut self) -> bool {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
@@ -1321,6 +1366,115 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
     Some((items, finished.then_some("done")))
 }
 
+/// What was said in `session` after the turn of the message with uuid
+/// `after`, or all of it: each message of the person, its turn and what
+/// Claude said and did in it, as items. For a conversation that went on
+/// in a Terminal, or began there.
+pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
+    let Some(text) = transcript(session).and_then(|p| std::fs::read_to_string(p).ok()) else { return Vec::new() };
+    let mut items: Vec<J> = Vec::new();
+    let mut skipping = after.is_some();
+    let mut turn: Option<(usize, f64, f64, bool)> = None;
+    let mut steps: HashMap<String, usize> = HashMap::new();
+    let close = |items: &mut Vec<J>, turn: &mut Option<(usize, f64, f64, bool)>| {
+        if let Some((at, began, last, finished)) = turn.take() {
+            items[at].set("end", if finished { "done" } else { "unknown" });
+            if finished {
+                items[at].set("ms", (last - began).max(0.0));
+            }
+        }
+    };
+    for entry in text.lines().filter_map(J::parse) {
+        let message = entry.get("message").cloned().unwrap_or_default();
+        let when = entry.str("timestamp").and_then(iso_ms).unwrap_or(0.0);
+        match entry.str("type") {
+            Some("user") => {
+                let words = match message.get("content") {
+                    Some(J::Str(t)) => Some(t.clone()),
+                    Some(J::Arr(blocks)) if !blocks.iter().any(|b| b.str("type") == Some("tool_result")) => {
+                        Some(blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"))
+                    }
+                    _ => None,
+                };
+                let person = words.as_ref().is_some_and(|w| !w.trim().is_empty() && !w.starts_with('<') && !w.starts_with("[Request interrupted")) && !entry.flag("isMeta");
+                if skipping {
+                    if entry.str("uuid") == after {
+                        skipping = false;
+                        // What follows in that turn is known already.
+                        turn = None;
+                        steps.clear();
+                    }
+                    continue;
+                }
+                if person {
+                    close(&mut items, &mut turn);
+                    let uuid = entry.str("uuid").unwrap_or_default();
+                    items.push(J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words.unwrap_or_default()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal"));
+                    turn = Some((items.len(), when, when, false));
+                    items.push(J::obj().with("id", format!("t-{uuid}")).with("kind", "turn").with("began", when));
+                    continue;
+                }
+                for result in message.arr("content").iter().filter(|b| b.str("type") == Some("tool_result")) {
+                    if let Some(&at) = steps.get(result.str("tool_use_id").unwrap_or_default()) {
+                        items[at].set("state", if result.flag("is_error") { "failed" } else { "done" });
+                    }
+                }
+            }
+            Some("assistant") if !skipping => {
+                let Some((at, _, _, _)) = turn else { continue };
+                let tid = items[at].str("id").unwrap_or_default().to_owned();
+                let id = message.str("id").unwrap_or_default().to_owned();
+                for (k, block) in message.arr("content").iter().enumerate() {
+                    match block.str("type") {
+                        Some(kind @ ("text" | "thinking")) => {
+                            let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
+                            if !words.trim().is_empty() {
+                                let kind = if kind == "text" { "text" } else { "thought" };
+                                items.push(J::obj().with("id", format!("{id}.r{k}")).with("kind", kind).with("turn", tid.as_str()).with("text", words));
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = block.str("name").unwrap_or_default();
+                            if matches!(name, "AskUserQuestion" | "ExitPlanMode" | "TodoWrite") {
+                                continue;
+                            }
+                            let input = block.get("input").cloned().unwrap_or_default();
+                            let (verb, _, done, what) = describe(name, &input, folder);
+                            steps.insert(block.str("id").unwrap_or_default().to_owned(), items.len());
+                            items.push(J::obj().with("id", block.str("id").unwrap_or_default()).with("kind", "step").with("turn", tid.as_str()).with("verb", verb).with("title", done).with("what", what).with("state", "stopped"));
+                        }
+                        _ => {}
+                    }
+                }
+                let finished = message.str("stop_reason") == Some("end_turn") && !message.arr("content").iter().any(|b| b.str("type") == Some("tool_use"));
+                if let Some(t) = turn.as_mut() {
+                    t.2 = when;
+                    t.3 = finished;
+                }
+            }
+            _ => {}
+        }
+    }
+    close(&mut items, &mut turn);
+    items
+}
+
+/// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in
+/// milliseconds since 1970.
+fn iso_ms(text: &str) -> Option<f64> {
+    let n = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (y, m, d, h, min, s) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let ms = text.get(19..).and_then(|r| r.strip_prefix('.')).and_then(|r| r.get(..3)).and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 86_400 + h * 3600 + min * 60 + s) * 1000 + ms) as f64)
+}
+
 /// Where Claude keeps the transcript of `session`, if it has one.
 pub fn transcript(session: &str) -> Option<PathBuf> {
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))?;
@@ -1384,6 +1538,12 @@ mod tests {
         assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow `touch moon.txt && ls` in this conversation");
         assert_eq!(standing("Edit", &[mode.clone(), dirs], "/w"), Some(("Allow all edits in this conversation".into(), vec![mode])));
         assert_eq!(standing("Bash", &[], "/w"), None);
+    }
+
+    #[test]
+    fn a_transcripts_time_is_read_to_the_millisecond() {
+        assert_eq!(iso_ms("1970-01-01T00:00:01.250Z"), Some(1250.0));
+        assert_eq!(iso_ms("2026-12-16T15:05:24.774Z"), Some(1_797_433_524_774.0));
     }
 
     #[test]

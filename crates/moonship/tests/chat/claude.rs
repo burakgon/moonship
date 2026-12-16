@@ -5,7 +5,7 @@ use super::*;
 pub(super) const STAND_IN: &str = include_str!("claude.pl");
 
 /// A Moonship whose `claude` is the stand-in, and a chat with it.
-fn claude_chat() -> (Moonship, String, Client) {
+pub(super) fn claude_chat() -> (Moonship, String, Client) {
     let ms = Moonship::with_agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let exe = ms.dir.join("moonship");
@@ -209,8 +209,11 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     std::fs::write(ms.dir.join("home/forget"), "").unwrap();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.replace("if ($resume && !-e $file)", "if ($resume && -e \"$ENV{HOME}/forget\")").as_bytes());
     send(&mut client, "still there?");
+    logged(&ms, "turn still there?");
     let turn = quiet(&mut client);
     assert!(turn.contains("Claude Code has no record of this conversation") && turn.contains("You said: still there?"), "{turn}");
+    // The message it was given again is known to have arrived.
+    assert!(turn.lines().any(|l| l.contains(r#""text":"still there?""#) && l.contains(r#""state":"sent""#)), "{turn}");
 }
 
 #[test]

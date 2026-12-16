@@ -260,6 +260,31 @@ impl Talk {
         at
     }
 
+    /// Items said elsewhere, in a Terminal, taken in as they are: turns
+    /// that ended there end here too.
+    pub fn import(&mut self, items: Vec<J>) {
+        for item in items {
+            let ended = item.str("kind") == Some("turn") && item.get("end").is_some();
+            self.put(item);
+            if ended {
+                self.running = None;
+            }
+        }
+    }
+
+    /// The key of the last message that went to the agent.
+    pub fn last_key(&self) -> Option<String> {
+        self.entries.iter().rev().filter(|e| e.kind == "user").find_map(|e| {
+            let item = e.item.clone().or_else(|| self.journal.read(e.place?))?;
+            (item.str("state") == Some("sent")).then(|| item.str("key").map(str::to_owned)).flatten()
+        })
+    }
+
+    /// The agent goes on as its own program in the Terminal: messages wait.
+    fn in_terminal(&self) -> bool {
+        self.told.str("form") == Some("terminal")
+    }
+
     /// Whether a turn runs.
     pub fn working(&self) -> bool {
         self.running.is_some()
@@ -519,7 +544,7 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
-        if self.running.is_some() || self.held.is_some() {
+        if self.running.is_some() || self.held.is_some() || self.in_terminal() {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -913,7 +938,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.in_terminal() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             self.put(item);
         } else {

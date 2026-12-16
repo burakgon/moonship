@@ -1,0 +1,75 @@
+//! Two forms of one conversation: the chat, and the agent's own program in
+//! the Terminal, one becoming the other in place, one agent at a time.
+use super::claude::{claude_chat, log, logged, quiet, send, STAND_IN};
+use super::*;
+
+fn argvs(ms: &Moonship) -> Vec<String> {
+    log(ms).lines().filter_map(|l| l.strip_prefix("argv ")).map(str::to_owned).collect()
+}
+
+#[test]
+fn going_on_as_a_terminal_and_back_keeps_one_conversation_with_one_agent_at_a_time() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    let chat_agent = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    // Only while nothing runs.
+    send(&mut client, "wait for it");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let busy = ms.run(&["chat", "form", &id, "terminal"]);
+    assert!(!busy.status.success() && String::from_utf8_lossy(&busy.stderr).contains("stop it first"), "{busy:?}");
+    client.ask(r#"{"do":"stop"}"#);
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    let state = client.until(|l| l.contains(r#""form":"terminal""#)).pop().unwrap();
+    assert!(state.contains(r#""phase":"quiet""#), "{state}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    // The chat's agent was gone before the Terminal's started, resuming it.
+    assert!(!Command::new("kill").args(["-0", &chat_agent]).stderr(Stdio::null()).status().unwrap().success());
+    let terminal = argvs(&ms).pop().unwrap();
+    assert!(terminal.contains("--resume ") && !terminal.contains("-p "), "{terminal}");
+    ms.ok(&["write", &id, "said in the terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    // A window's message waits meanwhile: one agent at a time.
+    let waiting = send(&mut client, "from the window meanwhile");
+    let starts = argvs(&ms).len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(argvs(&ms).len(), starts, "a second agent started");
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("You said: from the window meanwhile")).join("\n");
+    assert!(back.contains(r#""text":"said in the terminal""#) && back.contains(r#""by":"Terminal""#), "{back}");
+    assert!(back.contains("Terminal answer to: said in the terminal"), "{back}");
+    assert!(back.contains(&format!(r#""id":"{waiting}""#)), "{back}");
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains("-p ") && last.contains("--resume "), "{last}");
+    // The plain transcript in the Terminal is back too.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("› from the window meanwhile")));
+}
+
+#[test]
+fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let before = ms.open(&["sleep", "300"]);
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.ok(&["write", &id, "begun in a terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    let session = logged(&ms, "interactive ").lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned();
+    let terminal_agent = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    let layout = ms.ok(&["layout"]);
+    let place = layout.lines().position(|l| l == format!("tab {id}")).unwrap();
+    let new = ms.ok(&["chat", "continue", &id]).trim().to_owned();
+    let layout = ms.ok(&["layout"]);
+    assert_eq!(layout.lines().position(|l| l == format!("tab {new}")), Some(place), "{layout}");
+    assert!(!layout.contains(&format!("tab {id}\n")) && layout.contains(&format!("tab {before}")), "{layout}");
+    let (mut client, first) = Client::hello(&ms, &new, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains(r#""text":"begun in a terminal""#) && first.contains("Terminal answer to: begun in a terminal"), "{first}");
+    send(&mut client, "and on in the chat");
+    let turn = quiet(&mut client);
+    assert!(turn.contains("You said: and on in the chat"), "{turn}");
+    let chat = argvs(&ms).pop().unwrap();
+    assert!(chat.contains(&format!("--resume {session}")) && chat.contains("-p "), "{chat}");
+    assert!(!Command::new("kill").args(["-0", &terminal_agent]).stderr(Stdio::null()).status().unwrap().success());
+}

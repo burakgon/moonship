@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message -]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE";
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
+       moonship chat form ID terminal|chat | continue TERMINAL";
 
 /// A random id, for what has no id of its own.
 pub(crate) fn journal_id() -> String {
@@ -43,6 +44,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--effort" => new.effort = Some(value),
                     "--mode" => new.mode = Some(value),
                     "--resume" if crate::resume::uuid(&value) => new.resume = Some(value),
+                    "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
                     "--message" if value == "-" => {
                         let mut text = String::new();
                         std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
@@ -58,6 +60,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
+        ["form", id, form @ ("terminal" | "chat")] => simple(id, J::obj().with("do", "form").with("form", *form)),
+        ["continue", id] => continue_as_chat(id),
         ["answer", id, ask, choice] => answer(id, ask, choice),
         _ => Err(USAGE.into()),
     }
@@ -76,6 +80,9 @@ struct New<'a> {
     effort: Option<String>,
     mode: Option<String>,
     resume: Option<String>,
+    /// The process of the agent in the Terminal this chat takes over from:
+    /// the agent starts here only once it is gone.
+    after: Option<i32>,
     message: Option<String>,
 }
 
@@ -158,10 +165,16 @@ fn program(start: Start) -> Result<(), String> {
             if let Some(model) = &new.model {
                 head.set("model", model.as_str());
             }
-            let talk = talk::Talk::create(&chat, head)?;
+            let mut talk = talk::Talk::create(&chat, head)?;
             let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
-            // A new chat asks Claude what it offers at once; no turn runs.
-            if let Err(why) = claude.start() {
+            claude.after(new.after);
+            if new.resume.is_some() {
+                // A conversation begun in a Terminal: what was said there,
+                // from Claude's own transcript. Its agent starts with the
+                // next message, once the Terminal's is gone.
+                talk.import(drive::claude::said_since(&session, None, &folder));
+            } else if let Err(why) = claude.start() {
+                // A new chat asks Claude what it offers at once; no turn runs.
                 eprintln!("moonship: {why}");
             }
             first = new.message.filter(|m| !m.trim().is_empty());
@@ -172,7 +185,7 @@ fn program(start: Start) -> Result<(), String> {
     let path = host::socket_path(&terminal);
     let listener = host::listen(&path)?;
     let interactive = crate::sys::window_size(0).is_ok();
-    let _raw = if interactive { crate::sys::RawMode::editor(0).ok() } else { None };
+    let raw = if interactive { crate::sys::RawMode::editor(0).ok() } else { None };
     let mut show = show::Show::new(talk.head.str("agent").unwrap_or_default(), interactive);
     let name = talk.head.str("name").unwrap_or_default().to_owned();
     let place = talk.head.str("folder").unwrap_or_default().to_owned();
@@ -185,7 +198,7 @@ fn program(start: Start) -> Result<(), String> {
     if !interactive {
         eprintln!("chat {} at {}", talk.chat, path.display());
     }
-    let mut host = host::Host::new(talk, driver, show, listener, path, interactive)?;
+    let mut host = host::Host::new(talk, driver, show, listener, path, raw)?;
     if let Some(text) = first {
         host.say(&text);
     }
@@ -395,6 +408,20 @@ fn send(id: &str, text: &str) -> Result<u8, String> {
     let answer = line.ask(J::obj().with("do", "send").with("text", text).with("when", "now"))?;
     println!("{}", answer.str("id").unwrap_or_default());
     Ok(0)
+}
+
+/// Goes on with the agent's conversation in Terminal `id` as a chat, in a
+/// new Tab in its place; prints the new Terminal.
+fn continue_as_chat(id: &str) -> Result<u8, String> {
+    let id = crate::terminal_id(id)?;
+    match crate::cli::ask(&crate::wire::Request::AsChat { id }).map_err(|e| e.to_string())? {
+        crate::wire::Reply::Opened { id } => {
+            println!("{id}");
+            Ok(0)
+        }
+        crate::wire::Reply::Failed { reason } => Err(reason),
+        _ => Err("this Moonship cannot go on with it as a chat".into()),
+    }
 }
 
 fn simple(id: &str, request: J) -> Result<u8, String> {

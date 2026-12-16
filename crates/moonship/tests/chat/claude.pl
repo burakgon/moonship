@@ -23,6 +23,35 @@ if ($resume && !-e $file) {
     print STDERR "No conversation found with session ID: $session\n";
     exit 1;
 }
+unless (grep { $_ eq '-p' } @ARGV) {
+    # Its own interface in a Terminal: says it runs, tells the Terminal how
+    # to resume it, and answers each line until /exit, in its transcript.
+    $session ||= sprintf('%08x-1111-4111-8111-%012x', $$, time);
+    $file = "$home/projects/stand-in/$session.jsonl";
+    mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
+    if (defined $ENV{OSC7577_TOKEN}) {
+        require Digest::SHA; require MIME::Base64;
+        my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
+        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->($ENV{PWD} // '/');
+        my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
+        print "\e]7577;$body:mac=$mac\e\\";
+    }
+    print "Stand-in Claude Code in a terminal\n";
+    logged('interactive', $session);
+    my $n = 0;
+    while (my $line = <STDIN>) {
+        $line =~ s/[\r\n]+$//;
+        next if $line eq '';
+        exit 0 if $line eq '/exit';
+        $n++;
+        open my $t, '>>', $file;
+        print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
+        print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
+        close $t;
+        print "answered\n";
+    }
+    exit 0;
+}
 sub out { print $json->encode($_[0]), "\n" }
 my @later;
 sub take {
