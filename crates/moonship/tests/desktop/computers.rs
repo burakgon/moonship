@@ -42,7 +42,7 @@ fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
 }
 
 #[test]
-fn the_keys_for_rows_go_to_the_rows_that_are_seen_on_whichever_computer() {
+fn the_keys_for_rows_go_to_a_row_on_whichever_computer_and_keep_their_numbers_when_one_is_folded() {
     let pair = Pair::new();
     let mut app = both(&pair);
     let seen = rows(&mut app);
@@ -54,13 +54,16 @@ fn the_keys_for_rows_go_to_the_rows_that_are_seen_on_whichever_computer() {
     // A ninth row there is not.
     app.ask("command 35");
     works_in(&mut app, &pair, "local.Orbit", "1", "still-here");
-    // A computer put away has no rows to count.
-    app.ask("command 29");
-    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    // Put away, the rows of a computer keep their numbers, and one that is
+    // gone to is seen again.
+    app.click("computer studio");
+    assert_eq!(rows(&mut app), ["local.Orbit", "local.Atlas"]);
+    app.ask("command 30");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "unfolded");
     app.click("computer local");
     assert_eq!(rows(&mut app), ["studio.Orbit", "studio.Atlas"]);
-    app.ask("command 28");
-    works_in(&mut app, &pair, "studio.Atlas", "2", "second-seen");
+    app.ask("command 29");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "third");
 }
 
 #[test]

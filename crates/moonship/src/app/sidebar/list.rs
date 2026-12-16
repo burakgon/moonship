@@ -476,11 +476,10 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list: those
-    /// of a computer that is folded are not there.
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
+    /// computer gives no other row its number.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let seen = self.list.groups.iter().enumerate().filter(|(_, group)| !self.list.folded.contains(&group.name));
-        let mut rows = seen.flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
         self.list.action(rows.nth(number)?)
     }
 
