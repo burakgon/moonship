@@ -1,0 +1,255 @@
+//! `moonship chat`: the program of a chat's Terminal, its socket and its
+//! commands, driven as windows, phones and scripts drive them.
+use super::*;
+use std::os::unix::net::UnixStream;
+
+/// A client of a chat's socket, from outside every Terminal: a window's
+/// or a phone's rights.
+struct Client {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+}
+
+/// The value of the string member `name` in a line, if it has one.
+fn field(line: &str, name: &str) -> Option<String> {
+    let at = line.find(&format!("\"{name}\":\""))? + name.len() + 4;
+    Some(line[at..].split('"').next()?.to_owned())
+}
+
+/// The value of the number member `name` in a line.
+fn number(line: &str, name: &str) -> Option<u64> {
+    let at = line.find(&format!("\"{name}\":"))? + name.len() + 3;
+    line[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+impl Client {
+    fn connect(ms: &Moonship, terminal: &str) -> Client {
+        let path = ms.dir.join(format!("run/chat/{terminal}.sock"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stream = loop {
+            match UnixStream::connect(&path) {
+                Ok(stream) => break stream,
+                Err(e) => assert!(Instant::now() < deadline, "no chat at {}: {e}", path.display()),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        Client { writer: stream.try_clone().unwrap(), reader: BufReader::new(stream) }
+    }
+
+    fn say(&mut self, line: &str) {
+        self.writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+
+    fn line(&mut self) -> String {
+        let mut line = String::new();
+        let n = self.reader.read_line(&mut line).expect("the chat answers within ten seconds");
+        assert!(n > 0, "the chat ended the connection");
+        line.trim_end().to_owned()
+    }
+
+    /// Lines until one `wanted` takes, that one last.
+    fn until(&mut self, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        loop {
+            let line = self.line();
+            let done = wanted(&line);
+            lines.push(line);
+            if done {
+                return lines;
+            }
+        }
+    }
+
+    /// Says hello, and reads the first part through `ready`.
+    fn hello(ms: &Moonship, terminal: &str, hello: &str) -> (Client, Vec<String>) {
+        let mut client = Client::connect(ms, terminal);
+        client.say(hello);
+        let lines = client.until(|l| l.starts_with(r#"{"ready":true"#));
+        (client, lines)
+    }
+
+    /// A request with a key of its own, and its answer.
+    fn ask(&mut self, request: &str) -> String {
+        self.ask_lines(request).pop().unwrap()
+    }
+
+    /// A request, and every line through its answer.
+    fn ask_lines(&mut self, request: &str) -> Vec<String> {
+        static KEYS: AtomicUsize = AtomicUsize::new(0);
+        let key = format!("test-{}-{}", std::process::id(), KEYS.fetch_add(1, Ordering::Relaxed));
+        self.say(&format!(r#"{{"key":"{key}",{}"#, &request[1..]));
+        let re = format!(r#""re":"{key}""#);
+        self.until(|l| l.contains(&re))
+    }
+}
+
+/// Opens a Terminal playing `script` and returns its id.
+fn play(ms: &Moonship, script: &str) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = ms.dir.join(format!("script-{}.jsonl", NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&path, script).unwrap();
+    play_file(ms, &path)
+}
+
+fn play_file(ms: &Moonship, path: &std::path::Path) -> String {
+    let exe = ms.dir.join("moonship");
+    ms.open(&[exe.to_str().unwrap(), "chat", "--play", path.to_str().unwrap()])
+}
+
+const CARD: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop"],"options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"},{"id":"haiku","name":"Haiku 4.5"}]}]}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Skip the frames","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-5000}]}
+{"after":0,"set":[{"id":"i3","kind":"text","turn":"i2","text":"","open":true}]}
+{"after":300,"grow":{"id":"i3","text":"🌙 Idle "}}
+{"after":100,"grow":{"id":"i3","text":"frames"}}
+{"after":100,"hold":true,"set":[{"id":"i4","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"cargo bench","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don't Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"i5","kind":"text","turn":"i2","text":"Done."}]}
+{"after":0,"end":"done"}
+"#;
+
+#[test]
+fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_once() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut phone, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"iphone 0.18.0","by":"Burak's iPhone","last":40}"#);
+    let hello = &first[0];
+    let chat = field(hello, "chat").unwrap();
+    assert!(chat.len() == 32 && chat.bytes().all(|b| b.is_ascii_hexdigit()), "{hello}");
+    assert!(field(hello, "epoch").is_some() && hello.contains(r#""agent":"claude""#) && hello.contains(r#""name":"Claude Code""#), "{hello}");
+    let all = first.join("\n");
+    assert!(all.contains(r#""id":"i1""#) && all.contains(r#""id":"i2""#) && all.contains(r#""shown":"Opus 5.5""#), "{all}");
+    // Words that stream: `from` counts UTF-16 units, as clients count.
+    let grown = phone.until(|l| l.contains(r#""text":"frames""#)).join("\n");
+    assert!(grown.contains(r#""grow":{"id":"i3","from":0,"text":"🌙 Idle "}"#), "{grown}");
+    assert!(grown.contains(r#""grow":{"id":"i3","from":8,"text":"frames"}"#), "{grown}");
+    let asked = phone.until(|l| l.contains(r#""asks":["i4"]"#)).join("\n");
+    assert!(asked.contains(r#""phase":"asking""#), "{asked}");
+    // Another window answers second, and is told whose answer counted.
+    let (mut desk, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"mac 0.18.0","by":"MacBook","last":0}"#);
+    let mut answered = phone.ask_lines(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
+    assert!(answered.last().unwrap().contains(r#""ok":true"#));
+    let late = desk.ask(r#"{"do":"answer","ask":"i4","choice":"deny"}"#);
+    assert!(late.contains("Burak's iPhone answered it already"), "{late}");
+    answered.extend(phone.until(|l| l.contains(r#""phase":"quiet""#)));
+    let ended = answered.join("\n");
+    assert!(ended.contains(r#""state":"answered","answer":{"by":"Burak's iPhone","choice":"allow""#), "{ended}");
+    assert!(ended.contains(r#""end":"done""#) && ended.contains(r#""text":"Done.""#), "{ended}");
+    // One that comes back in the same epoch hears what changed since, only.
+    let epoch = field(hello, "epoch").unwrap();
+    let seen = number(&asked, "n").unwrap();
+    let (_, again) = Client::hello(&ms, &id, &format!(r#"{{"hello":1,"app":"t","since":{{"epoch":"{epoch}","n":{seen}}},"last":40}}"#));
+    let again = again.join("\n");
+    assert!(again.contains(r#""id":"i4""#) && again.contains(r#""id":"i5""#) && !again.contains(r#""id":"i1""#), "{again}");
+    // From another epoch, the last items.
+    let (_, fresh) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","since":{"epoch":"0","n":3},"last":2}"#);
+    let fresh = fresh.join("\n");
+    assert!(fresh.contains(r#""id":"i5""#) && !fresh.contains(r#""id":"i1""#), "{fresh}");
+}
+
+#[test]
+fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let exe = ms.dir.join("moonship");
+    let exe = exe.to_str().unwrap();
+    // An agent in another Terminal tries to answer the card for the person.
+    let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?")]);
+    ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("exit ")));
+    let screen = ms.ok(&["read", &agent]);
+    assert!(screen.contains("may read, send and stop") && screen.contains("exit 1"), "{screen}");
+    // It may send a message, which says who sent it.
+    let sender = ms.open(&["sh", "-c", &format!("'{exe}' chat send {id} 'from a program'; echo exit $?")]);
+    ms.wait_for_screen(&sender, |rows| rows.iter().any(|r| r.starts_with("exit ")));
+    assert!(ms.ok(&["read", &sender]).contains("exit 0"));
+    let said = watcher.until(|l| l.contains("from a program")).pop().unwrap();
+    assert!(said.contains(&format!(r#""by":"Terminal {sender}""#)), "{said}");
+    // The person, from a shell outside Moonship, may answer.
+    ms.ok(&["chat", "answer", &id, "i4", "allow"]);
+    let answered = watcher.until(|l| l.contains(r#""state":"answered""#)).pop().unwrap();
+    assert!(!answered.contains(&format!("Terminal {agent}")), "{answered}");
+}
+
+#[test]
+fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut watcher, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    let chat = field(&first[0], "chat").unwrap();
+    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let line = format!("chat {id} {chat}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&line) {
+        assert!(Instant::now() < deadline, "the layout never named the chat: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let listed = ms.ok(&["chat", "list"]);
+    assert!(listed.starts_with(&format!("{id}\t{chat}\tclaude\tasking\t")), "{listed}");
+    ms.ok(&["close", &id]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.ok(&["layout"]).contains("chat ") {
+        assert!(Instant::now() < deadline, "the layout still names the chat: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!ms.dir.join(format!("run/chat/{id}.sock")).exists() || ms.ok(&["chat", "list"]).is_empty());
+}
+
+#[test]
+fn a_message_sent_while_a_turn_runs_waits_and_goes_once_the_turn_is_stopped() {
+    let ms = Moonship::new();
+    let id = play(
+        &ms,
+        r#"{"after":0,"state":{"can":["stop"]},"set":[{"id":"i1","kind":"user","text":"go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"run","title":"Running","what":"sleep 60","state":"doing"}]}
+{"after":60000,"end":"done"}
+"#,
+    );
+    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    let sent = ms.ok(&["chat", "send", &id, "and then this"]).trim().to_owned();
+    assert!(sent.starts_with('i'), "{sent}");
+    let waiting = watcher.until(|l| l.contains(r#""queue":[""#)).join("\n");
+    assert!(waiting.contains(r#""state":"waiting""#), "{waiting}");
+    ms.ok(&["chat", "stop", &id]);
+    let after = watcher.until(|l| l.contains(r#""state":"sent""#)).join("\n");
+    assert!(after.contains(r#""state":"stopped""#) && after.contains(r#""end":"stopped""#), "{after}");
+    let read = ms.ok(&["chat", "read", &id]);
+    assert!(read.contains("› go") && read.contains("› and then this") && read.contains("Stopped after"), "{read}");
+}
+
+#[test]
+fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
+    let ms = Moonship::new();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chat/play/long.jsonl");
+    let id = play_file(&ms, &script);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":1}"#);
+        if first.iter().any(|l| l.contains(r#""id":"i3000""#)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the long script never played whole");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut fastest = Duration::MAX;
+    for _ in 0..5 {
+        let began = Instant::now();
+        let (client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+        fastest = fastest.min(began.elapsed());
+        assert!(first.iter().any(|l| l.contains(r#""id":"i2999""#)));
+        drop(client.writer.shutdown(std::net::Shutdown::Both));
+    }
+    eprintln!("3,000 items: the first part in {fastest:?}");
+    assert!(fastest < Duration::from_millis(50), "{fastest:?}");
+    let json = ms.ok(&["chat", "read", &id, "--json"]);
+    let ids: std::collections::BTreeSet<String> = json.lines().filter_map(|l| field(l, "id")).collect();
+    assert_eq!(ids.len(), 3000);
+    let pid = ms.ok(&["status"]);
+    drop(pid);
+    let program = Command::new("pgrep").args(["-f", &format!("chat --play {}", script.display())]).output().unwrap();
+    for pid in String::from_utf8_lossy(&program.stdout).split_whitespace() {
+        let ps = Command::new("ps").args(["-o", "rss=", "-p", pid]).output().unwrap();
+        let rss: u64 = String::from_utf8_lossy(&ps.stdout).trim().parse().unwrap_or(0);
+        eprintln!("3,000 items: the program holds {rss} KB");
+    }
+}

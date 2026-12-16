@@ -1,0 +1,1268 @@
+//! The conversation: its items in order, the numbers its clients count by,
+//! the turn that runs, the queue, the cards that wait, and the rules that
+//! keep trust, whichever agent speaks (CONTRACT.md, section 4). Memory
+//! holds the items since the last turn began and an index of the rest;
+//! older items are read from the journal when asked for.
+
+use super::drive::{Driver, Event, Message};
+use super::journal::{self, Journal, Seen};
+use super::js::{self, J};
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+/// How long growth is gathered before it goes out.
+pub const GATHER: Duration = Duration::from_millis(50);
+/// After a stop is asked, how long before `can` offers a hard one.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
+/// The most of a command's output a client is sent with its item, and the
+/// most of it kept.
+pub const OUT_SHOWN: usize = 4 << 10;
+pub const OUT_KEPT: usize = 1 << 20;
+pub const DIFF_SHOWN: usize = 64 << 10;
+/// The most a message may say, and the most a line of `set` should carry.
+pub const TEXT_MAX: usize = 1 << 20;
+const SET_BYTES: usize = 1 << 20;
+/// The most a page gives at once.
+pub const PAGE_MAX: usize = 200;
+/// Request keys remembered for their answers.
+const KEYS: usize = 1024;
+/// Uploads: the most a file holds, and how many may be under way.
+pub const FILE_MAX: u64 = 50 << 20;
+const UPLOADS: usize = 64;
+
+/// Who asks: a program in one of the person's Terminals, or the person
+/// from a window, a phone or a shell outside Moonship.
+#[derive(Debug, Clone, Default)]
+pub struct Who {
+    pub inside: bool,
+    /// How an answer names them: "Burak's iPhone".
+    pub by: String,
+}
+
+#[derive(Debug)]
+struct Entry {
+    id: String,
+    kind: String,
+    at: f64,
+    turn: Option<String>,
+    /// The `n` of its last change in this epoch.
+    n: u64,
+    /// In memory: since the last turn began, or not yet written.
+    item: Option<J>,
+    /// Its last line in the journal.
+    place: Option<(u64, u32)>,
+    /// The item in memory says more than its last line.
+    dirty: bool,
+}
+
+#[derive(Debug)]
+struct Growth {
+    id: String,
+    field: &'static str,
+    /// Length of the field before, in UTF-16 units, as the client has it.
+    from: usize,
+    text: String,
+}
+
+#[derive(Debug)]
+struct Upload {
+    id: String,
+    name: String,
+    kind: String,
+    bytes: u64,
+    got: u64,
+    path: std::path::PathBuf,
+}
+
+#[derive(Debug)]
+pub struct Talk {
+    pub chat: String,
+    pub epoch: String,
+    pub head: J,
+    n: u64,
+    journal: Journal,
+    entries: Vec<Entry>,
+    ids: HashMap<String, usize>,
+    gone: Vec<(String, u64)>,
+    next_id: u64,
+    next_at: f64,
+    out: Vec<String>,
+    growth: Vec<Growth>,
+    gathering: Option<Instant>,
+    running: Option<String>,
+    held: Option<String>,
+    /// What the driver told of the state.
+    told: J,
+    state_text: String,
+    stopping: Option<Instant>,
+    keys: VecDeque<(String, String)>,
+    /// Each send's key, by the user item it made.
+    sends: HashMap<String, String>,
+    uploads: Vec<Upload>,
+    /// Items as they became whole, for the transcript in the Terminal.
+    shown: Vec<J>,
+}
+
+fn io(e: std::io::Error) -> String {
+    format!("could not keep the conversation ({e})")
+}
+
+impl Talk {
+    /// A new conversation, its journal begun with `head`.
+    pub fn create(chat: &str, head: J) -> Result<Talk, String> {
+        let path = journal::path(chat).ok_or("no state folder for conversations")?;
+        let journal = Journal::create(&path, &head).map_err(io)?;
+        Ok(Self::with(chat, head, journal, Vec::new()))
+    }
+
+    /// The conversation `chat` of this computer, as its journal left it:
+    /// what was being sent is `unsure`, a turn that never ended ended
+    /// `unknown`, a card that waited is gone. Nothing is sent again.
+    pub fn open(chat: &str) -> Result<Talk, String> {
+        let path = journal::path(chat).ok_or("no state folder for conversations")?;
+        let (journal, head, seen) = Journal::open(&path).map_err(|e| format!("no conversation {chat} here ({e})"))?;
+        let mut talk = Self::with(chat, head, journal, seen);
+        talk.settle_after_open();
+        Ok(talk)
+    }
+
+    fn with(chat: &str, head: J, journal: Journal, seen: Vec<Seen>) -> Talk {
+        let mut talk = Talk {
+            chat: chat.to_owned(),
+            epoch: journal::new_id().map_or_else(|_| "0".into(), |id| id[..16].to_owned()),
+            head,
+            n: 0,
+            journal,
+            entries: Vec::with_capacity(seen.len()),
+            ids: HashMap::with_capacity(seen.len()),
+            gone: Vec::new(),
+            next_id: 1,
+            next_at: 1.0,
+            out: Vec::new(),
+            growth: Vec::new(),
+            gathering: None,
+            running: None,
+            held: None,
+            told: J::obj(),
+            state_text: String::new(),
+            stopping: None,
+            keys: VecDeque::new(),
+            sends: HashMap::new(),
+            uploads: Vec::new(),
+            shown: Vec::new(),
+        };
+        let mut seen = seen;
+        seen.sort_by(|a, b| a.at.total_cmp(&b.at));
+        for s in seen.into_iter().filter(|s| s.kind != "gone") {
+            talk.note_id(&s.id, s.at);
+            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false });
+        }
+        talk.reindex();
+        // Memory holds the last turn; what waits, sends or asks is read
+        // whole, as the rules need it.
+        let last_turn = talk.entries.iter().rposition(|e| e.kind == "turn").unwrap_or(0);
+        for index in 0..talk.entries.len() {
+            let entry = &talk.entries[index];
+            if index >= last_turn.saturating_sub(1) || matches!(entry.kind.as_str(), "user" | "ask") {
+                let item = entry.place.and_then(|place| talk.journal.read(place));
+                if let Some(item) = &item
+                    && let (Some(key), "user") = (item.str("key"), entry.kind.as_str())
+                {
+                    talk.sends.insert(key.to_owned(), entry.id.clone());
+                }
+                let keep = index >= last_turn.saturating_sub(1)
+                    || item.as_ref().is_some_and(|i| matches!(i.str("state"), Some("waiting" | "sending" | "open")));
+                if keep {
+                    talk.entries[index].item = item;
+                }
+            }
+        }
+        talk
+    }
+
+    fn settle_after_open(&mut self) {
+        let mut changes = Vec::new();
+        for entry in &self.entries {
+            let Some(item) = &entry.item else { continue };
+            match (entry.kind.as_str(), item.str("state")) {
+                ("user", Some("sending")) => changes.push(item.clone().with("state", "unsure").with("why", "It may have arrived.")),
+                ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
+                ("turn", _) if item.get("end").is_none() => changes.push(item.clone().with("end", "unknown")),
+                _ => {}
+            }
+        }
+        for item in changes {
+            self.put(item);
+        }
+        if self.entries.iter().any(|e| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting")) {
+            self.held = Some("Moonship was restarted.".into());
+        }
+    }
+
+    fn note_id(&mut self, id: &str, at: f64) {
+        if let Some(n) = id.strip_prefix('i').and_then(|n| n.parse::<u64>().ok()) {
+            self.next_id = self.next_id.max(n + 1);
+        }
+        if at.is_finite() {
+            self.next_at = self.next_at.max(at.floor() + 1.0);
+        }
+    }
+
+    fn reindex(&mut self) {
+        self.ids.clear();
+        for (index, entry) in self.entries.iter().enumerate() {
+            self.ids.insert(entry.id.clone(), index);
+        }
+    }
+
+    pub fn new_id(&mut self) -> String {
+        let id = format!("i{}", self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    fn new_at(&mut self) -> f64 {
+        let at = self.next_at;
+        self.next_at += 1.0;
+        at
+    }
+
+    #[cfg(test)]
+    fn n(&self) -> u64 {
+        self.n
+    }
+
+    /// The end of the last turn, if it ended.
+    pub fn last_end(&self) -> Option<String> {
+        let turn = self.entries.iter().rev().find(|e| e.kind == "turn")?;
+        turn.item.as_ref()?.str("end").map(str::to_owned)
+    }
+
+    /// The last `count` items, oldest first.
+    pub fn recent(&self, count: usize) -> Vec<J> {
+        let start = self.entries.len().saturating_sub(count);
+        self.entries[start..].iter().filter_map(|e| self.item(&e.id)).collect()
+    }
+
+    /// How many items it has.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The item `id` as it is now, from memory or the journal.
+    pub fn item(&self, id: &str) -> Option<J> {
+        let entry = &self.entries[*self.ids.get(id)?];
+        entry.item.clone().or_else(|| self.journal.read(entry.place?))
+    }
+
+    fn memory(&self, id: &str) -> Option<&J> {
+        self.entries[*self.ids.get(id)?].item.as_ref()
+    }
+
+    pub fn take_out(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn take_shown(&mut self) -> Vec<J> {
+        std::mem::take(&mut self.shown)
+    }
+
+    fn line(&mut self, body: J) {
+        self.n += 1;
+        let mut line = J::obj().with("n", self.n);
+        if let (J::Obj(members), J::Obj(all)) = (body, &mut line) {
+            all.extend(members);
+        }
+        self.out.push(line.text());
+    }
+
+    /// Makes an item new or whole again: in order, numbered, written to
+    /// the journal unless it still streams, and told to every client.
+    pub fn put(&mut self, item: J) {
+        self.flush_growth();
+        let Some(item) = self.normalize(item) else { return };
+        let id = item.str("id").unwrap_or_default().to_owned();
+        self.growth.retain(|g| g.id != id);
+        let kind = item.str("kind").unwrap_or_default().to_owned();
+        let at = item.num("at").unwrap_or(0.0);
+        let turn = item.str("turn").map(str::to_owned);
+        let streams = match kind.as_str() {
+            "text" | "thought" => item.flag("open"),
+            "step" => item.str("state") == Some("doing"),
+            _ => false,
+        };
+        let place = if streams {
+            None
+        } else {
+            let sync = kind == "user" && item.str("state") == Some("sending");
+            self.journal.append(&item.text(), sync).ok()
+        };
+        if !streams {
+            self.shown.push(item.clone());
+        }
+        let wire = wire(&item);
+        self.line(J::obj().with("set", J::Arr(vec![wire])));
+        let n = self.n;
+        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams };
+        let new = !self.ids.contains_key(&id);
+        match self.ids.get(&id).copied() {
+            Some(index) => {
+                let moved = self.entries[index].at != at;
+                let old = std::mem::replace(&mut self.entries[index], entry);
+                if place.is_none() {
+                    self.entries[index].place = old.place;
+                }
+                if moved {
+                    let entry = self.entries.remove(index);
+                    let to = self.entries.partition_point(|e| e.at <= entry.at);
+                    self.entries.insert(to, entry);
+                    self.reindex();
+                }
+            }
+            None => {
+                let to = self.entries.partition_point(|e| e.at <= at);
+                if to == self.entries.len() {
+                    self.ids.insert(id.clone(), to);
+                    self.entries.push(entry);
+                } else {
+                    self.entries.insert(to, entry);
+                    self.reindex();
+                }
+            }
+        }
+        self.gone.retain(|(g, _)| *g != id);
+        self.after_put(&item, new);
+    }
+
+    /// An item with `id`, `kind` and `at` first, then `turn`, then the
+    /// rest; `at` and `turn` given where it has none.
+    fn normalize(&mut self, item: J) -> Option<J> {
+        let J::Obj(mut members) = item else { return None };
+        let mut take = |name: &str| members.iter().position(|(k, _)| k == name).map(|at| members.remove(at).1);
+        let id = take("id").and_then(|v| v.as_str().map(str::to_owned)).filter(|id| !id.is_empty() && id.len() <= 64 && !id.contains(['"', '\\']))?;
+        let kind = take("kind").and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty() && !k.contains(['"', '\\']))?;
+        let known = self.ids.get(&id).map(|&i| (self.entries[i].at, self.entries[i].turn.clone()));
+        let at = match take("at").and_then(|v| v.as_num()).filter(|n| n.is_finite()) {
+            Some(at) => at,
+            None => match &known {
+                Some((at, _)) => *at,
+                None => self.new_at(),
+            },
+        };
+        let turn = match take("turn") {
+            Some(J::Str(turn)) => Some(turn),
+            Some(_) => None,
+            None if kind == "turn" || kind == "user" => None,
+            None => known.and_then(|k| k.1).or_else(|| self.running.clone()),
+        };
+        self.note_id(&id, at);
+        let mut first = vec![("id".to_owned(), J::Str(id)), ("kind".to_owned(), J::Str(kind)), ("at".to_owned(), J::Num(at))];
+        if let Some(turn) = turn {
+            first.push(("turn".to_owned(), J::Str(turn)));
+        }
+        first.extend(members);
+        Some(J::Obj(first))
+    }
+
+    /// What follows an item: a turn that begins, or ends. A new turn lets
+    /// memory go of what came before it.
+    fn after_put(&mut self, item: &J, new: bool) {
+        if item.str("kind") != Some("turn") {
+            return;
+        }
+        let id = item.str("id").unwrap_or_default().to_owned();
+        if new {
+            self.forget_before(item.num("at").unwrap_or(0.0));
+        }
+        match item.str("end") {
+            None if self.running.as_deref() != Some(&id) => {
+                self.running = Some(id.clone());
+                self.stopping = None;
+            }
+            Some(end) if self.running.as_deref() == Some(&id) => {
+                let end = end.to_owned();
+                self.settle(&end);
+            }
+            _ => {}
+        }
+    }
+
+    /// Lets go of what memory holds of every item that is on the disk as
+    /// it is, older than `at`, and waits for nothing.
+    fn forget_before(&mut self, at: f64) {
+        for entry in &mut self.entries {
+            if entry.at >= at || entry.dirty || entry.place.is_none() {
+                continue;
+            }
+            let waits = entry.item.as_ref().is_some_and(|i| matches!(i.str("state"), Some("waiting" | "sending" | "open")));
+            if !waits {
+                entry.item = None;
+            }
+        }
+    }
+
+    /// However the running turn ends, everything open in it ends with it
+    /// (rule 3); after a failed one the queue is held (rule 4); else the
+    /// next waiting message goes.
+    fn settle(&mut self, end: &str) {
+        let Some(turn) = self.running.take() else { return };
+        self.stopping = None;
+        // The turn itself last: what was open in it closes first.
+        let mut open: Vec<J> = self
+            .entries
+            .iter()
+            .filter(|e| e.turn.as_deref() == Some(turn.as_str()))
+            .filter_map(|e| e.item.clone())
+            .collect();
+        open.extend(self.memory(&turn).cloned());
+        for mut item in open {
+            let changed = match item.str("kind") {
+                Some("text" | "thought") if item.flag("open") => {
+                    item.remove("open");
+                    true
+                }
+                Some("step") if item.str("state") == Some("doing") => {
+                    item.set("state", if end == "failed" || end == "unknown" { "failed" } else { "stopped" });
+                    true
+                }
+                Some("ask") if item.str("state") == Some("open") => {
+                    item.set("state", "gone");
+                    true
+                }
+                Some("user") if item.str("state") == Some("sending") => {
+                    item.set("state", "unsure");
+                    item.set("why", "It may have arrived.");
+                    true
+                }
+                Some("turn") if item.get("end").is_none() => {
+                    item.set("end", end);
+                    match (end, item.num("began")) {
+                        ("unknown", _) => {
+                            item.remove("ms");
+                        }
+                        (_, Some(began)) if item.get("ms").is_none() => item.set("ms", (js::now_ms() - began).max(0.0)),
+                        _ => {}
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if changed {
+                self.put(item);
+            }
+        }
+        if end == "failed" {
+            self.held = Some("The last turn failed.".into());
+        }
+    }
+
+    /// The waiting messages, oldest first.
+    fn queue(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|e| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting"))
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    fn asks(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|e| e.kind == "ask" && e.item.as_ref().and_then(|i| i.str("state")) == Some("open"))
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    /// The next waiting message goes, unless the queue is held or a turn
+    /// runs.
+    pub fn next(&mut self, driver: &mut dyn Driver) {
+        if self.running.is_some() || self.held.is_some() {
+            return;
+        }
+        if let Some(id) = self.queue().first().cloned() {
+            let Some(mut item) = self.memory(&id).cloned() else { return };
+            let at = self.new_at();
+            item.set("at", at);
+            self.dispatch(item, false, driver);
+        }
+    }
+
+    /// Writes a message as `sending`, on the disk before the agent has it,
+    /// and gives it to the agent.
+    fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
+        item.set("state", "sending");
+        if steer && let Some(turn) = self.running.clone() {
+            item.set("turn", turn);
+        }
+        self.put(item.clone());
+        let id = item.str("id").unwrap_or_default().to_owned();
+        let key = item.str("key").unwrap_or_default().to_owned();
+        let text = item.str("text").unwrap_or_default().to_owned();
+        let files = item.arr("files").to_vec();
+        let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
+        match driver.send(&message) {
+            Ok(true) => {
+                let turn = self.new_id();
+                let began = js::now_ms();
+                self.put(J::obj().with("id", turn).with("kind", "turn").with("began", began));
+            }
+            Ok(false) => {}
+            Err(why) => {
+                item.set("state", "failed");
+                item.set("why", why);
+                self.put(item);
+            }
+        }
+    }
+
+    /// What a driver tells, taken in.
+    pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
+        match event {
+            Event::Set(item) => self.put(item),
+            Event::Grow { id, field, text } => self.grow(&id, field, &text),
+            Event::Gone(ids) => self.remove(&ids),
+            Event::Sent(id) => self.user_state(&id, "sent", None),
+            Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
+            Event::Unread(id) => {
+                let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
+                if let Some(mut item) = self.memory(&id).cloned() {
+                    item.set("state", "waiting");
+                    item.remove("turn");
+                    item.set("at", first.map_or(self.next_at, |at| at - 1.0));
+                    self.put(item);
+                }
+            }
+            Event::Ended(end) => self.settle(end),
+            Event::State(change) => {
+                for (key, value) in change.members() {
+                    match value {
+                        J::Null => {
+                            self.told.remove(key);
+                        }
+                        value => self.told.set(key, value.clone()),
+                    }
+                }
+            }
+            Event::Session(session) => {
+                if self.head.str("session") != Some(&session) {
+                    self.head.set("session", session.as_str());
+                    let _ = self.journal.append(&J::obj().with("session", session).text(), true);
+                }
+            }
+        }
+        self.next(driver);
+    }
+
+    fn user_state(&mut self, id: &str, state: &str, why: Option<&str>) {
+        if let Some(mut item) = self.memory(id).cloned() {
+            if item.str("kind") != Some("user") || item.str("state") == Some(state) {
+                return;
+            }
+            item.set("state", state);
+            match why {
+                Some(why) => item.set("why", why),
+                None => {
+                    item.remove("why");
+                }
+            }
+            self.put(item);
+        }
+    }
+
+    fn remove(&mut self, ids: &[String]) {
+        self.flush_growth();
+        let mut removed = Vec::new();
+        for id in ids {
+            if let Some(index) = self.ids.get(id).copied() {
+                self.entries.remove(index);
+                self.reindex();
+                removed.push(J::Str(id.clone()));
+                let _ = self.journal.append(&J::obj().with("id", id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
+            }
+        }
+        if !removed.is_empty() {
+            self.line(J::obj().with("gone", J::Arr(removed.clone())));
+            let n = self.n;
+            for id in removed.iter().filter_map(J::as_str) {
+                self.gone.push((id.to_owned(), n));
+            }
+        }
+    }
+
+    /// Text added to an item that streams; told to clients after `GATHER`.
+    pub fn grow(&mut self, id: &str, field: &'static str, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let Some(&index) = self.ids.get(id) else { return };
+        let Some(item) = self.entries[index].item.as_mut() else { return };
+        let before = item.str(field).unwrap_or_default().to_owned();
+        let mut after = before.clone();
+        after.push_str(text);
+        if field == "out" && after.len() > OUT_KEPT {
+            let (kept, dropped) = tail(&after, OUT_KEPT);
+            let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
+            after = kept.to_owned();
+            item.set("cut", cut);
+        }
+        item.set(field, after);
+        self.entries[index].dirty = true;
+        match self.growth.iter_mut().find(|g| g.id == id && g.field == field) {
+            Some(g) => g.text.push_str(text),
+            None => self.growth.push(Growth { id: id.to_owned(), field, from: js::utf16(&before), text: text.to_owned() }),
+        }
+        self.gathering.get_or_insert_with(Instant::now);
+    }
+
+    /// Tells clients what grew since the last time.
+    pub fn flush_growth(&mut self) {
+        self.gathering = None;
+        for g in std::mem::take(&mut self.growth) {
+            let Some(&index) = self.ids.get(&g.id) else { continue };
+            let Some(item) = self.entries[index].item.clone() else { continue };
+            let long = g.field == "out" && item.str("out").is_some_and(|out| out.len() > OUT_SHOWN || item.get("cut").is_some());
+            if long {
+                self.line(J::obj().with("set", J::Arr(vec![wire(&item)])));
+            } else {
+                self.line(J::obj().with("grow", J::obj().with("id", g.id.as_str()).with("from", g.from).with(g.field, g.text)));
+            }
+            self.entries[index].n = self.n;
+        }
+    }
+
+    /// When `tick` is next due.
+    pub fn wake(&self) -> Option<Instant> {
+        let grow = self.gathering.map(|at| at + GATHER);
+        let stop = self.stopping.map(|at| at + STOP_GRACE);
+        grow.into_iter().chain(stop.filter(|at| *at > Instant::now())).min()
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        if self.gathering.is_some_and(|at| now >= at + GATHER) {
+            self.flush_growth();
+        }
+    }
+
+    /// The state as it is: `phase` from what runs and waits, unless the
+    /// driver tells one only it knows.
+    pub fn state(&self) -> J {
+        let asks = self.asks();
+        let queue = self.queue();
+        let stuck = self.stopping.is_some_and(|at| at.elapsed() >= STOP_GRACE);
+        let phase = match self.told.str("phase") {
+            Some(phase @ ("starting" | "compacting" | "ended")) => phase,
+            _ if !asks.is_empty() => "asking",
+            _ if self.stopping.is_some() && self.running.is_some() => "stopping",
+            _ if self.running.is_some() => "working",
+            _ => "quiet",
+        };
+        let mut state = J::obj().with("phase", phase);
+        if let Some(turn) = self.running.as_deref().and_then(|id| self.memory(id)) {
+            let doing = self.told.str("doing").map(str::to_owned).or_else(|| self.doing());
+            let mut t = J::obj().with("began", turn.num("began").unwrap_or(0.0));
+            if let Some(doing) = doing {
+                t.set("doing", doing);
+            }
+            state.set("turn", t);
+        }
+        if let Some(options) = self.told.get("options") {
+            state.set("options", options.clone());
+        }
+        state.set("asks", J::Arr(asks.into_iter().map(J::Str).collect()));
+        state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
+        if let Some(held) = &self.held {
+            state.set("held", held.as_str());
+        }
+        let mut can = self.told.arr("can").to_vec();
+        if stuck && self.running.is_some() {
+            can.push(J::from("hard"));
+        }
+        state.set("can", J::Arr(can));
+        for key in ["context", "limit", "signin"] {
+            if let Some(value) = self.told.get(key) {
+                state.set(key, value.clone());
+            }
+        }
+        state.set("form", self.told.str("form").unwrap_or("chat"));
+        state
+    }
+
+    /// What the running turn does now, in a few words: its last step that
+    /// is still under way.
+    fn doing(&self) -> Option<String> {
+        let turn = self.running.as_deref()?;
+        let step = self.entries.iter().rev().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(turn)).find_map(|e| {
+            let item = e.item.as_ref()?;
+            (item.str("state") == Some("doing")).then_some(item)
+        })?;
+        let words = format!("{} {}", step.str("title").unwrap_or_default(), step.str("what").unwrap_or_default());
+        Some(words.trim().chars().take(120).collect())
+    }
+
+    /// Tells clients the state when it changed.
+    pub fn publish_state(&mut self) {
+        let state = self.state();
+        let text = state.text();
+        if text != self.state_text {
+            self.flush_growth();
+            self.state_text = text;
+            self.line(J::obj().with("state", state));
+        }
+    }
+
+    /// The first part a client is told: who this is, then what changed
+    /// since `since` in the same epoch, or else the last `last` items and
+    /// whatever the state names; then `ready`. Every line of it carries the
+    /// `n` it brings the client to.
+    pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize) -> Vec<String> {
+        self.flush_growth();
+        self.publish_state();
+        let n = self.n;
+        let head = J::obj()
+            .with("hello", 1u64)
+            .with("version", env!("CARGO_PKG_VERSION"))
+            .with("chat", self.chat.as_str())
+            .with("epoch", self.epoch.as_str())
+            .with("agent", self.head.str("agent").unwrap_or_default())
+            .with("name", self.head.str("name").unwrap_or_default())
+            .with("folder", self.head.str("folder").unwrap_or_default());
+        let mut lines = vec![head.text()];
+        let items: Vec<J> = match since {
+            Some((epoch, seen)) if epoch == self.epoch && seen <= n => {
+                let gone: Vec<J> = self.gone.iter().filter(|(_, at)| *at > seen).map(|(id, _)| J::from(id.as_str())).collect();
+                if !gone.is_empty() {
+                    lines.push(J::obj().with("n", n).with("gone", J::Arr(gone)).text());
+                }
+                let ids: Vec<String> = self.entries.iter().filter(|e| e.n > seen).map(|e| e.id.clone()).collect();
+                ids.iter().filter_map(|id| self.item(id)).collect()
+            }
+            _ => {
+                let mut wanted: Vec<usize> = (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
+                for id in self.asks().into_iter().chain(self.queue()) {
+                    if let Some(&index) = self.ids.get(&id) {
+                        wanted.push(index);
+                    }
+                }
+                wanted.sort_unstable();
+                wanted.dedup();
+                wanted.iter().filter_map(|&index| self.item(&self.entries[index].id.clone())).collect()
+            }
+        };
+        let mut batch = Vec::new();
+        let mut bytes = 0;
+        for item in items {
+            let item = wire(&item);
+            bytes += item.text().len();
+            batch.push(item);
+            if bytes >= SET_BYTES {
+                lines.push(J::obj().with("n", n).with("set", J::Arr(std::mem::take(&mut batch))).text());
+                bytes = 0;
+            }
+        }
+        if !batch.is_empty() {
+            lines.push(J::obj().with("n", n).with("set", J::Arr(batch)).text());
+        }
+        lines.push(J::obj().with("n", n).with("state", self.state()).text());
+        lines.push(J::obj().with("ready", true).with("n", n).text());
+        lines
+    }
+
+    /// A client's request, answered: the same key again gives the same
+    /// answer and does nothing twice.
+    pub fn request(&mut self, who: &Who, request: &J, driver: &mut dyn Driver) -> String {
+        let key = request.str("key").unwrap_or_default().to_owned();
+        if !valid_key(&key) {
+            return J::obj().with("re", key.as_str()).with("error", "A request needs a key: 1 to 96 letters, digits, dots, dashes or underscores.").text();
+        }
+        if let Some((_, answer)) = self.keys.iter().find(|(k, _)| *k == key) {
+            return answer.clone();
+        }
+        let what = request.str("do").unwrap_or_default();
+        let reads = matches!(what, "page" | "item" | "commands");
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "file" | "part") {
+            Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+        } else {
+            match what {
+                "send" => self.send(who, &key, request, driver),
+                "stop" => self.stop(request.flag("hard"), driver),
+                "answer" => self.answer(who, &key, request, driver),
+                "option" => self.option(request, driver),
+                "edit" => self.edit(request),
+                "drop" => self.drop_queued(request),
+                "go" => {
+                    self.held = None;
+                    self.next(driver);
+                    Ok(J::obj())
+                }
+                "page" => self.page(request),
+                "item" => match request.str("id").and_then(|id| self.item(id)) {
+                    Some(item) => Ok(J::obj().with("item", item)),
+                    None => Err("There is no such item.".into()),
+                },
+                "commands" => Ok(J::obj().with("commands", driver.commands())),
+                "file" => self.file(request),
+                "part" => self.part(request),
+                "act" => match request.str("id").and_then(|id| self.item(id)) {
+                    Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
+                    None => Err("There is no such item.".into()),
+                },
+                "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
+            }
+        };
+        let answer = match result {
+            Ok(J::Obj(members)) => {
+                let mut answer = J::obj().with("re", key.as_str()).with("ok", true);
+                if let J::Obj(all) = &mut answer {
+                    all.extend(members);
+                }
+                answer
+            }
+            Ok(_) => J::obj().with("re", key.as_str()).with("ok", true),
+            Err(error) => J::obj().with("re", key.as_str()).with("error", error),
+        }
+        .text();
+        if !reads {
+            self.keys.push_back((key, answer.clone()));
+            if self.keys.len() > KEYS {
+                self.keys.pop_front();
+            }
+        }
+        answer
+    }
+
+    fn send(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        if let Some(id) = self.sends.get(key) {
+            return Ok(J::obj().with("id", id.as_str()));
+        }
+        let text = request.str("text").unwrap_or_default();
+        let ids = request.arr("files");
+        if text.trim().is_empty() && ids.is_empty() {
+            return Err("Write something to send.".into());
+        }
+        if text.len() > TEXT_MAX {
+            return Err("A message says at most 1 MB.".into());
+        }
+        let mut files = Vec::new();
+        for id in ids {
+            let upload = id.as_str().and_then(|id| self.uploads.iter().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
+            if upload.got < upload.bytes {
+                return Err(format!("{} is not uploaded whole.", upload.name));
+            }
+            files.push(
+                J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string()),
+            );
+        }
+        let when = request.str("when").unwrap_or("now");
+        if !matches!(when, "now" | "after") {
+            return Err("Send now or after.".into());
+        }
+        let id = self.new_id();
+        let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
+        if who.inside {
+            item.set("by", who.by.as_str());
+        }
+        self.sends.insert(key.to_owned(), id.clone());
+        let waiting = !self.queue().is_empty();
+        let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        if steer {
+            self.dispatch(item, true, driver);
+        } else if self.running.is_some() || (when == "after" && (waiting || self.held.is_some())) {
+            item.set("state", "waiting");
+            self.put(item);
+        } else {
+            self.dispatch(item, false, driver);
+        }
+        Ok(J::obj().with("id", id))
+    }
+
+    fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+        if self.running.is_none() {
+            return Ok(J::obj());
+        }
+        driver.stop(hard)?;
+        if self.stopping.is_none() || hard {
+            self.stopping = Some(Instant::now());
+        }
+        Ok(J::obj())
+    }
+
+    /// The first answer counts (rule 2); the second is told whose did.
+    fn answer(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        let id = request.str("ask").unwrap_or_default();
+        let mut ask = self.memory(id).filter(|i| i.str("kind") == Some("ask")).cloned().ok_or("There is no such question.")?;
+        match ask.str("state") {
+            Some("answered") => {
+                let answer = ask.get("answer").cloned().unwrap_or_default();
+                if answer.str("key") == Some(key) {
+                    return Ok(J::obj());
+                }
+                let by = answer.str("by").unwrap_or("someone");
+                return Err(format!("{by} answered it already."));
+            }
+            Some("open") => {}
+            _ => return Err("It was withdrawn.".into()),
+        }
+        let mut answer = J::obj().with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() });
+        if ask.str("of") == Some("choose") {
+            let given = request.get("answers").filter(|a| matches!(a, J::Obj(_))).ok_or("Answer each question.")?;
+            for (question, values) in given.members() {
+                let q = ask.arr("questions").iter().find(|q| q.str("id") == Some(question)).ok_or("There is no such question.")?;
+                for value in values.as_arr() {
+                    let value = value.as_str().ok_or("An answer is words.")?;
+                    if !q.arr("choices").iter().any(|c| c.str("id") == Some(value)) && !q.flag("own") {
+                        return Err("That is not one of the choices.".into());
+                    }
+                }
+            }
+            answer.set("answers", given.clone());
+        } else {
+            let choice = request.str("choice").unwrap_or_default();
+            if !ask.arr("choices").iter().any(|c| c.str("id") == Some(choice)) {
+                return Err("That is not one of the choices.".into());
+            }
+            answer.set("choice", choice);
+        }
+        if let Some(words) = request.str("words").filter(|w| !w.trim().is_empty()) {
+            answer.set("words", words);
+        }
+        answer.set("key", key);
+        driver.answer(&ask, &answer)?;
+        ask.set("state", "answered");
+        ask.set("answer", answer);
+        self.put(ask);
+        Ok(J::obj())
+    }
+
+    fn option(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        let id = request.str("id").unwrap_or_default();
+        let value = request.get("value").cloned().unwrap_or_default();
+        let option = self.told.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned().ok_or("This agent has no such option.")?;
+        if option.flag("locked") {
+            return Err("It can't change while it works.".into());
+        }
+        let choices = option.arr("choices");
+        if !choices.is_empty() && !choices.iter().any(|c| c.get("id") == Some(&value)) {
+            return Err("That is not one of the choices.".into());
+        }
+        driver.option(id, &value)?;
+        Ok(J::obj())
+    }
+
+    fn edit(&mut self, request: &J) -> Result<J, String> {
+        let text = request.str("text").unwrap_or_default();
+        if text.trim().is_empty() || text.len() > TEXT_MAX {
+            return Err("Write something, at most 1 MB.".into());
+        }
+        let item = self.waiting(request)?;
+        self.put(item.with("text", text));
+        Ok(J::obj())
+    }
+
+    fn drop_queued(&mut self, request: &J) -> Result<J, String> {
+        let item = self.waiting(request)?;
+        if let Some(key) = item.str("key") {
+            self.sends.remove(key);
+        }
+        self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
+        Ok(J::obj())
+    }
+
+    fn waiting(&self, request: &J) -> Result<J, String> {
+        let id = request.str("id").unwrap_or_default();
+        match self.memory(id).filter(|i| i.str("kind") == Some("user")) {
+            Some(item) if item.str("state") == Some("waiting") => Ok(item.clone()),
+            Some(_) => Err("It is not waiting any more.".into()),
+            None => Err("There is no such message.".into()),
+        }
+    }
+
+    fn page(&self, request: &J) -> Result<J, String> {
+        let end = match request.str("before") {
+            Some(id) => *self.ids.get(id).ok_or("There is no such item.")?,
+            None => self.entries.len(),
+        };
+        let count = request.num("count").map_or(40, |c| c.max(0.0) as usize).min(PAGE_MAX);
+        let start = end.saturating_sub(count);
+        let items: Vec<J> = self.entries[start..end].iter().filter_map(|e| self.item(&e.id)).map(|i| wire(&i)).collect();
+        Ok(J::obj().with("items", J::Arr(items)).with("more", start > 0))
+    }
+
+    fn file(&mut self, request: &J) -> Result<J, String> {
+        let name = request.str("name").unwrap_or_default();
+        let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(200).collect();
+        let bytes = request.num("bytes").unwrap_or(-1.0);
+        if name.is_empty() || name.starts_with('.') || !(0.0..=FILE_MAX as f64).contains(&bytes) {
+            return Err("A file needs a name and is at most 50 MB.".into());
+        }
+        if self.uploads.iter().filter(|u| u.got < u.bytes).count() >= UPLOADS {
+            return Err("Too many files are under way.".into());
+        }
+        let id = self.new_id().replacen('i', "f", 1);
+        let folder = journal::folder().ok_or("no state folder")?.join(&self.chat);
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(io)?;
+        }
+        let path = folder.join(format!("{id}-{name}"));
+        std::fs::File::create(&path).map_err(io)?;
+        let kind = request.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
+        self.uploads.push(Upload { id: id.clone(), name, kind, bytes: bytes as u64, got: 0, path });
+        Ok(J::obj().with("file", id))
+    }
+
+    fn part(&mut self, request: &J) -> Result<J, String> {
+        let id = request.str("file").unwrap_or_default();
+        let upload = self.uploads.iter_mut().find(|u| u.id == id).ok_or("There is no such file.")?;
+        let data = crate::resume::base64(request.str("data").unwrap_or_default().as_bytes()).ok_or("A part is base64.")?;
+        if upload.got + data.len() as u64 > upload.bytes {
+            return Err("The file is longer than it said.".into());
+        }
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(&upload.path).and_then(|mut f| f.write_all(&data)).map_err(io)?;
+        upload.got += data.len() as u64;
+        Ok(J::obj().with("got", upload.got))
+    }
+}
+
+/// An item as a client is sent it: the end of a command's output, and a
+/// diff of at most 64 KB. `{"do":"item"}` gives it whole.
+pub fn wire(item: &J) -> J {
+    if item.str("kind") != Some("step") {
+        return item.clone();
+    }
+    let mut item = item.clone();
+    if let Some(out) = item.str("out").filter(|out| out.len() > OUT_SHOWN).map(str::to_owned) {
+        let (kept, dropped) = tail(&out, OUT_SHOWN);
+        let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
+        item.set("out", kept);
+        item.set("cut", cut);
+    }
+    if let Some(diff) = item.str("diff").filter(|diff| diff.len() > DIFF_SHOWN).map(str::to_owned) {
+        let mut end = DIFF_SHOWN;
+        while !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        let end = diff[..end].rfind('\n').map_or(end, |at| at + 1);
+        item.set("diff", &diff[..end]);
+    }
+    item
+}
+
+/// The last `max` bytes of `text`, from a whole character on, and how many
+/// bytes are left out.
+fn tail(text: &str, max: usize) -> (&str, usize) {
+    let mut start = text.len().saturating_sub(max);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    (&text[start..], start)
+}
+
+pub fn valid_key(key: &str) -> bool {
+    (1..=96).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A driver that takes everything and remembers what it was given.
+    #[derive(Default)]
+    struct Taker {
+        sent: Vec<String>,
+        answered: Vec<J>,
+        turns: bool,
+    }
+
+    impl Driver for Taker {
+        fn events(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn send(&mut self, message: &Message) -> Result<bool, String> {
+            self.sent.push(message.text.to_owned());
+            Ok(self.turns && !message.steer)
+        }
+        fn answer(&mut self, _ask: &J, answer: &J) -> Result<(), String> {
+            self.answered.push(answer.clone());
+            Ok(())
+        }
+        fn stop(&mut self, _hard: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
+            Ok(())
+        }
+        fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn talk(name: &str) -> Talk {
+        let dir = std::env::temp_dir().join(format!("ms-talk-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test")).unwrap();
+        let mut talk = Talk::with("0123456789abcdef0123456789abcdef", J::obj().with("agent", "test"), journal, Vec::new());
+        talk.told.set("can", J::Arr(vec![J::from("steer")]));
+        talk
+    }
+
+    fn request(text: &str) -> J {
+        J::parse(text).unwrap()
+    }
+
+    fn person() -> Who {
+        Who { inside: false, by: "Burak's iPhone".into() }
+    }
+
+    fn last_state(talk: &Talk) -> J {
+        talk.state()
+    }
+
+    #[test]
+    fn the_same_key_sends_once_and_gets_the_same_answer() {
+        let mut t = talk("key");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        let first = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"hello"}"#), &mut d);
+        let again = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"hello"}"#), &mut d);
+        assert_eq!(first, again);
+        assert_eq!(d.sent, ["hello"]);
+        // Even once the answer is forgotten, the message keeps its key.
+        t.keys.clear();
+        let later = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"hello"}"#), &mut d);
+        assert_eq!(first, later);
+        assert_eq!(d.sent, ["hello"]);
+        assert!(first.contains(r#""ok":true"#), "{first}");
+    }
+
+    #[test]
+    fn an_answer_counts_once_and_the_second_is_told_whose_did() {
+        let mut t = talk("answer");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i40","kind":"ask","of":"allow","title":"Run this command?","choices":[{"id":"allow","name":"Allow"},{"id":"deny","name":"Don't Allow","no":true}],"state":"open"}"#));
+        assert_eq!(last_state(&t).arr("asks").len(), 1);
+        let phone = t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","choice":"allow"}"#), &mut d);
+        let desk = t.request(&Who { inside: false, by: "MacBook".into() }, &request(r#"{"key":"b","do":"answer","ask":"i40","choice":"deny"}"#), &mut d);
+        assert!(phone.contains(r#""ok":true"#), "{phone}");
+        assert!(desk.contains("Burak's iPhone answered it already"), "{desk}");
+        assert_eq!(d.answered.len(), 1);
+        assert_eq!(t.item("i40").unwrap().str("state"), Some("answered"));
+        assert!(last_state(&t).arr("asks").is_empty());
+    }
+
+    #[test]
+    fn a_program_in_a_terminal_may_send_and_stop_but_never_answer_or_choose() {
+        let mut t = talk("inside");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i3","kind":"ask","of":"allow","title":"Run?","choices":[{"id":"allow","name":"Allow"}],"state":"open"}"#));
+        let agent = Who { inside: true, by: "Terminal 4".into() };
+        for refused in [r#"{"key":"1","do":"answer","ask":"i3","choice":"allow"}"#, r#"{"key":"2","do":"option","id":"model","value":"opus"}"#, r#"{"key":"3","do":"form","form":"terminal"}"#] {
+            let answer = t.request(&agent, &request(refused), &mut d);
+            assert!(answer.contains("error"), "{answer}");
+        }
+        assert!(d.answered.is_empty());
+        assert!(t.request(&agent, &request(r#"{"key":"4","do":"send","text":"hi"}"#), &mut d).contains(r#""ok":true"#));
+        assert!(t.request(&agent, &request(r#"{"key":"5","do":"stop"}"#), &mut d).contains(r#""ok":true"#));
+    }
+
+    #[test]
+    fn however_a_turn_ends_everything_open_in_it_ends_with_it() {
+        let mut t = talk("settle");
+        let mut d = Taker::default();
+        for line in [
+            r#"{"id":"i1","kind":"turn","began":1}"#,
+            r#"{"id":"i2","kind":"text","text":"Let me","open":true}"#,
+            r#"{"id":"i3","kind":"thought","text":"Hmm","open":true}"#,
+            r#"{"id":"i4","kind":"step","verb":"run","title":"Running","what":"cargo bench","state":"doing"}"#,
+            r#"{"id":"i5","kind":"ask","of":"allow","title":"Run?","choices":[{"id":"allow","name":"Allow"}],"state":"open"}"#,
+        ] {
+            t.put(request(line));
+        }
+        assert_eq!(t.state().str("phase"), Some("asking"));
+        assert_eq!(t.item("i4").unwrap().str("turn"), Some("i1"));
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert!(!t.item("i2").unwrap().flag("open"));
+        assert!(!t.item("i3").unwrap().flag("open"));
+        assert_eq!(t.item("i4").unwrap().str("state"), Some("stopped"));
+        assert_eq!(t.item("i5").unwrap().str("state"), Some("gone"));
+        assert_eq!(t.item("i1").unwrap().str("end"), Some("stopped"));
+        assert_eq!(t.state().str("phase"), Some("quiet"));
+    }
+
+    #[test]
+    fn after_a_failed_turn_the_queue_is_held_until_told_to_go() {
+        let mut t = talk("held");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        assert_eq!(d.sent, ["first"]);
+        assert_eq!(t.state().arr("queue").len(), 1);
+        t.apply(Event::Ended("failed"), &mut d);
+        assert_eq!(d.sent, ["first"]);
+        assert_eq!(t.state().str("held"), Some("The last turn failed."));
+        t.request(&person(), &request(r#"{"key":"c","do":"go"}"#), &mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+        t.apply(Event::Ended("done"), &mut d);
+        assert!(t.state().get("held").is_none());
+    }
+
+    #[test]
+    fn a_message_stays_sending_until_the_agent_has_it() {
+        let mut t = talk("sent");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        let answer = t.request(&person(), &request(r#"{"key":"a","do":"send","text":"go"}"#), &mut d);
+        let id = J::parse(&answer).unwrap().str("id").unwrap().to_owned();
+        assert_eq!(t.item(&id).unwrap().str("state"), Some("sending"));
+        t.apply(Event::Sent(id.clone()), &mut d);
+        assert_eq!(t.item(&id).unwrap().str("state"), Some("sent"));
+        // A steer lost with its turn may have arrived: never sent again.
+        let steer = t.request(&person(), &request(r#"{"key":"b","do":"send","text":"also"}"#), &mut d);
+        let steer = J::parse(&steer).unwrap().str("id").unwrap().to_owned();
+        t.apply(Event::Ended("unknown"), &mut d);
+        assert_eq!(t.item(&steer).unwrap().str("state"), Some("unsure"));
+        assert_eq!(d.sent, ["go", "also"]);
+    }
+
+    #[test]
+    fn growth_counts_utf16_and_a_client_catches_up_on_what_changed_only() {
+        let mut t = talk("grow");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i1","kind":"turn","began":1}"#));
+        t.put(request(r#"{"id":"i2","kind":"text","text":"🌙a","open":true}"#));
+        t.publish_state();
+        let seen = t.n();
+        t.grow("i2", "text", "ğ🌙");
+        t.grow("i2", "text", "!");
+        t.flush_growth();
+        let out = t.take_out();
+        let grow = out.iter().find(|l| l.contains("grow")).unwrap();
+        assert!(grow.contains(r#""from":3"#) && grow.contains(r#""text":"ğ🌙!""#), "{grow}");
+        t.put(request(r#"{"id":"i3","kind":"note","tone":"plain","text":"x"}"#));
+        let epoch = t.epoch.clone();
+        let lines = t.hello(Some((&epoch, seen)), 40);
+        let text = lines.join("\n");
+        assert!(text.contains(r#""id":"i2""#) && text.contains(r#""id":"i3""#) && !text.contains(r#""id":"i1""#), "{text}");
+        let fresh = t.hello(Some(("other", seen)), 40).join("\n");
+        assert!(fresh.contains(r#""id":"i1""#), "{fresh}");
+        t.apply(Event::Ended("done"), &mut d);
+    }
+
+    #[test]
+    fn a_long_output_is_cut_to_its_end_for_clients_and_kept_whole_up_to_a_megabyte() {
+        let mut t = talk("out");
+        t.put(request(r#"{"id":"i1","kind":"turn","began":1}"#));
+        t.put(request(r#"{"id":"i2","kind":"step","verb":"run","title":"Running","what":"yes","state":"doing","out":""}"#));
+        t.grow("i2", "out", &"y\n".repeat(3000));
+        t.flush_growth();
+        let out = t.take_out();
+        let line = J::parse(out.last().unwrap()).unwrap();
+        let item = &line.arr("set")[0];
+        assert_eq!(item.str("out").unwrap().len(), OUT_SHOWN);
+        assert_eq!(item.num("cut"), Some(6000.0 - OUT_SHOWN as f64));
+        assert_eq!(t.item("i2").unwrap().str("out").unwrap().len(), 6000);
+    }
+}

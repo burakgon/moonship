@@ -1,0 +1,341 @@
+//! The program in the tab: one loop over its socket and clients, the
+//! Terminal's keys, the driver's pipes and the clocks. Nothing here
+//! blocks but the wait; the Terminal's transcript is written as items
+//! become whole.
+
+use super::drive::Driver;
+use super::js::J;
+use super::show::Show;
+use super::talk::{Talk, Who};
+use crate::sys::{self, Kevent, Kqueue};
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// The longest line either side may send.
+pub const LINE_MAX: usize = 4 << 20;
+/// What a client may owe before it is let go: it comes back and catches up.
+const OWED_MAX: usize = 64 << 20;
+/// How many items a client may ask for in its first part.
+const LAST_MAX: usize = 500;
+const EMPTY: Kevent = Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 };
+
+#[derive(Debug)]
+struct Client {
+    stream: UnixStream,
+    inbox: Vec<u8>,
+    outbox: Vec<u8>,
+    /// Past hello: told every line from now on.
+    ready: bool,
+    who: Who,
+    writing: bool,
+}
+
+/// The socket of Terminal `terminal`'s chat, in the private runtime folder.
+pub fn socket_path(terminal: &str) -> PathBuf {
+    crate::runtime::Runtime::locate().dir.join("chat").join(format!("{terminal}.sock"))
+}
+
+/// Listens at `path`: a socket of a program that has ended is taken over,
+/// one that answers is not.
+pub fn listen(path: &Path) -> Result<UnixListener, String> {
+    let runtime = crate::runtime::Runtime::locate();
+    runtime.ensure_private().map_err(|e| e.to_string())?;
+    let folder = path.parent().ok_or("no folder for the socket")?;
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    if path.exists() {
+        if UnixStream::connect(path).is_ok() {
+            return Err("another chat already runs in this Terminal".into());
+        }
+        let _ = std::fs::remove_file(path);
+    }
+    let listener = UnixListener::bind(path).map_err(|e| format!("could not listen at {} ({e})", path.display()))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(listener)
+}
+
+/// The Keeper this program runs under, if it does: its pid.
+fn keeper() -> Option<sys::Pid> {
+    let text = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok()?;
+    let keeper: sys::Pid = text.trim().parse().ok()?;
+    descends(std::process::id() as sys::Pid, keeper).then_some(keeper)
+}
+
+/// Whether process `pid` is `ancestor` or below it.
+fn descends(pid: sys::Pid, ancestor: sys::Pid) -> bool {
+    let mut at = pid;
+    for _ in 0..64 {
+        if at == ancestor {
+            return true;
+        }
+        match sys::process(at) {
+            Some(p) if p.parent > 1 && p.parent != at => at = p.parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+pub struct Host {
+    talk: Talk,
+    driver: Box<dyn Driver>,
+    show: Show,
+    listener: UnixListener,
+    path: PathBuf,
+    kq: Kqueue,
+    clients: HashMap<RawFd, Client>,
+    keeper: Option<sys::Pid>,
+    interactive: bool,
+    watched: Vec<RawFd>,
+}
+
+impl Host {
+    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, interactive: bool) -> Result<Host, String> {
+        let kq = Kqueue::new().map_err(|e| e.to_string())?;
+        kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
+        if interactive {
+            kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
+        }
+        Ok(Host { talk, driver, show, listener, path, kq, clients: HashMap::new(), keeper: keeper(), interactive, watched: Vec::new() })
+    }
+
+    pub fn run(mut self) -> Result<(), String> {
+        let mut events = [EMPTY; 64];
+        self.settle();
+        loop {
+            self.watch_driver();
+            let wake = [self.talk.wake(), self.driver.wake()].into_iter().flatten().min();
+            let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
+            let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
+            for event in &events[..n] {
+                let fd = event.ident as RawFd;
+                if fd == self.listener.as_raw_fd() {
+                    self.accept();
+                } else if fd == 0 && self.interactive && event.filter == sys::EVFILT_READ {
+                    self.keys();
+                } else if self.clients.contains_key(&fd) {
+                    if event.filter == sys::EVFILT_WRITE {
+                        if let Some(client) = self.clients.get_mut(&fd) {
+                            client.writing = false;
+                        }
+                        self.flush(fd);
+                    } else {
+                        self.read(fd);
+                    }
+                } else if self.watched.contains(&fd) {
+                    self.driver.ready(fd);
+                }
+            }
+            let now = Instant::now();
+            self.driver.tick(now);
+            self.talk.tick(now);
+            self.settle();
+        }
+    }
+
+    /// Waits on the descriptors the driver has now.
+    fn watch_driver(&mut self) {
+        let fds = self.driver.fds();
+        for &fd in self.watched.iter().filter(|fd| !fds.contains(fd)) {
+            let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        }
+        for &fd in fds.iter().filter(|fd| !self.watched.contains(fd)) {
+            let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
+        }
+        self.watched = fds;
+    }
+
+    /// Takes in what the driver told, then tells everyone what changed.
+    fn settle(&mut self) {
+        for _ in 0..64 {
+            let events = self.driver.events();
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
+                self.talk.apply(event, self.driver.as_mut());
+            }
+        }
+        self.talk.publish_state();
+        let lines = self.talk.take_out();
+        if !lines.is_empty() {
+            let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+            for line in &lines {
+                bytes.extend_from_slice(line.as_bytes());
+                bytes.push(b'\n');
+            }
+            let fds: Vec<RawFd> = self.clients.iter().filter(|(_, c)| c.ready).map(|(&fd, _)| fd).collect();
+            for fd in fds {
+                if let Some(client) = self.clients.get_mut(&fd) {
+                    client.outbox.extend_from_slice(&bytes);
+                }
+                self.flush(fd);
+            }
+        }
+        self.show.items(self.talk.take_shown());
+        let state = self.talk.state();
+        let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
+        let end = self.talk.last_end();
+        self.show.status(&state, end.as_deref(), ask.as_ref());
+    }
+
+    fn accept(&mut self) {
+        loop {
+            let stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(_) => return,
+            };
+            if stream.set_nonblocking(true).is_err() {
+                continue;
+            }
+            let fd = stream.as_raw_fd();
+            let inside = match (self.keeper, sys::peer_pid(fd)) {
+                (Some(keeper), Some(pid)) => descends(pid as sys::Pid, keeper),
+                // A peer that cannot be told is no person's window.
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
+                continue;
+            }
+            let who = Who { inside, by: String::new() };
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, writing: false });
+        }
+    }
+
+    fn drop_client(&mut self, fd: RawFd) {
+        if let Some(client) = self.clients.remove(&fd) {
+            let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
+            drop(client);
+        }
+    }
+
+    fn read(&mut self, fd: RawFd) {
+        let mut buffer = [0u8; 64 << 10];
+        loop {
+            let Some(client) = self.clients.get_mut(&fd) else { return };
+            match client.stream.read(&mut buffer) {
+                Ok(0) => return self.drop_client(fd),
+                Ok(n) => client.inbox.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return self.drop_client(fd),
+            }
+            if client.inbox.len() > LINE_MAX && !client.inbox[..LINE_MAX].contains(&b'\n') {
+                return self.drop_client(fd);
+            }
+        }
+        loop {
+            let (line, ready, who) = {
+                let Some(client) = self.clients.get_mut(&fd) else { return };
+                let Some(end) = client.inbox.iter().position(|&b| b == b'\n') else { return };
+                let mut line: Vec<u8> = client.inbox.drain(..=end).collect();
+                line.pop();
+                (line, client.ready, client.who.clone())
+            };
+            let Some(value) = std::str::from_utf8(&line).ok().and_then(|text| J::parse(text.trim_end_matches('\r'))) else {
+                if !ready {
+                    return self.drop_client(fd);
+                }
+                continue;
+            };
+            if ready {
+                let answer = self.talk.request(&who, &value, self.driver.as_mut());
+                // What the request changed goes first, then its answer.
+                self.settle();
+                if let Some(client) = self.clients.get_mut(&fd) {
+                    client.outbox.extend_from_slice(answer.as_bytes());
+                    client.outbox.push(b'\n');
+                }
+                self.flush(fd);
+            } else {
+                self.hello(fd, &value);
+            }
+        }
+    }
+
+    /// The first line a client sends, answered with its first part.
+    fn hello(&mut self, fd: RawFd, hello: &J) {
+        if hello.num("hello").is_none() {
+            return self.drop_client(fd);
+        }
+        let since = hello.get("since").and_then(|s| Some((s.str("epoch")?.to_owned(), s.num("n")? as u64)));
+        let last = hello.num("last").map_or(40, |l| l.max(0.0) as usize).min(LAST_MAX);
+        let by: String = hello.str("by").or_else(|| hello.str("app")).unwrap_or_default().chars().filter(|c| !c.is_control()).take(80).collect();
+        // Whatever is owed to the others goes before this client joins.
+        self.settle();
+        let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
+        self.settle();
+        let Some(client) = self.clients.get_mut(&fd) else { return };
+        client.who.by = by;
+        for line in lines {
+            client.outbox.extend_from_slice(line.as_bytes());
+            client.outbox.push(b'\n');
+        }
+        client.ready = true;
+        self.flush(fd);
+    }
+
+    fn flush(&mut self, fd: RawFd) {
+        let Some(client) = self.clients.get_mut(&fd) else { return };
+        while !client.outbox.is_empty() {
+            match client.stream.write(&client.outbox) {
+                Ok(0) => return self.drop_client(fd),
+                Ok(n) => {
+                    client.outbox.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if client.outbox.len() > OWED_MAX {
+                        return self.drop_client(fd);
+                    }
+                    if !client.writing {
+                        client.writing = true;
+                        let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
+                    }
+                    return;
+                }
+                Err(_) => return self.drop_client(fd),
+            }
+        }
+    }
+
+    /// Keys typed in the Terminal: a line sends a message, as a program in
+    /// a Terminal may.
+    fn keys(&mut self) {
+        let mut buffer = [0u8; 4096];
+        match io::stdin().lock().read(&mut buffer) {
+            Ok(0) | Err(_) => {
+                self.show.hung_up();
+                self.interactive = false;
+                let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
+            }
+            Ok(n) => {
+                for text in self.show.keys(&buffer[..n]) {
+                    let key = super::journal::new_id().unwrap_or_default();
+                    let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
+                    let who = Who { inside: true, by: String::new() };
+                    let answer = self.talk.request(&who, &request, self.driver.as_mut());
+                    if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
+                        self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
+                    }
+                    self.settle();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.driver.end();
+        let _ = std::fs::remove_file(&self.path);
+    }
+}

@@ -233,10 +233,11 @@ impl RequestTags {
                 self.remaining = u32::from_le_bytes(self.length) as usize;
                 self.used = 0;
                 if !std::mem::replace(&mut self.seen, true)
-                    && self.remaining == 21
-                    && bytes[0] == Request::PREVIEW_TAG
+                    && (self.remaining == 21 && bytes[0] == Request::PREVIEW_TAG
+                        || self.remaining == 5 && bytes[0] == Request::CHAT_TAG)
                 {
-                    // The browser's payload is never a terminal request.
+                    // The browser's payload, or a chat's lines, are never a
+                    // terminal request.
                     self.preview = true;
                     self.remaining = self.remaining.saturating_sub(bytes.len());
                     break;
@@ -654,6 +655,34 @@ impl Link<'_> {
                         let request = match ch.partial.take_frame(MAX_REQUEST) {
                             Ok(Some(frame)) => {
                                 let first = std::mem::take(&mut ch.fresh);
+                                // A chat's own socket, its lines passed through.
+                                // A client may say its first line without waiting:
+                                // what came after the request goes to the chat.
+                                if first && frame.len() == 5
+                                    && let Some(Request::Chat { id: terminal }) = Request::decode(&frame)
+                                {
+                                    let rest = ch.partial.as_slice().to_vec();
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    // Terminal numbers are this Keeper's.
+                                    self.keeper.ok_or_else(invalid)?.check()?;
+                                    let Ok((read, write)) = UnixStream::pair() else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    if let Some(ch) = self.channels.get_mut(&id) {
+                                        ch.fresh = false;
+                                        ch.preview = true;
+                                        ch.ready.push(&rest);
+                                    }
+                                    self.pending += rest.len();
+                                    crate::chat::bridge(write, terminal);
+                                    if !rest.is_empty() {
+                                        self.deliver(id)?;
+                                    }
+                                    return Ok(());
+                                }
                                 if first
                                     && frame.len() <= 21
                                     && ch.partial.is_empty()
@@ -941,7 +970,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
-        Request::DevelopmentServers | Request::Preview { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
+        Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),

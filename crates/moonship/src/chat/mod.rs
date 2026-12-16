@@ -1,0 +1,336 @@
+//! `moonship chat`: a conversation with an agent, held by the program of a
+//! Terminal and drawn by windows and phones (CONTRACT.md). The program
+//! starts the agent without its interface, keeps the conversation in a
+//! journal and serves it on a socket of its own; the same command reads,
+//! sends, stops and answers from a script.
+
+mod drive;
+mod host;
+mod journal;
+pub mod js;
+mod play;
+mod show;
+mod talk;
+
+use js::J;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+
+const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message -]
+       moonship chat --open CHAT
+       moonship chat --play FILE
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE";
+
+pub fn run(args: &[&str]) -> Result<u8, String> {
+    match args {
+        ["--play", file] => program(Start::Play(file)).map(|()| 0),
+        ["--open", chat] => program(Start::Open(chat)).map(|()| 0),
+        ["--agent", ..] => Err("chat with an agent comes with its driver; play a script with --play".into()),
+        ["list"] => list().map(|()| 0),
+        ["read", id] => read(id, false).map(|()| 0),
+        ["read", id, "--json"] => read(id, true).map(|()| 0),
+        ["send", id, text] => send(id, text),
+        ["stop", id] => simple(id, J::obj().with("do", "stop")),
+        ["answer", id, ask, choice] => answer(id, ask, choice),
+        _ => Err(USAGE.into()),
+    }
+}
+
+enum Start<'a> {
+    Play(&'a str),
+    Open(&'a str),
+}
+
+/// The program of a chat's Terminal.
+fn program(start: Start) -> Result<(), String> {
+    crate::sys::helper_hangup();
+    let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
+        Start::Play(file) => {
+            let (head, player) = play::load(file)?;
+            let chat = journal::new_id()?;
+            let agent = head.str("agent").unwrap_or("claude");
+            let name = head.str("name").unwrap_or(match agent {
+                "codex" => "Codex",
+                "pi" => "Pi",
+                "opencode" => "OpenCode",
+                "antigravity" => "Antigravity",
+                _ => "Claude Code",
+            });
+            let head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", agent)
+                .with("name", name)
+                .with("folder", head.str("folder").unwrap_or(&folder))
+                .with("session", "")
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms())
+                .with("play", true);
+            (talk::Talk::create(&chat, head)?, Box::new(player))
+        }
+        Start::Open(chat) => {
+            if !journal::valid(chat) {
+                return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
+            }
+            let talk = talk::Talk::open(chat)?;
+            if !talk.head.flag("play") {
+                return Err("chat with an agent comes with its driver".into());
+            }
+            let (_, player) = play::load("/dev/null")?;
+            (talk, Box::new(player))
+        }
+    };
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
+    let path = host::socket_path(&terminal);
+    let listener = host::listen(&path)?;
+    let interactive = crate::sys::window_size(0).is_ok();
+    let _raw = if interactive { crate::sys::RawMode::editor(0).ok() } else { None };
+    let mut show = show::Show::new(talk.head.str("agent").unwrap_or_default(), interactive);
+    let name = talk.head.str("name").unwrap_or_default().to_owned();
+    let place = talk.head.str("folder").unwrap_or_default().to_owned();
+    show.resume(&talk.chat, &place);
+    show.header(&name, &place, &talk.chat);
+    if talk.len() > 20 {
+        show.items(vec![J::obj().with("id", "earlier").with("kind", "note").with("tone", "plain").with("text", format!("{} earlier items: moonship chat read", talk.len() - 20))]);
+    }
+    show.items(talk.recent(20));
+    if !interactive {
+        eprintln!("chat {} at {}", talk.chat, path.display());
+    }
+    host::Host::new(talk, driver, show, listener, path, interactive)?.run()
+}
+
+/// Whether `argv` is how a chat opens again: `moonship chat --open CHAT`,
+/// and if so, which.
+pub fn opened_by(argv: &[String]) -> Option<&str> {
+    match argv {
+        [exe, chat, open, id] if chat == "chat" && open == "--open" && journal::valid(id) => {
+            (std::path::Path::new(exe).file_name()? == "moonship").then_some(id.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Over a Bridge, the host's end of a `Chat` stream: the chat's own socket,
+/// its bytes passed through both ways. A Terminal with no chat is told so
+/// in a line, and the stream ends.
+pub fn bridge(mut channel: UnixStream, terminal: u32) {
+    let _ = std::thread::Builder::new().name("chat-bridge".into()).spawn(move || {
+        let chat = match UnixStream::connect(host::socket_path(&terminal.to_string())) {
+            Ok(chat) => chat,
+            Err(_) => {
+                let line = J::obj().with("error", format!("Terminal {terminal} holds no chat.")).text();
+                let _ = channel.write_all(format!("{line}\n").as_bytes());
+                return;
+            }
+        };
+        let (Ok(mut to_chat), Ok(mut from_channel)) = (chat.try_clone(), channel.try_clone()) else { return };
+        let upload = std::thread::spawn(move || {
+            let _ = std::io::copy(&mut from_channel, &mut to_chat);
+            let _ = to_chat.shutdown(std::net::Shutdown::Both);
+            let _ = from_channel.shutdown(std::net::Shutdown::Both);
+        });
+        let (mut chat, mut channel) = (chat, channel);
+        let _ = std::io::copy(&mut chat, &mut channel);
+        let _ = chat.shutdown(std::net::Shutdown::Both);
+        let _ = channel.shutdown(std::net::Shutdown::Both);
+        let _ = upload.join();
+    });
+}
+
+/// A client's connection to a chat, past its first part.
+struct Line {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+    hello: J,
+    items: Vec<J>,
+    state: J,
+}
+
+/// Connects to the chat in Terminal `id`, or to chat `id` of this
+/// computer, and reads its first part with the last `last` items.
+fn connect(id: &str, last: usize) -> Result<Line, String> {
+    let stream = match crate::bridge::selected() {
+        Some(host) => {
+            let terminal: u32 = id.parse().map_err(|_| "over a Bridge, name a chat by its Terminal")?;
+            let mut stream = host.stream().map_err(|e| e.to_string())?;
+            crate::wire::send(&mut stream, &crate::wire::Request::Chat { id: terminal }.encode()).map_err(|e| e.to_string())?;
+            stream
+        }
+        None => {
+            let path = if journal::valid(id) {
+                chats().into_iter().find(|(_, hello)| hello.str("chat") == Some(id)).map(|(path, _)| path).ok_or_else(|| format!("chat {id} is not open here"))?
+            } else if id.parse::<u32>().is_ok() {
+                host::socket_path(id)
+            } else {
+                return Err(format!("{id} is neither a Terminal nor a chat"));
+            };
+            UnixStream::connect(&path).map_err(|_| format!("there is no chat in {id}"))?
+        }
+    };
+    hello(stream, last)
+}
+
+fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+    let by = match std::env::var("MOONSHIP_TERMINAL") {
+        Ok(terminal) => format!("Terminal {terminal}"),
+        Err(_) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    };
+    let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", env!("CARGO_PKG_VERSION"))).with("by", by).with("last", last);
+    writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
+    let mut line = Line { reader: BufReader::new(stream), writer, hello: J::Null, items: Vec::new(), state: J::Null };
+    loop {
+        let value = line.next()?;
+        if let Some(error) = value.str("error") {
+            return Err(error.to_owned());
+        }
+        if value.get("hello").is_some() {
+            line.hello = value;
+        } else if value.flag("ready") {
+            return Ok(line);
+        } else {
+            line.items.extend(value.arr("set").iter().cloned());
+            if let Some(state) = value.get("state") {
+                line.state = state.clone();
+            }
+        }
+    }
+}
+
+impl Line {
+    fn next(&mut self) -> Result<J, String> {
+        let mut text = String::new();
+        match self.reader.read_line(&mut text) {
+            Ok(0) => Err("the chat ended the connection".into()),
+            Ok(_) => J::parse(text.trim_end()).ok_or_else(|| "the chat said something unreadable".into()),
+            Err(e) => Err(format!("the chat did not answer ({e})")),
+        }
+    }
+
+    /// Asks, and waits for the answer to this very request.
+    fn ask(&mut self, mut request: J) -> Result<J, String> {
+        let key = journal::new_id()?;
+        request.set("key", key.as_str());
+        self.writer.write_all(format!("{}\n", request.text()).as_bytes()).map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            let value = self.next()?;
+            if value.str("re") == Some(&key) {
+                return match value.str("error") {
+                    Some(error) => Err(error.to_owned()),
+                    None => Ok(value),
+                };
+            }
+        }
+        Err("the chat did not answer".into())
+    }
+}
+
+/// The chats of this computer that run now: their socket and first line.
+fn chats() -> Vec<(std::path::PathBuf, J)> {
+    let folder = crate::runtime::Runtime::locate().dir.join("chat");
+    let Ok(entries) = std::fs::read_dir(&folder) else { return Vec::new() };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "sock") {
+            continue;
+        }
+        let Ok(stream) = UnixStream::connect(&path) else { continue };
+        if let Ok(line) = hello(stream, 0) {
+            let mut first = line.hello;
+            first.set("phase", line.state.str("phase").unwrap_or_default());
+            found.push((path, first));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn list() -> Result<(), String> {
+    for (path, hello) in chats() {
+        let terminal = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        println!(
+            "{terminal}\t{}\t{}\t{}\t{}",
+            hello.str("chat").unwrap_or_default(),
+            hello.str("agent").unwrap_or_default(),
+            hello.str("phase").unwrap_or_default(),
+            hello.str("folder").unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+/// The whole conversation, as plain lines or as its items in JSON.
+fn read(id: &str, as_json: bool) -> Result<(), String> {
+    let mut line = connect(id, talk::PAGE_MAX)?;
+    let mut items = std::mem::take(&mut line.items);
+    let mut more = items.len() >= talk::PAGE_MAX;
+    while more {
+        let Some(first) = items.first().and_then(|i| i.str("id")).map(str::to_owned) else { break };
+        let page = line.ask(J::obj().with("do", "page").with("before", first).with("count", talk::PAGE_MAX))?;
+        more = page.flag("more");
+        let mut older = page.arr("items").to_vec();
+        if older.is_empty() {
+            break;
+        }
+        older.append(&mut items);
+        items = older;
+    }
+    items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+    let mut out = std::io::stdout().lock();
+    for item in &items {
+        if as_json {
+            let _ = writeln!(out, "{}", item.text());
+        } else if let Some(text) = show::render(item) {
+            let _ = writeln!(out, "{text}");
+        }
+    }
+    Ok(())
+}
+
+fn send(id: &str, text: &str) -> Result<u8, String> {
+    let text = if text == "-" {
+        let mut all = String::new();
+        std::io::stdin().take(talk::TEXT_MAX as u64 + 1).read_to_string(&mut all).map_err(|e| e.to_string())?;
+        all
+    } else {
+        text.to_owned()
+    };
+    let mut line = connect(id, 0)?;
+    let answer = line.ask(J::obj().with("do", "send").with("text", text).with("when", "now"))?;
+    println!("{}", answer.str("id").unwrap_or_default());
+    Ok(0)
+}
+
+fn simple(id: &str, request: J) -> Result<u8, String> {
+    connect(id, 0)?.ask(request)?;
+    Ok(0)
+}
+
+/// Answers an ask: for a card that allows, CHOICE is one of its choices;
+/// for questions, a JSON object of answers, or the choice for its one
+/// question.
+fn answer(id: &str, ask: &str, choice: &str) -> Result<u8, String> {
+    let mut line = connect(id, 0)?;
+    let item = line.ask(J::obj().with("do", "item").with("id", ask))?.get("item").cloned().unwrap_or_default();
+    let request = J::obj().with("do", "answer").with("ask", ask);
+    let request = if item.str("of") == Some("choose") {
+        let answers = match J::parse(choice) {
+            Some(answers @ J::Obj(_)) => answers,
+            _ => {
+                let question = item.arr("questions").first().and_then(|q| q.str("id")).unwrap_or_default().to_owned();
+                J::obj().with(&question, J::Arr(vec![J::from(choice)]))
+            }
+        };
+        request.with("answers", answers)
+    } else {
+        request.with("choice", choice)
+    };
+    line.ask(request)?;
+    Ok(0)
+}

@@ -8,6 +8,7 @@ mod attach;
 mod bridge;
 mod browser;
 mod capabilities;
+mod chat;
 mod claude;
 mod cli;
 mod consult;
@@ -97,6 +98,10 @@ fn main() -> ExitCode {
             Err(message) => Err(message),
         },
         ["consult-helper"] => consult::helper(),
+        ["chat", args @ ..] => match chat::run(args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
         ["capabilities" | "tools", args @ ..] => capabilities::run(args),
         ["mcp", args @ ..] => mcp::run(args),
         ["projects", args @ ..] => projects::command(args),
@@ -275,6 +280,13 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          use --parent <id> outside the opening Terminal
                                          exit 2 while pending, exit 3 when input or
                                          attention is needed. Collect with answer
+       moonship chat list                chats that run here: Terminal, chat, agent, phase, folder
+       moonship chat read <id> [--json]  a chat's whole conversation, by Terminal or chat id
+       moonship chat send <id> <text|->  send it a message; prints the message's id
+       moonship chat stop <id>           stop the turn that runs
+       moonship chat answer <id> <ask> <choice>
+                                         answer a card, from outside Moonship's Terminals
+       moonship chat --play <file>       play a script of a chat, for windows and phones
        moonship status                   the Status of every Agent, one per line:
                                          id, status, what it waits for, app, message
        moonship layout                   where every Terminal sits: a line for each

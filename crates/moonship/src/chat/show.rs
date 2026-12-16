@@ -1,0 +1,300 @@
+//! What the Terminal of a chat shows while its form is Chat: a plain
+//! transcript of what was said and done, and a line to type a message in,
+//! for `read`, `attach` and versions before 0.18. Its Status goes out as
+//! OSC 7501, and how to open it again after a reboot as OSC 7577.
+
+use super::js::J;
+use std::collections::HashMap;
+use std::io::{self, Write};
+
+#[derive(Debug, Default)]
+pub struct Show {
+    /// The line being typed, when the Terminal is one.
+    typing: Option<Vec<u8>>,
+    paste: bool,
+    escape: Vec<u8>,
+    /// What was printed of each item, so that it is printed again only
+    /// when it says something new.
+    printed: HashMap<String, u64>,
+    status: String,
+    app: String,
+}
+
+impl Show {
+    pub fn new(app: &str, interactive: bool) -> Show {
+        Show { typing: interactive.then(Vec::new), app: app.chars().filter(|c| c.is_ascii_alphanumeric() || "_.+-".contains(*c)).take(32).collect(), ..Show::default() }
+    }
+
+    pub fn header(&mut self, name: &str, folder: &str, chat: &str) {
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\x1b]2;{}\x1b\\\x1b[?2004h", clean(name));
+        let _ = writeln!(out, "\x1b[2m{} · {} · chat {}\x1b[0m", clean(name), clean(folder), &chat[..8.min(chat.len())]);
+        let _ = writeln!(out, "\x1b[2mWindows and phones show this conversation; type a message below.\x1b[0m");
+        drop(out);
+        self.prompt();
+    }
+
+    /// Prints the items that say something new.
+    pub fn items(&mut self, items: Vec<J>) {
+        let mut text = String::new();
+        for item in items {
+            let Some(lines) = render(&item) else { continue };
+            let lines = shorten(lines);
+            let id = item.str("id").unwrap_or_default().to_owned();
+            let hash = u64::from_le_bytes(*crate::sys::sha256(lines.as_bytes()).first_chunk().unwrap());
+            if self.printed.insert(id, hash) == Some(hash) {
+                continue;
+            }
+            text.push_str(&lines);
+            text.push('\n');
+        }
+        if text.is_empty() {
+            return;
+        }
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\r\x1b[K{text}");
+        drop(out);
+        self.prompt();
+    }
+
+    /// Tells the Terminal's Status, when it changed.
+    pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>) {
+        let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
+            "asking" => {
+                let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
+                ("blocked", kind, ask.and_then(|a| a.str("title")).unwrap_or("Needs your answer").to_owned())
+            }
+            "working" | "starting" | "compacting" | "stopping" => {
+                ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Working").to_owned())
+            }
+            _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
+            _ => match last_end {
+                Some("done") => ("done", "", "Done".to_owned()),
+                Some("failed" | "unknown") => ("error", "", "Failed".to_owned()),
+                _ => ("idle", "", String::new()),
+            },
+        };
+        let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
+        let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
+        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}\x1b\\", self.app);
+        if report != self.status {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(report.as_bytes());
+            let _ = out.flush();
+            self.status = report;
+        }
+    }
+
+    /// Tells the Terminal how this conversation opens again: signed with
+    /// its secret, as the Program Resume Protocol asks.
+    pub fn resume(&self, chat: &str, folder: &str) {
+        let Ok(token) = std::env::var("OSC7577_TOKEN") else { return };
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(exe) = exe.to_str() else { return };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let cwd = Some(folder).filter(|f| f.starts_with('/'));
+        let body = crate::resume::signed(std::process::id() as i32, now, &[exe, "chat", "--open", chat], cwd, &token);
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\x1b]7577;{}\x1b\\", String::from_utf8_lossy(&body));
+        let _ = out.flush();
+    }
+
+    fn prompt(&self) {
+        let Some(typing) = &self.typing else {
+            let _ = io::stdout().flush();
+            return;
+        };
+        let text = clean(&String::from_utf8_lossy(typing)).replace('\n', "↵");
+        let width = crate::sys::window_size(1).map_or(80, |s| usize::from(s.ws_col)).max(10) - 4;
+        let shown: String = {
+            let chars: Vec<char> = text.chars().collect();
+            chars[chars.len().saturating_sub(width)..].iter().collect()
+        };
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\r\x1b[K\x1b[1m›\x1b[0m {shown}");
+        let _ = out.flush();
+    }
+
+    /// Keys typed into the Terminal: the messages they send, if any.
+    pub fn keys(&mut self, bytes: &[u8]) -> Vec<String> {
+        let mut sent = Vec::new();
+        let Some(typing) = self.typing.as_mut() else { return sent };
+        for &byte in bytes {
+            if byte == 27 {
+                self.escape = vec![byte];
+                continue;
+            }
+            if !self.escape.is_empty() {
+                self.escape.push(byte);
+                let done = self.escape.len() >= 24
+                    || (self.escape.len() == 2 && !matches!(byte, b'[' | b'O'))
+                    || (self.escape.len() > 2 && (0x40..=0x7e).contains(&byte));
+                if done {
+                    match self.escape.as_slice() {
+                        b"\x1b[200~" => self.paste = true,
+                        b"\x1b[201~" => self.paste = false,
+                        _ => {}
+                    }
+                    self.escape.clear();
+                }
+                continue;
+            }
+            match byte {
+                b'\r' | b'\n' if !self.paste => {
+                    let text = String::from_utf8_lossy(typing).trim().to_owned();
+                    typing.clear();
+                    if !text.is_empty() {
+                        sent.push(text);
+                    }
+                }
+                8 | 127 => {
+                    let text = String::from_utf8_lossy(typing).into_owned();
+                    let mut chars = text.chars();
+                    chars.next_back();
+                    *typing = chars.as_str().as_bytes().to_vec();
+                }
+                21 => typing.clear(),
+                b'\r' => typing.push(b'\n'),
+                b'\n' | b'\t' | 32.. if typing.len() < super::talk::TEXT_MAX => typing.push(byte),
+                _ => {}
+            }
+        }
+        self.prompt();
+        sent
+    }
+
+    /// The Terminal went away: its line is no more.
+    pub fn hung_up(&mut self) {
+        self.typing = None;
+    }
+}
+
+/// At most 40 lines of an item in the Terminal: the rest is a command away.
+fn shorten(text: String) -> String {
+    const ROWS: usize = 40;
+    let count = text.lines().count();
+    if count <= ROWS {
+        return text;
+    }
+    let mut kept: Vec<&str> = text.lines().take(ROWS).collect();
+    let more = format!("\x1b[0m\x1b[2m  … {} more lines: moonship chat read\x1b[0m", count - ROWS);
+    kept.push(&more);
+    kept.join("\n")
+}
+
+/// Text without the controls a terminal would act on.
+fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect()
+}
+
+fn indent(text: &str, by: &str) -> String {
+    text.lines().map(|line| format!("{by}{line}")).collect::<Vec<_>>().join("\n")
+}
+
+/// How long something took, as the screen says it.
+pub fn took(ms: f64) -> String {
+    let s = (ms / 1000.0).round() as u64;
+    match s {
+        0 => "under a second".into(),
+        1..60 => format!("{s} s"),
+        60..3600 => format!("{} m {} s", s / 60, s % 60),
+        _ => format!("{} h {} m", s / 3600, s / 60 % 60),
+    }
+}
+
+/// An item as plain lines, or none while there is nothing to show of it.
+pub fn render(item: &J) -> Option<String> {
+    let dim = |s: &str| format!("\x1b[2m{s}\x1b[0m");
+    let text = item.str("text").map(clean).unwrap_or_default();
+    Some(match item.str("kind")? {
+        "user" => {
+            let state = match item.str("state") {
+                Some("waiting") => " (waiting)",
+                Some("unsure") => " (it may have arrived)",
+                Some("failed") => " (not sent)",
+                _ => "",
+            };
+            let files: Vec<&str> = item.arr("files").iter().filter_map(|f| f.str("name")).collect();
+            let files = if files.is_empty() { String::new() } else { format!("\n  {}", dim(&files.join(", "))) };
+            format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(state))
+        }
+        "text" if !item.flag("open") => format!("\n{text}"),
+        "thought" if !item.flag("open") => dim(&format!("  Thought: {}", text.lines().next().unwrap_or_default())),
+        "step" if item.str("state") != Some("doing") => {
+            let mut line = format!("  {} {}", item.str("title").unwrap_or("Step"), clean(item.str("what").unwrap_or_default()));
+            if let (Some(add), Some(del)) = (item.num("add"), item.num("del")) {
+                line += &format!(" +{add} −{del}");
+            }
+            match item.str("state") {
+                Some("failed") => line += " · failed",
+                Some("stopped") => line += " · stopped",
+                Some("refused") => line += " · not allowed",
+                _ => {}
+            }
+            if let Some(exit) = item.num("exit").filter(|e| *e != 0.0) {
+                line += &format!(" · exit {exit}");
+            }
+            dim(&line)
+        }
+        "ask" => {
+            let title = clean(item.str("title").unwrap_or("A question"));
+            match item.str("state") {
+                Some("answered") => {
+                    let answer = item.get("answer").cloned().unwrap_or_default();
+                    let said = answer
+                        .str("choice")
+                        .map(|choice| {
+                            item.arr("choices").iter().find(|c| c.str("id") == Some(choice)).and_then(|c| c.str("name")).unwrap_or(choice).to_owned()
+                        })
+                        .unwrap_or_else(|| "Answered".into());
+                    dim(&format!("  {title} {said} · {}", clean(answer.str("by").unwrap_or("someone"))))
+                }
+                Some("gone") => dim(&format!("  {title} (withdrawn)")),
+                _ => {
+                    let code = item.str("code").map(|c| format!("\n{}", indent(&clean(c), "    "))).unwrap_or_default();
+                    format!("\n\x1b[33m? {title}\x1b[0m{code}\n  {}", dim("Answer in a window or on a phone."))
+                }
+            }
+        }
+        "plan" => {
+            let steps: Vec<String> = item
+                .arr("steps")
+                .iter()
+                .map(|s| {
+                    let mark = match s.str("state") {
+                        Some("done") => "[x]",
+                        Some("doing") => "[>]",
+                        _ => "[ ]",
+                    };
+                    format!("  {mark} {}", clean(s.str("text").unwrap_or_default()))
+                })
+                .collect();
+            steps.join("\n")
+        }
+        "note" => {
+            let color = match item.str("tone") {
+                Some("bad") => 31,
+                Some("warn") => 33,
+                _ => 2,
+            };
+            format!("\x1b[{color}m! {text}\x1b[0m")
+        }
+        "turn" => {
+            let ms = item.num("ms");
+            let line = match (item.str("end")?, ms) {
+                ("done", Some(ms)) => format!("  Worked for {}", took(ms)),
+                ("stopped", Some(ms)) => format!("  Stopped after {}", took(ms)),
+                ("failed", Some(ms)) => format!("  Failed after {}", took(ms)),
+                ("unknown", _) => "  Lost unseen".to_owned(),
+                (end, _) => format!("  {end}"),
+            };
+            if let (Some(files), Some(add), Some(del)) = (item.num("files"), item.num("add"), item.num("del")) {
+                dim(&format!("{line} · {files} files +{add} −{del}"))
+            } else {
+                dim(&line)
+            }
+        }
+        "text" | "thought" | "step" => return None,
+        _ => dim(&format!("  {}", clean(item.str("title")?))),
+    })
+}

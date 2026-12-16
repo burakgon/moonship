@@ -446,6 +446,8 @@ impl Core {
         if changed {
             self.memory_changed = true;
             self.restore_changed = true;
+            // A chat says it is one in its report: the Sidebar tells.
+            self.layout_changed = true;
         }
     }
 
@@ -468,6 +470,7 @@ impl Core {
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
+            self.layout_changed = true;
         }
     }
 
@@ -1082,7 +1085,7 @@ impl Core {
             Request::Workspace(_) => Reply::Failed { reason: "workspaces are served by the host".into() },
             Request::Review(_) => Reply::Failed { reason: "review is served by the host".into() },
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
-            Request::DevelopmentServers | Request::Preview { .. } =>
+            Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")

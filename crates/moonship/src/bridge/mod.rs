@@ -47,6 +47,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "projects"
             | "capabilities" | "tools"
             | "ask"
+            | "chat"
             | "assign"
             | "answer"
             | "history"

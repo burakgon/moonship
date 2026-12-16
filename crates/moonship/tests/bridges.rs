@@ -172,6 +172,26 @@ fn the_host_owns_the_program_its_folder_and_environment_on_a_shared_bridge() {
     assert_eq!(text, pair.there.ok(&["read", id]));
 }
 
+#[test]
+fn a_chat_on_the_host_is_read_and_written_through_the_bridge() {
+    let pair = Pair::new();
+    let script = pair.there.0.join("chat.jsonl");
+    std::fs::write(&script, "{\"after\":0,\"set\":[{\"id\":\"i1\",\"kind\":\"text\",\"text\":\"Hello from the host 🌙\"}]}\n").unwrap();
+    let id = pair.there.ok(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]);
+    let id = id.trim();
+    until(|| pair.there.run(&["chat", "read", id]).status.success());
+    let sent = pair.run(&["--on", "studio", "chat", "send", id, "over the bridge"]);
+    assert!(sent.trim().starts_with('i'), "{sent}");
+    let read = pair.run(&["--on", "studio", "chat", "read", id, "--json"]);
+    assert!(read.contains("Hello from the host 🌙") && read.contains(r#""text":"over the bridge""#), "{read}");
+    assert_eq!(read, pair.there.ok(&["chat", "read", id, "--json"]));
+    // A Terminal without a chat says so, and the Bridge goes on.
+    let shell = pair.there.ok(&["open", "--", "sleep", "60"]);
+    let out = pair.here.command(&["--on", "studio", "chat", "read", shell.trim()]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("holds no chat"), "{out:?}");
+    assert!(pair.run(&["--on", "studio", "chat", "read", id]).contains("over the bridge"));
+}
+
 #[track_caller]
 fn until(mut condition: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);

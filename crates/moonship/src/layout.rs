@@ -626,6 +626,15 @@ impl Layout {
         self.programs.insert(id, program);
     }
 
+    /// Each Terminal whose program reported that it is a chat, with the
+    /// chat.
+    fn chats(&self) -> Vec<(u32, String)> {
+        self.resumes
+            .iter()
+            .filter_map(|(&id, by)| by.values().find_map(|r| crate::chat::opened_by(&r.argv)).map(|chat| (id, chat.to_owned())))
+            .collect()
+    }
+
     /// The program a Terminal was opened to run; empty if not known.
     pub fn program(&self, id: u32) -> &str {
         self.programs.get(&id).map_or("", String::as_str)
@@ -641,6 +650,7 @@ impl Layout {
             focus: self.focus,
             inbox_revision: self.consultations.revision(),
             projects_revision: 0,
+            chats: self.chats(),
         }
     }
 
@@ -1243,6 +1253,10 @@ pub struct Sidebar {
     pub inbox_revision: u64,
     /// Opaque, scoped to a connection. Zero for older hosts.
     pub projects_revision: u64,
+    /// Each Terminal whose program is `moonship chat`, with its chat: told
+    /// by the chat's own report of how it opens again. A reader of before
+    /// 0.18 leaves it unread, and shows those Terminals as Terminals.
+    pub chats: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1265,8 +1279,15 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
-        if self.inbox_revision != 0 || self.projects_revision != 0 { w.u64(self.inbox_revision); }
-        if self.projects_revision != 0 { w.u64(self.projects_revision); }
+        let chats = !self.chats.is_empty();
+        if self.inbox_revision != 0 || self.projects_revision != 0 || chats { w.u64(self.inbox_revision); }
+        if self.projects_revision != 0 || chats { w.u64(self.projects_revision); }
+        if chats {
+            w.u32(self.chats.len() as u32);
+            for (id, chat) in &self.chats {
+                w.u32(*id).str(chat);
+            }
+        }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1286,7 +1307,12 @@ impl Sidebar {
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
         let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision })
+        let chats = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<_>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats })
     }
 }
 
@@ -1314,6 +1340,9 @@ impl fmt::Display for Sidebar {
         }
         if let Some(id) = self.focus {
             writeln!(f, "focus {id}")?;
+        }
+        for (id, chat) in &self.chats {
+            writeln!(f, "chat {id} {chat}")?;
         }
         Ok(())
     }
@@ -1382,6 +1411,20 @@ pub fn side_from_code(code: u32) -> Option<Side> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chats_a_sidebar_names_read_back_and_a_reader_of_before_reads_the_rest() {
+        let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], focus: Some(4), chats: vec![(4, "0123456789abcdef0123456789abcdef".into())], ..Sidebar::default() };
+        let mut w = Writer::default();
+        sidebar.write(w.tag(13));
+        let bytes = w.finish();
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(sidebar.clone()));
+        // Before 0.18 a reader stopped at the revisions: it finds them zero.
+        let end = bytes.len() - (4 + 4 + 4 + 32);
+        let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
+        assert_eq!(older, Sidebar { chats: Vec::new(), ..sidebar });
+        assert!(format!("{older}").lines().all(|line| !line.starts_with("chat ")));
+    }
 
     #[test]
     fn a_long_branch_is_read_and_walked_without_recursing() {
