@@ -248,6 +248,31 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
     rows
 }
 
+/// A row of what is asked to run, in colours: the names `as_is` gives
+/// stand out, a line's end is quiet.
+pub fn named_pieces(row: &str) -> Pieces {
+    let mut pieces: Pieces = vec![];
+    let mut push = |text: &str, ink: Ink| match pieces.last_mut() {
+        Some((last, i)) if *i == ink => last.push_str(text),
+        _ => pieces.push((text.to_owned(), ink)),
+    };
+    let mut rest = row;
+    while let Some(c) = rest.chars().next() {
+        match rest.find('›') {
+            Some(end) if c == '‹' => {
+                push(&rest[..end + '›'.len_utf8()], Ink::Amber);
+                rest = &rest[end + '›'.len_utf8()..];
+                continue;
+            }
+            _ => {}
+        }
+        let unit = &rest[..c.len_utf8()];
+        push(unit, if matches!(c, '\u{2400}'..='\u{2426}') { Ink::Tertiary } else { Ink::Label });
+        rest = &rest[unit.len()..];
+    }
+    pieces
+}
+
 /// Draws a row of pieces from `x`, in `r`'s height, clipped at its end.
 pub fn paint_pieces(p: &mut Paint<'_, '_>, t: &Theme, pieces: &Pieces, style: Style, r: Rect) {
     let mut x = r.x;

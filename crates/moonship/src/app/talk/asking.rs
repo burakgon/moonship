@@ -617,12 +617,15 @@ impl Talk {
                                 p.text(Rect { x: r.x + px(40.), width: px(12.), ..r }, mark, Style::Diff, Align::Start, c.secondary);
                                 text::paint_pieces(p, t, pieces, Style::Diff, Rect { x: r.x + px(DIFF_TEXT), width: r.width - px(DIFF_TEXT), ..r });
                             }
-                            None => p.text(r, &a.code[k], Style::Diff, Align::Start, c.label),
+                            None => text::paint_pieces(p, t, &text::named_pieces(&a.code[k]), Style::Diff, r),
                         }
                     }
                     p.marks.push(Mark::Clip(None));
                     if shown < rows {
-                        fade_edges(p, sight, top, most, tint(super::view::composer_face(t), 0xff));
+                        // In the colour of the box's own ground.
+                        let face = super::view::composer_face(t);
+                        let ground: [u8; 3] = std::array::from_fn(|i| ((u16::from(face[i]) * (255 - 0x0f) + u16::from(c.label[i]) * 0x0f) / 255) as u8);
+                        fade_edges(p, sight, top, most, tint(ground, 0xff));
                     }
                     at = pre.y + pre.height;
                     if shown < rows || a.cut {
