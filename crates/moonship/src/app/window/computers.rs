@@ -2,23 +2,53 @@
 //! Only the visible one attaches to screens. Looking at a Sidebar must
 //! never dial a saved SSH address or create a new Terminal.
 use super::*;
+use crate::app::computers::{self, Choice, Computers, Link, Machine};
+use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{Action, Group};
 use crate::bridge::{self, Computer};
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Fleet {
     hosts: Vec<Computer>,
+    /// Other computers' Moonship, working on this one over SSH.
+    incoming: Vec<Computer>,
     others: HashMap<String, Parked>,
     due: Option<Instant>,
     scan: Option<mpsc::Receiver<Option<Scan>>>,
-    jobs: HashMap<String, mpsc::Receiver<Result<(), String>>>,
+    jobs: HashMap<String, Job>,
     errors: HashMap<String, String>,
+    /// Those the user stopped while they connected: how that ends is no
+    /// failure.
+    stopped: HashSet<String>,
+    /// How the jobs ended since the window last looked.
+    done: Vec<(String, Doing, Result<(), String>)>,
     after: Option<(String, Then, Instant)>,
+}
+
+/// What is done to a saved computer, beside the window: SSH and the
+/// Bridge's worker can take seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Doing {
+    Connect,
+    Disconnect,
+    /// Saved with this route, then connected; left out again if it could
+    /// not be.
+    Add(String),
+    /// Another route, and whether to connect again.
+    Set(String, bool),
+    Remove,
+}
+
+struct Job {
+    doing: Doing,
+    stop: Arc<AtomicBool>,
+    answer: mpsc::Receiver<Result<(), String>>,
 }
 
 /// What to do on a computer once it answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Then {
+pub(super) enum Then {
     Show,
     Start,
     Folder,
@@ -63,13 +93,13 @@ impl Parked {
 // profile must never hold up the event thread, even on a different host.
 struct Scan {
     hosts: Vec<Computer>,
+    incoming: Vec<Computer>,
     opened: Vec<(Connection, UnixStream)>,
     obsolete: Vec<Connection>,
 }
 impl Scan {
     fn read(known: HashMap<String, Connection>, active: String, requested: Option<String>) -> Option<Self> {
-        let mut hosts = bridge::computers().ok()?;
-        hosts.retain(|h| !h.name.starts_with('@'));
+        let (incoming, hosts): (Vec<Computer>, Vec<Computer>) = bridge::computers().ok()?.into_iter().partition(|h| h.name.starts_with('@'));
         let mut obsolete = Vec::new();
         for (name, c) in &known {
             if c.outdated() || (c.remote() && !hosts.iter().any(|h| h.name == *name && h.state != "offline")) {
@@ -99,7 +129,7 @@ impl Scan {
                 opened.push((c, writer));
             }
         }
-        Some(Self { hosts, opened, obsolete })
+        Some(Self { hosts, incoming, opened, obsolete })
     }
 }
 
@@ -144,24 +174,88 @@ impl Fleet {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
     }
 
-    pub(super) fn change(&mut self, view: View, name: String, connect: bool) {
+    pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
         if self.jobs.contains_key(&name) {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
         self.errors.remove(&name);
-        self.jobs.insert(name.clone(), rx);
+        self.stopped.remove(&name);
+        self.jobs.insert(name.clone(), Job { doing: doing.clone(), stop: stop.clone(), answer: rx });
         self.due = None;
         let waker = view.waker();
         std::thread::spawn(move || {
-            let result = if name == "local" {
-                cli::local_connection(true).map(|_| ()).map_err(|e| e.to_string())
-            } else {
-                bridge::change(if connect { "connect" } else { "disconnect" }, &name, "")
+            let connect = |name: &str| bridge::change("connect", name, "");
+            let result = match doing {
+                Doing::Connect if name == "local" => cli::local_connection(true).map(|_| ()).map_err(|e| e.to_string()),
+                Doing::Connect => connect(&name),
+                Doing::Disconnect => bridge::change("disconnect", &name, ""),
+                Doing::Remove => bridge::change("remove", &name, ""),
+                Doing::Set(route, again) => bridge::change("set", &name, &route).and_then(|()| if again { connect(&name) } else { Ok(()) }),
+                Doing::Add(route) => bridge::change("add", &name, &route).and_then(|()| {
+                    let connected = if stop.load(Ordering::SeqCst) { Err("stopped".into()) } else { connect(&name) };
+                    // Never online, it leaves the list again.
+                    if connected.is_err() {
+                        let _ = bridge::change("remove", &name, "");
+                    }
+                    connected
+                }),
             };
             let _ = tx.send(result);
             waker.wake();
         });
+    }
+
+    /// Stops a computer connecting. The job that connects it ends by
+    /// itself once its worker is gone.
+    pub(super) fn stop(&mut self, view: View, name: String) {
+        if let Some(job) = self.jobs.get(&name) {
+            job.stop.store(true, Ordering::SeqCst);
+        }
+        self.stopped.insert(name.clone());
+        let waker = view.waker();
+        std::thread::spawn(move || {
+            let _ = bridge::change("disconnect", &name, "");
+            waker.wake();
+        });
+    }
+
+    /// Each saved computer as the card shows it, in the order of the list,
+    /// then one still being added, then those working on this one.
+    pub(super) fn machines(&self, active: &Connection) -> Vec<Machine> {
+        let mut machines: Vec<_> = self
+            .hosts
+            .iter()
+            .map(|h| {
+                let link = match (self.jobs.get(&h.name).map(|job| &job.doing), h.state.as_str()) {
+                    (Some(Doing::Connect | Doing::Add(_) | Doing::Set(_, true)), _) => Link::Connecting,
+                    (Some(Doing::Set(_, false)), _) => Link::Busy("Saving…"),
+                    (Some(Doing::Disconnect), _) => Link::Busy("Disconnecting…"),
+                    (Some(Doing::Remove), _) => Link::Busy("Removing…"),
+                    (None, "online") if h.name == active.name() && active.stale() => Link::Reconnecting,
+                    (None, "online") => Link::Online,
+                    (None, "connecting") => Link::Connecting,
+                    (None, "retrying") => Link::Reconnecting,
+                    // After a restart, why it failed is still known.
+                    (None, _) => match self.errors.get(&h.name).or(Some(&h.detail).filter(|detail| !detail.is_empty())) {
+                        Some(why) => Link::Failed(computers::plain(why, &h.address)),
+                        None => Link::Offline,
+                    },
+                };
+                Machine { name: h.name.clone(), address: address(h), route: h.route.clone(), link }
+            })
+            .collect();
+        for (name, job) in &self.jobs {
+            if let Doing::Add(route) = &job.doing
+                && !self.hosts.iter().any(|h| &h.name == name)
+            {
+                let address = route.split_whitespace().next().unwrap_or_default().to_owned();
+                machines.push(Machine { name: name.clone(), address, route: route.clone(), link: Link::Connecting });
+            }
+        }
+        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming }));
+        machines
     }
 
     fn poll(
@@ -170,27 +264,39 @@ impl Fleet {
         active: &Connection,
         forwards: &mut super::super::forwards::Forwards,
     ) -> bool {
-        self.jobs.retain(|name, rx| {
-            let result = match rx.try_recv() {
+        let mut ended = Vec::new();
+        self.jobs.retain(|name, job| {
+            let result = match job.answer.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => Err("Connection stopped".into()),
             };
-            self.due = None;
-            if let Err(reason) = result {
-                if self.after.as_ref().is_some_and(|(n, ..)| n == name) {
-                    self.after = None;
-                }
-                self.errors.insert(name.clone(), reason);
-            }
+            ended.push((name.clone(), job.doing.clone(), result));
             false
         });
+        for (name, doing, result) in ended {
+            self.due = None;
+            // What the user stopped did not fail.
+            let result = if self.stopped.remove(&name) { Ok(()) } else { result };
+            if let Err(reason) = &result {
+                if self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
+                    self.after = None;
+                }
+                if matches!(doing, Doing::Connect | Doing::Set(..)) {
+                    self.errors.insert(name.clone(), reason.clone());
+                }
+            }
+            self.done.push((name, doing, result));
+        }
         let mut dirty = false;
         if let Some(job) = &self.scan {
             match job.try_recv() {
                 Ok(Some(scan)) => {
                     self.scan = None;
                     self.hosts = scan.hosts;
+                    self.incoming = scan.incoming;
+                    // One connected since is no longer failed.
+                    self.errors.retain(|name, _| self.hosts.iter().any(|h| &h.name == name && h.state == "offline"));
                     for old in scan.obsolete {
                         forwards.stop_route(&old);
                         let name = old.name();
@@ -257,36 +363,16 @@ impl Fleet {
         };
         let local = Group::local();
         let mut groups = vec![group(&local.name, &local.status, &local.detail)];
-        for h in &self.hosts {
-            let (status, detail) = if self.jobs.contains_key(&h.name) {
-                ("connecting", "Updating…".to_owned())
-            } else if let Some(reason) = self.errors.get(&h.name) {
-                ("offline", format!("Failed · {reason}"))
-            } else if h.name == active.name() && h.state == "online" && active.stale() {
-                ("retrying", "Reconnecting…".into())
-            } else {
-                match h.state.as_str() {
-                    "online" => (
-                        "online",
-                        if h.detail.is_empty() {
-                            "Online".into()
-                        } else {
-                            format!("Online · {}", h.detail)
-                        },
-                    ),
-                    "connecting" => ("connecting", "Connecting…".into()),
-                    "retrying" => ("retrying", "Reconnecting…".into()),
-                    _ => (
-                        "offline",
-                        if h.detail.is_empty() {
-                            "Offline".into()
-                        } else {
-                            format!("Offline · {}", h.detail)
-                        },
-                    ),
-                }
+        for machine in self.machines(active).iter().filter(|m| self.hosts.iter().any(|h| h.name == m.name)) {
+            let (status, detail) = match &machine.link {
+                Link::Online => ("online", format!("Online · {}", machine.address)),
+                Link::Connecting => ("connecting", "Connecting…".into()),
+                Link::Reconnecting => ("retrying", "Reconnecting…".into()),
+                Link::Busy(what) => ("connecting", (*what).into()),
+                Link::Failed(why) => ("offline", format!("Failed · {why}")),
+                Link::Offline | Link::Incoming => ("offline", "Offline".into()),
             };
-            groups.push(group(&h.name, status, &detail));
+            groups.push(group(&machine.name, status, &detail));
         }
         if active.remote() && !groups.iter().any(|g| g.name == active.name()) {
             groups.push(Group {
@@ -301,7 +387,177 @@ impl Fleet {
     }
 }
 
+/// A computer's account, address and port: what it is called by in the
+/// card. The rest of its route, as a key's path, stays out of sight.
+fn address(host: &Computer) -> String {
+    let Some(port) = host.port else { return host.address.clone() };
+    let (account, at) = host.address.rsplit_once('@').map_or(("", host.address.as_str()), |(account, at)| (account, at));
+    let account = if account.is_empty() { String::new() } else { format!("{account}@") };
+    if at.contains(':') { format!("{account}[{at}]:{port}") } else { format!("{account}{at}:{port}") }
+}
+
 impl Viewer {
+    /// The card of the computers, with one computer's row marked.
+    pub(super) fn open_computers(&mut self, view: View, marked: Option<&str>) {
+        let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
+        self.computers = Some(Computers::open(marked.map(str::to_owned), draft));
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    /// Puts the card away. What was written for a new computer is there
+    /// again the next time.
+    pub(super) fn put_computers_away(&mut self, view: View) {
+        if let Some(card) = self.computers.take() {
+            self.computer_draft = card.into_draft();
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
+        view.request_frame();
+    }
+
+    /// The card gets every event that is for what is in front.
+    pub(super) fn computers_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(card) = &mut self.computers else { return false };
+        match event {
+            Event::Wake => {
+                if card.wake() {
+                    view.request_frame();
+                }
+                return false;
+            }
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => card.select_all(),
+                    Some(Command::Computers | Command::CloseTerminal) => self.put_computers_away(view),
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.put_computers_away(view);
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. } | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Focus(false) | Event::Visible(false) => {
+                card.input(view, &Event::Left, &[], self.size, self.glyphs.scale);
+                return false;
+            }
+            _ => return false,
+        }
+        let machines = self.fleet.machines(&self.connection);
+        let outcome = card.input(view, event, &machines, self.size, self.glyphs.scale);
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+        match outcome {
+            computers::Outcome::Stay => {}
+            computers::Outcome::Close => self.put_computers_away(view),
+            computers::Outcome::Do(name, choice) => self.computer_choice(view, name, choice),
+            computers::Outcome::Menu(name, under) => self.computer_menu(view, &name, under),
+            computers::Outcome::Networks(under) => self.network_menu(view, under),
+            computers::Outcome::Add { name, route } => self.fleet.run(view, name, Doing::Add(route)),
+            computers::Outcome::Set { name, route, connect } => self.fleet.run(view, name, Doing::Set(route, connect)),
+            computers::Outcome::Phone => self.pair_phone(view),
+        }
+        true
+    }
+
+    /// A phone pairs through Moonship Direct where there is Direct, else
+    /// it scans the code of this computer's SSH.
+    pub(super) fn pair_phone(&mut self, view: View) {
+        #[cfg(target_os = "macos")]
+        if desktop::direct::pair() {
+            return self.put_computers_away(view);
+        }
+        if self.computers.is_none() {
+            self.open_computers(view, None);
+        }
+        if let Some(card) = &mut self.computers {
+            card.phone(view);
+        }
+    }
+
+    /// Does what was chosen for a computer, on its row or in its menu.
+    pub(super) fn computer_choice(&mut self, view: View, name: String, choice: Choice) {
+        let machines = self.fleet.machines(&self.connection);
+        let Some(machine) = machines.iter().find(|m| m.name == name) else { return };
+        match choice {
+            Choice::Show => {
+                self.put_computers_away(view);
+                self.go_to_computer(view, name, Then::Show);
+            }
+            Choice::Edit => {
+                if let Some(card) = &mut self.computers {
+                    card.edit(machine);
+                }
+            }
+            Choice::Connect => self.fleet.run(view, name, Doing::Connect),
+            Choice::Disconnect => self.fleet.run(view, name, Doing::Disconnect),
+            Choice::Cancel => self.fleet.stop(view, name),
+            Choice::Remove => {
+                let mut lines = vec![(Tone::Plain, "Its terminals keep running there.".to_owned())];
+                if machine.link.connected() {
+                    lines.push((Tone::Plain, "It disconnects first.".to_owned()));
+                }
+                let words = Words { card: "remove-computer card", cancel: "cancel", accept: "remove" };
+                let question = Question::new(words, format!("Remove “{name}”?"), lines, "Remove");
+                self.ask(view, confirm::Matter::Remove(name), question);
+            }
+        }
+        view.request_frame();
+    }
+
+    /// What came of the work on a computer: the card that waits for it
+    /// hears, and a computer just added is shown.
+    fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), String>) {
+        match (doing, result) {
+            (Doing::Add(_), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
+                self.computers = None;
+                self.put_computers_away(view);
+                self.go_to_computer(view, name, Then::Show);
+            }
+            (Doing::Add(_), Ok(())) => {
+                if self.computer_draft.as_ref().is_some_and(|draft| draft.sent() == Some(&name)) {
+                    self.computer_draft = None;
+                }
+            }
+            (Doing::Set(..), Ok(())) => {
+                if let Some(card) = self.computers.as_mut().filter(|card| card.waits_for(&name)) {
+                    card.listed();
+                }
+            }
+            (Doing::Add(route) | Doing::Set(route, _), Err(reason)) => {
+                let says = computers::plain(&reason, &route);
+                // Saved before it failed: another try connects it.
+                let says = if reason.contains("already exists") { format!("There is a computer called {name} already. Give this one another name.") } else { says };
+                if let Some(form) = self.computers.as_mut().and_then(|card| card.form_for(&name)) {
+                    form.failed(says);
+                } else if let Some(draft) = self.computer_draft.as_mut().filter(|draft| draft.sent() == Some(&name)) {
+                    draft.failed(says);
+                }
+            }
+            (Doing::Disconnect, Err(reason)) => self.opening_failed(view, &format!("{name} did not disconnect: {reason}")),
+            (Doing::Remove, Err(reason)) => self.opening_failed(view, &format!("{name} was not removed: {reason}")),
+            _ => {}
+        }
+        view.request_frame();
+    }
+
+    pub(super) fn draw_computers(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let Some(card) = &self.computers else { return };
+        let machines = self.fleet.machines(&self.connection);
+        if let Some(at) = card.draw(&machines, self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_computers(&self) -> String {
+        let Some(card) = &self.computers else { return String::new() };
+        card.describe(&self.fleet.machines(&self.connection), self.size, self.glyphs.scale)
+    }
+
     pub(super) fn refresh_machines(&mut self, view: View) {
         if self.bar.is_none() {
             return;
@@ -309,6 +565,12 @@ impl Viewer {
         let connecting = self.fleet.after.is_some();
         if self.fleet.poll(view, &self.connection, &mut self.forwards) {
             self.update_groups(view);
+            if self.computers.is_some() {
+                view.request_frame();
+            }
+        }
+        for (name, doing, result) in std::mem::take(&mut self.fleet.done) {
+            self.computer_done(view, name, doing, result);
         }
         if connecting && self.fleet.after.is_none() {
             self.opening_failed(view, "Could not connect · input paused");
@@ -486,7 +748,6 @@ impl Viewer {
 
     /// Does what a press in the list was for.
     pub(super) fn list_action(&mut self, view: View, action: Action) {
-        use super::super::computers::Map;
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_));
         // Over a narrow window, the list goes once something is chosen.
@@ -500,15 +761,13 @@ impl Viewer {
             Action::Hide => self.toggle_sidebar(view),
             Action::New => self.new_selected_workspace(view),
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
-            Action::Computers => self.computers = Some(Map::manage(view, self.connection.name())),
+            Action::Computers => self.open_computers(view, None),
             Action::Settings => self.toggle_settings(view),
             Action::Notice => self.open_notice(view),
             Action::Computer(name) => match self.fleet.connected(&name) {
                 Some(false) => self.go_to_computer(view, name, Then::Show),
                 // What is wrong with its connection is told there.
-                Some(true) if !self.fleet.ready(&name) && name != self.connection.name() => {
-                    self.computers = Some(Map::manage(view, &name));
-                }
+                Some(true) if !self.fleet.ready(&name) && name != self.connection.name() => self.open_computers(view, Some(&name)),
                 _ => {
                     if let Some(bar) = &mut self.bar {
                         bar.fold_computer(&name);
@@ -549,12 +808,12 @@ impl Viewer {
     }
 
     /// Goes to a computer, connecting to it first if it has to.
-    fn go_to_computer(&mut self, view: View, name: String, then: Then) {
+    pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
         if self.activate(view, &name, None) {
             return self.once_there(view, then);
         }
         if name == "local" || self.fleet.connected(&name) == Some(false) {
-            self.fleet.change(view, name.clone(), true);
+            self.fleet.run(view, name.clone(), Doing::Connect);
         }
         self.fleet.due = None;
         self.fleet.after = Some((name, then, Instant::now() + Duration::from_secs(20)));

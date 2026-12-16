@@ -18,6 +18,8 @@ pub(super) enum Matter {
     Close { id: u32, helpers: Vec<u32> },
     /// A workspace: its folder, or its place in the list.
     Delete(upkeep::Deletion),
+    /// A saved computer, by its name.
+    Remove(String),
 }
 
 pub(super) struct Asked {
@@ -220,6 +222,7 @@ impl Viewer {
                 let _ = self.requests.send((request, None));
             }
             Matter::Delete(deletion) => self.delete_now(view, deletion),
+            Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
         }
     }
 }

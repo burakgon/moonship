@@ -3,6 +3,7 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::computers::Choice;
 use crate::app::new_workspace::{Change, Line, Part};
 use crate::app::sidebar::{Action, Tab};
 use std::rc::Rc;
@@ -46,6 +47,10 @@ enum Offer {
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
+    /// What is done to a computer of the card, and the network its code is
+    /// for.
+    Computer(String, Choice),
+    Network(usize),
 }
 
 #[derive(Default)]
@@ -149,6 +154,30 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// What can be done to a computer of the card, under its "…".
+    pub(super) fn computer_menu(&mut self, view: View, name: &str, under: Rect) {
+        let Some(machine) = self.fleet.machines(&self.connection).into_iter().find(|m| m.name == name) else { return };
+        let mut menu = Menu::new();
+        let offer = |choice| Offer::Computer(name.to_owned(), choice);
+        menu.add("Show", offer(Choice::Show));
+        menu.add("Edit…", offer(Choice::Edit));
+        let connected = machine.link.connected();
+        menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
+        menu.rule();
+        menu.add("Remove…", offer(Choice::Remove));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// The networks a phone can reach this computer on.
+    pub(super) fn network_menu(&mut self, view: View, under: Rect) {
+        let Some(card) = &self.computers else { return };
+        let mut menu = Menu::new();
+        for (at, (name, holds)) in card.networks().into_iter().enumerate() {
+            menu.choose(name, holds, Offer::Network(at));
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     /// What a button opens when it is pressed: what goes in a new tab, or
@@ -405,10 +434,16 @@ impl Viewer {
             }
             Offer::Reveal(folder) => self.reveal(&folder),
             Offer::Connect(name, connect) => {
-                self.fleet.change(view, name, connect);
+                self.fleet.run(view, name, if connect { computers::Doing::Connect } else { computers::Doing::Disconnect });
                 self.refresh_machines(view);
             }
-            Offer::Manage(name) => self.computers = Some(crate::app::computers::Map::manage(view, &name)),
+            Offer::Manage(name) => self.open_computers(view, Some(&name)),
+            Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
+            Offer::Network(at) => {
+                if let Some(card) = &mut self.computers {
+                    card.choose_network(at);
+                }
+            }
             Offer::Beside(id, _) if let Some(anchor) = page(id) => {
                 if let Some(bar) = &mut self.bar {
                     bar.browsers.beside(anchor, anchor, Side::Right);

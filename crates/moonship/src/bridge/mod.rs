@@ -147,6 +147,30 @@ pub fn computers() -> Result<Vec<Computer>, String> {
     Ok(computers)
 }
 
+/// What is wrong with a name or a route, before anything is saved.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wrong {
+    Name,
+    Address,
+    /// The first option that is not understood.
+    Option(String),
+}
+
+/// Checks a name and a route as `add` would, and saves nothing.
+pub fn check(name: &str, route: &str) -> Result<(), Wrong> {
+    if !profile::named(name) {
+        return Err(Wrong::Name);
+    }
+    let fields: Vec<_> = route.split_ascii_whitespace().collect();
+    let (address, options) = fields.split_first().ok_or(Wrong::Address)?;
+    Host::parse(name, address, &[]).map_err(|_| Wrong::Address)?;
+    Host::parse(name, address, options).map_err(|_| {
+        let wrong = options.chunks(2).find(|pair| Host::parse(name, address, pair).is_err());
+        Wrong::Option(wrong.map_or(options[0], |pair| pair[0]).to_owned())
+    })?;
+    Ok(())
+}
+
 /// Both entry points use the same route validation, worker lifetime and
 /// peer check. Starting a window is an explicit user action.
 pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {

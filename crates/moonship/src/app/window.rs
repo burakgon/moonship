@@ -474,6 +474,7 @@ fn open(
         secured: false,
         hooking: None,
         computers: None,
+        computer_draft: None,
         explorer: Default::default(),
         project_actions: Default::default(),
         files: None,
@@ -1074,7 +1075,10 @@ struct Viewer {
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
-    computers: Option<super::computers::Map>,
+    /// The card of the computers, while it shows, and what was written in
+    /// it for a new one and not saved.
+    computers: Option<super::computers::Computers>,
+    computer_draft: Option<super::computers::Form>,
     explorer: explorer::Explorer,
     project_actions: projects::ProjectActions,
     files: Option<Box<super::files::Files>>,
@@ -1322,7 +1326,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) {
@@ -1354,39 +1358,6 @@ impl Viewer {
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
             return;
-        }
-        if let Some(map) = &mut self.computers {
-            match &event {
-                Event::Command(n)
-                    if !matches!(
-                        Command::numbered(*n),
-                        Some(Command::SelectAll | Command::Find)
-                    ) =>
-                {
-                    self.computers = None;
-                    view.request_frame();
-                    if matches!(Command::numbered(*n), Some(Command::Computers | Command::CloseTerminal)) {
-                        return;
-                    }
-                }
-                Event::Mouse(_)
-                | Event::Key(_)
-                | Event::Scroll(_)
-                | Event::Drop { .. }
-                | Event::Paste(_)
-                | Event::Text(_)
-                | Event::Copy
-                | Event::Marked { .. }
-                | Event::Command(_) => {
-                    if !map.input(view, &event, self.size, self.glyphs.scale) {
-                        self.computers = None;
-                        view.request_frame();
-                    }
-                    return;
-                }
-                Event::Wake => map.refresh(view),
-                _ => {}
-            }
         }
         // A local dialog owns its pointer sequence even if the selected
         // terminal disconnects or a machine refresh changes the sidebar.
@@ -1640,11 +1611,11 @@ impl Viewer {
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
-                        Command::Direct | Command::PairPhone => {
+                        Command::PairPhone => self.pair_phone(view),
+                        Command::Direct => {
                             #[cfg(target_os = "macos")]
-                            if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
-                                self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
-                                view.request_frame();
+                            if !desktop::direct::show() {
+                                self.open_computers(view, None);
                             }
                         }
                         Command::NewWorkspace => self.new_selected_workspace(view),
@@ -1655,11 +1626,7 @@ impl Viewer {
                             }
                         }
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
-                        Command::Computers => {
-                            self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
-                            self.pressed = None;
-                            view.request_frame();
-                        }
+                        Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
                         Command::ShowWaitingAgent => self.show_waiting(view),
@@ -3273,7 +3240,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
-        if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
+        rows.push_str(&self.describe_computers());
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
         rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
@@ -3528,9 +3495,7 @@ impl Viewer {
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
-        if let Some(map) = &self.computers {
-            map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
-        }
+        self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
         self.draw_starting(view, &mut over);
         if let Some(finder) = &self.finding {
