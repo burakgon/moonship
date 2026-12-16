@@ -1287,7 +1287,8 @@ static void observePage(const P &page) {
 }
 static void enroll(const P &page) {
   pages.push_back(page);
-  page->shown = ++shows;
+  // A page opened behind is nobody's current until it is shown.
+  page->shown = page->origin.rfind("agent-background", 0) == 0 ? 0 : ++shows;
   // A page starts asleep. Showing it or driving it wakes it.
   page->host->was_hidden(page->host, 1);
   page->ensureObserver();
@@ -1620,7 +1621,7 @@ static P agentPage(unsigned caller) {
   P own, only;
   int visible = 0;
   for (auto &p : pages) {
-    if (p->opener == caller && p->host && (!own || p->shown > own->shown))
+    if (p->opener == caller && p->host && p->shown && (!own || p->shown > own->shown))
       own = p;
     if (p->attached) {
       visible++;
@@ -1913,7 +1914,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   const std::string op = tokens.empty() ? "" : tokens[0];
   P page = tokens.size() > 1 ? numbered(tokens[1]) : nullptr;
-  if (op == "color" && tokens.size() == 4) {
+  // The card's colour, which the address row is of.
+  if (op == "color" && tokens.size() == 5) {
     setPaneColor(atof(tokens[1].c_str()) / 255, atof(tokens[2].c_str()) / 255,
                  atof(tokens[3].c_str()) / 255);
     return "ok";

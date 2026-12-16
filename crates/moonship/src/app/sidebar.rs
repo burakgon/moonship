@@ -1101,7 +1101,8 @@ impl Bar {
         // its tabs now, and the one used last comes in front.
         if let Some(ws) = front
             && self.browsers.active.is_none()
-            && self.focus().is_none_or(|id| self.workspace_id(id) != Some(ws.as_str()))
+            // One whose workspace is not known yet may be its new Terminal.
+            && self.focus().is_none_or(|id| self.workspace_id(id).is_some_and(|other| other != ws))
             && !self.terminal_in(&ws)
             && let Some(key) = self.browsers.last_used(|key| self.workspace_id(key) == Some(ws.as_str()))
             && let Some(page) = self.browsers.page(key)
@@ -1180,15 +1181,9 @@ impl Bar {
     /// Takes in a page the browser opened from Terminal `opener`, and puts
     /// it where it goes: its row key, and whether it comes in front.
     pub fn open_page(&mut self, number: u32, opener: u32, opening: Opening) -> (u32, bool) {
-        let from = match opening {
-            Opening::After(key) => self.browsers.opener(key).unwrap_or(opener),
-            _ => opener,
-        };
-        let workspace = match opening {
-            Opening::After(key) => self.workspace_id(key),
-            _ => self.workspace_id(from),
-        }
-        .map(str::to_owned);
+        // Opened from a page, it is the Terminal that opened that one's.
+        let from = self.browsers.opener(opener).unwrap_or(opener);
+        let workspace = self.workspace_id(opener).map(str::to_owned);
         let room = |bar: &Self, terminal: u32| bar.sidebar.contains(terminal) && bar.room_beside(terminal);
         let (dock, front) = match opening {
             Opening::Tab => (Dock::Tab(Place::Last), true),
@@ -2318,8 +2313,12 @@ mod tests {
         assert_eq!(bar.header_at(middle(line).0, middle(line).1), Some(key));
         let cross = place(&bar, &format!("button {key}.close")).unwrap();
         assert_eq!(bar.button_at(middle(cross).0, middle(cross).1), Some(Button::Close(key)));
-        // The tab goes by the Terminal's name.
+        // The tab goes by the Terminal's name, and its cross closes the
+        // Terminal alone.
         assert!(bar.describe().contains("\ntab 1 ") && !bar.describe().contains("· Orbit"), "{}", bar.describe());
+        let tab = place(&bar, "tab 1").unwrap();
+        let (x, y) = (tab.x + tab.width - 12, middle(tab).1);
+        assert_eq!(bar.button_at(f64::from(x), y), Some(Button::Close(1)));
         // Too narrow for both: a tab right after the Terminal's.
         let mut narrow = window(&[1, 2], (1100, 700));
         let (other, _) = narrow.open_page(701, 1, Opening::Link(1));
@@ -2346,6 +2345,10 @@ mod tests {
         assert!(front);
         assert_eq!(bar.tab_order(), [1, third, 2, second, popup]);
         assert_eq!(bar.browsers.opener(popup), Some(2));
+        // A page opened from a page, and one from that: their Terminal.
+        let (child, _) = bar.open_page(704, popup, Opening::Tab);
+        let (grandchild, _) = bar.open_page(705, child, Opening::Tab);
+        assert_eq!((bar.browsers.opener(child), bar.browsers.opener(grandchild)), (Some(2), Some(2)));
     }
 
     #[test]

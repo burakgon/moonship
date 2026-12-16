@@ -8,6 +8,8 @@
 #include "include/capi/views/cef_browser_view_delegate_capi.h"
 #include "include/capi/views/cef_window_delegate_capi.h"
 #include "include/capi/views/cef_box_layout_capi.h"
+#include "include/capi/cef_request_context_capi.h"
+#include "include/cef_color_ids.h"
 #include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -24,8 +26,10 @@ static NSMutableArray<Page *> *pages;
 static Page *selected;
 static NSTimeInterval activated;
 static NSUInteger shows;
-static NSColor *stripColor;
-NSColor *browserBackground(void) { return stripColor ?: NSColor.windowBackgroundColor; }
+// The card's colour, as ARGB, and whether the theme is dark: a page's
+// toolbar is of the card it lies in.
+static cef_color_t cardColor;
+static BOOL cardDark;
 
 BOOL browserFirstMouse(NSTimeInterval timestamp) {
   NSWindow *parent = terminal.window;
@@ -541,6 +545,19 @@ static int canClose(cef_window_delegate_t *self, cef_window_t *window) {
   releaseCEF(window);
   return ok;
 }
+// Chromium's toolbar and the frame round its top corners show are the
+// card's: the bar runs straight under the tabs, as the window draws them.
+static void paintFrame(cef_window_t *window) {
+  if (!cardColor || !window)
+    return;
+  window->set_theme_color(window, CEF_ColorToolbar, cardColor);
+  window->set_theme_color(window, CEF_ColorFrameActive, cardColor);
+  window->set_theme_color(window, CEF_ColorFrameInactive, cardColor);
+}
+static void themeChanged(cef_window_delegate_t *self, cef_window_t *window, int chrome) {
+  paintFrame(window);
+  releaseCEF(window);
+}
 static void destroyed(cef_window_delegate_t *self, cef_window_t *window) {
   liveWindows--;
   releaseCEF(window);
@@ -837,6 +854,7 @@ static NSString *startChromium(void) {
   windows.value.is_frameless = frameless;
   windows.value.can_close = canClose;
   windows.value.on_window_destroyed = destroyed;
+  windows.value.on_theme_colors_changed = themeChanged;
   views.value.get_browser_runtime_style = viewStyle;
   views.value.get_chrome_toolbar_type = toolbarStyle;
   views.value.get_delegate_for_popup_browser_view = popupDelegate;
@@ -966,6 +984,20 @@ static void present(Page *page) {
 static void fitBrowser(void) {
   for (Page *page in pages.copy)
     present(page);
+}
+// Light or dark as the theme is, the bar in the card's colour.
+static void applyTheme(Page *page) {
+  if (!cardColor || !page->host || !page->window)
+    return;
+  cef_request_context_t *context = page->host->get_request_context(page->host);
+  if (context) {
+    cef_color_variant_t mode = cardDark ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_LIGHT;
+    if (context->get_chrome_color_scheme_mode(context) != mode)
+      context->set_chrome_color_scheme(context, mode, 0);
+    releaseCEF(context);
+  }
+  paintFrame(page->window);
+  page->window->theme_changed(page->window);
 }
 // Each page shown: "number,x,y,width,height,corners" in points, with the
 // card's bottom corners it reaches: 1 the left, 2 the right. The others go.
@@ -1151,10 +1183,12 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   page.opener = opener;
   page.origin = origin ?: @"";
   page.size = @"fit";
-  page.shown = ++shows;
+  // A page opened behind is nobody's current until it is shown.
+  page.shown = [page.origin hasPrefix:@"agent-background"] ? 0 : ++shows;
   page.console = [NSMutableArray array];
   page.network = [NSMutableArray array];
   [pages addObject:page];
+  applyTheme(page);
   assistPump();
   [page ensureObserver];
   [page startObserving];
@@ -1306,7 +1340,7 @@ static Page *currentPage(unsigned caller) {
   Page *own = nil, *only = nil;
   NSUInteger visible = 0;
   for (Page *p in pages) {
-    if (p.opener == caller && p->host && (!own || p.shown > own.shown))
+    if (p.opener == caller && p->host && p.shown && (!own || p.shown > own.shown))
       own = p;
     if (p.nativeWindow.parentWindow) {
       visible++;
@@ -1528,10 +1562,13 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   NSArray *tokens = [request componentsSeparatedByString:@" "];
   NSString *op = tokens.firstObject;
   Page *page = tokens.count > 1 ? numbered(tokens[1]) : nil;
-  if ([op isEqual:@"color"] && tokens.count == 4) {
-    stripColor = [NSColor colorWithSRGBRed:[tokens[1] doubleValue] / 255
-                                      green:[tokens[2] doubleValue] / 255
-                                       blue:[tokens[3] doubleValue] / 255 alpha:1];
+  // The card's colour, and whether the theme is dark.
+  if ([op isEqual:@"color"] && tokens.count == 5) {
+    cardColor = 0xff000000u | (unsigned)[tokens[1] intValue] << 16 | (unsigned)[tokens[2] intValue] << 8 |
+                (unsigned)[tokens[3] intValue];
+    cardDark = [tokens[4] isEqual:@"dark"];
+    for (Page *p in pages)
+      applyTheme(p);
     return "ok";
   }
   // Whether it is recorded, then the Terminals working with it.

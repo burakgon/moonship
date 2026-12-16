@@ -55,7 +55,16 @@ impl Viewer {
         Ok(number)
     }
 
+    /// A page's toolbar is of the card it lies in, light or dark as the
+    /// theme is.
+    pub(super) fn paint_pages(&mut self, view: View) {
+        let [r, g, b] = self.theme.background;
+        let mode = if self.theme.is_dark() { "dark" } else { "light" };
+        let _ = self.browser(view, &format!("color {r} {g} {b} {mode}"));
+    }
+
     fn place_page(&mut self, view: View, number: u32, opener: u32, opening: Opening) {
+        self.paint_pages(view);
         let Some(bar) = &mut self.bar else { return };
         let (key, front) = bar.open_page(number, opener, opening);
         if let Ok(title) = self.browser(view, &format!("title {number}"))
@@ -76,7 +85,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let key = bar.browsers.key(number);
         match what {
-            told::OPENED if key.is_none() => {
+            // One opened while another computer was in front comes as it
+            // tells something next.
+            _ if key.is_none() && what != told::CLOSED => {
                 let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
                 let Some(bar) = &self.bar else { return };
                 let words: Vec<_> = origin.split(' ').collect();
@@ -164,7 +175,7 @@ impl Viewer {
             // From a page back to its Terminal; else to the page used last
             // here, or a new one.
             Command::Browser if bar.browsers.active.is_some() => {
-                if let Some(id) = bar.focus() {
+                if let Some(id) = bar.focus().filter(|&id| bar.same_workspace(id, here)) {
                     self.look_at(view, id);
                 }
             }

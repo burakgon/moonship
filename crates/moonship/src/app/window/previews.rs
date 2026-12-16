@@ -132,7 +132,7 @@ impl Viewer {
             return None;
         }
         let (route, bar) = self.local_bar()?;
-        let anchor = bar.focus()?;
+        let anchor = bar.selection().and_then(|id| if bar.browsers.page(id).is_some() { bar.terminal_for(id) } else { Some(id) })?;
         (!route.stale() && !route.remote()).then(|| Local { route: route.clone(), anchor })
     }
 
