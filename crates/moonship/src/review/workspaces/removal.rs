@@ -266,7 +266,7 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String], merged: Option<
 /// Moves uncommitted files to the stash, and makes sure that they were all
 /// and that nothing else would be lost with the folder.
 fn keep(waiting: &Waiting, main: &Path, title: &str, lost: &[String]) -> Result<String> {
-    const FULL: &str = "Git couldn’t put the uncommitted files in its stash. Nothing was deleted.";
+    const FULL: &str = "Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop what writes to this folder, then look again.";
     let dir = &waiting.dir;
     let found = changes(dir)?;
     let mut stash = String::new();

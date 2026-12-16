@@ -167,7 +167,7 @@ def exercise(cli, home, server, listener):
 
             x, y = retry(link)
             ask(f"click {x} {y} 0 command")
-            retry(lambda: "Mouse input" in ask("describe"))
+            retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
             retry(lambda: rect("browser-pane"))
             time.sleep(1.5)
             check_sandbox(app.pid)
@@ -206,7 +206,7 @@ def exercise(cli, home, server, listener):
                 check_idle(app.pid)
             reopened = str(web("open", url))
             assert reopened != page
-            retry(lambda: "Mouse input" in ask("describe"))
+            retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
             web("wait", reopened, "#target")
             print("quit", file=app.stdin, flush=True)
             assert app.wait(timeout=12) == 0

@@ -165,7 +165,11 @@ internal class PairReviewDeviceTest : EmulatorClient() {
         ui.onNodeWithTag("computer-${owner.id}").performScrollTo().assertIsDisplayed()
         click("options-${owner.id}")
         val live = ui.runOnUiThread { owner.link }
-        // The name is kept when the field is left, without a separate save.
+        // The name is kept when the page is left without Done, and when the field is left with Done.
+        ui.onNodeWithTag("manage-name").performTextReplacement("Işık Laboratuvar")
+        ui.runOnUiThread { fleet.back() }
+        waitFor("name kept on leaving the page") { owner.profile.name == "Işık Laboratuvar" && owner.link === live }
+        click("options-${owner.id}")
         ui.onNodeWithTag("manage-name").performTextReplacement("Işık Çalışma")
         ui.onNodeWithTag("manage-name").performImeAction()
         click("manage-launch")

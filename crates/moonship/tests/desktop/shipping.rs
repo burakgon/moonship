@@ -302,6 +302,17 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     assert!(!ship.app.scene().contains("\nship"));
     ship.app.ask("command 67");
     assert!(ship.app.scene().contains("\nship branch "));
+    // What is pushed while it is closed is asked about once somebody looks.
+    ship.app.ask("command 67");
+    ship.git(&["commit", "-qam", "Draw more"]);
+    ship.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    ship.stir();
+    until(|| !ship.app.scene().lines().any(|line| line.starts_with("button panel ") && line.ends_with(" +2")));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let before = ship.asked();
+    assert_eq!(before, asked);
+    ship.app.ask("command 67");
+    until(|| ship.asked() > before);
 }
 
 #[test]
@@ -566,6 +577,35 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.app.choose("Refresh");
     ship.see("gh auth login");
     assert!(ship.panel().contains(&"next View #128".to_owned()), "{:?}", ship.panel());
+}
+
+#[test]
+fn a_merged_workspace_is_deleted_from_the_button() {
+    let mut ship = Ship::at_github("MERGED SUCCESS");
+    // The project's own folder is nothing to delete.
+    see(&mut ship.app, "\nship pull ");
+    assert!(!ship.panel().iter().any(|line| line.starts_with("next ")), "{:?}", ship.panel());
+    let home = ship.host.0.clone();
+    ship.git(&["switch", "-q", "main"]);
+    let id = first_workspace(&ship.host.ok(&["projects", "list"])).to_owned();
+    ship.host.ok(&["projects", "create", &id, "Draw faster"]);
+    let list = ship.host.ok(&["projects", "list"]);
+    let folder = PathBuf::from(list.split("\"folder\":\"").find(|part| part.contains("draw-faster")).unwrap().split('"').next().unwrap());
+    git_in(&folder, &home, &["merge", "-q", "--ff-only", "topic"]);
+    git_in(&folder, &home, &["update-ref", "refs/remotes/origin/ms/draw-faster", "HEAD"]);
+    let reply = std::fs::read_to_string(home.join("reply")).unwrap().replace("topic", "ms/draw-faster");
+    std::fs::write(home.join("reply"), reply).unwrap();
+    ship.host.ok(&["focus", "2"]);
+    ship.see(" Delete workspace…\n");
+    assert!(ship.panel().iter().any(|line| line.starts_with("pull #128 Merged")), "{:?}", ship.panel());
+    ship.app.click("ship next");
+    see(&mut ship.app, "\ndelete card ");
+    see(&mut ship.app, "\ndelete confirm ");
+    until(|| ship.app.scene().lines().any(|line| line.starts_with("delete-says ") && !line.contains("Looking at")));
+    ship.app.ask(RETURN.replace(" 100000 ", " 0 ").as_str());
+    until(|| !folder.exists());
+    until(|| ship.app.row("local.Draw_faster").is_none());
+    until(|| !ship.git(&["branch"]).contains("draw-faster"));
 }
 
 #[test]
@@ -862,6 +902,23 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
 }
 
 #[test]
+fn a_pull_request_opens_though_others_went_on_with_its_base() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit  now");
+    let theirs = ship.git(&["commit-tree", "main^{tree}", "-p", "main", "-m", "Theirs"]);
+    ship.git(&["update-ref", "refs/heads/main", theirs.trim()]);
+    github_says(&ship.host, &ship.folder, "");
+    github_opens(&ship.host, &ship.folder, false);
+    ship.app.ask(RETURN);
+    ship.see(" View #128\n");
+    let writes = std::fs::read_to_string(ship.host.0.join("writes")).unwrap();
+    assert!(writes.matches("createPullRequest(").count() == 1 && writes.contains(r#""title":"Draw less now""#), "{writes}");
+}
+
+#[test]
 fn a_pull_request_whose_answer_is_lost_is_found_without_a_press() {
     let mut ship = Ship::at_github("");
     github_opens(&ship.host, &ship.folder, false);
@@ -882,6 +939,7 @@ fn a_card_closed_on_its_way_still_opens_its_pull_request() {
     ship.see(" Open pull request…\n");
     ship.app.click("ship next");
     see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit , really");
     std::fs::write(ship.host.0.join("wait"), "").unwrap();
     ship.app.ask(RETURN);
     see(&mut ship.app, " Opening… off\n");
@@ -889,8 +947,14 @@ fn a_card_closed_on_its_way_still_opens_its_pull_request() {
     assert!(!ship.app.scene().contains("\nrequest "));
     ship.app.ask("commit typed-on");
     until(|| ship.host.ok(&["read", "1"]).contains("typed-on"));
+    // Who comes back to it finds the same one, still on its way.
+    ship.app.click("ship next");
+    let card = request(&mut ship.app);
+    assert!(card.contains(&"title focus text Draw less, really".to_owned()) && card.contains(&"open Opening… off".to_owned()), "{card:?}");
+    ship.app.ask(ESCAPE);
     std::fs::remove_file(ship.host.0.join("wait")).unwrap();
     ship.see(" View #128\n");
+    assert!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().contains("Draw less, really"));
 }
 
 #[test]
@@ -902,7 +966,13 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     see(&mut ship.app, "\nrequest note ");
     let card = request(&mut ship.app);
     assert!(card.iter().any(|line| line.contains("gh auth login")) && card.contains(&"open Try again".to_owned()), "{card:?}");
+    // What it says names what can be pressed here.
     std::fs::remove_file(ship.host.0.join("signed-out")).unwrap();
+    let reply = std::fs::read(ship.host.0.join("reply")).unwrap();
+    std::fs::write(ship.host.0.join("reply"), "nothing of use").unwrap();
+    ship.app.click("request open");
+    see(&mut ship.app, " Check the repository and try again to verify the pull request.\n");
+    std::fs::write(ship.host.0.join("reply"), reply).unwrap();
     ship.app.click("request open");
     see(&mut ship.app, " text - Draw less\n");
     assert!(request(&mut ship.app).contains(&"open Open pull request".to_owned()), "{:?}", request(&mut ship.app));

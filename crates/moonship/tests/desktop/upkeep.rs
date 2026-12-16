@@ -45,7 +45,7 @@ const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
 /// Asks to delete a row, and waits until it is known what goes.
 fn ask(app: &mut App, row: &str, item: &str) {
-    app.right_click(&format!("workspace {row}"));
+    app.menu_of(&format!("workspace {row}"));
     app.choose(item);
     see(app, "\ndelete card ");
     until(|| !app.scene().lines().any(|line| line.starts_with("delete confirm ") && line.ends_with(" off")));
@@ -57,7 +57,7 @@ fn a_workspace_is_renamed_where_its_name_stands_and_keeps_its_branch() {
     let folder = searched(&host);
     let mut app = start(&host, "local.Search");
     let rename = |app: &mut App, row: &str| {
-        app.right_click(&format!("workspace local.{row}"));
+        app.menu_of(&format!("workspace local.{row}"));
         app.choose("Rename…");
         see(app, "\nrename card ");
     };

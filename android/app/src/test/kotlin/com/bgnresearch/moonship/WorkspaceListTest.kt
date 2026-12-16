@@ -35,7 +35,8 @@ class WorkspaceListTest {
     }
 
     @Test fun aSearchNeverRecoloursAProject() {
-        val all = listOf(row("1", "orbit", "/o", "orbit"), row("2", "atlas", "/a", "atlas"), row("3", "notes", "/n", "notes"))
+        // "atlas" and "ingest" hash to the same colour: the second takes the next one, also when a search hides the first.
+        val all = listOf(row("1", "atlas", "/a", "atlas"), row("2", "ingest", "/i", "ingest"), row("3", "notes", "/n", "notes"))
         val colours = entries(all, all, emptySet()).associate { it.workspace.id to it.hue }
         val found = entries(all.drop(1), all, emptySet()).associate { it.workspace.id to it.hue }
         assertEquals(colours["2"], found["2"])

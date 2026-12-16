@@ -35,6 +35,8 @@ pub struct Front {
     /// folder it works in.
     pub terminal: u32,
     pub folder: String,
+    /// It can be deleted. A project's own folder stays.
+    pub leaves: bool,
     pub pulse: Pulse,
     pub panel: bool,
     pub active: bool,
@@ -71,6 +73,7 @@ struct Job {
 struct Work {
     connection: Connection,
     id: String,
+    leaves: bool,
     /// The last answer without GitHub, and the last look there.
     here: Option<State>,
     seen: Option<Seen>,
@@ -108,6 +111,7 @@ impl Work {
         Self {
             connection: front.connection.clone(),
             id: front.id.clone(),
+            leaves: front.leaves,
             here: None,
             seen: None,
             state: None,
@@ -183,6 +187,10 @@ impl Work {
         // Pushed, by whomever: what comes next is for GitHub to say.
         if here.open_question(self.seen.as_ref()) && self.asked.as_ref() != Some(&here.place()) {
             self.clock.again(Look::There);
+        }
+        // Merged, the project's own folder is no more to delete than before.
+        if !self.leaves && state.next == Some(Step::Delete) {
+            state.next = None;
         }
         // Nothing to commit any more: the form has nothing to offer.
         if state.files.is_empty() && self.doing().is_none() {
@@ -668,13 +676,13 @@ impl Shipping {
         }
     }
 
-    fn press(&mut self, view: View, action: Action, scene: &Scene, leaves: bool) -> Outcome {
+    fn press(&mut self, view: View, action: Action, scene: &Scene) -> Outcome {
         let Some(work) = self.work_mut() else { return Outcome::Stay };
         let Some(state) = &work.state else { return Outcome::Stay };
         match action {
             Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
-                let steps = state.others(leaves).into_iter().map(|step| (step, state.says(step))).collect();
+                let steps = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
                 return scene.place(Action::Next).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
             Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
@@ -704,9 +712,9 @@ impl Shipping {
     }
 
     /// Whether an event is for the panel, and what comes of it.
-    pub fn input(&mut self, view: View, event: &Event, look: &Seeing, leaves: bool, theme: &Theme) -> Option<Outcome> {
+    pub fn input(&mut self, view: View, event: &Event, look: &Seeing, theme: &Theme) -> Option<Outcome> {
         if let Event::Mouse(mouse) = event {
-            return self.mouse(view, mouse, look, leaves, theme);
+            return self.mouse(view, mouse, look, theme);
         }
         if let Event::Scroll(scroll) = event
             && look.area.contains(scroll.x, scroll.y)
@@ -796,7 +804,7 @@ impl Shipping {
         }
     }
 
-    fn mouse(&mut self, view: View, mouse: &Mouse, look: &Seeing, leaves: bool, theme: &Theme) -> Option<Outcome> {
+    fn mouse(&mut self, view: View, mouse: &Mouse, look: &Seeing, theme: &Theme) -> Option<Outcome> {
         let inside = look.area.contains(mouse.x, mouse.y);
         let scene = self.scene(look, theme);
         if let Some(field) = scene.place(Action::Message)
@@ -850,7 +858,7 @@ impl Shipping {
                 // A menu opens on the press, as everywhere.
                 if at == Some(Action::More) {
                     self.held = None;
-                    return Some(self.press(view, Action::More, &scene, leaves));
+                    return Some(self.press(view, Action::More, &scene));
                 }
                 Some(Outcome::Stay)
             }
@@ -860,7 +868,7 @@ impl Shipping {
                 // The second click of a double click does nothing more but
                 // to turn a box back.
                 let counts = mouse.clicks <= 1 || matches!(held, Action::Turn(_));
-                Some(if at == Some(held) && counts { self.press(view, held, &scene, leaves) } else { Outcome::Stay })
+                Some(if at == Some(held) && counts { self.press(view, held, &scene) } else { Outcome::Stay })
             }
             _ => inside.then_some(Outcome::Stay),
         }

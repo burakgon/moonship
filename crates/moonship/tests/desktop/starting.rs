@@ -297,7 +297,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     assert_eq!(git(&host, &["rev-parse", "ms/finish-scrolling"]), tip);
 
     // From a row, the next one goes on from that row's branch.
-    app.right_click("workspace local.Finish_scrolling");
+    app.menu_of("workspace local.Finish_scrolling");
     app.choose("New Workspace from Here…");
     see(&mut app, "new-workspace card ");
     assert_eq!(chip(&mut app, "place"), "New branch from ms/finish-scrolling");

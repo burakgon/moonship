@@ -58,7 +58,8 @@ internal class ShipDesk(private val page: ReviewPage) {
     private val host get() = page.host
     val workspace: WorkspaceInfo? = page.host.projects.listing.workspace(page.terminal.id)?.takeIf { it.id.isNotEmpty() }
     val status: ShipStatus? get() = workspace?.id?.let(host.ships.answers::get)
-    val supported get() = workspace != null && host.ships.supported != false
+    /** Only a computer that answered `ship` gets the button; any other keeps Commit staged. */
+    val supported get() = workspace != null && host.ships.supported == true
     val counts = mutableStateMapOf<String, Pair<Int, Int>>()
     var commits by mutableStateOf<List<ReviewRevision>?>(null)
         private set

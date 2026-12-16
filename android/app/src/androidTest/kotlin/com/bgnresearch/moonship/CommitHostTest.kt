@@ -25,8 +25,9 @@ internal class CommitHostTest : ProjectClient() {
                 "git config --local commit.gpgsign true && printf 'Ready %s\\n' locally")
             waitFor("disposable repository configured") { "Ready locally" in session.screen!!.text }
         }
-        // The staged commit stays for computers before 0.17, which have no ship.
-        ui.runOnUiThread { host.ships.older() }
+        // The staged commit stays for computers before 0.17, which have no ship: a 0.17 one acts as older here.
+        ui.waitUntil(5_000) { ui.runOnUiThread { host.ships.supported != null } }
+        if (ui.runOnUiThread { host.ships.supported == true }) ui.runOnUiThread { host.ships.older() }
         press("workspace-tools")
         click("workspace-review")
         waitFor("working repository") { (fleet.panel as? ReviewPage)?.repo?.root == project }
@@ -93,6 +94,28 @@ internal class CommitHostTest : ProjectClient() {
         assertTrue(ui.runOnUiThread { page.canCommit })
     }
 
+
+    /** With a computer before 0.17 (`-e older yes`): Changes from the menu without the button, and a new workspace takes a name. */
+    @Test fun anOlderComputerKeepsChangesWithoutTheButtonAndNamesNewWorkspaces() {
+        assumeTrue(options.getString("older") == "yes")
+        loginDirect()
+        assumeTrue(project.isNotEmpty())
+        terminal(project, "Release")
+        ui.waitUntil(8_000) { ui.runOnUiThread { host.ships.supported != true } }
+        Thread.sleep(2_000)
+        assertTrue(ui.runOnUiThread { host.ships.supported != true })
+        ui.onNodeWithTag("workspace-changes").assertDoesNotExist()
+        press("workspace-tools")
+        click("workspace-review")
+        waitFor("the review as it is") { (fleet.panel as? ReviewPage)?.repo?.root == project }
+        ui.onNodeWithTag("next-step").assertDoesNotExist()
+        capture("older-changes")
+        ui.runOnUiThread { fleet.back(); fleet.newWorkspace(host, host.projects.active) }
+        waitFor("new workspace sheet") { fleet.panel is StartForm }
+        assertFalse(ui.runOnUiThread { (fleet.panel as StartForm).takesTask })
+        ui.onNodeWithText(context.getString(R.string.start_name)).assertExists()
+        capture("older-new")
+    }
 
     @Test fun anOlderHostLeavesTheReviewedFileStagedAndTheTerminalUsable() {
         assumeTrue(options.getString("commitLegacy") == "yes")
