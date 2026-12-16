@@ -21,8 +21,9 @@ pub enum Body {
     Fold { label: String, open: bool },
     /// A step: what it did, to what, and what it came to.
     Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool },
-    /// What an opened step shows: lines in a box.
-    Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool },
+    /// What an opened step shows: lines in a box; a diff's in the colours
+    /// of the file at `path`.
+    Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String },
     /// A thought opened, or streaming.
     Thought { laid: Rc<Laid> },
     /// A step of a plan, in a turn opened.
@@ -243,6 +244,8 @@ struct Builder<'a> {
     last: Option<Kind>,
     /// Children of a sub-agent's step, by its id.
     children: HashMap<&'a str, Vec<&'a Item>>,
+    /// The step an open approval asks for.
+    asked: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,7 +284,8 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     }
     let known: HashSet<&str> = turns.keys().copied().collect();
     let signature = super::line::signed();
-    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children };
+    let asked = asked_step(c);
+    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked };
     for item in &c.items {
         if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
@@ -348,10 +352,11 @@ impl<'a> Builder<'a> {
         if let Some(end) = end {
             let ms = turn.j.num("ms");
             let label = match (end, ms) {
-                ("done", Some(ms)) => format!("Worked for {}", took(ms)),
-                ("stopped", Some(ms)) => format!("Stopped after {}", took(ms)),
-                ("failed", Some(ms)) => format!("Failed after {}", took(ms)),
-                ("stopped", None) => "Stopped".into(),
+                ("done", Some(ms)) if ms >= 1000. => format!("Worked for {}", took(ms)),
+                ("stopped", Some(ms)) if ms >= 1000. => format!("Stopped after {}", took(ms)),
+                ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
+                ("stopped", _) => "Stopped".into(),
+                ("failed", _) => "Failed".into(),
                 _ => "Worked".into(),
             };
             let hidden = inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user"));
@@ -404,6 +409,15 @@ impl<'a> Builder<'a> {
     /// The items of a turn that runs, or of one opened: steps in a row
     /// beyond the last three fold into one line while it runs.
     fn run_of(&mut self, inside: &[&'a Item], live: bool) {
+        // While it runs, a finished thought of under five seconds is no
+        // line of its own; the live one is.
+        let kept: Vec<&'a Item>;
+        let inside = if live {
+            kept = inside.iter().copied().filter(|i| !(i.kind == "thought" && !i.open() && i.j.num("ms").unwrap_or(0.) < 5000.)).collect();
+            &kept[..]
+        } else {
+            inside
+        };
         let mut k = 0;
         while k < inside.len() {
             let item = inside[k];
@@ -482,7 +496,7 @@ impl<'a> Builder<'a> {
                 let open = item.open() || self.opened.thoughts.contains(&item.id);
                 let ms = item.j.num("ms");
                 let verb = if item.open() { "Thinking".to_owned() } else { "Thought".to_owned() };
-                let right = ms.filter(|_| !item.open()).map(|ms| vec![(format!("for {}", took(ms)), Ink::Tertiary)]).unwrap_or_default();
+                let right = ms.filter(|ms| !item.open() && *ms >= 1000.).map(|ms| vec![(format!("for {}", took(ms)), Ink::Tertiary)]).unwrap_or_default();
                 self.push(
                     item,
                     0,
@@ -501,6 +515,8 @@ impl<'a> Builder<'a> {
                     self.laid_by(Lay::Thought(room));
                 }
             }
+            // A step an approval still asks for is the card itself.
+            "step" if self.asked.as_deref() == Some(item.id.as_str()) => {}
             "step" => self.step(item, depth, indent),
             "ask" => {
                 if item.str("state") == "open" {
@@ -522,13 +538,25 @@ impl<'a> Builder<'a> {
                 } else {
                     answered(item, &answer)
                 };
-                let code = if item.str("of") == "allow" { item.str("code").lines().next().unwrap_or_default().to_owned() } else { String::new() };
+                // The line may cut what was allowed; a press shows it whole.
+                let whole = if item.str("of") == "allow" { item.str("code") } else { "" };
+                let code = text::as_is(whole).lines().next().unwrap_or_default().to_owned();
                 let by = match answer.str("by").unwrap_or_default() {
                     "" => String::new(),
                     by if by == self.signature => "you, here".to_owned(),
                     by => format!("you, on {by}"),
                 };
-                self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, None);
+                let open = !whole.is_empty() && self.opened.steps.contains(&item.id);
+                let act = (!whole.is_empty()).then(|| Act::Step(item.id.clone()));
+                self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
+                if open {
+                    let room = width - indent - 25.;
+                    let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
+                    let height = 20. + lines.len() as f64 * 18.;
+                    self.y += 5.;
+                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: false, path: String::new() }, None);
+                    self.y += 7.;
+                }
             }
             "plan" => {
                 for (n, step) in item.j.arr("steps").iter().enumerate() {
@@ -588,8 +616,8 @@ impl<'a> Builder<'a> {
                 // within its turn, or when this window saw it start.
                 let turn = item.turn.as_deref().and_then(|t| self.c.get(t)).and_then(|t| t.j.num("began"));
                 let own = item.j.num("began").filter(|b| *b <= self.now && turn.is_none_or(|t| *b >= t - 1000.));
-                if let Some(since) = own.or_else(|| self.c.doing_since.get(&item.id).copied()) {
-                    right.push((took((self.now - since).max(0.)), Ink::Tertiary));
+                if let Some(since) = own.or_else(|| self.c.doing_since.get(&item.id).copied()).filter(|since| self.now - since >= 1000.) {
+                    right.push((took(self.now - since), Ink::Tertiary));
                 }
             }
             "failed" if j.num("exit").is_none() => right.push(("failed".into(), Ink::Red)),
@@ -601,11 +629,11 @@ impl<'a> Builder<'a> {
             right.push((format!("exit {exit}"), Ink::Red));
         } else if !spins && verb == "agent" {
             let mut said = format!("{} steps", kids.len());
-            if let Some(ms) = j.num("ms") {
+            if let Some(ms) = j.num("ms").filter(|ms| *ms >= 1000.) {
                 said += &format!(" · {}", took(ms));
             }
             right.push((said, Ink::Tertiary));
-        } else if !spins && verb == "run" && let Some(ms) = j.num("ms") {
+        } else if !spins && verb == "run" && let Some(ms) = j.num("ms").filter(|ms| *ms >= 1000.) {
             right.push((took(ms), Ink::Tertiary));
         } else if !spins && verb == "search" && !item.str("out").is_empty() {
             right.push((found(item.str("out")), Ink::Tertiary));
@@ -631,7 +659,7 @@ impl<'a> Builder<'a> {
                 let (lines, more) = diff_lines(item.str("diff"), 12);
                 let height = lines.len() as f64 * 19. + if more.is_some() { 26. } else { 0. } + 2.;
                 self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true }, Some(Act::More(item.id.clone())));
+                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned() }, Some(Act::More(item.id.clone())));
                 self.y += 7.;
             } else {
                 let out = item.str("out");
@@ -646,7 +674,7 @@ impl<'a> Builder<'a> {
                 let more = (skipped > 0 || cut > 0).then(|| if cut > 0 { format!("{} earlier bytes", cut) } else { format!("{skipped} earlier lines") });
                 let height = 20. + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
                 self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false }, None);
+                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new() }, None);
                 self.y += 7.;
             }
         }
@@ -654,6 +682,17 @@ impl<'a> Builder<'a> {
             self.item(kid, depth + 1);
         }
     }
+}
+
+/// The step an open approval asks for: the one it names, else the last
+/// step its turn is doing.
+fn asked_step(c: &Conversation) -> Option<String> {
+    let ask = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)).find(|a| a.str("state") == "open" && a.str("of") == "allow")?;
+    if let Some(step) = ask.j.str("step").filter(|s| !s.is_empty()) {
+        return Some(step.to_owned());
+    }
+    let turn = ask.turn.clone().or_else(|| c.running().map(|t| t.id.clone()))?;
+    c.items.iter().rev().find(|i| i.kind == "step" && i.turn.as_deref() == Some(turn.as_str()) && i.str("state") == "doing").map(|i| i.id.clone())
 }
 
 fn is_step(item: &Item) -> bool {
@@ -844,6 +883,25 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4"]);
+    }
+
+    #[test]
+    fn a_running_turn_leaves_out_short_thoughts_times_under_a_second_and_the_step_a_card_asks_for() {
+        let c = conversation(&[
+            r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0},{"id":"h1","kind":"thought","turn":"t","at":2,"text":"Quick.","ms":1200},{"id":"r","kind":"step","turn":"t","at":3,"verb":"run","title":"Ran","what":"ls","state":"done","exit":0,"ms":400},{"id":"h2","kind":"thought","turn":"t","at":4,"text":"Long.","ms":6000},{"id":"e","kind":"step","turn":"t","at":5,"verb":"edit","title":"Editing","what":"a.rs","state":"doing"},{"id":"a","kind":"ask","turn":"t","at":6,"of":"allow","title":"Make this edit?","state":"open","choices":[]},{"id":"h3","kind":"thought","turn":"t","at":7,"text":"Now","open":true}]}"#,
+            r#"{"n":2,"state":{"asks":["a"]}}"#,
+        ]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        // The live thought streams its words under its line.
+        assert_eq!(kinds(&built), ["step Ran ls", "step Thought ", "step Thinking ", "Thought"]);
+        let Body::Step { right, .. } = &built.rows[0].body else { panic!() };
+        assert!(right.is_empty(), "{right:?}");
+        // Opened, a finished turn shows every thought.
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":800,"end":"done"},{"id":"h1","kind":"thought","turn":"t","at":2,"text":"Quick.","ms":1200},{"id":"x","kind":"text","turn":"t","at":3,"text":"Done."}]}"#]);
+        let mut opened = Opened::default();
+        opened.toggle(&Act::Turn("t".into()));
+        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["fold Worked open", "step Thought ", "text"]);
     }
 
     #[test]

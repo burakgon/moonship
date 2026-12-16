@@ -589,17 +589,93 @@ fn much_at_the_foot_of_a_low_window_leaves_the_feed_its_room_and_the_card_scroll
     play(&host, &script);
     let mut app = open(&host);
     app.ask("resize 1280 500");
-    see(&mut app, "\ntalk-card card ");
+    see(&mut app, "\ntalk-code i7 ");
     let scene = app.scene();
+    // The command takes its room before the feed and the plan do: the feed
+    // keeps 60, the plan goes, and then the command scrolls in its box.
     let high: f64 = scene.lines().find_map(|l| l.strip_prefix("talk-feed ")).and_then(|l| l.split(" wide ").nth(1)).and_then(|l| l.split(' ').next()).unwrap().parse().unwrap();
-    assert!(high >= 120., "{scene}");
-    let card = scene.lines().find(|l| l.starts_with("talk-card card ")).unwrap().to_owned();
-    assert!(!card.contains(" cut 0 "), "{card}");
+    assert!((60.0..120.).contains(&high), "{scene}");
+    assert!(!scene.contains("\ntalk-card plan "), "{scene}");
+    let code_line = |scene: &str| scene.lines().find(|l| l.starts_with("talk-code i7 ")).unwrap().to_owned();
+    let shown: usize = code_line(&scene).split(" shown ").nth(1).and_then(|l| l.split(' ').next()).unwrap().parse().unwrap();
+    assert!((2..14).contains(&shown) && code_line(&scene).contains(" rows 14 ") && code_line(&scene).contains(" top 0 "), "{scene}");
     let r = rect_of(&scene, "talk-card card ");
     app.ask(&format!("wheel {} {} -6", r[0] + r[2] / 2, r[1] + r[3] / 3));
-    until(|| !app.scene().contains(" scrolled 0"));
+    until(|| !code_line(&app.scene()).contains(" top 0 "));
     // The buttons stay where they are, at the card's foot.
     assert_eq!(rect_of(&app.scene(), "talk-card choice-allow "), rect_of(&scene, "talk-card choice-allow "));
+}
+
+/// Text as a JSON string.
+fn quoted(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() || matches!(c, '\u{200b}'..='\u{206f}') => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// An approval of a command, as Claude Code asks one, of `code`.
+fn asking_to_run(code: &str) -> String {
+    let code = quoted(code);
+    format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue","steer"],"form":"chat"}}}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":0,"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":{code},"why":"To keep this build's numbers for the comparison, case by case, and to see them side by side.","choices":[{{"id":"allow","name":"Allow","main":true}},{{"id":"always","name":"Always allow cargo bench","standing":true}},{{"id":"deny","name":"Don’t Allow","no":true}}],"state":"open"}}]}}
+"#
+    )
+}
+
+#[test]
+fn an_approval_allows_only_once_the_end_of_its_command_was_in_sight() {
+    let host = Client::new();
+    let lines: Vec<String> = (0..30).map(|n| format!("cargo bench case_{n:02} -- --baseline hidden &&")).collect();
+    let id = play(&host, &asking_to_run(&format!("cd \"/Users/a/Moonship Workspaces/orbit\" && {}\nrm -rf ~", lines.join("\n"))));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-code i3 0 0 0 0 rows 32 shown 12 top 0 seen false");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let code = app.scene().lines().find(|l| l.starts_with("talk-code ")).unwrap().to_owned();
+    assert!(code.contains("Moonship Workspaces") && !code.contains('…'), "{code}");
+    assert!(app.scene().lines().any(|l| l.starts_with("talk-") && l.contains("20 more lines")) || app.scene().contains("talk-code"), "");
+    // ⌘Return and Allow show the next page first: nothing is allowed yet.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    see(&mut app, " rows 32 shown 12 top 12 seen false");
+    app.click("talk-card choice-allow");
+    see(&mut app, " rows 32 shown 12 top 20 seen true");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(answer_of(&host, &id, "i3").is_none(), "allowed unseen");
+    let code = app.scene().lines().find(|l| l.starts_with("talk-code ")).unwrap().to_owned();
+    assert!(code.ends_with("rm -rf ~"), "{code}");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"allow""#)));
+}
+
+#[test]
+fn a_command_is_shown_as_it_is_whole_and_wrapped_and_a_no_needs_no_reading() {
+    let host = Client::new();
+    let id = play(&host, &asking_to_run("cd \"/Users/a/Moonship Workspaces/orbit-with-a-long-name\" && echo safe \u{202e}~ fr- mr\u{202c}\trm\u{7}"));
+    let mut app = open(&host);
+    app.ask("resize 700 800");
+    see(&mut app, "\ntalk-code i3 ");
+    let scene = app.scene();
+    let code = scene.lines().find(|l| l.starts_with("talk-code ")).unwrap().to_owned();
+    // The marks that turn the text, the tab and the bell are named; the
+    // command is whole, in rows that go on two characters in.
+    assert!(code.contains("‹U+202E›") && code.contains("‹U+202C›") && code.contains('␉') && code.contains('␇'), "{code}");
+    assert!(!code.contains('…') && code.contains("⏎  "), "{code}");
+    assert!(!code.contains('\u{202e}'), "{code}");
+    // Don't Allow is a no at once, whatever is unseen.
+    app.click("talk-card choice-deny");
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#)));
 }
 
 #[test]

@@ -135,6 +135,171 @@ pub fn wide(style: Style, text: &str) -> f64 {
     })
 }
 
+/// Text an agent asks to run or to touch, as it is: a line break, a
+/// control character, a mark that turns the text's direction or is not
+/// seen are shown by name, so that nothing is written to look like
+/// something else. Line breaks still break the line, after their ␊.
+pub fn as_is(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("␊\n"),
+            '\t' => out.push('␉'),
+            '\u{7f}' => out.push('␡'),
+            // ␀ to ␟, as the Control Pictures block names them.
+            c if (c as u32) < 0x20 => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}')),
+            '\u{80}'..='\u{9f}'
+            | '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}' => out.push_str(&format!("‹U+{:04X}›", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Code in rows at most `width` points wide, broken anywhere a row is
+/// full; a row that goes on from the last starts two characters in.
+pub fn wrap_code(text: &str, style: Style, width: f64) -> Vec<String> {
+    let indent = wide(style, "  ");
+    let mut rows = vec![];
+    for line in text.split('\n') {
+        let mut row = String::new();
+        let mut used = 0.;
+        let mut rest = line;
+        let mut goes_on = false;
+        while let Some(c) = rest.chars().next() {
+            // A character named by `as_is` is not broken.
+            let unit = match rest.find('›') {
+                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
+                _ => &rest[..c.len_utf8()],
+            };
+            rest = &rest[unit.len()..];
+            let w = wide(style, unit);
+            if used + w > width && !row.trim().is_empty() {
+                // After the row's last space, where that leaves it two
+                // thirds full; else where it is full.
+                let start = if goes_on { 2 } else { 0 };
+                goes_on = true;
+                let cut = row[start..].rfind(' ').map(|i| start + i + 1).filter(|&i| wide(style, &row[..i]) >= width * 2. / 3. && i < row.len());
+                let tail = cut.map(|i| row.split_off(i)).unwrap_or_default();
+                rows.push(std::mem::take(&mut row));
+                row.push_str("  ");
+                row.push_str(&tail);
+                used = indent + wide(style, &tail);
+            }
+            row.push_str(unit);
+            used += w;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// A row of pieces, each in its colour.
+pub type Pieces = Vec<(String, Ink)>;
+
+/// A line of a file in rows at most `width` points wide, in the colours of
+/// its kind, as `path` names it; a row that goes on starts two characters
+/// in. What could look like something else is named, as `as_is` does.
+pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces> {
+    let line = as_is(line).replace("␊\n", "␊");
+    let mut toned: Vec<(&str, Ink)> = vec![];
+    let lexed = syntax::lex(syntax::language(path), &line);
+    if lexed.iter().map(|(r, _)| r.len()).sum::<usize>() == line.len() {
+        for (range, tone) in lexed {
+            toned.push((&line[range], Ink::Tone(tone)));
+        }
+    } else {
+        toned.push((&line, Ink::Label));
+    }
+    let indent = wide(style, "  ");
+    let mut rows = vec![];
+    let mut row: Pieces = vec![];
+    let mut used = 0.;
+    for (piece, ink) in toned {
+        let mut rest = piece;
+        while let Some(c) = rest.chars().next() {
+            let unit = match rest.find('›') {
+                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
+                _ => &rest[..c.len_utf8()],
+            };
+            rest = &rest[unit.len()..];
+            let w = wide(style, unit);
+            if used + w > width && used > indent + 0.1 {
+                rows.push(std::mem::take(&mut row));
+                row.push(("  ".to_owned(), Ink::Label));
+                used = indent;
+            }
+            match row.last_mut() {
+                Some((text, last)) if *last == ink => text.push_str(unit),
+                _ => row.push((unit.to_owned(), ink)),
+            }
+            used += w;
+        }
+    }
+    rows.push(row);
+    rows
+}
+
+/// Draws a row of pieces from `x`, in `r`'s height, clipped at its end.
+pub fn paint_pieces(p: &mut Paint<'_, '_>, t: &Theme, pieces: &Pieces, style: Style, r: Rect) {
+    let mut x = r.x;
+    for (text, ink) in pieces {
+        let w = (wide(style, text) * p.scale).round() as i32;
+        if x >= r.x + r.width {
+            break;
+        }
+        p.text(Rect { x, width: (w + 2).min(r.x + r.width - x), ..r }, text, style, Align::Start, ink.rgb(t));
+        x += w;
+    }
+}
+
+/// Words in lines at most `width` points wide; a word wider than a line
+/// is broken where the line is full.
+pub fn wrap_words(text: &str, style: Style, width: f64) -> Vec<String> {
+    let space = wide(style, " ");
+    let mut lines = vec![];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut used = 0.;
+        for word in para.split(' ') {
+            let w = wide(style, word);
+            if !line.is_empty() && used + space + w > width {
+                lines.push(std::mem::take(&mut line));
+                used = 0.;
+            }
+            if w > width {
+                for c in word.chars() {
+                    let mut buf = [0u8; 4];
+                    let cw = wide(style, c.encode_utf8(&mut buf));
+                    if used + cw > width && !line.is_empty() {
+                        lines.push(std::mem::take(&mut line));
+                        used = 0.;
+                    }
+                    line.push(c);
+                    used += cw;
+                }
+                continue;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+                used += space;
+            }
+            line.push_str(word);
+            used += w;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
 /// The style of a span's flags in a paragraph of `base`.
 fn style_of(flags: u8, base: Style) -> Style {
     if flags & CODE != 0 {
@@ -733,6 +898,18 @@ pub fn x_of(run: &Run, n: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_asked_to_run_is_shown_as_it_is_in_rows_that_go_on_two_in() {
+        assert_eq!(as_is("a\u{202e}b\nc\t\u{0}\u{7f}\u{200b}"), "a‹U+202E›b␊\nc␉␀␡‹U+200B›");
+        let rows = wrap_code("abcdefghij‹U+202E›klm", Style::Diff, wide(Style::Diff, "abcdefghijk"));
+        assert!(rows.len() > 1 && rows.iter().skip(1).all(|r| r.starts_with("  ")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("‹U+202E›")), "{rows:?}");
+        assert_eq!(rows.concat().replace("  ", ""), "abcdefghij‹U+202E›klm");
+        let words = wrap_words("To keep this build's numbers", Style::Entry, wide(Style::Entry, "To keep this"));
+        assert_eq!(words.join(" "), "To keep this build's numbers");
+        assert!(words.len() > 1);
+    }
 
     #[test]
     fn a_long_turkish_word_breaks_inside_the_column() {

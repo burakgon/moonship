@@ -394,6 +394,25 @@ impl Talks {
         caret
     }
 
+    /// The card of each chat that asks, again, over the Panes faded for not
+    /// having the keys: a card that waits stands out there too.
+    pub fn draw_cards_over(&self, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>) {
+        if bar.panes().len() < 2 {
+            return;
+        }
+        for s in Self::shown(bar) {
+            if bar.selection() == Some(s.id) || !self.covers(route, bar, s.id) {
+                continue;
+            }
+            if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route))
+                && talk.open_ask().is_some()
+                && let Some((column, foot)) = talk.cards_place
+            {
+                talk.paint_cards(p, theme, column, foot, true);
+            }
+        }
+    }
+
     pub fn describe(&self, route: &Connection, bar: &Bar, scale: f64, rows: &mut String) {
         let held = self.talks.borrow();
         let lines = held.iter().filter(|t| !t.resting()).count();

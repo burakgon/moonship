@@ -131,6 +131,13 @@ pub struct Talk {
     pub(super) card_rect: Option<Rect>,
     pub(super) card_full: std::cell::Cell<f64>,
     pub(super) queue_most: std::cell::Cell<usize>,
+    /// How wide the column was measured, how many rows of an approval's
+    /// command there is room for, and whether the plan gave its place.
+    pub(super) card_width: std::cell::Cell<f64>,
+    pub(super) code_room: std::cell::Cell<Option<usize>>,
+    pub(super) plan_hidden: std::cell::Cell<bool>,
+    /// Where the cards were drawn last: their column and their foot.
+    pub(super) cards_place: Option<(Rect, i32)>,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -200,6 +207,10 @@ impl Talk {
             card_rect: None,
             card_full: std::cell::Cell::new(0.),
             queue_most: std::cell::Cell::new(3),
+            card_width: std::cell::Cell::new(720.),
+            code_room: std::cell::Cell::new(None),
+            plan_hidden: std::cell::Cell::new(false),
+            cards_place: None,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -1028,7 +1039,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             let _ = (opens, open);
         }
-        Body::Box { lines, more, framed, .. } => {
+        Body::Box { lines, more, framed, path } => {
             let r = Rect { x, y, width: w, height: h };
             if *framed {
                 p.fill(r, 11., c.edge);
@@ -1041,7 +1052,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                         p.fill(band, 0., tint(ink, 0x24));
                     }
                     p.text(Rect { width: px(32.), ..band }, &line.number, Style::Mono, Align::End, c.tertiary);
-                    p.text(Rect { x: band.x + px(44.), width: band.width - px(48.), ..band }, &line.text, Style::Mono, Align::Start, c.label);
+                    // The sign, then the line in the colours of its file.
+                    let sign: String = line.text.chars().take(4).collect();
+                    let words: String = line.text.chars().skip(4).collect();
+                    p.text(Rect { x: band.x + px(44.), width: px(24.), ..band }, &sign, Style::Mono, Align::Start, c.secondary);
+                    let pieces = text::file_rows(&words, path, Style::Mono, f64::INFINITY).into_iter().next().unwrap_or_default();
+                    let at = band.x + px(44.) + (text::wide(Style::Mono, &sign) * scale).round() as i32;
+                    text::paint_pieces(p, t, &pieces, Style::Mono, Rect { x: at, width: band.x + band.width - px(4.) - at, ..band });
                 }
                 if let Some(more) = more {
                     let band = Rect { x: r.x + 1, y: r.y + 1 + px(lines.len() as f64 * 19.), width: r.width - 2, height: px(26.) };

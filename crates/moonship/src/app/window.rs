@@ -3167,6 +3167,9 @@ impl Viewer {
                 }
             }
             over.extend(bar.over(&self.theme));
+            if !waiting {
+                self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
+            }
         }
         if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
             let main = bar.main_area();
