@@ -28,11 +28,12 @@ def wait_for(probe):
 
 
 class Window:
-    """The real GTK window, pressed through X11 and asked where its things are."""
+    """The real GTK window, pressed through X11. One that is asked where its
+    things are keeps a clipboard of its own."""
 
-    def __init__(self, cli, home, cwd, env):
+    def __init__(self, cli, cwd, env, asked):
         self.env, self.cwd = env, cwd
-        self.app = sp.Popen([cli, "app", "--control", "--window-input"], cwd=cwd, env=env, stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+        self.app = sp.Popen([cli, "app", *(["--control", "--window-input"] if asked else [])], cwd=cwd, env=env, stdin=sp.PIPE, stdout=sp.PIPE, text=True)
         self.id = wait_for(lambda: self.xdo("search", "--onlyvisible", "--pid", self.app.pid).splitlines()[0])
         self.xdo("windowfocus", "--sync", self.id)
         time.sleep(.6)
@@ -130,8 +131,67 @@ def exercise(cli, home, output):
         sp.run(["xclip", "-selection", "clipboard", "-i"], cwd=home, env=env, text=True, input=text, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
     ident = ms("open", "--", "cat")
-    win = Window(cli, home, project, env)
+    win = Window(cli, project, env, asked=False)
     try:
+        win.type("Local terminal")
+        win.key("Return")
+        wait_for(lambda: "Local terminal" in ms("read", ident))
+        # The clipboard, whole letters and all.
+        payload = "İzmir çığ öşü ✓"
+        copied(payload)
+        win.key("ctrl+shift+v")
+        wait_for(lambda: payload in ms("read", ident))
+        win.key("Return")
+        win.key("ctrl+shift+a")
+        win.key("ctrl+shift+c")
+        wait_for(lambda: "Local terminal" in run("xclip", "-selection", "clipboard", "-o"))
+        win.key("Escape")
+
+        # A new tab and a paste right after it. The clipboard is made slower
+        # than the tab, without touching another process.
+        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env, cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        try:
+            marker = "# delayed clipboard"
+            owner.stdin.write(marker)
+            owner.stdin.close()
+            wait_for(lambda: run("xclip", "-selection", "clipboard", "-o") == marker)
+            owner.send_signal(signal.SIGSTOP)
+            core = int((home / "run/core.pid").read_text())
+            assert core > 1 and f"MOONSHIP_RUNTIME_DIR={home}/run".encode() in (
+                Path(f"/proc/{core}/environ").read_bytes().split(b"\0"))
+            os.kill(core, signal.SIGSTOP)
+            try:
+                win.xdo("key", "ctrl+shift+t", "ctrl+shift+v")
+                time.sleep(.2)
+            finally:
+                os.kill(core, signal.SIGCONT)
+            wait_for(lambda: ms("layout").count("tab ") == 2)
+            fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
+            time.sleep(.25)
+            owner.send_signal(signal.SIGCONT)
+            wait_for(lambda: marker in ms("read", fresh))
+            assert marker not in ms("read", ident)
+            win.key("ctrl+u")
+        finally:
+            owner.send_signal(signal.SIGCONT)
+            owner.terminate()
+            owner.wait(timeout=5)
+        win.key("ctrl+shift+d")
+        wait_for(lambda: "split row(" in ms("layout"))
+        win.key("ctrl+alt+shift+d")
+        wait_for(lambda: "column(" in ms("layout"))
+        capture("split")
+        # The second action of the main menu, from the keyboard.
+        win.key("F10")
+        capture("menu")
+        win.key("Down", "Return")
+        wait_for(lambda: ms("layout").count("tab ") == 2)
+        win.close()
+        for tab in ms("layout").replace("(", " ").replace(")", " ").replace(",", " ").replace(":1", "").split():
+            if tab.isdigit() and tab != ident:
+                sp.run([cli, "close", tab], cwd=project, env=env, check=False, stderr=sp.DEVNULL)
+        wait_for(lambda: ms("layout").count("tab ") == 1)
+        win = Window(cli, project, env, asked=True)
         win.type("Local terminal")
         win.key("Return")
         wait_for(lambda: "Local terminal" in ms("read", ident))
@@ -177,29 +237,18 @@ def exercise(cli, home, output):
         win.key("Return")
         wait_for(lambda: "After the list" in ms("read", ident))
 
-        # The clipboard, whole letters and all.
-        payload = "İzmir çığ öşü ✓"
-        copied(payload)
-        win.key("ctrl+shift+v")
-        wait_for(lambda: payload in ms("read", ident))
-        win.key("Return")
-        win.key("ctrl+shift+a")
-        win.key("ctrl+shift+c")
-        wait_for(lambda: "Local terminal" in run("xclip", "-selection", "clipboard", "-o"))
-        win.key("Escape")
+        # What a right click and the plus offer. This window tells it, and the
+        # other one has shown it.
+        def offered():
+            return [s.split(maxsplit=6)[-1] for s in win.scene() if s.startswith("context ")]
 
-        # Menus: of the Terminal, the main one, and the plus.
         win.click(f"pane {ident}", 3)
-        capture("context")
-        win.key("Escape")
-        win.key("F10")
-        capture("menu")
-        win.key("Escape")
+        wait_for(lambda: "Split Right" in offered())
         win.click("button new-tab")
-        capture("plus")
-        win.key("Down", "Return")
-        wait_for(lambda: ms("layout").count("tab ") == 2)
-        ms("close", ms("layout").split("focus ")[1].split()[0])
+        wait_for(lambda: offered()[:1] == ["Terminal"])
+        assert win.ask("context-choose Terminal").startswith("ok")
+        fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
+        ms("close", fresh)
         wait_for(lambda: ms("layout").count("tab ") == 1)
         # Cards: Search, settings, a new workspace.
         for keys, words in (("ctrl+shift+p", "search commands"), ("ctrl+shift+o", "search everything"), ("ctrl+shift+n", "new-workspace card")):
@@ -216,15 +265,14 @@ def exercise(cli, home, output):
         win.click("button computers")
         wait_for(lambda: win.rect("computers card"))
         capture("computers")
-        win.click("computers-main")
+        win.click("computers-add")
         wait_for(lambda: win.rect("computers-field address"))
         win.type("dev@demo.local")
         win.key("Return")
         wait_for(lambda: win.rect("computers-hint wrong"))
         capture("refused")
         win.key("ctrl+a")
-        copied("dev@studio")
-        win.key("ctrl+v")
+        win.type("dev@studio")
         win.key("Return")
         wait_for(lambda: not win.rect("computers card") and win.rect("computer studio"))
         assert "demo" not in ms("bridge", "list")
@@ -264,42 +312,10 @@ def exercise(cli, home, output):
         win.click("workspace local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
 
-        # A new tab and a paste right after it. The clipboard is made slower
-        # than the tab, without touching another process.
-        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env, cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
-        try:
-            marker = "# delayed clipboard"
-            owner.stdin.write(marker)
-            owner.stdin.close()
-            wait_for(lambda: run("xclip", "-selection", "clipboard", "-o") == marker)
-            owner.send_signal(signal.SIGSTOP)
-            core = int((home / "run/core.pid").read_text())
-            assert core > 1 and f"MOONSHIP_RUNTIME_DIR={home}/run".encode() in (
-                Path(f"/proc/{core}/environ").read_bytes().split(b"\0"))
-            os.kill(core, signal.SIGSTOP)
-            try:
-                win.xdo("key", "ctrl+shift+t", "ctrl+shift+v")
-                time.sleep(.2)
-            finally:
-                os.kill(core, signal.SIGCONT)
-            wait_for(lambda: ms("layout").count("tab ") == 2)
-            fresh = ms("layout").split("focus ")[1].split()[0]
-            assert fresh != ident
-            time.sleep(.25)
-            owner.send_signal(signal.SIGCONT)
-            wait_for(lambda: marker in ms("read", fresh))
-            assert marker not in ms("read", ident)
-            win.key("ctrl+u")
-        finally:
-            owner.send_signal(signal.SIGCONT)
-            owner.terminate()
-            owner.wait(timeout=5)
-        win.key("ctrl+shift+d")
-        wait_for(lambda: "split row(" in ms("layout"))
-        win.key("ctrl+alt+shift+d")
-        wait_for(lambda: "column(" in ms("layout"))
-        capture("split")
         print("GTK window, letters put together, the list's edge and key, clipboard, menus, cards, two computers, a lost one and splits passed.")
+    except BaseException:
+        capture("failed")
+        raise
     finally:
         win.close()
         ms("shutdown")
