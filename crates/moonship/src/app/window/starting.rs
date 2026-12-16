@@ -28,8 +28,9 @@ pub(super) struct Starting {
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
     awaited: Option<(u64, mpsc::Sender<Result<u32, String>>)>,
-    /// The card was asked for before the projects were known.
-    early: bool,
+    /// The card was asked for before the projects were known, and since
+    /// when it is waited for.
+    early: Option<Instant>,
     wanted: Option<(Wanted, Connection)>,
     adding: Option<(Wanted, Connection, Added)>,
 }
@@ -63,7 +64,7 @@ impl Viewer {
         } else if let Some(reason) = bar.projects.error.clone() {
             self.opening_failed(view, &reason);
         } else {
-            self.starting.early = true;
+            self.starting.early = Some(Instant::now());
         }
     }
 
@@ -83,8 +84,16 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written
         // on it can be started once that is back.
+        if self.connection.retired() {
+            return;
+        }
+        if !bar.projects.ready && self.connection.disconnected() {
+            let reason = format!("{} is not connected.", self.connection.name());
+            return self.opening_failed(view, &reason);
+        }
         let waits = self.connection.stale() && !self.connection.disconnected();
-        if waits || self.connection.retired() || !bar.projects.ready {
+        if waits || !bar.projects.ready {
+            self.starting.early = Some(Instant::now());
             return;
         }
         let words = std::mem::take(&mut self.starting.draft);
@@ -342,8 +351,13 @@ impl Viewer {
 
     /// Takes what came in from the workers.
     pub(super) fn tend_starts(&mut self, view: View) {
-        if std::mem::take(&mut self.starting.early) {
+        // Later than this whoever asked has gone on with something else.
+        let early = self.starting.early.take().filter(|since| since.elapsed() < Duration::from_secs(10));
+        if early.is_some() {
             self.new_selected_workspace(view);
+            if self.starting.early.is_some() {
+                self.starting.early = early;
+            }
         }
         let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);
         if changed {
