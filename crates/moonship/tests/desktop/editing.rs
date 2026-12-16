@@ -592,25 +592,28 @@ fn a_name_is_clicked_and_dragged_in() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 44");
-    until(|| app.scene().contains("rename card "));
+    see(&mut app, "rename card ");
     app.ask("select-all");
     app.ask("commit alpha beta gamma");
-    // Far right of the text is its end, and its first letters its start.
-    let field = 120;
-    click_in(&mut app, "rename card ", (36, field), 1);
+    // The field stands where the name does. Right of the text is its end,
+    // and before its first letter its start.
+    let [x, y, width, height] = rect_of(&app.scene(), "rename card ");
+    let middle = height / 2;
+    click_in(&mut app, "rename card ", (4, middle), 1);
     assert_eq!(said_in(&app.scene(), "rename card "), "|alpha beta gamma");
-    click_in(&mut app, "rename card ", (900, field), 1);
+    click_in(&mut app, "rename card ", (width - 4, middle), 1);
     assert_eq!(said_in(&app.scene(), "rename card "), "alpha beta gamma|");
-    click_in(&mut app, "rename card ", (60, field), 2);
+    click_in(&mut app, "rename card ", (30, middle), 2);
     assert_eq!(said_in(&app.scene(), "rename card "), "[alpha] beta gamma");
-    let [x, y, ..] = rect_of(&app.scene(), "rename card ");
-    app.ask(&format!("mouse down 0 {} {} 1", x + 36, y + field));
+    app.ask(&format!("mouse down 0 {} {} 1", x + 4, y + middle));
     app.ask(&format!("mouse drag 0 {} {} 1", x + 900, y + 400));
     app.ask(&format!("mouse up 0 {} {} 1", x + 900, y + 400));
     assert_eq!(said_in(&app.scene(), "rename card "), "[alpha beta gamma]");
-    // A click beside the card puts it away; the drag that ended there did not.
+    // A click elsewhere keeps the name; the drag that ended there did not
+    // put the field away.
     app.ask("click 4 600");
     until(|| !app.scene().contains("rename card "));
+    until(|| app.scene().lines().any(|line| line.starts_with("tab 1 ") && line.ends_with(" alpha beta gamma")));
 }
 
 #[test]
