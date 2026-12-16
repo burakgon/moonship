@@ -37,7 +37,17 @@ public struct WorkspaceRequest: Sendable {
     let terminal: TerminalID
     let greeting: Greeting
     let hash: Data
-    let saved: (id: ProjectID, issue: String)?
+    let saved: Saved?
+    /// What the computer calls a new workspace. Empty where it keeps none.
+    var title = ""
+
+    struct Saved: Sendable {
+        let id: ProjectID
+        let issue: String
+        /// Only such a computer understands a title or tells the default
+        /// branch. An earlier one refuses the whole call.
+        let named: Bool
+    }
 
     enum Selection: Sendable {
         case list
@@ -53,9 +63,9 @@ public struct WorkspaceRequest: Sendable {
         hash = GitReview.hash(Data(folder.utf8))
         self.greeting = greeting
     }
-    init(_ workspace: ProjectWorkspace, issue: String, greeting: Greeting) {
+    init(_ workspace: ProjectWorkspace, issue: String, named: Bool, greeting: Greeting) {
         terminal = 0
-        saved = (workspace.id, issue)
+        saved = Saved(id: workspace.id, issue: issue, named: named)
         hash = GitReview.hash(Data(workspace.folder.utf8))
         self.greeting = greeting
     }
@@ -69,9 +79,15 @@ public struct WorkspaceRequest: Sendable {
         w.tag(46, terminal)
         w.blob(hash)
         if let saved {
-            w.u32(4)
+            var kind: UInt32 = 4
+            if saved.named {
+                if case .create = selection, !title.isEmpty { kind = 5 }
+                if case .list = selection { kind = 6 }
+            }
+            w.u32(kind)
             w.string(saved.id.value)
             w.string(saved.issue)
+            if kind == 5 { w.string(title) }
         }
         switch selection {
         case .list: w.u32(0)
@@ -151,6 +167,8 @@ public struct WorkspaceBase: Identifiable, Hashable, Sendable {
     public let short: String
     public let remote: Bool
     public let current: Bool
+    /// Where the project itself goes on, so where a separate task starts.
+    public let main: Bool
 }
 
 public struct WorkspaceProject: Sendable {
@@ -178,6 +196,29 @@ public struct WorkspaceProject: Sendable {
             dash = false
         }
         return text
+    }
+
+    /// A name as the computer keeps it, without the space around it, or nil
+    /// where it would refuse it.
+    public static func title(_ text: String) -> String? {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: { !$0.properties.isWhitespace }),
+            let last = scalars.lastIndex(where: { !$0.properties.isWhitespace })
+        else { return nil }
+        let title = String(String.UnicodeScalarView(scalars[first...last]))
+        return title.unicodeScalars.contains(where: unseen) || title.utf8.count > 512 ? nil : title
+    }
+
+    /// Breaks a line or turns its direction without showing anything.
+    static func unseen(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .control || (0x2028...0x202e).contains(scalar.value)
+            || (0x2066...0x2069).contains(scalar.value)
+    }
+
+    /// The names that branches of this project already stand for.
+    var taken: Set<String> {
+        let branches = workspaces.map(\.branch) + bases.lazy.filter { !$0.remote }.map(\.name)
+        return Set(branches.compactMap { $0.hasPrefix("ms/") ? String($0.dropFirst(3)) : nil })
     }
 
     public func conflict(_ slug: String) -> Bool {
@@ -238,6 +279,8 @@ public struct WorkspaceFolders: Sendable {
 public enum WorkspaceResult: Sendable {
     case opened(TerminalID)
     case created(Workspace)
+    /// Another workspace of the same folder. Its terminal did not start.
+    case saved
 }
 
 extension WorkspaceRequest {
@@ -269,7 +312,9 @@ extension WorkspaceRequest {
                 detail.utf8.count <= 96, short.utf8.count == 9, short.allSatisfy({ $0.isASCII && $0.isHexDigit })
             else { throw BridgeFailure.malformed }
             bases.append(
-                .init(id: key, name: name, short: short, remote: detail == "Remote branch", current: bases.isEmpty))
+                .init(
+                    id: key, name: name, short: short, remote: detail == "Remote branch", current: bases.isEmpty,
+                    main: detail == "Default branch"))
         }
         var agents = [AgentSetup.Program]()
         for _ in 0..<(try r.count(limit: AgentSetup.Program.allCases.count, stride: 4)) {
@@ -347,16 +392,17 @@ extension Bridge {
     }
     /// Listing branches never launches a terminal. Both confirmation and
     /// creation stay on the connection that supplied the workspace and task.
-    public func workspaces(in workspace: ProjectWorkspace, linking task: (GitHubTask, ProjectTasks)? = nil)
-        async throws -> WorkspaceProject
-    {
+    /// `named` is what this connection's own list said of the computer.
+    public func workspaces(
+        in workspace: ProjectWorkspace, named: Bool = false, linking task: (GitHubTask, ProjectTasks)? = nil
+    ) async throws -> WorkspaceProject {
         guard let greeting else { throw BridgeFailure.disconnected }
         var issue = ""
         if let (task, tasks) = task {
             guard tasks.workspace == workspace.id, tasks.items.contains(task) else { throw WorkspaceIssue.changed }
             issue = tasks.reference(task)
         }
-        let call = WorkspaceRequest(workspace, issue: issue, greeting: greeting)
+        let call = WorkspaceRequest(workspace, issue: issue, named: named, greeting: greeting)
         return try await call.project(workspaceReply(call))
     }
     public func workspaceFolders(terminal: TerminalID, in folder: String, at location: WorkspaceLocation) async throws
@@ -396,6 +442,10 @@ extension Bridge {
         guard project.bases.contains(base) else { throw WorkspaceIssue.changed }
         if let agent, !project.agents.contains(agent) { throw WorkspaceIssue.unavailable }
         var call = project.call
+        if call.saved?.named == true {
+            guard let title = WorkspaceProject.title(title) else { throw WorkspaceIssue.invalid }
+            call.title = title
+        }
         call.selection = .create(base.id, name, agent)
         return try await launchWorkspace(call)
     }

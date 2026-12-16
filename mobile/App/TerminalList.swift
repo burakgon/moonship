@@ -298,6 +298,8 @@ struct TerminalList: View {
         return visible(id, in: host) ? .terminal(host.id, id) : nil
     }
 
+    private var projects: Bool { fleet.current?.profile.mode == .moonship }
+
     var body: some View {
         VStack(spacing: 0) {
             if desktop {
@@ -325,6 +327,7 @@ struct TerminalList: View {
                         .accessibilityValue(Text(verbatim: host.profile.name))
                     }
                 }
+                if projects { StartWorkspace().padding(.horizontal, 8).padding(.bottom, 8) }
                 Divider()
             }
             ScrollViewReader { reader in
@@ -388,7 +391,7 @@ struct TerminalList: View {
                                     Button {
                                         host.openDefault()
                                     } label: {
-                                        Label("New terminal", systemImage: "plus").font(.subheadline)
+                                        Label("New terminal", systemImage: "terminal").font(.subheadline)
                                             .frame(maxWidth: .infinity, minHeight: 48)
                                             .background(theme.tint.opacity(0.08), in: .rect(cornerRadius: 16))
                                     }
@@ -426,10 +429,12 @@ struct TerminalList: View {
                 if desktop {
                     EmptyView()
                 } else if narrow {
+                    if projects { StartWorkspace().padding(.horizontal, 8).padding(.top, 8) }
                     actions.buttonStyle(.plain)
                         .padding(.horizontal, 6).padding(.vertical, 3).glassEffect().padding(.vertical, 8)
-                } else if fleet.current?.profile.mode == .moonship {
+                } else if projects {
                     Divider()
+                    StartWorkspace().padding(.horizontal, 12).padding(.top, 8)
                     HStack(spacing: 0) {
                         ProjectButtons()
                         Spacer(minLength: 0)
@@ -442,7 +447,7 @@ struct TerminalList: View {
             }
         }
         .background(theme.backdrop)
-        .navigationTitle(fleet.current?.profile.mode == .moonship ? "Projects" : "Moonship")
+        .navigationTitle(projects ? "Projects" : "Moonship")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !narrow { ToolbarItem(placement: .topBarLeading) { MoonMark().frame(width: 39) } }
@@ -595,7 +600,7 @@ struct ComputerHeading: View {
                 Button {
                     fleet.newTerminal(on: host)
                 } label: {
-                    ToolIcon(name: "plus", label: "New terminal")
+                    ToolIcon(name: "terminal", label: "New terminal", adds: true)
                 }.accessibilityIdentifier("new-terminal")
             }
             Menu {

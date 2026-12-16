@@ -65,6 +65,11 @@ if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
         git add README.md
         git -c user.name=Test -c user.email=fixture@example.invalid commit -qm 'Start a separate project'
         git branch stable
+        git clone -q "$MS_TEST_DIR/Constellation" "$MS_TEST_DIR/Telescope"
+        cd "$MS_TEST_DIR/Telescope"
+        git remote remove origin
+        git branch stable
+        git switch -q -c trial
     )
     (
         git init -q -b review/navigation "$MS_TEST_DIR/Orbit"
@@ -127,11 +132,19 @@ if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
     done
 fi
 fixture focus "$first"
-if [[ "${MS_TEST_PROJECTS:-}" == empty ]]; then
-    fixture projects add "$MS_TEST_DIR/Sketchbook" >/dev/null
+if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then
     fixture close "$third"
     fixture close "$second"
     fixture close "$first"
+    if [[ "$MS_TEST_PROJECTS" == empty ]]; then
+        fixture projects add "$MS_TEST_DIR/Sketchbook" >/dev/null
+    else
+        # As on a computer that has just got Moonship.
+        fixture projects list | python3 -c 'import json, sys
+for item in json.load(sys.stdin)["workspaces"]: print(item["id"])' | while read -r id; do
+            fixture projects forget "$id" >/dev/null
+        done
+    fi
 fi
 cd - >/dev/null
 export HOME="$original_home" PATH="$original_path"

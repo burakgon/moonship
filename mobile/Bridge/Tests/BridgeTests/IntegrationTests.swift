@@ -1081,7 +1081,7 @@ private func credentials() throws -> (Endpoint, Credential) {
     }
 
     @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
-    func aFolderThatSeveralWorkspacesUseIsListedOnceWithEveryTerminalAndBot() async throws {
+    func workspacesOfOneFolderKeepTheirOwnNameTerminalsAndBots() async throws {
         let link = try await Link.connect()
         defer { link.stop() }
         let client = link.client
@@ -1089,33 +1089,69 @@ private func credentials() throws -> (Endpoint, Credential) {
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
         let catalog = try await client.addProject(path)
         let folder = try #require(catalog.workspaces.first { $0.folder == path })
+        // Before 0.16 a folder had one workspace.
+        guard catalog.named else { return }
+        #expect(!folder.sharesFolder)
         let first = try await client.openProject(folder.id)
-        let projects = Shell.quote(try #require(env["MS_TEST_BIN"])) + " projects "
-        _ = try await link.session.run(projects + "share \(folder.id.value) 'Reading list'")
+        guard case .opened(let second) = try await client.shareProject(folder.id, title: " Reading list ") else {
+            throw BridgeFailure.malformed
+        }
         try await link.wait { link.facts.values.filter { $0.folder == path }.count == 2 }
-        let second = try #require(link.facts.values.first { $0.folder == path && $0.id != first }).id
-        // Only the computer knows the other workspace's id.
-        let list = try await link.session.run(projects + "list")
-        let saved = try #require(try JSONSerialization.jsonObject(with: list) as? [String: Any])
-        let shared = try #require((saved["workspaces"] as? [[String: Any]])?.first { $0["name"] as? String == "Reading list" })
-        let id = try #require(shared["id"] as? String)
-        _ = try await link.session.run(projects + "bot-add \(id) Reader local 'Read the next chapter'")
-
-        let listed = try await client.projects()
-        let rows = listed.workspaces.filter { $0.folder == path }
-        #expect(rows.map(\.id) == [folder.id] && rows.map(\.name) == [folder.name])
-        #expect(rows.first.map { Set($0.terminals) } == [first, second])
-        #expect(listed.bots.first { $0.name == "Reader" }?.workspace == folder.id)
-        let moved = try await client.moveProject(folder.id, to: .review)
-        #expect(moved.workspaces.filter { $0.folder == path }.map(\.stage) == [.review])
+        let rows = try await client.projects().workspaces.filter { $0.folder == path }
+        #expect(rows.map(\.name) == [folder.name, "Reading list"])
+        #expect(rows.map(\.terminals) == [[first], [second]] && rows.allSatisfy(\.sharesFolder))
+        #expect(rows.first?.id == folder.id)
+        let shared = try #require(rows.last)
+        let bots = try await client.addBot(
+            in: shared.id, name: "Reader", agent: "local", instructions: "Read the next chapter")
+        #expect(bots.bots.first { $0.name == "Reader" }?.workspace == shared.id)
+        let moved = try await client.moveProject(shared.id, to: .review)
+        #expect(moved.workspaces.filter { $0.folder == path }.map(\.stage) == [.doing, .review])
+        // The computer compares names as a person does, and opens nothing.
+        await #expect(throws: WorkspaceIssue.conflict) {
+            try await client.shareProject(folder.id, title: "reading LIST")
+        }
+        #expect(link.facts.values.filter { $0.folder == path }.count == 2)
         for terminal in [first, second] {
             #expect(try await client.request(.close(terminal, [])) == .done)
         }
         try await link.wait { link.sidebar?.ordered.contains(second) == false }
-        let again = try await client.openProject(folder.id)
+        let again = try await client.openProject(shared.id)
         try await link.wait { link.facts[again]?.folder == path }
-        #expect(try await client.projects().workspaces.first { $0.id == folder.id }?.terminals == [again])
+        let after = try await client.projects().workspaces.filter { $0.folder == path }
+        #expect(after.map(\.terminals) == [[], [again]])
         #expect(try await client.request(.close(again, [])) == .done)
+    }
+
+    @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
+    func aNewWorkspaceIsCalledAsWrittenAndStartsWhereTheProjectGoesOn() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let path = try #require(env["MS_TEST_DIR"]) + "/Named " + UUID().uuidString
+        let commit = "git -c user.name=Test -c user.email=fixture@example.invalid commit -q --allow-empty -m "
+        _ = try await link.session.run(
+            "git init -q -b main -- " + Shell.quote(path) + " && cd " + Shell.quote(path) + " && " + commit + "First"
+                + " && git switch -q -c trial && " + commit + "Second")
+        let added = try await client.addProject(path)
+        let item = try #require(added.workspaces.first { $0.folder == path })
+        let project = try await client.workspaces(in: item, named: added.named)
+        #expect(project.bases.first?.name == "trial" && project.bases.first?.current == true)
+        #expect(project.bases.filter(\.main).map(\.name) == (added.named ? ["main"] : []))
+        let base = try #require(project.bases.first(where: \.main) ?? project.bases.first)
+        let title = "Read the docs, twice"
+        guard case .opened(let terminal) = try await client.newWorkspace(title, in: project, from: base) else {
+            throw BridgeFailure.malformed
+        }
+        let list = try await client.projects()
+        let child = try #require(list.workspaces.first { $0.terminals.contains(terminal) })
+        #expect(child.branch == "ms/read-the-docs-twice" && child.root == path)
+        #expect(child.name == (added.named ? title : child.branch))
+        let names = WorkspaceNames(list.workspaces, root: path)
+        #expect(names.problem("read the docs twice", sharing: false) == .conflict)
+        let log = try await link.session.run("cd " + Shell.quote(child.folder) + " && git log --format=%s")
+        #expect(String(decoding: log, as: UTF8.self) == (added.named ? "First\n" : "Second\nFirst\n"))
+        #expect(try await client.request(.close(terminal, [])) == .done)
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor

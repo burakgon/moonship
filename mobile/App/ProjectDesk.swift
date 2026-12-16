@@ -412,8 +412,8 @@ struct WorkspaceTabs: View {
                 fleet.newTerminal(on: host, from: terminal)
             }
             Divider()
-            if let item = host.projects.row(for: terminal.id)?.workspace, item.isGit {
-                Button("New workspace", systemImage: "arrow.triangle.branch") {
+            if let item = host.projects.row(for: terminal.id)?.workspace, host.projects.canStart(in: item) {
+                Button("New workspace", systemImage: "square.3.layers.3d") {
                     terminal.keyboard = false
                     fleet.panel = .newWorkspace(host.id, item)
                 }

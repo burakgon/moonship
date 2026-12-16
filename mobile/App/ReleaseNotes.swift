@@ -61,8 +61,14 @@ private struct ReleaseNotes: View {
                             .accessibilityIdentifier("installed-release")
                     }
                     Text(
-                        "Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft."
+                        "Tap **New workspace** under your projects. An unused name and the project you are in are already filled in, so you can start right away."
                     )
+                    feature("square.3.layers.3d", "Every workspace has its own row and keeps the name you give it.")
+                    feature(
+                        "folder",
+                        "To work on the same files in separate terminals, choose **This folder** under **Start from**.")
+                    Text("For names and shared folders, update Moonship on the computer to 0.16.")
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 6)
@@ -87,6 +93,10 @@ private struct ReleaseNotes: View {
                 .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Section("Earlier versions") {
+                previous(
+                    "0.15.8 (94)",
+                    "Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft."
+                )
                 previous(
                     "0.15.6 (93)",
                     "Read the latest GitHub release notes here before updating. Installed notes still work offline."

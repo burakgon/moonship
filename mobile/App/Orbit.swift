@@ -240,8 +240,17 @@ struct StatusDot: View {
 struct ToolIcon: View {
     let name: String
     let label: LocalizedStringKey
+    /// For symbols without a plus of their own.
+    var adds = false
     var body: some View {
         Image(systemName: name).font(.body.weight(.medium))
+            .overlay(alignment: .bottomTrailing) {
+                if adds {
+                    Image(systemName: "plus.circle.fill").font(.caption2.weight(.bold))
+                        .symbolRenderingMode(.palette).foregroundStyle(.background, .tint)
+                        .offset(x: 5, y: 4).accessibilityHidden(true)
+                }
+            }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: 44, height: 44).contentShape(.rect)
             .accessibilityLabel(label)

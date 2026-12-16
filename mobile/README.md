@@ -393,22 +393,30 @@ and starts a fresh conversation with the new agent.
 Removing a bot deletes its profile, schedule and private history.
 Existing terminals and their ordinary Ask conversations stay available.
 
-## Start a task in a separate folder
+## Start a workspace
 
-Open **Workspaces** from the terminal tools or press ⌥⌘J.
-Pick a branch or search by folder or terminal. Tap **…** to choose
-between running sessions or start another one. To open a different
-project, tap the folder and browse from **Home** or **This terminal**.
+Tap **New workspace** under your projects. The form is ready as it
+opens. It has an unused name, the project you are in and the branch
+that project goes on from, such as `main`. Tap **Create workspace** to
+start right away, or change any of them first. **Open with** lists the
+agents installed on that computer.
 
-Choose **New workspace**, type a task name, check **Start from** and
-choose a terminal or installed agent in **Open with**. **Create and open**
-creates a Git worktree under `~/Moonship Workspaces` and a new
-`ms/` branch on that computer. It uses the last commit of the chosen
-branch. Uncommitted files stay in the original checkout. The branch and
-folder stay on disk after you close the terminal.
+A new workspace is a Git worktree under `~/Moonship Workspaces` with
+its own `ms/` branch. It starts from the last commit of the chosen
+branch. Uncommitted files stay where they are. The branch and folder
+stay on disk after you close the terminal.
 
-Use Moonship 0.10.0 or later on the host computer. After a connection
-interruption, reopen Workspaces and check for a new folder before trying
+To work on the same files in separate terminals, choose **This folder**
+under **Start from**. No branch is made. That also works in a folder
+without Git.
+
+The **+** beside a project starts a workspace there. To see the
+branches and running sessions of one project, open **Workspaces** from
+the terminal tools or press ⌥⌘J.
+
+Names you type and **This folder** need Moonship 0.16 on the computer.
+With an older one, a workspace goes by its branch. After a connection
+interruption, look for the new workspace in Projects before trying
 again. Moonship won't automatically repeat the launch.
 
 ## Working from the phone

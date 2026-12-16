@@ -17,7 +17,8 @@ xcodebuild -project mobile/Moonship.xcodeproj -scheme MoonshipFlows -configurati
     -onlyUsePackageVersionsFromResolvedFile -parallel-testing-enabled NO build-for-testing
 xcrun simctl install "$sim" target/ios/Build/Products/Debug-iphonesimulator/Moonship.app
 tests=$(find target/ios/Build/Products -maxdepth 1 -name "MoonshipFlows_iphonesimulator$(xcrun --sdk iphonesimulator --show-sdk-version)-*.xctestrun" -print -quit)
-if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty ||
+if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
+      "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ||
       "${MS_TEST_PROJECT_FILES:-}" == 1 || -n "${MS_TEST_RELEASE_PREVIEW:-}" ||
       "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ]]; then
     # Keep the test runner in sync with this temporary computer. Only
@@ -32,7 +33,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TE
     if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_DELAY_OPEN -string 1 "$tests"
     fi
-    if [[ "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty ]]; then
+    if [[ "${MS_TEST_PROJECTS:-}" == 1 || "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_PROJECTS -string "$MS_TEST_PROJECTS" "$tests"
         if [[ -n "${MS_TEST_COMMIT:-}" ]]; then
             plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_COMMIT -string "$MS_TEST_COMMIT" "$tests"

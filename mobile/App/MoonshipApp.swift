@@ -379,7 +379,7 @@ struct PanelContent: View {
             if let c = host(h), let t = c.terminals[id] { WorkspacesView(host: c, terminal: t) } else { unavailable }
         case .newWorkspace(let h, let item):
             if let c = host(h) {
-                NewWorkspace(host: c, workspace: item).sheetTitle("New workspace")
+                NewWorkspaceSheet(host: c, workspace: item)
             } else {
                 unavailable
             }

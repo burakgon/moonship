@@ -26,9 +26,6 @@ struct WorkspacesView: View {
     @State private var owner = UUID()
     @State private var notice: String?
     @State private var mustRefresh = false
-    @State private var title = ""
-    @State private var selected: Data?
-    @State private var program: AgentSetup.Program?
 
     private var available: Bool {
         host.canInteract && host.terminals[terminal.id] === terminal && host.workspaceOpening == nil
@@ -80,15 +77,17 @@ struct WorkspacesView: View {
                     ProjectPicker(host: host, terminal: terminal)
                 case .create:
                     if let project {
-                        WorkspaceForm(
-                            project: project, host: host.profile.name, title: $title, baseID: $selected, agent: $program
-                        ) { base in
-                            let name = title
-                            let selected = program
-                            submit { bridge in
-                                try await bridge.newWorkspace(name, in: project, from: base, agent: selected)
+                        Group {
+                            if let item = saved(project) {
+                                NewWorkspace(host: host, workspace: item)
+                            } else {
+                                NewWorkspace(host: host, folder: project) {
+                                    path = []
+                                    ticket = UUID()
+                                }
                             }
                         }
+                        .navigationTitle("New workspace").navigationBarTitleDisplayMode(.inline)
                     }
                 case .sessions(let id):
                     if let project, let workspace = project.workspaces.first(where: { $0.id == id }) {
@@ -152,8 +151,6 @@ struct WorkspacesView: View {
             let value = try await bridge.workspaces(terminal: terminal.id, in: opening)
             guard !Task.isCancelled, token == ticket, host.bridge === bridge else { return }
             guard opening.utf8.elementsEqual(terminal.facts.folder.utf8) else { throw WorkspaceIssue.changed }
-            if !value.bases.contains(where: { $0.id == selected }) { selected = nil }
-            if let program, !value.agents.contains(program) { self.program = nil }
             project = value
         } catch {
             guard !Task.isCancelled, token == ticket else { return }
@@ -161,6 +158,12 @@ struct WorkspacesView: View {
             noRepo = (error as? WorkspaceIssue) == .notRepo
             issue = error.localizedDescription
         }
+    }
+
+    /// The project that this checkout belongs to, where Projects has it.
+    private func saved(_ project: WorkspaceProject) -> ProjectWorkspace? {
+        guard let root = project.workspaces.first(where: \.main)?.path else { return nil }
+        return host.projects.groups.first { $0.id == Data(root.utf8) }?.primary
     }
 
     private func select(_ id: TerminalID) {
@@ -388,267 +391,6 @@ private struct WorkspaceSessions: View {
                 }
             }
         }.navigationTitle(ReviewSource.visible(workspace.title)).navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// A saved folder can create a checkout even when its last terminal has
-/// closed. Keep the selected base, folder and computer together until launch.
-struct NewWorkspace: View {
-    let host: Computer
-    let workspace: ProjectWorkspace
-    var task: (GitHubTask, ProjectTasks)?
-    @Environment(Fleet.self) private var fleet
-    @State private var project: WorkspaceProject?
-    @State private var attempt = UUID()
-    @State private var visible = false
-    @State private var error: String?
-    @State private var warning: String?
-    @State private var title = ""
-    @State private var base: Data?
-    @State private var program: AgentSetup.Program?
-
-    var body: some View {
-        Group {
-            if let error {
-                RetryNotice(error: error) { attempt = UUID() }
-            } else if let project {
-                WorkspaceForm(
-                    project: project, host: fleet.computerName(host),
-                    reference: task.map { $0.1.reference($0.0) }, title: $title, baseID: $base, agent: $program
-                ) { choice in
-                    create(in: project, from: choice)
-                }
-                .disabled(host.workspaceOpening != nil || !host.canInteract)
-                .overlay {
-                    if host.workspaceOpening != nil {
-                        ProgressView("Opening workspace").padding(20)
-                            .background(.regularMaterial, in: .rect(cornerRadius: 18))
-                    }
-                }
-            } else {
-                ProgressView("Loading workspaces")
-            }
-        }
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
-        .task(id: attempt) {
-            guard project == nil || error != nil else { return }
-            if error == nil, let (item, _) = task {
-                let prefix = item.kind == .issue ? "issue" : "pr"
-                title = WorkspaceProject.slug("\(prefix)-\(item.number)-" + item.title)
-            }
-            project = nil
-            error = nil
-            do {
-                guard host.canInteract, let bridge = host.bridge else { throw WorkspaceIssue.offline }
-                let value = try await bridge.workspaces(in: workspace, linking: task)
-                guard !Task.isCancelled else { return }
-                guard host.bridge === bridge else { throw WorkspaceIssue.changed }
-                if !value.bases.contains(where: { $0.id == base }) { base = nil }
-                if let program, !value.agents.contains(program) { self.program = nil }
-                project = value
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
-        .alert("Workspaces", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let warning { Text(verbatim: warning) }
-        }
-    }
-
-    private func create(in project: WorkspaceProject, from choice: WorkspaceBase) {
-        let name = title
-        let agent = program
-        fleet.openWorkspace(
-            on: host, visible: { visible },
-            failure: { problem in
-                switch problem as? WorkspaceIssue {
-                case .conflict, .busy, .invalid: warning = problem.localizedDescription
-                default: error = problem.localizedDescription
-                }
-            }
-        ) { bridge in
-            let result = try await bridge.newWorkspace(name, in: project, from: choice, agent: agent)
-            guard case .opened(let id) = result else { throw WorkspaceIssue.launch }
-            return id
-        }
-    }
-}
-
-private struct WorkspaceForm: View {
-    let project: WorkspaceProject
-    let host: String
-    var reference: String?
-    @Binding var title: String
-    @Binding var baseID: Data?
-    @Binding var agent: AgentSetup.Program?
-    let create: (WorkspaceBase) -> Void
-    @FocusState private var focused: Bool
-    @State private var opened = false
-    @State private var choosingBase = false
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.theme) private var theme
-
-    private var base: WorkspaceBase? { project.bases.first { $0.id == baseID } ?? project.bases.first }
-    var body: some View {
-        let name = WorkspaceProject.slug(title)
-        let invalid = project.conflict(name) || name.isEmpty
-        VStack(spacing: 0) {
-            fields(name, invalid: invalid)
-            submit(name, invalid: invalid)
-        }
-        .navigationTitle("New workspace").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $choosingBase) {
-            WorkspaceBases(items: project.bases, selection: base?.id) { baseID = $0.id }
-        }
-        .onAppear {
-            // Restoring focus during the pop from the branch picker can
-            // cover Create with the keyboard until the next dismissal.
-            guard !opened else { return }
-            opened = true
-            focused = title.isEmpty && !type.isAccessibilitySize
-        }
-    }
-
-    private func fields(_ name: String, invalid: Bool) -> some View {
-        Form {
-            Section {
-                if let reference {
-                    Label(reference, systemImage: "link").font(.subheadline.weight(.medium))
-                        .accessibilityIdentifier("workspace-link")
-                }
-                TextField("Workspace name", text: $title).literalInput()
-                    .accessibilityIdentifier("workspace-name").focused($focused)
-                    .onChange(of: title) { _, value in
-                        if value.count > 256 { title = String(value.prefix(256)) }
-                    }
-                    .frame(minHeight: 34).submitLabel(.done).onSubmit { focused = false }
-                Button {
-                    // Resign the field before pushing. Restoring the keyboard on
-                    // pop can leave Create and open behind it on small phones.
-                    focused = false
-                    choosingBase = true
-                } label: {
-                    LabeledContent("Start from") {
-                        HStack {
-                            Text(verbatim: ReviewSource.visible(base?.name ?? "HEAD")).lineLimit(2).truncationMode(.middle)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
-                        }
-                    }.foregroundStyle(.primary, .secondary).frame(minHeight: 32)
-                }
-                .accessibilityIdentifier("workspace-base")
-                if !name.isEmpty && !focused {
-                    Label {
-                        Text(verbatim: "ms/" + name).font(.subheadline.monospaced()).textSelection(.enabled)
-                    } icon: {
-                        Image(systemName: "arrow.triangle.branch").foregroundStyle(theme.interfaceTint)
-                    }
-                }
-            } header: {
-                Text(verbatim: ReviewSource.visible(project.name) + " · " + host)
-            } footer: {
-                if title.isEmpty {
-                    Text("Give this task a short name. Moonship creates a branch for it.")
-                } else if invalid {
-                    Text(
-                        verbatim: (name.isEmpty ? WorkspaceIssue.invalid : WorkspaceIssue.conflict).localizedDescription
-                    )
-                    .foregroundStyle(StatusInk.error.color)
-                } else if reference != nil {
-                    Text("The link is saved on this computer. The task on GitHub stays unchanged.")
-                }
-            }
-            Section {
-                if project.agents.isEmpty {
-                    LabeledContent("Open with", value: String(localized: "Terminal"))
-                } else {
-                    Picker("Open with", selection: $agent) {
-                        Label("Terminal", systemImage: "terminal").tag(AgentSetup.Program?.none)
-                        ForEach(project.agents) { a in Label(a.name, systemImage: "sparkles").tag(Optional(a)) }
-                    }
-                    .accessibilityIdentifier("workspace-program")
-                    .pickerStyle(.navigationLink)
-                    .frame(minHeight: 40)
-                }
-            } footer: {
-                Text("Starts from committed files. Your local edits stay here.")
-            }
-            if !name.isEmpty {
-                Section("New folder") {
-                    Text(verbatim: ReviewSource.visible(project.shortPath(project.destination + "/" + name)))
-                        .font(.footnote.monospaced()).textSelection(.enabled)
-                }
-            }
-        }
-        .scrollDismissesKeyboard(.immediately)
-    }
-
-    private func submit(_ name: String, invalid: Bool) -> some View {
-        Button {
-            if let base, !invalid {
-                focused = false
-                create(base)
-            }
-        } label: {
-            VStack(spacing: 2) {
-                Label("Create and open", systemImage: "plus").font(.body.weight(.semibold))
-                if focused && !invalid && !type.isAccessibilitySize {
-                    Text(verbatim: "ms/" + name).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                }
-            }.frame(maxWidth: .infinity, minHeight: 38)
-        }.prominentAction().buttonBorderShape(.capsule)
-            .disabled(invalid || base == nil)
-            .accessibilityIdentifier("workspace-create")
-            .padding(.horizontal).padding(.vertical, 8)
-            .background(.bar)
-    }
-}
-
-private struct WorkspaceBases: View {
-    let items: [WorkspaceBase]
-    let selection: Data?
-    let choose: (WorkspaceBase) -> Void
-    @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
-    private var filtered: [WorkspaceBase] {
-        items.filter {
-            query.isEmpty || $0.name.localizedStandardContains(query) || $0.short.localizedStandardContains(query)
-        }
-    }
-    var body: some View {
-        List {
-            if filtered.isEmpty { EmptySearch("No matching branches", text: $query, id: "workspace-base") }
-            ForEach(filtered) { item in
-                Button {
-                    choose(item)
-                    dismiss()
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: ReviewSource.visible(item.name)).font(.headline)
-                                .foregroundStyle(.primary).lineLimit(2).truncationMode(.middle)
-                            HStack {
-                                if item.current {
-                                    Text("Current branch")
-                                } else if item.remote {
-                                    Text("Remote branch")
-                                } else {
-                                    Text("Local branch")
-                                }
-                                Text(verbatim: item.short).monospaced()
-                            }.font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if item.id == selection { Image(systemName: "checkmark") }
-                    }.frame(minHeight: 44)
-                }.accessibilityIdentifier("workspace-base-" + item.name)
-            }
-        }
-        .listFilter("Find a branch", text: $query, id: "workspace-base")
-        .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("Start from").navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -29,7 +29,7 @@ enum Panel: Identifiable {
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)
     case workspaces(UUID, TerminalID)
-    case newWorkspace(UUID, ProjectWorkspace)
+    case newWorkspace(UUID, ProjectWorkspace?)
     case addProject(UUID)
     case board(UUID)
     case githubTasks(UUID)

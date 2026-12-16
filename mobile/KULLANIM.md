@@ -461,23 +461,31 @@ sohbet başlar.
 Botu kaldırınca profili, zamanlaması ve özel geçmişi silinir. Açık
 terminallere ve bu terminallerdeki Sor sohbetlerine erişmeye devam edersin.
 
-## İkinci bir işi ayrı klasörde başlat
+## Yeni bir çalışma alanı başlat
 
-Terminal araçlarından **Çalışma alanları**’nı aç. Dal, klasör veya
-terminal adına göre ara. Açık terminale geçmek için satıra dokun.
-Aynı klasördeki diğer oturumları görmek için **…** düğmesini kullan.
-Başka bir projeye geçmek için klasör simgesine dokun ve **Terminalde
-aç**’ı seç.
+Projelerinin altındaki **Yeni çalışma alanı**’na dokun. Form hazır
+açılır. Kullanılmayan bir ad, içinde olduğun proje ve o projenin
+devam ettiği dal (örneğin `main`) seçilidir. Hemen başlamak için
+**Çalışma alanı oluştur**’a dokun veya önce istediğini değiştir.
+**Birlikte aç** altında o bilgisayarda kurulu ajanları bulursun.
 
-**Yeni çalışma alanı**’nda işe bir ad ver. **Başlangıç dalı**’nı
-kontrol et. **Birlikte aç** ile terminali veya bilgisayarda kurulu bir
-ajanı seç. **Oluştur ve aç**, seçtiğin dalın son commit’inden yeni bir
-`ms/` dalı ve bilgisayarda `~/Moonship Workspaces` altında ayrı bir
-klasör oluşturur. Commit’e eklemediğin dosyalar eski klasörde kalır.
-Terminali kapattığında klasör ve dal silinmez.
+Yeni çalışma alanı, `~/Moonship Workspaces` altında kendi `ms/` dalı
+olan ayrı bir klasördür. Seçtiğin dalın son commit’inden başlar.
+Commit’e eklemediğin dosyalar yerinde kalır. Terminali kapattığında
+klasör ve dal silinmez.
 
-Bilgisayarda en az Moonship 0.10.0 gerekir. İşlem sırasında bağlantı
-kesilirse yeniden denemeden önce listede yeni klasörü kontrol et.
+Aynı dosyalarda ayrı terminallerle çalışmak için **Başlangıç** altında
+**Bu klasör**’ü seç. Yeni dal oluşmaz. Bu seçenek Git kullanmayan
+klasörlerde de çalışır.
+
+Bir projenin yanındaki **+** orada yeni çalışma alanı başlatır. Tek
+bir projenin dallarını ve açık oturumlarını görmek için terminal
+araçlarından **Çalışma alanları**’nı aç veya ⌥⌘J tuşlarına bas.
+
+Yazdığın adlar ve **Bu klasör** için bilgisayarda Moonship 0.16
+gerekir. Daha eski sürümde çalışma alanı dalının adıyla görünür.
+İşlem sırasında bağlantı kesilirse yeniden denemeden önce Projeler’de
+yeni çalışma alanına bak. Moonship işlemi kendiliğinden yinelemez.
 
 ## Dosya bul, düzenle ve satır hakkında soru sor
 

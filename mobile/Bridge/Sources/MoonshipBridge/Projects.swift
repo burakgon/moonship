@@ -6,6 +6,9 @@ public struct ProjectID: Hashable, Sendable, Decodable {
     fileprivate static let key = CodingUserInfoKey(rawValue: "projectConnection")!
     let connection: UUID
     let value: String
+    /// The same on every connection, so a row keeps its place in a list.
+    /// It never reaches a computer.
+    public var key: Data { Data(value.utf8) }
 
     public init(from decoder: any Decoder) throws {
         guard let origin = decoder.userInfo[Self.key] as? UUID else { throw BridgeFailure.malformed }
@@ -22,8 +25,10 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public let root, project, name, folder, branch, issue: String
     public let stage: ProjectStage
     public let terminals: [TerminalID]
-    private let git: Bool?
+    private let git, shared: Bool?
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
+    /// Other workspaces use the same folder, and so the same files.
+    public var sharesFolder: Bool { shared == true }
 }
 
 public enum ProjectStage: String, CaseIterable, Decodable, Sendable {
@@ -78,15 +83,41 @@ public struct ProjectCatalog: ProjectResponse {
     public let workspaces: [ProjectWorkspace]
     public let bots: [ProjectBot]
     public let agents: [String]
+    /// The computer keeps the names of workspaces and lets several use one
+    /// folder. Earlier ones have a workspace for each folder.
+    public let named: Bool
+
+    private enum Key: String, CodingKey {
+        case version, workspaces, bots, agents
+        case named = "sharedWorkspaces"
+        case whole = "workspaceCatalog"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        var list = try decoder.container(keyedBy: Key.self)
+        // Where workspaces share a folder, the outer list has each folder
+        // once for the apps of before. The whole one is inside.
+        if list.contains(.whole) {
+            list = try list.nestedContainer(keyedBy: Key.self, forKey: .whole)
+            guard !list.contains(.whole) else { throw BridgeFailure.malformed }
+        }
+        version = try list.decode(Int.self, forKey: .version)
+        workspaces = try list.decode([ProjectWorkspace].self, forKey: .workspaces)
+        bots = try list.decode([ProjectBot].self, forKey: .bots)
+        agents = try list.decode([String].self, forKey: .agents)
+        named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
+    }
 
     fileprivate func validate() throws {
         guard workspaces.count <= 1024, bots.count <= 64 else { throw BridgeFailure.overflow }
         var ids = Set<ProjectID>()
-        var folders = Set<Data>()
+        var folders = [Data: Bool]()
         var terminals = Set<TerminalID>()
         for item in workspaces {
             try Task.checkCancellation()
-            guard ids.insert(item.id).inserted, folders.insert(Data(item.folder.utf8)).inserted,
+            // A folder stands twice only where both say that they share it.
+            let shared = folders.updateValue(item.sharesFolder, forKey: Data(item.folder.utf8))
+            guard ids.insert(item.id).inserted, shared == nil || shared == true && item.sharesFolder,
                 [item.folder, item.root].allSatisfy({
                     $0.hasPrefix("/") && $0.utf8.count <= 4096 && !$0.utf8.contains(0)
                 }),
@@ -298,5 +329,35 @@ extension Bridge {
     public func openProject(_ id: ProjectID) async throws -> TerminalID {
         let result: ProjectLaunch = try await project("open", id)
         return result.terminal
+    }
+
+    /// Start another workspace with the files of this one. Only a computer
+    /// that keeps names can. The reply may be lost after it was saved.
+    public func shareProject(_ id: ProjectID, title: String, agent: AgentSetup.Program? = nil) async throws
+        -> WorkspaceResult
+    {
+        guard let title = WorkspaceProject.title(title) else { throw WorkspaceIssue.invalid }
+        let program = agent.map { ["--agent", $0.rawValue] } ?? []
+        do {
+            let result: ProjectLaunch = try await project("share", id, args: [title] + program)
+            return .opened(result.terminal)
+        } catch BridgeFailure.remote(let reason) {
+            // The computer refused it in words. Say what is known here in
+            // the language of this device, and anything else as it came.
+            switch reason {
+            case "Workspace saved. Open it from Projects to retry the terminal.": return .saved
+            case "That name is already in use here. Choose another workspace name.": throw WorkspaceIssue.conflict
+            case "That agent is no longer installed. Choose another.": throw WorkspaceIssue.unavailable
+            case "Projects is full. Forget a closed workspace first.": throw WorkspaceIssue.full
+            case "This workspace is no longer saved. Refresh Projects.": throw WorkspaceIssue.changed
+            case "This workspace folder moved or is unavailable. Check the folder on this computer.":
+                throw WorkspaceIssue.missing
+            default: throw BridgeFailure.remote(reason)
+            }
+        } catch let problem as WorkspaceIssue {
+            throw problem
+        } catch {
+            throw WorkspaceIssue.check
+        }
     }
 }

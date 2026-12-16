@@ -236,6 +236,12 @@ extension Fleet {
         }
         let first = ["⌘P", "⇧⌘A"]
         for binding in keys where first.contains(binding.shortcut) { key(binding) }
+        if canStartWorkspace {
+            item(
+                "new-workspace", String(localized: "New workspace"), "plus",
+                "start task branch project agent yeni iş görev dal proje ajan başlat"
+            ) { self.startWorkspace() }
+        }
         if let host = current, host.canInteract {
             item(
                 "forward", String(localized: "Port forwarding"), "point.3.connected.trianglepath.dotted",

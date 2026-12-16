@@ -644,14 +644,17 @@ struct ComputerState: View {
                         Verification(host: host, key: key)
                     case .dialing: ProgressView()
                     case .online:
-                        if host.profile.mode == .moonship && (!fleet.expanded || fleet.visibility == .detailOnly),
-                            let catalog = host.projects.catalog
-                        {
-                            if catalog.workspaces.isEmpty {
-                                Button("Add project", systemImage: "folder.badge.plus") {
-                                    fleet.panel = .addProject(host.id)
-                                }
-                            } else {
+                        if let catalog = host.projects.catalog, !fleet.expanded || fleet.visibility == .detailOnly {
+                            // The list and its button are out of sight here.
+                            Button("New workspace", systemImage: "plus") {
+                                fleet.panel = .newWorkspace(host.id, host.projects.start())
+                            }
+                            .prominentAction()
+                            .accessibilityIdentifier("first-workspace")
+                            Button("New terminal", systemImage: "terminal") { host.openDefault() }
+                                .buttonStyle(.glass)
+                                .accessibilityIdentifier("first-terminal")
+                            if !catalog.workspaces.isEmpty {
                                 Button("Projects", systemImage: "folder") {
                                     if fleet.expanded {
                                         fleet.visibility = .all
@@ -662,10 +665,11 @@ struct ComputerState: View {
                                 .accessibilityIdentifier("empty-projects")
                                 .accessibilityValue(Text(verbatim: host.profile.name))
                             }
+                        } else {
+                            Button("New terminal", systemImage: "terminal") { host.openDefault() }
+                                .prominentAction()
+                                .accessibilityIdentifier("first-terminal")
                         }
-                        Button("New terminal", systemImage: "plus") { host.openDefault() }
-                            .prominentAction()
-                            .accessibilityIdentifier("first-terminal")
                         if host.profile.mode == .moonship {
                             Button("Restore saved layout") { host.perform(.restore) }
                         } else {

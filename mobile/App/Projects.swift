@@ -10,19 +10,26 @@ final class Projects {
         let name: String
         var workspaces: [Row] = []
 
+        /// The workspace of the project's own folder, once that is saved.
         var primary: ProjectWorkspace? {
-            workspaces.first { $0.id == id }?.workspace ?? workspaces.first?.workspace
+            (workspaces.first { Data($0.folder.utf8) == id } ?? workspaces.first)?.workspace
         }
     }
 
     struct Row: Identifiable, Equatable {
         let workspace: ProjectWorkspace?
         let folder: String
-        var id: Data { Data(folder.utf8) }
+        // Several workspaces may use one folder. Where Projects is missing,
+        // the folder is all there is.
+        var id: Data { workspace?.id.key ?? Data(folder.utf8) }
         var terminals: [TerminalID]
         var project: String { workspace?.project ?? (folder as NSString).lastPathComponent }
         var name: String { workspace?.name ?? project }
         var branch: String { workspace?.branch ?? "" }
+        /// A branch, or the name somebody gave it.
+        var symbol: String {
+            !branch.isEmpty && branch == name ? "arrow.triangle.branch" : "square.3.layers.3d"
+        }
     }
 
     private(set) var groups: [Group] = []
@@ -229,6 +236,10 @@ final class Projects {
         labels[Data((row.workspace?.root ?? row.folder).utf8)] ?? row.project
     }
 
+    func projectName(for item: ProjectWorkspace) -> String {
+        ReviewSource.visible(labels[Data(item.root.utf8)] ?? item.project)
+    }
+
     struct Heading {
         let project: String
         let detail: String
@@ -236,18 +247,25 @@ final class Projects {
         var title: String { detail.isEmpty ? project : project + " · " + detail }
     }
 
-    /// A checkout stays identifiable after cd and when a linked worktree
-    /// has detached HEAD. Use its folder in place of a missing branch.
+    /// A workspace stays identifiable after cd and when a linked worktree
+    /// has detached HEAD. The name somebody gave it says more than its
+    /// branch. Use its folder where it has neither.
     func heading(for terminal: TerminalID?) -> Heading? {
         guard let row = row(for: terminal) else { return nil }
         var detail = row.branch
-        if detail.isEmpty, let item = row.workspace, !item.folder.utf8.elementsEqual(item.root.utf8) {
-            detail = item.name == item.project ? item.folder : item.name
+        var symbol = row.branch.isEmpty ? "folder" : "arrow.triangle.branch"
+        if let item = row.workspace {
+            let named = item.name != item.project && !item.name.isEmpty
+            let apart = !item.folder.utf8.elementsEqual(item.root.utf8)
+            if named && (apart || item.sharesFolder || !item.branch.isEmpty) {
+                detail = item.name
+                symbol = row.symbol
+            } else if detail.isEmpty && apart {
+                detail = item.folder
+            }
         }
         return Heading(
-            project: ReviewSource.visible(projectName(row)), detail: ReviewSource.visible(detail),
-            symbol: row.branch.isEmpty ? "folder" : "arrow.triangle.branch"
-        )
+            project: ReviewSource.visible(projectName(row)), detail: ReviewSource.visible(detail), symbol: symbol)
     }
 
     func workspaceName(_ item: ProjectWorkspace) -> String {
@@ -267,6 +285,17 @@ final class Projects {
     func preferred(in row: Row) -> TerminalID? {
         if let id = last[row.id], row.terminals.contains(id) { return id }
         return row.terminals.first
+    }
+
+    /// A branch needs Git. The same files need a computer that keeps the
+    /// names of workspaces.
+    func canStart(in item: ProjectWorkspace) -> Bool { item.isGit || catalog?.named == true }
+
+    /// The project a new workspace is for until the user chooses another.
+    func start(beside terminal: TerminalID? = nil) -> ProjectWorkspace? {
+        let root = row(for: terminal)?.workspace.map { Data($0.root.utf8) }
+        let here = groups.first { $0.id == root }?.primary
+        return ([here] + groups.map(\.primary)).lazy.compactMap { $0 }.first(where: canStart)
     }
 }
 
@@ -349,6 +378,38 @@ extension Fleet {
         openWorkspace(on: host) { try await $0.openProject(item.id) }
     }
 
+    /// Computers that can take a new workspace, the one on screen first.
+    var workspaceComputers: [Computer] {
+        ([current].compactMap { $0 } + computers.filter { $0 !== current })
+            .filter { $0.profile.mode == .moonship && $0.canInteract && $0.projects.catalog != nil }
+    }
+
+    var canStartWorkspace: Bool { !workspaceComputers.isEmpty }
+
+    /// What a computer's last new workspace was opened with.
+    func workspaceProgram(on host: Computer) -> AgentSetup.Program? {
+        let name = UserDefaults.standard.string(forKey: "workspace-program-" + host.id.uuidString)
+        return name.flatMap(AgentSetup.Program.init(rawValue:))
+    }
+
+    func rememberWorkspaceProgram(_ program: AgentSetup.Program?, on host: Computer) {
+        UserDefaults.standard.set(program?.rawValue, forKey: "workspace-program-" + host.id.uuidString)
+    }
+
+    /// The form needs no choice before it. It opens with the project on
+    /// screen, and adds a first one where there is none.
+    func startWorkspace() {
+        currentTerminal?.keyboard = false
+        let hosts = workspaceComputers
+        for host in hosts {
+            if let item = host.projects.start(beside: host.selected) {
+                panel = .newWorkspace(host.id, item)
+                return
+            }
+        }
+        if let host = hosts.first { panel = .newWorkspace(host.id, nil) }
+    }
+
     func openWorkspace(
         on host: Computer, visible: @escaping () -> Bool = { true }, failure: ((Error) -> Void)? = nil,
         open: @MainActor @escaping (Bridge) async throws -> TerminalID
@@ -376,6 +437,8 @@ extension Fleet {
                 host.selectOpened(id)
             } catch {
                 guard opening.current else { return }
+                // It may have been saved before its terminal failed.
+                host.projects.refresh(on: host)
                 if let failure, visible(), panel?.id == origin {
                     failure(error)
                 } else {
@@ -386,29 +449,57 @@ extension Fleet {
     }
 }
 
+/// The one action that stays on screen while the list scrolls. It says what
+/// it does, unlike the plus of a single project.
+struct StartWorkspace: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        Button {
+            fleet.startWorkspace()
+        } label: {
+            Label("New workspace", systemImage: "plus")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(theme.tint)
+                .lineLimit(type.isAccessibilitySize ? nil : 1)
+                // It takes its room from the list it stands under.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(theme.tint.opacity(0.14), in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!fleet.canStartWorkspace)
+        .opacity(fleet.canStartWorkspace ? 1 : 0.45)
+        .accessibilityIdentifier("new-workspace")
+        .accessibilityHint("Starts a task in one of your projects")
+        .accessibilityShowsLargeContentViewer { Label("New workspace", systemImage: "plus") }
+        .hoverEffect(.highlight)
+    }
+}
+
 struct NewWorkspaceButton: View {
     let host: Computer
     let workspace: ProjectWorkspace
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        if workspace.isGit {
+        if host.projects.canStart(in: workspace) {
+            let place = host.projects.workspaceName(workspace) + ", " + fleet.computerName(host)
             Button {
                 fleet.panel = .newWorkspace(host.id, workspace)
             } label: {
-                Image(systemName: "arrow.triangle.branch").font(.subheadline.weight(.medium))
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "plus.circle.fill").font(.caption2).symbolRenderingMode(.palette)
-                            .foregroundStyle(.background, .primary).offset(x: 6, y: 3)
-                    }
+                Image(systemName: "plus").font(.body.weight(.medium))
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 44, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("New workspace")
             .accessibilityIdentifier("project-new-workspace-" + workspace.project)
-            .accessibilityValue(Text(verbatim: host.projects.workspaceName(workspace) + ", " + fleet.computerName(host)))
-            .accessibilityShowsLargeContentViewer { Label("New workspace", systemImage: "arrow.triangle.branch") }
+            .accessibilityValue(Text(verbatim: place))
+            .accessibilityShowsLargeContentViewer { Label("New workspace", systemImage: "plus") }
             .disabled(!host.canInteract || host.workspaceOpening != nil)
             .help("New workspace")
         }
@@ -424,6 +515,7 @@ struct ProjectHeading: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 21
     @State private var forgetting: ProjectWorkspace?
 
     private var selected: Bool { fleet.current === host && row.terminals.contains(host.selected ?? 0) }
@@ -526,9 +618,12 @@ struct ProjectHeading: View {
         } label: {
             HStack(spacing: 8) {
                 let folder = terminal == nil ? "folder.badge.plus" : "folder"
-                Image(systemName: single ? folder : "arrow.triangle.branch")
+                Image(systemName: single ? folder : row.symbol)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .font(.subheadline).foregroundStyle(theme.muted)
+                    // Symbols differ in width. The names under each other
+                    // start at one edge.
+                    .frame(minWidth: min(symbolWidth, 30))
                 let title = Text(verbatim: ReviewSource.visible(name))
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                 VStack(alignment: .leading, spacing: 5) {
@@ -573,7 +668,7 @@ struct ProjectHeading: View {
         .accessibilityHint(terminal == nil ? "Open in terminal" : "Switch to terminal")
         .contextMenu {
             if let workspace = row.workspace {
-                Button("New terminal", systemImage: "plus") { fleet.openProject(workspace, on: host) }
+                Button("New terminal", systemImage: "terminal") { fleet.openProject(workspace, on: host) }
                 Button("Workspace board", systemImage: "rectangle.split.3x1") {
                     host.projects.boardRoot = Data(workspace.root.utf8)
                     fleet.panel = .board(host.id)
@@ -601,6 +696,20 @@ struct ProjectHeading: View {
 struct AddProject: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        ProjectFolderForm(host: host) { _ in
+            if case .addProject(host.id) = fleet.panel { fleet.panel = nil }
+        }
+        .sheetTitle("Add project")
+    }
+}
+
+/// Saves a folder of the computer in Projects. What asked for it goes on with
+/// the workspace, where the computer's answer tells which one it is.
+struct ProjectFolderForm: View {
+    let host: Computer
+    let added: (ProjectWorkspace?) -> Void
     @State private var folder = ""
     @State private var error: String?
     @State private var connection: UUID?
@@ -661,7 +770,6 @@ struct AddProject: View {
                 }
             }
         }
-        .sheetTitle("Add project")
         .onAppear { if connection == nil { connection = host.connectionID } }
         .navigationDestination(isPresented: $browsing) {
             if let terminal = host.selectedTerminal, host.connectionID == connection {
@@ -683,8 +791,15 @@ struct AddProject: View {
         Task {
             do {
                 guard connection == host.connectionID else { throw WorkspaceIssue.changed }
+                let before = Set((host.projects.catalog?.workspaces ?? []).map(\.id))
                 try await host.projects.update(on: host) { try await $0.addProject(path) }
-                if case .addProject(host.id) = fleet.panel { fleet.panel = nil }
+                // The computer spells the home folder out. One that was saved
+                // already is found by its end.
+                let list = host.projects.catalog?.workspaces ?? []
+                let end = path == "~" ? "/" : String(path.drop { $0 == "~" })
+                added(
+                    list.first { !before.contains($0.id) }
+                        ?? list.filter { $0.folder.hasSuffix(end) }.min { $0.folder.utf8.count < $1.folder.utf8.count })
             } catch { self.error = error.localizedDescription }
         }
     }

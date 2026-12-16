@@ -61,6 +61,163 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(sidebar == [.done] && bridge.ready)
 }
 
+/// What a 0.16.0 computer answers when three workspaces use one folder and
+/// one has its own: each folder once, and inside it the whole list.
+private let sharedFolder = #"""
+    {"version":1,"workspaces":[
+       {"id":"a","project":"Ay","root":"/Ay","name":"main","folder":"/Ay","git":true,"branch":"main","stage":"doing","terminals":[3,7,9],"issue":""},
+       {"id":"d","project":"Ay","root":"/Ay","name":"Fix login","folder":"/w/fix-login","git":true,"branch":"ms/fix-login","stage":"todo","terminals":[],"issue":""}],
+     "bots":[{"id":"bot","workspace":"a","name":"Reader","agent":"local","instructions":"Read","terminal":0,"status":"","minutes":0,"next":0,"turn":""}],
+     "agents":["claude"],"workspaceCatalog":{"version":1,"workspaces":[
+       {"id":"a","project":"Ay","root":"/Ay","name":"main","folder":"/Ay","git":true,"branch":"main","stage":"doing","terminals":[3],"issue":"","shared":true},
+       {"id":"d","project":"Ay","root":"/Ay","name":"Fix login","folder":"/w/fix-login","git":true,"branch":"ms/fix-login","stage":"todo","terminals":[],"issue":""},
+       {"id":"b","project":"Ay","root":"/Ay","name":"Reading list","folder":"/Ay","git":true,"branch":"main","stage":"review","terminals":[7],"issue":"","shared":true},
+       {"id":"c","project":"Ay","root":"/Ay","name":"東京","folder":"/Ay","git":true,"branch":"main","stage":"doing","terminals":[9],"issue":"","shared":true}],
+     "bots":[{"id":"bot","workspace":"b","name":"Reader","agent":"local","instructions":"Read","terminal":0,"status":"","minutes":0,"next":0,"turn":""}],
+     "agents":["claude"],"sharedWorkspaces":true}}
+    """#
+
+@MainActor private func catalog(_ json: String) async throws -> ProjectCatalog {
+    let bridge = Bridge(send: { _ in }, stop: {})
+    try bridge.receive(hello)
+    let result = Task.immediate { try await bridge.projects() }
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(json.utf8)))))
+    return try await result.value
+}
+
+@Test @MainActor func workspacesOfOneFolderAreReadOneByOneWithTheirOwnTerminalsAndBots() async throws {
+    let list = try await catalog(sharedFolder)
+    #expect(list.named)
+    #expect(list.workspaces.map(\.name) == ["main", "Fix login", "Reading list", "東京"])
+    #expect(list.workspaces.map(\.terminals) == [[3], [], [7], [9]])
+    #expect(list.workspaces.map(\.sharesFolder) == [true, false, true, true])
+    #expect(Set(list.workspaces.map(\.id.key)).count == 4)
+    #expect(list.bots.map(\.workspace) == [list.workspaces[2].id])
+    // The flag stands in the list itself where nothing is shared.
+    let alone = #"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true}"#
+    #expect(try await catalog(alone).named)
+    #expect(try await !catalog(#"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#).named)
+}
+
+@Test @MainActor func aFolderStandsTwiceOnlyWhereBothWorkspacesSayThatTheyShareIt() async throws {
+    // Earlier computers say nothing. Then two rows for a folder are wrong.
+    let quiet = sharedFolder.replacingOccurrences(
+        of: #""terminals":[7],"issue":"","shared":true"#, with: #""terminals":[7],"issue":"""#)
+    let twice = sharedFolder.replacingOccurrences(of: #""terminals":[7]"#, with: #""terminals":[3]"#)
+    let nested = sharedFolder.replacingOccurrences(
+        of: #""sharedWorkspaces":true}}"#, with: #""sharedWorkspaces":true,"workspaceCatalog":{}}}"#)
+    let absent = sharedFolder.replacingOccurrences(of: #""workspace":"b""#, with: #""workspace":"z""#)
+    for json in [quiet, twice, nested, absent] {
+        #expect(json != sharedFolder)
+        await #expect(throws: BridgeFailure.malformed) { try await catalog(json) }
+    }
+}
+
+@Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
+    let workspace = try #require(try await catalog(sharedFolder).workspaces.first)
+    let base = Data(repeating: 2, count: 32)
+    func bytes(_ call: WorkspaceRequest) throws -> [UInt32] {
+        // Tag, terminal, folder hash, then the kind of the saved workspace.
+        let data = try Request.workspace(call).encode()
+        return [data.little(UInt32.self, at: 4 + 1 + 4 + 4 + 32)]
+    }
+    for (named, listing, creating) in [(false, UInt32(4), UInt32(4)), (true, 6, 5)] {
+        var call = try WorkspaceRequest(workspace, issue: "", named: named, greeting: Greeting(hello))
+        #expect(try bytes(call) == [listing])
+        call.selection = .create(base, "fix-login", .claude)
+        if named { call.title = "Fix login" }
+        #expect(try bytes(call) == [creating])
+        #expect(try Request.workspace(call).encode().contains(Data("Fix login".utf8)) == named)
+        call.selection = .existing(base, nil)
+        #expect(try bytes(call) == [4])
+        #expect(try !Request.workspace(call).encode().contains(Data("Fix login".utf8)))
+    }
+}
+
+@Test func aWorkspaceNameIsOneTrimmedLineOfAtMost512Bytes() {
+    #expect(WorkspaceProject.title("  Fix \u{a0}login\u{3000}\n") == "Fix \u{a0}login")
+    #expect(WorkspaceProject.title("İstanbul 🌉") == "İstanbul 🌉")
+    for text in ["", " \n\t", "two\nlines", "bell\u{7}", "over\u{202e}ride", "\u{2066}a"] {
+        #expect(WorkspaceProject.title(text) == nil)
+    }
+    #expect(WorkspaceProject.title(String(repeating: "é", count: 256))?.utf8.count == 512)
+    #expect(WorkspaceProject.title(String(repeating: "é", count: 257)) == nil)
+}
+
+@Test @MainActor func aFreeNameIsSuggestedAndAUsedOneIsExplained() async throws {
+    let list = try await catalog(sharedFolder)
+    let names = WorkspaceNames(list.workspaces, root: "/Ay")
+    #expect(names.suggestion() == "Workspace 1")
+    #expect(names.suggestion("Fix login") == "Fix login 2")
+    #expect(names.suggestion("Read the docs") == "Read the docs")
+    #expect(WorkspaceNames(list.workspaces, root: "/Other").suggestion("Fix login") == "Fix login")
+    let long = names.suggestion(String(repeating: "Fix login ", count: 12))
+    #expect(long == String(repeating: "Fix login ", count: 12))
+    #expect(names.problem("fix LOGIN", sharing: false) == .conflict)
+    #expect(names.problem("ms/fix-login", sharing: true) == .conflict)
+    // Only in the same folder would it look like the project itself.
+    #expect(names.problem("ay", sharing: true) == .conflict)
+    #expect(names.problem("ay", sharing: false) == nil)
+    // Without a branch of its own it needs no letters.
+    #expect(names.problem("🌖", sharing: true) == nil)
+    #expect(names.problem("🌖", sharing: false) == .invalid)
+    #expect(names.problem(" ", sharing: true) == .invalid)
+    // A folder can be in the way without its branch, so without any row.
+    let after = WorkspaceNames(list.workspaces, root: "/Ay", refused: ["Workspace 1"])
+    #expect(after.suggestion() == "Workspace 2")
+    #expect(after.problem("workspace 1", sharing: false) == .conflict)
+}
+
+@Test func aTaskNamesItsWorkspaceInOneReadableLine() throws {
+    func title(_ kind: GitHubTask.Kind, _ text: String) throws -> String {
+        let url = try #require(URL(string: "https://github.com/moon/ship/issues/5"))
+        return WorkspaceNames.title(
+            for: .init(kind: kind, state: .open, number: 5, title: text, author: "ay", url: url))
+    }
+    #expect(try title(.issue, "Fix login") == "Issue 5 Fix login")
+    #expect(try title(.pr, " Keep\n\u{202e}the\ttitle ") == "PR 5 Keep the title")
+    #expect(try title(.issue, String(repeating: "Fix login ", count: 12)).count <= 100)
+    #expect(try title(.issue, "\u{2068}") == "Issue 5")
+}
+
+@Test @MainActor func aFolderIsSharedByNameAndEveryRefusalIsExplained() async throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    let listing = Task.immediate { try await bridge.projects() }
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(sharedFolder.utf8)))))
+    let item = try #require(try await listing.value.workspaces.first)
+    var asked: Data?
+    func share(_ id: UInt32, _ title: String, _ reply: Data) async throws -> WorkspaceResult {
+        let result = Task.immediate { try await bridge.shareProject(item.id, title: title, agent: .claude) }
+        asked = sent.last
+        try bridge.receive(Packet.make(2, id, frame(reply)))
+        return try await result.value
+    }
+    let opened = try await share(2, " Plan the week ", Data([18]) + frame(Data(#"{"version":1,"terminal":41}"#.utf8)))
+    guard case .opened(41) = opened else { throw BridgeFailure.malformed }
+    var call = Writer()
+    call.tag(56, 5)
+    for text in ["share", "a", "Plan the week", "--agent", "claude"] { call.string(text) }
+    #expect(asked == Packet.make(1, 2) + Packet.make(2, 2, frame(call.data)))
+    let kept = "Workspace saved. Open it from Projects to retry the terminal."
+    guard case .saved = try await share(3, "Plan", Data([4]) + frame(Data(kept.utf8))) else {
+        throw BridgeFailure.malformed
+    }
+    let used = "That name is already in use here. Choose another workspace name."
+    await #expect(throws: WorkspaceIssue.conflict) {
+        try await share(4, "Plan", Data([4]) + frame(Data(used.utf8)))
+    }
+    await #expect(throws: BridgeFailure.remote("Cannot save Projects.")) {
+        try await share(5, "Plan", Data([4]) + frame(Data("Cannot save Projects.".utf8)))
+    }
+    // Nothing in this answer says whether the workspace was made.
+    await #expect(throws: WorkspaceIssue.check) { try await share(6, "Plan", Data([3])) }
+    let before = sent.count
+    await #expect(throws: WorkspaceIssue.invalid) { try await bridge.shareProject(item.id, title: "two\nlines") }
+    #expect(sent.count == before)
+}
+
 @Test @MainActor func githubNavigationMustMatchTheRepositoryKindAndNumberShown() async throws {
     let bridge = Bridge(send: { _ in }, stop: {})
     try bridge.receive(hello)
@@ -956,15 +1113,21 @@ private let unfolded = WindowSize(
         wire.string(String(repeating: "a", count: 40))
         wire.u32(i == 0 ? 3 : 0)
     }
-    wire.u32(1)
-    wire.blob(base)
-    wire.string("main")
-    wire.string("Current branch")
-    wire.string("01abcdef0")
+    wire.u32(3)
+    for (i, row) in [("work", "Current branch"), ("origin/main", "Default branch"), ("ms/plan", "")].enumerated() {
+        wire.blob(i == 0 ? base : Data(repeating: UInt8(20 + i), count: 32))
+        wire.string(row.0)
+        wire.string(row.1)
+        wire.string("01abcdef0")
+    }
     wire.u32(1)
     wire.string("codex")
     let project = try await call.project(wire.data)
     #expect(project.agents == [.codex])
+    #expect(project.bases.map(\.current) == [true, false, false] && project.bases.map(\.main) == [false, true, false])
+    #expect(WorkspaceNames([], root: "/home/Orbit", project: project).problem("Plan", sharing: false) == .conflict)
+    #expect(WorkspaceNames([], root: "/home/Orbit", project: project).problem("Plan", sharing: true) == nil)
+    #expect(WorkspaceNames([], root: "/home/Orbit", project: project).suggestion("Plan") == "Plan 2")
     #expect(project.shortPath("/home/Orbit") == "~/Orbit")
     #expect(project.owner(of: "/home/Orbit/Tools/notes")?.branch == "work")
     #expect(project.owner(of: "/home/Orbital") == nil)
