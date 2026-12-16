@@ -106,8 +106,12 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val current = host.selectedSession ?: return
     var more by remember { mutableStateOf(false) }
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
-    if (!fleet.panelOpen && ship != null && ship.files > 0 && ship.linesComplete) {
-        Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable { fleet.panelOpen = true; fleet.panelFiles = false }
+    val room = LocalPanelRoom.current
+    if ((!fleet.panelOpen || !room) && ship != null && ship.files > 0 && ship.linesComplete) {
+        Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable {
+            // Without room for the panel, Changes opens over the card.
+            if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
+        }.testTag("workspace-changes")
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
             Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)
@@ -117,6 +121,7 @@ private fun RowScope.WideTools(state: WorkspaceState) {
         Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("workspace-tools"), color = ink.muted) { more = true }
         MoreMenu(state, Target(current), more) { more = false }
     }
+    if (!room) return
     val panel = t(if (fleet.panelOpen) R.string.project_hide_tools else R.string.project_show_tools)
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { fleet.panelOpen = !fleet.panelOpen }
         .semantics { contentDescription = panel }.testTag("panel-toggle"), contentAlignment = Alignment.Center) {

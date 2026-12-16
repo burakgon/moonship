@@ -211,4 +211,12 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("wide-closed-$theme")
     }
+
+    @Test fun book() {
+        home()
+        capture("book-home-$theme")
+        openMain()
+        Thread.sleep(1_500)
+        capture("book-workspace-$theme")
+    }
 }

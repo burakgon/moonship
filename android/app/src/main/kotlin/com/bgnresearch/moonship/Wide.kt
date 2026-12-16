@@ -17,6 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.window.layout.FoldingFeature
 
+/** Whether a wide screen has room for the panel beside the card. */
+internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { false }
+
 /** Width from which the list stays at the left of the workspace. */
 internal val WIDE = 840.dp
 
@@ -42,7 +45,11 @@ internal fun Window(fleet: Fleet, host: Computer?) {
             val card = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
                 .background(Color(ink.terminal.background or 0xff000000.toInt())).border(1.dp, ink.hairline, RoundedCornerShape(12.dp))
             Box(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp, bottom = 8.dp, end = 8.dp, start = if (hinge != null) 8.dp else 0.dp)) {
-                if (host != null) Box(card) { key(host) { Workspace(fleet, host, back = false) } }
+                if (host != null) Box(card) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= 720.dp)) {
+                        key(host) { Workspace(fleet, host, back = false) }
+                    }
+                }
                 else Box(card, contentAlignment = Alignment.Center) {
                     Text(t(R.string.wide_choose), color = ink.quiet, fontSize = 15.sp)
                 }
