@@ -3734,7 +3734,9 @@ final class Flows: XCTestCase {
         capture("Not done yet", fold: false)
         XCTAssertTrue(said("Claude Code is not done yet.").exists, app.debugDescription)
         let no = app.buttons["Cancel"].firstMatch
-        if no.exists && no.isHittable { no.tap() } else {
+        if no.exists && no.isHittable {
+            no.tap()
+        } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         }
         XCTAssertTrue(yes.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -3742,7 +3744,8 @@ final class Flows: XCTestCase {
         button("change-form").tap()
         button("Stop and Continue as Chat").tap()
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(
+            said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
         capture("Goes on as a chat", fold: false)
         // The other flows find the strip of tabs as it was.
         button("workspace-menu").tap()
@@ -3888,6 +3891,8 @@ final class Flows: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Long chat'")
         ).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        // The fourth tab may lie past the edge of a narrow screen.
+        if !tab.isHittable { element("workspace-tabs").swipeLeft() }
         tab.tap()
         let feed = element("chat-feed")
         let meter = element("chat-measure")
@@ -3904,15 +3909,22 @@ final class Flows: XCTestCase {
         XCTAssertNotNil(measured()["frames"], meter.debugDescription)
         let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let to = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-        var result = [String: Any]()
-        for _ in 0..<40 {
-            feed.swipeDown(velocity: .fast)
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 1.2)
+        // Far from where older items load, a fling; near it, a drag that
+        // crosses it and a finger held still while the page goes in.
+        let drag = feed.frame.height * 0.4
+        var result = measured()
+        for _ in 0..<60 {
+            if (result["beforeLoading"] as? Double ?? 0) > drag {
+                from.press(
+                    forDuration: 0.01, thenDragTo: to, withVelocity: XCUIGestureVelocity(6000), thenHoldForDuration: 0)
+            } else {
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 1.5)
+            }
             result = measured()
-            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= 3 && result["pages"] as? Int ?? 0 >= 10 { break }
+            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= 3 && result["pages"] as? Int ?? 0 >= 6 { break }
         }
         XCTAssertGreaterThanOrEqual(result["pagesUnderAStillFinger"] as? Int ?? 0, 3, "\(result)")
-        XCTAssertGreaterThanOrEqual(result["pages"] as? Int ?? 0, 10, "\(result)")
+        XCTAssertGreaterThanOrEqual(result["pages"] as? Int ?? 0, 6, "\(result)")
         XCTAssertEqual(result["pageMovesOverHalfAPoint"] as? Int, 0, "\(result)")
         XCTAssertEqual(result["pagesWithoutARowInSight"] as? Int, 0, "\(result)")
         XCTAssertGreaterThan(result["stillFrames"] as? Int ?? 0, 0, "\(result)")

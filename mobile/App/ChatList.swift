@@ -564,7 +564,9 @@ final class ChatListView: UIView, UICollectionViewDelegate {
     }
 
     private func loadIfNearTop() {
-        // Older items load before the top is reached: within one and a half screens of it.
+        // Older items load before the top is reached: within one and a half
+        // screens of it, and once the page before has gone in.
+        guard made == nil, !queued else { return }
         if collection.contentOffset.y < collection.bounds.height * 1.5 { feed.loadOlder() }
     }
 

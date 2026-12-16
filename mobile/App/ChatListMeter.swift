@@ -13,10 +13,15 @@
     /// - driven: frames where a row moved other than by the step driven;
     /// - still: frames under a finger that held still where a row moved;
     /// - late frames, and rows whose height on screen wasn't the one measured.
-    /// The element tells how far it is every half second, "done" at the end.
+    /// The element tells how far it is every half second, "done" at the end:
+    /// at the beginning, or after -MoonshipTestMeasureFor seconds (300).
     @MainActor final class ChatListMeter {
         static let on = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-MoonshipTestMeasure") }
         static let finger = ProcessInfo.processInfo.arguments.contains("-MoonshipTestMeasureFinger")
+        private static let limit: TimeInterval = {
+            let seconds = UserDefaults.standard.integer(forKey: "MoonshipTestMeasureFor")
+            return seconds > 0 ? TimeInterval(seconds) : 300
+        }()
         private weak var list: ChatListView?
         private var link: CADisplayLink?
         private var last: CFTimeInterval = 0
@@ -119,7 +124,7 @@
                 }
             }
             let atTop = scroll.contentOffset.y - top < 1 && !list.feed.more && !list.feed.paging
-            if atTop || Date().timeIntervalSince(began) > 300 {
+            if atTop || Date().timeIntervalSince(began) > Self.limit {
                 finish()
             } else if frames % 30 == 0, let data = result() {
                 element.accessibilityValue = String(decoding: data, as: UTF8.self)
@@ -151,6 +156,8 @@
                 "stillFrames": still.count, "stillOverHalfAPoint": over(still), "stillLargest": still.max() ?? 0,
                 "pagesUnderAStillFinger": pagesUnderStillFinger,
                 "rowsUnlikeMeasured": list.unlike, "held": Double(list.held),
+                // How far the list is from where older items load: 1.5 of its height from the top.
+                "beforeLoading": Double(list.collection.contentOffset.y - list.collection.bounds.height * 1.5),
             ]
             return try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         }
