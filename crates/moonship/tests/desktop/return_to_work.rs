@@ -1,5 +1,5 @@
-//! "Open" on a workspace and "Resume" on a linked issue should return
-//! to the same document, cursor and buffer as its project row.
+//! A file that is being written in comes back as it was left: after another
+//! workspace, after every card that was opened over it, and after Back.
 use super::*;
 
 fn start(host: &Client) -> App {
@@ -9,9 +9,10 @@ fn start(host: &Client) -> App {
     host.ok(&["focus", "1"]);
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.scene().contains("explorer-file notes.txt ") && app.scene().contains("project-row Atlas "));
+    see(&mut app, "\nworkspace local.Atlas ");
     app.ask("commit shell-draft");
     until(|| host.ok(&["read", "1"]).contains("shell-draft"));
+    app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     until(|| app.scene().contains("files-lines "));
     app.ask("select-all");
@@ -41,7 +42,7 @@ fn reading_release_notes_keeps_the_active_editor_and_blocks_input_behind_it() {
     let host = Client::new();
     let mut app = start(&host);
     app.ask("resize 820 620");
-    app.click("whats-new unread");
+    app.click("button notice");
     assert!(app.scene().contains("notes installed "));
     app.ask("commit hidden");
     app.ask("resize 389 470");
@@ -57,13 +58,12 @@ fn reading_release_notes_keeps_the_active_editor_and_blocks_input_behind_it() {
 fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 2 "));
     app.ask("commit atlas-draft");
     app.ask("resize 820 620");
-    let (x, y) = app.center_of("project-row Orbit");
-    app.ask(&format!("mouse move 0 {x} {y}"));
-    app.click("project-add Orbit");
+    app.right_click("workspace local.Orbit");
+    app.choose("New Tab");
     app.ask("commit new-draft");
     until(|| app.scene().contains("pane 3 ") && app.scene().contains("tab 1 "));
     until(|| host.ok(&["read", "3"]).contains("new-draft"));
@@ -84,7 +84,7 @@ fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell(
 fn quick_open_by_project_or_branch_offers_the_last_draft_and_the_shell_separately() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 2 "));
     app.ask("resize 820 620");
     for query in ["Orbit", "notes.txt", "main"] {
@@ -109,7 +109,7 @@ fn quick_open_by_project_or_branch_offers_the_last_draft_and_the_shell_separatel
     }
     send_key(&mut app, 0x24, 0);
     continue_editing(&host, &mut app);
-    app.click("button nav-back");
+    app.ask("command 45"); // Back
     until(|| app.scene().contains("pane 2 "));
 }
 
@@ -117,7 +117,7 @@ fn quick_open_by_project_or_branch_offers_the_last_draft_and_the_shell_separatel
 fn quick_open_by_terminal_number_keeps_the_explicit_shell_target() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 2 "));
     app.ask("go-to-terminal");
     app.ask("commit Orbit #1");
@@ -144,9 +144,9 @@ fn quick_open_by_branch_returns_to_the_last_active_tab_without_hiding_the_others
     terminal_in(&host, "Atlas", "Other");
     host.ok(&["focus", "2"]);
     let mut app = App::start(&host, &["app", "--control"]);
-    until(|| app.scene().contains("project-row Atlas ") && app.scene().contains("pane 2 "));
+    until(|| app.scene().contains("workspace local.Atlas ") && app.scene().contains("pane 2 "));
     app.ask("commit build-draft");
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 3 "));
     app.ask("go-to-terminal");
     app.ask("commit main");
@@ -177,14 +177,13 @@ fn quick_open_distinguishes_same_project_and_terminal_number_on_two_computers() 
     std::fs::write(&there, "Studio").unwrap();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| {
-        app.scene().contains("explorer-file notes.txt ") && app.scene().contains("machine-workspace local.Orbit ")
-    });
+    until(|| app.row("local.Orbit").is_some() && app.row("studio.Orbit").is_some());
+    app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     until(|| app.scene().contains("files-lines "));
     app.ask("select-all");
     app.ask("commit Studio-edit");
-    app.click("machine-workspace local.Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("active-computer local "));
     for query in ["Orbit", "studio Orbit"] {
         app.ask("go-to-terminal");
@@ -233,24 +232,19 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
         for tool in [
             "settings",
             "computers",
-            "button commands",
+            "command 57", // Commands
             "go-to-terminal",
-            "workspace-board",
-            "github-tasks",
-            "bots",
-            "agent-inbox",
-            "agent-tab",
-            "command 73", // New Task
-            "workspaces",
+            "command 81", // New Workspace
             "browse-folders",
             "review-changes",
             "command 44", // Rename Terminal
             "command 52", // Set Up Agents
             #[cfg(target_os = "macos")]
             "command 66", // Connect Phone
-            "button nav-files",
-            "button new-terminal",
-            "add-computer sidebar",
+            "button new-workspace",
+            "button search",
+            "button computers",
+            "button settings",
         ] {
             match tool.split_once(' ') {
                 Some((kind, _)) if kind != "command" => {
@@ -272,7 +266,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             assert!(!app.scene().contains("file discard "), "{tool} at {width}");
         }
     }
-    assert!(typed > 40, "only {typed} tools were reached");
+    assert!(typed > 35, "only {typed} cards were reached");
     app.click("file save");
     let path = host.0.join("Orbit/notes.txt");
     until(|| std::fs::read_to_string(&path).unwrap() == format!("Ready{}", ".".repeat(typed)));
@@ -283,18 +277,18 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
 fn a_tool_opened_over_a_file_is_not_a_stop_for_back_and_forward() {
     let host = Client::new();
     let mut app = start(&host);
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("pane 2 "));
-    app.click("project-row Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("files-lines "));
-    for tool in ["agent-inbox", "settings", "computers", "workspaces", "workspace-board"] {
+    for tool in ["settings", "computers", "go-to-terminal", "command 81", "browse-folders"] {
         app.ask(tool);
         assert!(!app.scene().contains("files-lines "), "{tool} did not open");
         escape_to_the_file(&mut app, tool);
     }
-    app.click("button nav-back");
+    app.ask("command 45"); // Back
     until(|| app.scene().contains("pane 2 "));
-    app.click("button nav-forward");
+    app.ask("command 46"); // Forward
     continue_editing(&host, &mut app);
 }
 
@@ -318,9 +312,6 @@ fn only_close_puts_an_open_file_away() {
         (40, "Zoom Pane"),
         (47, "Move Divider Left"),
         (51, "Balance Split"),
-        (74, "Show Projects"),
-        (75, "Show Terminal List"),
-        (74, "Show Projects"),
         (79, "Hide the right panel"),
         (79, "Show the right panel"),
     ] {
@@ -336,31 +327,28 @@ fn only_close_puts_an_open_file_away() {
 }
 
 #[test]
-fn going_to_a_terminal_by_shortcut_keeps_the_draft_in_its_tab() {
+fn the_keys_for_rows_and_tabs_lead_away_from_a_draft_and_back_to_it() {
     let host = Client::new();
     let mut app = start(&host);
-    let second = host
-        .command(&["open", "--tab", "--", "cat"])
-        .current_dir(host.0.join("Orbit"))
-        .output()
-        .unwrap();
-    let second = String::from_utf8(second.stdout).unwrap().trim().to_owned();
-    until(|| app.scene().contains(&format!("tab {second} ")));
-    // ⌘1, ⌘2 and ⌘9 choose among the project's tabs.
-    for (command, pane) in [(27, "1"), (28, &*second), (27, "1"), (35, &*second)] {
-        app.click("file-tab notes.txt");
-        until(|| app.scene().contains("files-lines 1 1 1 true"));
-        app.ask(&format!("command {command}"));
-        until(|| app.scene().contains(&format!("pane {pane} ")));
-        let scene = app.scene();
-        assert!(!scene.contains("files-lines ") && !scene.contains("file discard "), "{scene}");
-    }
-    app.ask("commit second");
-    until(|| host.ok(&["read", &second]).contains("second"));
-    host.ok(&["close", &second]);
-    until(|| !app.scene().contains(&format!("tab {second} ")));
-    app.click("file-tab notes.txt");
-    continue_editing(&host, &mut app);
+    // ⌘2 goes to the second row, and ⌘1 back to what was open in the first.
+    app.ask("command 28");
+    see(&mut app, "\npane 2 ");
+    let scene = app.scene();
+    assert!(!scene.contains("files-lines ") && !scene.contains("file discard "), "{scene}");
+    app.ask("command 27");
+    see(&mut app, "files-lines 1 1 1 true");
+    // With the keys for tabs, the file is the last of them.
+    app.ask("command 3");
+    see(&mut app, "\npane 1 ");
+    assert!(!app.scene().contains("files-lines "), "{}", app.scene());
+    app.ask("commit -more");
+    until(|| host.ok(&["read", "1"]).trim() == "shell-draft-more");
+    app.ask("command 4");
+    see(&mut app, "files-lines 1 1 1 true");
+    app.ask("commit -now");
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim(), "ok Ready-now");
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "Original");
 }
 
 #[test]
@@ -373,7 +361,7 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
     app.ask("command 43"); // Use Selection for Find
     send_key(&mut app, 0x35, 0);
     assert!(app.scene().contains("files-lines 1 1 1 true"));
-    for tool in ["workspace-board", "bots", "agent-inbox", "settings", "computers"] {
+    for tool in ["settings", "computers", "go-to-terminal", "command 81"] {
         app.ask(tool);
         app.ask("command 14");
         escape_to_the_file(&mut app, tool);
@@ -383,15 +371,15 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
     app.ask("command 14");
     assert!(app.scene().contains("change refresh "), "{}", app.scene());
     app.ask("command 7"); // Close
-    app.ask("command 27");
-    for tool in ["workspace-board", "bots", "agent-inbox", "settings", "computers"] {
+    app.click("tab 1");
+    for (n, tool) in ["settings", "computers", "go-to-terminal", "command 81"].iter().enumerate() {
         app.ask(tool);
         app.ask("command 14");
         send_key(&mut app, 0x35, 0);
+        app.ask(&format!("commit after-{n}"));
+        until(|| host.ok(&["read", "1"]).contains(&format!("after-{n}")));
+        assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2, "the history went behind {tool}");
     }
-    app.ask("commit after");
-    until(|| host.ok(&["read", "1"]).contains("after"));
-    assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2);
 }
 
 /// The shortcuts that scroll and search a Terminal do so with the file or
@@ -471,7 +459,7 @@ fn a_split_command_leaves_a_tool_but_never_a_file() {
             scene.contains("pane 1 ") && scene.contains("pane 3 ")
         });
     };
-    for tool in ["settings", "command 40", "workspace-board"] {
+    for tool in ["settings", "command 40", "computers"] {
         app.ask(tool);
         app.ask("command 40"); // Zoom Pane
         if tool == "command 40" {
@@ -481,9 +469,9 @@ fn a_split_command_leaves_a_tool_but_never_a_file() {
         }
     }
     host.ok(&["focus", "1"]);
-    app.ask("command 27"); // The first tab
+    app.click("tab 1");
     both(&mut app);
-    for tool in ["settings", "computers", "workspace-board", "bots", "agent-inbox", "command 73", "workspaces", "command 57"] {
+    for tool in ["settings", "computers", "go-to-terminal", "command 81", "browse-folders", "command 57"] {
         app.ask(tool);
         app.ask("command 40");
         until(|| {
@@ -505,7 +493,7 @@ fn panel_buttons(host: &Client, app: &mut App) -> [[u8; 3]; 2] {
     app.ask(&format!("frame {}", frame.display()));
     let (width, _, rgba) = ::desktop::png::read(&frame).unwrap();
     let scene = app.scene();
-    ["button nav-files ", "button nav-changes "].map(|button| {
+    ["button files ", "button changes "].map(|button| {
         let line = scene.lines().find_map(|l| l.strip_prefix(button)).unwrap();
         let r: Vec<usize> = line.split_whitespace().map(|n| n.parse().unwrap()).collect();
         let at = ((r[1] + r[3] / 2) * width + r[0] + r[2] / 10) * 4;
@@ -529,9 +517,10 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
             assert_eq!(panel_buttons(&host, &mut app), alone);
             send_key(&mut app, 0x35, 0);
         }
-        for tool in ["settings", "workspace-board", "agent-inbox", "command 26", "command 26"] {
+        // The last two put the sidebar away and show it again.
+        for tool in ["settings", "go-to-terminal", "command 81", "command 26", "command 26"] {
             app.ask(tool);
-            if !tool.starts_with("command") {
+            if tool != "command 26" {
                 let scene = app.scene();
                 assert!(!scene.contains("change refresh ") && scene.contains("behind Changes "), "{tool}: {scene}");
                 send_key(&mut app, 0x35, 0);
@@ -565,7 +554,7 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
     let beside = rect_of(&app.scene(), "pane 1 ");
     // Each size a Terminal is given makes its agent draw itself again.
     app.click("pane 1");
-    for tool in ["settings", "workspace-board", "computers", "button new-terminal", "command 26", "command 26"] {
+    for tool in ["settings", "go-to-terminal", "computers", "button new-workspace", "command 26", "command 26"] {
         if tool.starts_with("button") {
             app.click(tool);
         } else {
@@ -629,51 +618,10 @@ fn choosing_the_covered_terminal_itself_shows_it() {
     until(|| host.ok(&["read", "1"]).trim() == "shell-draft-again");
     // A press that is taken back leads nowhere.
     app.click("file-tab notes.txt");
-    let (x, y) = app.center_of("button nav-board");
+    let (x, y) = app.center_of("button new-workspace");
     app.ask(&format!("mouse down 0 {x} {y}"));
     app.ask(&format!("mouse up 0 {} {}", x + 400, y + 300));
     assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
-}
-
-/// Notes a line of the changes and starts a message to the first agent.
-fn message_from_review(app: &mut App, note: &str) {
-    app.ask("review-changes");
-    until(|| app.scene().contains("change-line 0 "));
-    app.click("change-line 0");
-    app.click("change comment");
-    app.ask(&format!("commit {note}"));
-    app.click("change save");
-    app.click("change draft");
-    app.click("change-agent 0");
-    assert!(app.scene().contains("behind Changes "), "{}", app.scene());
-}
-
-#[test]
-fn a_message_taken_back_returns_to_its_review_and_one_sent_goes_to_the_agent() {
-    use std::os::unix::fs::PermissionsExt;
-    let host = Client::new();
-    let bin = host.0.join(".local/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("codex"), "#!/bin/sh\necho started \"$@\"\nexec cat\n").unwrap();
-    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut app = start(&host);
-    app.click("file save");
-    until(|| app.scene().contains("files-lines 1 1 1 false"));
-    message_from_review(&mut app, "Why this?");
-    send_key(&mut app, 0x35, 0);
-    let scene = app.scene();
-    assert!(scene.contains("change notes ") && scene.contains("change-line 0 "), "{scene}");
-    app.click("change draft");
-    app.click("change-agent 0");
-    app.click("composer send");
-    until(|| app.scene().contains("pane 3 "));
-    let scene = app.scene();
-    assert!(!scene.contains("behind ") && !scene.contains("review-tab "), "{scene}");
-    until(|| host.ok(&["read", "3"]).contains("Why this?"));
-    // Its notes are not sent a second time.
-    app.ask("review-changes");
-    until(|| app.scene().contains("change-line 0 "));
-    assert!(!app.scene().contains("change notes "), "{}", app.scene());
 }
 
 #[test]
@@ -687,9 +635,9 @@ fn a_command_found_by_quick_open_does_what_its_shortcut_does_there() {
     assert!(scene.contains("file find ") && scene.contains("files-lines "), "{scene}");
     send_key(&mut app, 0x35, 0);
     app.ask("go-to-terminal");
-    app.ask("commit board");
-    app.click("choice command-76");
-    until(|| app.scene().contains("board-card "));
+    app.ask("commit settings");
+    app.click("choice command-1");
+    see(&mut app, "setting card ");
     send_key(&mut app, 0x35, 0);
     continue_editing(&host, &mut app);
 }

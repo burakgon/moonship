@@ -206,6 +206,8 @@ impl Viewer {
                     },
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
                     Some(Command::CloseTerminal) => {}
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(_) => {
                         self.starting.folders = None;
