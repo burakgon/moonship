@@ -508,10 +508,11 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
+    /// computer gives no other row its number.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
-        self.list.action(rows.into_iter().nth(number)?)
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.nth(number)?)
     }
 
     pub(super) fn lay_out_list(&mut self) {

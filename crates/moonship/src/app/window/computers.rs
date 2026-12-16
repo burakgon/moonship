@@ -465,7 +465,7 @@ impl Viewer {
         self.link = None;
         self.context = None;
         self.copied = Arc::default();
-        self.foregrounds = Arc::default();
+        self.foregrounds.clear();
         if std::mem::take(&mut self.copy_wanted) {
             reply_text("");
         }

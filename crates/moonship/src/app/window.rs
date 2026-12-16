@@ -483,7 +483,7 @@ fn open(
         starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
-        foregrounds: Arc::default(),
+        foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
         app,
@@ -1084,7 +1084,9 @@ struct Viewer {
     starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
-    foregrounds: pane::Foregrounds,
+    /// For each tab to close, how many Terminals the Core is asked about,
+    /// and what it has told of them.
+    foregrounds: Vec<(usize, pane::Foregrounds)>,
     app: App,
     control: bool,
     controls: Controls,
@@ -1437,8 +1439,10 @@ impl Viewer {
         }
         if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
         if self.connection.stale() {
+            // A lost connection must not keep the user here: Search and the
+            // keys for the list's rows lead to other computers.
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::DevelopmentServers | Command::Direct | Command::PairPhone)) => return,
+                Event::Command(n) if !Command::numbered(*n).is_some_and(Command::without_computer) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
@@ -1609,15 +1613,7 @@ impl Viewer {
                 Some(command) => {
                     // Every other command puts the cards away: the one
                     // that asks, and the one the user opened.
-                    let asked = self.hooking.is_some();
-                    self.put_away_hook(view);
-                    let in_front = asked | self.renaming.take().is_some() | self.screen.is_some();
-                    if self.screen.is_some() {
-                        self.toggle_settings(view);
-                    }
-                    if in_front {
-                        view.request_frame();
-                    }
+                    let in_front = self.put_away_cards(view);
                     match command {
                         // Close Terminal closes what is in front, as ⌘W
                         // closes a Settings window and not the window
@@ -1627,7 +1623,7 @@ impl Viewer {
                             if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
                                 let _ = view.browser(&format!("close-tab {id}"));
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.ask_to_close(id);
+                                self.ask_to_close(&[id]);
                             }
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
@@ -2202,9 +2198,33 @@ impl Viewer {
         }
     }
 
-    /// Asks the Core what runs in Terminal `id`, to close it.
-    fn ask_to_close(&self, id: u32) {
-        let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, self.foregrounds.clone()))));
+    /// Asks the Core what runs in Terminals, to close them together.
+    fn ask_to_close(&mut self, ids: &[u32]) {
+        let answers = pane::Foregrounds::default();
+        for &id in ids {
+            let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
+        }
+        self.foregrounds.push((ids.len(), answers));
+    }
+
+    /// Puts the cards away: a question, except the one about quitting, and
+    /// what the user opened. Whether one of them was in front, or the one
+    /// about a hook.
+    fn put_away_cards(&mut self, view: View) -> bool {
+        let in_front = self.hooking.is_some() || self.finding.is_some() || self.renaming.is_some() || self.screen.is_some();
+        if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
+            self.confirmation = None;
+        }
+        self.put_away_hook(view);
+        self.finding = None;
+        self.renaming = None;
+        if self.screen.is_some() {
+            self.toggle_settings(view);
+        }
+        if in_front {
+            view.request_frame();
+        }
+        in_front
     }
 
     /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
@@ -2518,9 +2538,15 @@ impl Viewer {
                 reply_text(&view.pasteboard_text().unwrap_or_default());
             }
         }
-        let answers = std::mem::take(&mut *self.foregrounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, answer) in answers {
-            self.close_or_ask(view, id, answer);
+        for (count, answers) in std::mem::take(&mut self.foregrounds) {
+            let mut told = answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if told.len() == count {
+                let told = std::mem::take(&mut *told);
+                self.close_or_ask(view, told);
+            } else {
+                drop(told);
+                self.foregrounds.push((count, answers));
+            }
         }
         if let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) {
             // A CLI upgrade inside this window keeps every socket open.
@@ -2666,6 +2692,12 @@ impl Viewer {
             view.bring_forward();
         }
         if let Some(token) = id {
+            // Asked for from outside the window, it shows whatever was in
+            // front, as with a command that goes to a Terminal.
+            self.put_away_cards(view);
+            self.computers = None;
+            self.notes = None;
+            self.set_aside();
             if let Some(entry) = self.delivered.get(&token) {
                 self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {

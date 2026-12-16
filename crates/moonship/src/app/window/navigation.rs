@@ -161,7 +161,7 @@ impl Viewer {
                     return true;
                 }
                 if !left {
-                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some();
+                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
                 }
                 if let Some(Held::Button(button)) = hit

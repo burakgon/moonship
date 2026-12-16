@@ -14,8 +14,9 @@ pub(super) enum Matter {
         subscription: Subscription,
         inputs: Vec<Input>,
     },
-    /// A Terminal with work in it, or with Helpers the user saw counted.
-    Close { id: u32, helpers: Vec<u32> },
+    /// The Terminals of a tab, with work in them, or with Helpers the user
+    /// saw counted.
+    Close { ids: Vec<u32>, helpers: Vec<u32> },
     /// A workspace: its folder, or its place in the list.
     Delete(upkeep::Deletion),
 }
@@ -79,37 +80,50 @@ impl Viewer {
         }
     }
 
-    /// Closes Terminal `id` as asked, now that the Core has told what runs
-    /// in it: at once, unless that would end a program's work or leave
-    /// Helpers behind; then the user is asked first.
-    pub(super) fn close_or_ask(&mut self, view: View, id: u32, answer: Option<(String, bool)>) {
-        let Some(bar) = self.bar.as_ref().filter(|bar| bar.ids().contains(&id)) else { return };
-        let helpers = bar.helpers_of(id);
-        let mut lines = Vec::new();
-        match answer {
-            Some((_, false)) => {}
-            Some((name, true)) if !name.is_empty() => lines.push((Tone::Busy, format!("{name} is still running."))),
-            // Not knowing what runs, the App says so.
-            _ => lines.push((Tone::Busy, "A program is still running.".into())),
+    /// Closes Terminals as asked, now that the Core has told what runs in
+    /// each: at once, unless that would end a program's work or leave
+    /// Helpers behind; then the user is asked first, once for all of them.
+    pub(super) fn close_or_ask(&mut self, view: View, mut told: Vec<(u32, Option<(String, bool)>)>) {
+        let Some(bar) = &self.bar else { return };
+        told.retain(|(id, _)| bar.ids().contains(id));
+        if told.is_empty() {
+            return;
         }
-        if bar.browsers.key(id).is_some() {
+        let ids: Vec<u32> = told.iter().map(|&(id, _)| id).collect();
+        let helpers: Vec<u32> = ids.iter().flat_map(|&id| bar.helpers_of(id)).collect();
+        let mut lines = Vec::new();
+        for (_, answer) in told {
+            let line = match answer {
+                Some((_, false)) => continue,
+                Some((name, true)) if !name.is_empty() => (Tone::Busy, format!("{name} is still running.")),
+                // Not knowing what runs, the App says so.
+                _ => (Tone::Busy, "A program is still running.".into()),
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        if ids.iter().any(|&id| bar.browsers.key(id).is_some()) {
             lines.push((Tone::Plain, "Its browser pages close too, wherever they are.".into()));
         } else if helpers.iter().any(|&helper| bar.browsers.key(helper).is_some()) {
             lines.push((Tone::Plain, "The browser pages of its helpers close with them.".into()));
         }
         let drafts: Vec<_> = self.chats.drafts().filter(|(computer, _)| computer.same(&self.connection)).map(|(_, terminal)| terminal).collect();
-        if drafts.contains(&id) {
+        if ids.iter().any(|id| drafts.contains(id)) {
             lines.push((Tone::Lost, "The reply you did not send is lost.".into()));
         }
         if helpers.iter().any(|helper| drafts.contains(helper)) {
             lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
         }
         if lines.is_empty() && helpers.is_empty() {
-            let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+            for id in ids {
+                let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+            }
             return;
         }
+        let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
         let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
-        let mut question = Question::new(words, format!("Close “{}”?", bar.name(id)), lines, "Close");
+        let mut question = Question::new(words, format!("Close “{title}”?"), lines, "Close");
         // As decided, its Helpers close with it unless the user says
         // otherwise.
         question.check = match helpers.len() {
@@ -120,16 +134,17 @@ impl Viewer {
         // The question is answered before a file or a review has the keys
         // again.
         self.set_aside();
-        self.ask(view, Matter::Close { id, helpers }, question);
+        self.ask(view, Matter::Close { ids, helpers }, question);
         self.place();
     }
 
     /// A Terminal gone while it was asked about needs no asking.
     pub(super) fn check_closing(&mut self) {
-        if let Some(Asked { matter: Matter::Close { id, .. }, .. }) = &self.confirmation
-            && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id))
-        {
-            self.confirmation = None;
+        if let Some(Asked { matter: Matter::Close { ids, .. }, .. }) = &mut self.confirmation {
+            ids.retain(|id| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id)));
+            if ids.is_empty() {
+                self.confirmation = None;
+            }
         }
     }
 
@@ -212,12 +227,14 @@ impl Viewer {
                     self.paste_batch(view, pane, inputs, Some(subscription));
                 }
             }
-            Matter::Close { id, helpers } => {
-                let request = match question.check {
-                    Some((_, true)) => Request::CloseWith { id, helpers },
-                    _ => Request::Close { id, helpers: false },
-                };
-                let _ = self.requests.send((request, None));
+            Matter::Close { ids, helpers } => {
+                for id in ids {
+                    let request = match question.check {
+                        Some((_, true)) => Request::CloseWith { id, helpers: helpers.clone() },
+                        _ => Request::Close { id, helpers: false },
+                    };
+                    let _ = self.requests.send((request, None));
+                }
             }
             Matter::Delete(deletion) => self.delete_now(view, deletion),
         }
