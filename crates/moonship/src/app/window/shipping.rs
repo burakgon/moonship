@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::changes::Shown;
 use crate::app::menus::Reach;
+use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::shipping::{Front, Outcome as Pressed, Seeing, Step};
 
 impl Viewer {
@@ -85,7 +86,7 @@ impl Viewer {
 
     /// Whether an arc turns in the panel.
     pub(super) fn shipping_turns(&self) -> bool {
-        self.changes_area().is_some() && self.shipping.turns()
+        self.changes_area().is_some() && self.shipping.turns() || self.pull_request.as_ref().is_some_and(PullRequest::turns)
     }
 
     /// Whether keys go to the message of a commit.
@@ -122,9 +123,7 @@ impl Viewer {
         if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Moved) {
             self.forget_pointer(view);
         }
-        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default());
-        }
+        self.copy_told(view, event);
         self.shipped_press(view, pressed);
         true
     }
@@ -197,5 +196,94 @@ impl Viewer {
         view.request_frame();
     }
 
-    fn open_pull_request(&mut self, _view: View) {}
+    fn open_pull_request(&mut self, view: View) {
+        let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return };
+        let project = (ws.root.clone(), ws.project.clone());
+        let Some((connection, id, way, kept)) = self.shipping.request() else { return };
+        self.unveil();
+        self.set_aside();
+        self.pull_requests.retain(|card| card.id != id);
+        self.pull_request = Some(PullRequest::open(view, connection, id, project, way, kept));
+        self.place();
+        view.request_frame();
+    }
+
+    /// The card goes. One that is on its way is followed to its end.
+    fn close_request(&mut self, view: View) {
+        if let Some(card) = self.pull_request.take() {
+            self.shipping.requested(&card.connection, &card.id, None, card.kept());
+            if card.opening() {
+                self.pull_requests.push(card);
+            }
+        }
+        view.request_frame();
+    }
+
+    /// Takes what the computers said of pull requests.
+    pub(super) fn tend_requests(&mut self, view: View) {
+        if let Some(card) = &mut self.pull_request
+            && let Some(outcome) = card.wake(view)
+            && outcome.is_ok()
+            && let Some(card) = self.pull_request.take()
+        {
+            self.shipping.requested(&card.connection, &card.id, Some(outcome), None);
+            self.return_to_document(view);
+        }
+        let mut requests = std::mem::take(&mut self.pull_requests);
+        requests.retain_mut(|card| {
+            let outcome = card.wake(view);
+            let done = outcome.is_some();
+            if done {
+                self.shipping.requested(&card.connection, &card.id, outcome, card.kept());
+            }
+            !done
+        });
+        self.pull_requests.append(&mut requests);
+    }
+
+    /// The card gets every event that is for what is in front.
+    pub(super) fn request_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(card) = &mut self.pull_request else { return false };
+        if card.connection.retired() {
+            self.close_request(view);
+            return false;
+        }
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => card.select_all(),
+                    Some(Command::CloseTerminal) => self.close_request(view),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.close_request(view);
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
+        let outcome = card.input(view, event, self.size, self.glyphs.scale);
+        self.copy_told(view, event);
+        if matches!(outcome, Closed::Close) {
+            self.close_request(view);
+        }
+        true
+    }
+
+    pub(super) fn draw_request(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let (Some(card), Some(bar)) = (&self.pull_request, &self.bar) else { return };
+        if let Some(at) = card.draw(bar, bar.step(), self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_request(&self) -> String {
+        self.pull_request.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+    }
 }

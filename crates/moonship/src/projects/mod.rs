@@ -11,7 +11,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
 pub(crate) use deletion::Facts;
-pub(crate) use shipping::CHANGED;
+pub(crate) use shipping::{CHANGED, TEXT};
 pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;

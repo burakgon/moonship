@@ -10,7 +10,17 @@ const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 const GH: &str = r#"#!/bin/sh
 case "$1 $2" in
     "auth status") [ ! -f "$HOME/signed-out" ] ;;
-    *) cat >> "$HOME/asked"; echo >> "$HOME/asked"; while [ -f "$HOME/wait" ]; do sleep 0.05; done; cat "$HOME/reply" ;;
+    *)
+        input=$(cat)
+        case "$input" in
+            *'createPullRequest('*)
+                printf '%s\n' "$input" >> "$HOME/writes"
+                while [ -f "$HOME/wait" ]; do sleep 0.05; done
+                [ ! -f "$HOME/refuses" ] || exit 1
+                cp "$HOME/after" "$HOME/reply"
+                cat "$HOME/created" ;;
+            *) printf '%s\n' "$input" >> "$HOME/asked"; while [ -f "$HOME/wait" ]; do sleep 0.05; done; cat "$HOME/reply" ;;
+        esac ;;
 esac
 "#;
 
@@ -137,17 +147,31 @@ impl Ship {
 
 /// `pull` is empty, or its state and its checks.
 fn github_says(host: &Client, folder: &Path, pull: &str) {
+    std::fs::write(host.0.join("reply"), reply(host, folder, &pull_row(host, folder, pull, false))).unwrap();
+}
+
+/// What it answers once a pull request is opened there, and from then on.
+fn github_opens(host: &Client, folder: &Path, draft: bool) {
+    let row = pull_row(host, folder, "OPEN PENDING", draft);
+    std::fs::write(host.0.join("created"), format!(r#"{{"data":{{"createPullRequest":{{"pullRequest":{row}}}}}}}"#)).unwrap();
+    std::fs::write(host.0.join("after"), reply(host, folder, &row)).unwrap();
+}
+
+fn pull_row(host: &Client, folder: &Path, pull: &str, draft: bool) -> String {
+    let head = git_in(folder, &host.0, &["rev-parse", "topic"]);
+    pull.split_once(' ').map_or_else(String::new, |(state, checks)| {
+        format!(
+            r#"{{"number":128,"url":"https://github.com/team/Orbit/pull/128","title":"Draw less","isCrossRepository":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main","state":"{state}","isDraft":{draft},"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"{checks}"}}}}}}]}}}}"#
+        )
+    })
+}
+
+fn reply(host: &Client, folder: &Path, row: &str) -> String {
     let hash = |name: &str| git_in(folder, &host.0, &["rev-parse", name]);
     let (head, base) = (hash("topic"), hash("main"));
-    let row = pull.split_once(' ').map_or_else(String::new, |(state, checks)| {
-        format!(
-            r#"{{"number":128,"url":"https://github.com/team/Orbit/pull/128","title":"Draw less","isCrossRepository":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main","state":"{state}","isDraft":false,"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"{checks}"}}}}}}]}}}}"#
-        )
-    });
-    let reply = format!(
+    format!(
         r#"{{"data":{{"repository":{{"id":"R_1","nameWithOwner":"team/Orbit","viewerPermission":"WRITE","defaultBranchRef":{{"name":"main","target":{{"oid":"{base}"}}}},"base":{{"name":"main","target":{{"oid":"{base}"}}}},"head":{{"name":"topic","target":{{"oid":"{head}"}}}},"pullRequestTemplates":[],"pullRequests":{{"nodes":[{row}],"pageInfo":{{"hasNextPage":false}}}}}}}}}}"#
-    );
-    std::fs::write(host.0.join("reply"), reply).unwrap();
+    )
 }
 
 #[test]
@@ -755,4 +779,113 @@ fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
     ship.stir();
     ship.app.click("explorer-folder src");
     until(|| told(&mut ship) == ["src/draw.rs M"]);
+}
+
+/// What the card for a pull request says of itself, a line each.
+fn request(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    scene.lines().filter_map(|line| line.strip_prefix("request ")).map(|line| {
+        let words: Vec<_> = line.split(' ').collect();
+        format!("{} {}", words[0], words[5..].join(" ")).trim_end().to_owned()
+    }).collect()
+}
+
+#[test]
+fn a_pull_request_opens_with_the_words_the_user_left_and_the_button_goes_on() {
+    let mut ship = Ship::at_github("");
+    github_opens(&ship.host, &ship.folder, true);
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    // The card is there at once. The words come from the commits.
+    let card = request(&mut ship.app);
+    assert!(card.contains(&"repo team/Orbit".to_owned()) && card.contains(&"base into main".to_owned()), "{card:?}");
+    see(&mut ship.app, " text - Draw less\n");
+    assert!(request(&mut ship.app).contains(&"title focus text Draw less".to_owned()), "{:?}", request(&mut ship.app));
+    ship.app.ask("commit , please");
+    ship.app.ask("key down 24 0 0d 0d 0d");
+    ship.app.ask("select-all");
+    ship.app.ask("commit It drew what nobody saw.");
+    ship.app.ask("key down 24 0 0d 0d 0d");
+    ship.app.ask("commit Now it does not.");
+    ship.app.click("request draft");
+    let card = request(&mut ship.app);
+    assert!(card.contains(&"title text Draw less, please".to_owned()) && card.contains(&"draft focus on".to_owned()), "{card:?}");
+    std::fs::write(ship.host.0.join("wait"), "").unwrap();
+    ship.app.ask(RETURN);
+    ship.app.ask(RETURN);
+    see(&mut ship.app, " Opening… off\n");
+    ship.app.ask("commit too late");
+    std::fs::remove_file(ship.host.0.join("wait")).unwrap();
+    ship.see(" View #128\n");
+    assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
+    assert!(ship.panel().contains(&"pull #128 Draft | Checks running".to_owned()), "{:?}", ship.panel());
+    let writes = std::fs::read_to_string(ship.host.0.join("writes")).unwrap();
+    assert_eq!(writes.matches("createPullRequest(").count(), 1);
+    for part in [r#""draft":true"#, r#""title":"Draw less, please""#, r#"It drew what nobody saw.\u000aNow it does not.""#, r#""baseRefName":"main""#] {
+        assert!(writes.contains(part), "no {part} in {writes}");
+    }
+    assert!(!ship.host.ok(&["read", "1"]).contains("please") && !ship.host.ok(&["read", "1"]).contains("late"));
+}
+
+#[test]
+fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
+    let mut ship = Ship::at_github("");
+    github_opens(&ship.host, &ship.folder, false);
+    std::fs::write(ship.host.0.join("refuses"), "").unwrap();
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit  faster");
+    ship.app.click("request open");
+    see(&mut ship.app, "\nrequest note ");
+    let card = request(&mut ship.app);
+    assert!(card.contains(&"title focus text Draw less faster".to_owned()) && card.contains(&"open Open pull request".to_owned()), "{card:?}");
+    // Closed and opened again it is as it was.
+    ship.app.ask(ESCAPE);
+    assert!(!ship.app.scene().contains("\nrequest "));
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    assert!(request(&mut ship.app).contains(&"title focus text Draw less faster".to_owned()), "{:?}", request(&mut ship.app));
+    // It had been opened after all, or by somebody else.
+    github_says(&ship.host, &ship.folder, "OPEN SUCCESS");
+    ship.app.ask(RETURN);
+    ship.see(" View #128\n");
+    assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
+    assert_eq!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().matches("createPullRequest(").count(), 1);
+}
+
+#[test]
+fn a_card_closed_on_its_way_still_opens_its_pull_request() {
+    let mut ship = Ship::at_github("");
+    github_opens(&ship.host, &ship.folder, false);
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    std::fs::write(ship.host.0.join("wait"), "").unwrap();
+    ship.app.ask(RETURN);
+    see(&mut ship.app, " Opening… off\n");
+    ship.app.ask(ESCAPE);
+    assert!(!ship.app.scene().contains("\nrequest "));
+    ship.app.ask("commit typed-on");
+    until(|| ship.host.ok(&["read", "1"]).contains("typed-on"));
+    std::fs::remove_file(ship.host.0.join("wait")).unwrap();
+    ship.see(" View #128\n");
+}
+
+#[test]
+fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    std::fs::write(ship.host.0.join("signed-out"), "").unwrap();
+    ship.app.click("ship next");
+    see(&mut ship.app, "\nrequest note ");
+    let card = request(&mut ship.app);
+    assert!(card.iter().any(|line| line.contains("gh auth login")) && card.contains(&"open Try again".to_owned()), "{card:?}");
+    std::fs::remove_file(ship.host.0.join("signed-out")).unwrap();
+    ship.app.click("request open");
+    see(&mut ship.app, " text - Draw less\n");
+    assert!(request(&mut ship.app).contains(&"open Open pull request".to_owned()), "{:?}", request(&mut ship.app));
+    // A press beside it puts it away, and a diff that was open is back.
+    ship.app.click("button settings");
+    assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
 }

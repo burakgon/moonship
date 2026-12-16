@@ -125,8 +125,10 @@ pub enum Style {
     Diff,
     Body,
     Strong,
-    /// What a person writes or looks for in a card of its own.
+    /// What a person writes or looks for in a card of its own, and its
+    /// title.
     Task,
+    Headline,
     /// The letters on a tile as small as an icon.
     Chip,
     /// In the panel: a branch, what all files come to, a file's letter and
@@ -173,7 +175,7 @@ impl Style {
 }
 
 impl Style {
-    const ALL: [Style; 25] = [
+    const ALL: [Style; 26] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -191,6 +193,7 @@ impl Style {
         Style::Body,
         Style::Strong,
         Style::Task,
+        Style::Headline,
         Style::Chip,
         Style::Pill,
         Style::Branch,
@@ -221,6 +224,7 @@ impl Style {
             Style::Body => (14., 0.0),
             Style::Strong => (14., 0.32),
             Style::Task => (15., 0.0),
+            Style::Headline => (15., 0.3),
             Style::Chip => (8.5, 0.35),
             Style::Pill | Style::Branch => (12.0, 0.23),
             Style::Total => (11.5, 0.3),
