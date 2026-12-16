@@ -431,6 +431,8 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
     for row in rows {
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == row.workspace) else { continue };
         let tabs: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
+        // A page is found as a tab of its workspace.
+        let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
         let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
         found.push(Entry {
@@ -444,7 +446,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             inferred: row.guessed(),
             tab: false,
         });
-        for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))) {
+        for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
             let name = bar.name(id).into_owned();
             if fold(&name) == fold(&row.name) {
                 continue;
@@ -473,7 +475,7 @@ fn commands(remote: bool) -> Vec<Entry> {
         let command = Command::numbered(tag)?;
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser_action().is_some() && (remote || !desktop::browser::available()) => return None,
+            command if command.browser() && (remote || !desktop::browser::available()) => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }
@@ -514,7 +516,7 @@ fn priority(command: Command) -> usize {
 /// Other words a command is looked for by.
 fn aliases(command: Command) -> &'static str {
     match command {
-        Command::Browser => "chromium chrome web split panel",
+        Command::Browser => "chromium chrome web page tab",
         Command::BrowserTab => "chromium web open link url",
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",

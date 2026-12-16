@@ -1,64 +1,91 @@
-//! Browser panes live only in the App. The anchor determines their lifetime.
-//! Dragging changes only where the pane is displayed.
+//! The pages of the browser live in the App alone. Each is a tab of the
+//! strip like a Terminal, or stands beside a Terminal as a Pane of its
+//! Split. A page stays until it is closed: the Terminal that opened it can
+//! go first. It belongs to the workspace it was opened in.
 use super::sidebar::Rect;
 use crate::layout::Side;
 use desktop::window::View;
 use std::fmt::Write;
 
+/// Where a page is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Dock {
+pub enum Dock {
+    /// Beside this Terminal, at most one page each.
     Beside(u32),
-    Tab(usize),
+    /// A tab of its own.
+    Tab(Place),
+}
+
+/// Where a page's tab is among the tabs: right after the tab that holds a
+/// Terminal or a page, first, or last. One that went comes last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    After(u32),
+    First,
+    Last,
 }
 
 #[derive(Debug)]
-struct Pane {
-    anchor: u32,
+struct Page {
+    /// The number agents know it by, given by the browser.
+    number: u32,
+    /// Its row key: never a Terminal's number.
     key: u32,
+    /// The Terminal it was opened from, and its workspace once known.
+    opener: u32,
+    workspace: Option<String>,
     dock: Dock,
-    title: String,
-    activity: String,
-    visible: bool,
+    /// The side of the Terminal it stands on, as it was put there: none
+    /// is the right in a wide part and below in a narrow one.
     side: Option<Side>,
     share: f64,
-    zoom: bool,
+    title: String,
+    /// The Terminals of agents working with it now.
+    agents: Vec<u32>,
+    recording: bool,
+    /// When it was last in front.
+    used: u64,
 }
 
 #[derive(Default)]
 pub struct Browsers {
-    // Parents precede children. Moving a single leaf promotes its children
-    // first, so a drop onto a former descendant cannot create a cycle.
-    panes: Vec<Pane>,
+    pages: Vec<Page>,
+    /// The page in front, which keys go to.
     pub active: Option<u32>,
+    clock: u64,
     pub slots: Vec<Slot>,
     sent: Vec<Slot>,
     scale: f64,
     dragging: bool,
-    retired: Vec<u32>,
 }
 
+/// Where a page is shown: all of its part, the line over it if it stands
+/// beside a Terminal, and the divider between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
-    pub id: u32,
+    pub page: u32,
+    pub key: u32,
     pub side: Side,
     pub frame: Rect,
+    pub line: i32,
     pub divider: Rect,
+    /// There is no room for both: it covers the Terminal it stands beside.
     pub zoom: bool,
-    standalone: bool,
+    /// The card's corners it is in, which it rounds as the card does: one
+    /// for the bottom left, two for the bottom right.
+    pub corners: u8,
     parent: Rect,
 }
 
 impl Slot {
-    // One geometry for AppKit, the drag target and the control protocol.
-    fn strip_points(self, scale: f64) -> i32 {
-        let pt = |v: i32| (f64::from(v) / scale).round() as i32;
-        let r = self.frame;
-        if pt(r.x + r.width) - pt(r.x) < 620 && pt(r.y + r.height) - pt(r.y) >= 126 { 66 } else { 36 }
+    /// What the browser draws in: the page under its line.
+    pub fn page_rect(self) -> Rect {
+        Rect { y: self.frame.y + self.line, height: (self.frame.height - self.line).max(0), ..self.frame }
     }
 
-    pub fn header(self, scale: f64) -> Rect {
-        let height = (f64::from(self.strip_points(scale)) * scale).round() as i32;
-        Rect { height: height.min(self.frame.height), ..self.frame }
+    /// The line over it, where it stands beside a Terminal.
+    pub fn header(self) -> Option<Rect> {
+        (self.line > 0).then_some(Rect { height: self.line, ..self.frame })
     }
 
     pub fn across(self) -> bool {
@@ -79,7 +106,7 @@ impl Slot {
     /// view over the window that keeps its own pointer, so this reaches into
     /// the Terminal beside it, not into the page.
     pub fn grabbed(self, x: f64, y: f64, scale: f64) -> bool {
-        if self.zoom {
+        if self.zoom || self.line == 0 {
             return false;
         }
         let (d, reach) = (self.divider, (5. * scale).round() as i32);
@@ -93,367 +120,290 @@ impl Slot {
     }
 }
 
+fn clean(title: &str) -> String {
+    let title: String = title
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(100)
+        .collect();
+    if title.is_empty() { "New Page".into() } else { title }
+}
+
 impl Browsers {
     pub fn is_empty(&self) -> bool {
-        self.panes.is_empty()
+        self.pages.is_empty()
     }
 
-    // The Core allocates Terminal IDs upwards. Local row keys are allocated
-    // from the other end, skipping live IDs, and never cross the Core wire.
+    fn get(&self, number: u32) -> Option<&Page> {
+        self.pages.iter().find(|p| p.number == number)
+    }
+
+    fn get_mut(&mut self, number: u32) -> Option<&mut Page> {
+        self.pages.iter_mut().find(|p| p.number == number)
+    }
+
+    fn by_key(&self, key: u32) -> Option<&Page> {
+        self.pages.iter().find(|p| p.key == key)
+    }
+
+    /// The Core counts Terminals up from one. Row keys count down from the
+    /// top, skipping any number in use, and never reach the Core.
     fn free_key(&self, used: impl Fn(u32) -> bool) -> u32 {
-        (1..=u32::MAX).rev().find(|&k| !used(k) && self.anchor(k).is_none()).unwrap()
+        (1..=u32::MAX).rev().find(|&k| !used(k) && self.by_key(k).is_none()).unwrap()
     }
 
-    pub fn register(&mut self, id: u32, used: impl Fn(u32) -> bool) {
-        if self.key(id).is_none() {
-            self.panes.push(Pane {
-                anchor: id,
-                key: self.free_key(used),
-                dock: Dock::Beside(id),
-                title: "Browser".into(),
-                activity: String::new(),
-                visible: false,
-                side: None,
-                share: 0.5,
-                zoom: false,
-            });
+    /// A page the browser opened, from Terminal `opener`, and where it goes:
+    /// its row key. A page that is known already stays where it is.
+    pub fn open(&mut self, number: u32, opener: u32, workspace: Option<String>, dock: Dock, used: impl Fn(u32) -> bool) -> u32 {
+        if let Some(key) = self.key(number) {
+            return key;
         }
-    }
-
-    pub fn key(&self, id: u32) -> Option<u32> {
-        self.panes.iter().find(|p| p.anchor == id).map(|p| p.key)
-    }
-
-    pub fn anchor(&self, key: u32) -> Option<u32> {
-        self.panes.iter().find(|p| p.key == key).map(|p| p.anchor)
-    }
-
-    pub fn title(&self, key: u32) -> Option<&str> {
-        self.panes.iter().find(|p| p.key == key).map(|p| p.title.as_str())
-    }
-
-    pub fn set_activity(&mut self, id: u32, activity: String) {
-        if let Some(p) = self.panes.iter_mut().find(|p| p.anchor == id) {
-            p.activity = activity;
-        }
-    }
-
-    pub fn activity(&self, key: u32) -> Option<&str> {
-        self.panes.iter().find(|p| (p.key == key || (!p.visible && p.anchor == key)) && !p.activity.is_empty())
-            .map(|p| p.activity.as_str())
-    }
-
-    pub fn set_title(&mut self, id: u32, title: &str) {
-        if let Some(p) = self.panes.iter_mut().find(|p| p.anchor == id) {
-            p.title = title
-                .trim()
-                .chars()
-                .filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-                .take(100)
-                .collect();
-            if p.title.is_empty() {
-                p.title.push_str("Browser");
-            }
-        }
-    }
-
-    pub fn selection(&self) -> Option<u32> {
-        self.active.and_then(|id| self.key(id))
-    }
-
-    // A detached tab has no Terminal in its row. Its anchor remains the
-    // return destination and the lifetime owner.
-    pub fn root(&self, id: u32) -> u32 {
-        let mut key = self.key(id).unwrap_or(id);
-        for pane in self.panes.iter().rev() {
-            if pane.key == key
-                && let Dock::Beside(parent) = pane.dock
-            {
-                key = parent;
-            }
-        }
+        let key = self.free_key(used);
+        self.pages.push(Page {
+            number,
+            key,
+            opener,
+            workspace,
+            dock: Dock::Tab(Place::Last),
+            side: None,
+            share: 0.5,
+            title: "New Page".into(),
+            agents: Vec::new(),
+            recording: false,
+            used: 0,
+        });
+        self.dock(number, dock);
         key
     }
 
-    pub fn host(&self, id: u32) -> u32 {
-        let root = self.root(id);
-        self.anchor(root).unwrap_or(root)
+    /// Takes a page that closed away: where it was, and its workspace.
+    pub fn close(&mut self, number: u32) -> Option<(Dock, Option<String>, u32)> {
+        let at = self.pages.iter().position(|p| p.number == number)?;
+        let page = self.pages.remove(at);
+        if self.active == Some(number) {
+            self.active = None;
+        }
+        // A tab that came right after it comes where it was.
+        for other in &mut self.pages {
+            if other.dock == Dock::Tab(Place::After(page.key)) {
+                other.dock = match page.dock {
+                    Dock::Tab(place) => Dock::Tab(place),
+                    Dock::Beside(terminal) => Dock::Tab(Place::After(terminal)),
+                };
+            }
+        }
+        Some((page.dock, page.workspace, page.opener))
     }
 
-    pub fn tab(&self, id: u32) -> bool {
-        self.anchor(self.root(id)).is_some()
+    /// Puts a page where it goes. Beside a Terminal another page stood at
+    /// comes away to a tab right after it.
+    pub fn dock(&mut self, number: u32, dock: Dock) {
+        let Some(key) = self.key(number) else { return };
+        if let Dock::Beside(terminal) = dock {
+            for other in self.pages.iter_mut().filter(|p| p.key != key && p.dock == dock) {
+                other.dock = Dock::Tab(Place::After(terminal));
+            }
+        }
+        // What came right after its tab stays where it is.
+        if let Some(Dock::Tab(place)) = self.get(number).map(|p| p.dock) {
+            for other in self.pages.iter_mut().filter(|p| p.dock == Dock::Tab(Place::After(key))) {
+                other.dock = Dock::Tab(place);
+            }
+        }
+        if let Some(page) = self.get_mut(number) {
+            if page.dock != dock {
+                page.share = 0.5;
+            }
+            page.dock = dock;
+        }
     }
 
-    pub fn needs_browser_focus(&self, id: u32) -> bool {
-        self.tab(id) || self.panes.iter().any(|p| p.anchor == id && p.zoom)
+    pub fn set_side(&mut self, number: u32, side: Option<Side>) {
+        if let Some(page) = self.get_mut(number) {
+            page.side = side;
+        }
     }
 
-    pub fn visible(&self, id: u32) -> bool {
-        self.panes.iter().any(|p| p.anchor == id && p.visible)
+    pub fn key(&self, number: u32) -> Option<u32> {
+        self.get(number).map(|p| p.key)
     }
 
-    pub fn header_at(&self, x: f64, y: f64, scale: f64) -> Option<u32> {
-        self.slots.iter().rev().find(|s| s.header(scale).contains(x, y)).and_then(|s| self.key(s.id))
+    /// The page whose row key this is.
+    pub fn page(&self, key: u32) -> Option<u32> {
+        self.by_key(key).map(|p| p.number)
     }
 
+    pub fn title(&self, key: u32) -> Option<&str> {
+        self.by_key(key).map(|p| p.title.as_str())
+    }
+
+    pub fn set_title(&mut self, number: u32, title: &str) {
+        if let Some(page) = self.get_mut(number) {
+            page.title = clean(title);
+        }
+    }
+
+    /// Who works with a page now, and whether it is recorded: whether that
+    /// changed.
+    pub fn set_activity(&mut self, number: u32, agents: Vec<u32>, recording: bool) -> bool {
+        let Some(page) = self.get_mut(number) else { return false };
+        let changed = page.agents != agents || page.recording != recording;
+        (page.agents, page.recording) = (agents, recording);
+        changed
+    }
+
+    /// The Terminals of the agents that work with a page now.
+    pub fn agents(&self, key: u32) -> &[u32] {
+        self.by_key(key).map_or(&[], |p| p.agents.as_slice())
+    }
+
+    pub fn recording(&self, key: u32) -> bool {
+        self.by_key(key).is_some_and(|p| p.recording)
+    }
+
+    pub fn opener(&self, key: u32) -> Option<u32> {
+        self.by_key(key).map(|p| p.opener)
+    }
+
+    pub fn workspace(&self, key: u32) -> Option<&str> {
+        self.by_key(key).and_then(|p| p.workspace.as_deref())
+    }
+
+    /// Learns the workspaces of pages opened before they were known.
+    pub fn settle(&mut self, workspace: impl Fn(u32) -> Option<String>) {
+        for page in self.pages.iter_mut().filter(|p| p.workspace.is_none()) {
+            page.workspace = workspace(page.opener);
+        }
+    }
+
+    pub fn dock_of(&self, key: u32) -> Option<Dock> {
+        self.by_key(key).map(|p| p.dock)
+    }
+
+    /// The Terminal a page stands beside.
+    pub fn host(&self, key: u32) -> Option<u32> {
+        match self.dock_of(key)? {
+            Dock::Beside(terminal) => Some(terminal),
+            Dock::Tab(_) => None,
+        }
+    }
+
+    /// The page standing beside a Terminal, by its row key.
+    pub fn beside(&self, terminal: u32) -> Option<u32> {
+        self.pages.iter().find(|p| p.dock == Dock::Beside(terminal)).map(|p| p.key)
+    }
+
+    /// The selected page's row key.
+    pub fn selection(&self) -> Option<u32> {
+        self.active.and_then(|number| self.key(number))
+    }
+
+    /// Brings a page in front.
+    pub fn show(&mut self, number: u32) {
+        self.clock += 1;
+        let clock = self.clock;
+        if let Some(page) = self.get_mut(number) {
+            page.used = clock;
+            self.active = Some(number);
+        }
+    }
+
+    /// The page used last of those `keep` keeps, by its row key.
+    pub fn last_used(&self, keep: impl Fn(u32) -> bool) -> Option<u32> {
+        self.pages.iter().filter(|p| keep(p.key)).max_by_key(|p| (p.used, p.number)).map(|p| p.key)
+    }
+
+    /// Every page's row key.
+    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pages.iter().map(|p| p.key)
+    }
+
+    /// The pages that stand beside Terminals of a Split, each next to its own.
     pub fn in_order(&self, ids: &mut Vec<u32>) {
-        for p in self.panes.iter().filter(|p| p.visible) {
-            if !ids.contains(&p.key)
-                && let Dock::Beside(parent) = p.dock
-                && let Some(i) = ids.iter().position(|&id| id == parent)
+        for p in &self.pages {
+            if let Dock::Beside(terminal) = p.dock
+                && !ids.contains(&p.key)
+                && let Some(i) = ids.iter().position(|&id| id == terminal)
             {
-                let before = matches!(p.side, Some(Side::Left | Side::Up));
-                ids.insert(if before { i } else { i + 1 }, p.key);
+                ids.insert(if matches!(p.side, Some(Side::Left | Side::Up)) { i } else { i + 1 }, p.key);
             }
         }
     }
 
-    pub fn tabs(&self) -> impl Iterator<Item = (usize, u32)> {
-        self.panes.iter().filter_map(|p| match p.dock {
-            Dock::Tab(at) if p.visible => Some((at, p.key)),
-            _ => None,
+    /// The pages that are tabs of their own, and where.
+    pub fn tabs(&self) -> impl Iterator<Item = (Place, u32)> + '_ {
+        self.pages.iter().filter_map(|p| match p.dock {
+            Dock::Tab(place) => Some((place, p.key)),
+            Dock::Beside(_) => None,
         })
     }
 
-    fn lift(&mut self, id: u32) -> Option<Pane> {
-        let i = self.panes.iter().position(|p| p.anchor == id)?;
-        let pane = self.panes.remove(i);
-        let mut target = pane.dock;
-        for child in &mut self.panes {
-            if child.dock == Dock::Beside(pane.key) {
-                child.dock = target;
-                if matches!(target, Dock::Tab(_)) {
-                    target = Dock::Beside(child.key);
-                }
-            }
-        }
-        Some(pane)
-    }
-
-    pub fn beside(&mut self, id: u32, target: u32, side: Side) {
-        if self.key(id) == Some(target) {
-            return;
-        }
-        if let Some(mut pane) = self.lift(id) {
-            pane.dock = Dock::Beside(target);
-            pane.side = Some(side);
-            pane.share = 0.5;
-            pane.zoom = false;
-            pane.visible = true;
-            self.panes.push(pane);
-        }
-    }
-
-    pub fn detach(&mut self, id: u32, at: usize) {
-        if let Some(mut pane) = self.lift(id) {
-            pane.dock = Dock::Tab(at);
-            pane.visible = true;
-            pane.zoom = false;
-            self.panes.push(pane);
-        }
-    }
-
-    /// Moving a Terminal alone leaves its browsers in the source group.
-    pub fn leave_behind(&mut self, id: u32, other: Option<u32>, at: usize) -> bool {
-        let mut target = other.map_or(Dock::Tab(at), Dock::Beside);
-        let mut moved = false;
-        for pane in &mut self.panes {
-            if pane.visible && pane.dock == Dock::Beside(id) {
-                pane.dock = target;
-                pane.zoom = false;
-                moved = true;
-                if other.is_none() {
-                    target = Dock::Beside(pane.key);
-                }
-            }
-        }
-        moved
-    }
-
-    pub fn select_terminal(&mut self, id: u32) {
-        self.active = None;
-        for p in &mut self.panes {
-            if p.dock == Dock::Beside(id) {
-                p.zoom = false;
-            }
-        }
-    }
-
-    // Matched by the pane actions in browser/Page.h.
-    pub fn action(&mut self, id: u32, action: u32) {
-        if matches!(action, 2 | 3) && self.active == Some(id) {
-            self.active = None;
-        }
-        if action == 3 {
-            self.lift(id);
-            return;
-        }
-        if action == 2 {
-            if let Some(mut p) = self.lift(id) {
-                p.visible = false;
-                self.panes.push(p);
-            }
-            return;
-        }
-        if action == 1 {
-            self.register(id, |key| key == id);
-        }
-        if (4..=9).contains(&action) && self.key(id) == Some(self.root(id)) {
-            self.beside(id, id, Side::Right);
-            if action == 4 {
-                return;
-            }
-        }
-        let current = self.slots.iter().find(|slot| slot.id == id).map(|s| s.side);
-        let Some(pane) = self.panes.iter_mut().find(|p| p.anchor == id) else {
-            return;
-        };
-        match action {
-            1 => pane.visible = true,
-            4 => {
-                if pane.side.is_none() {
-                    pane.side = current;
-                }
-                pane.zoom = !pane.zoom;
-            }
-            5..=8 => {
-                pane.side = Some([Side::Left, Side::Right, Side::Up, Side::Down][(action - 5) as usize]);
-                pane.zoom = false;
-            }
-            9 => {
-                pane.side = None;
-                pane.zoom = false;
-                pane.share = 0.5;
-            }
-            _ => {}
-        }
-    }
-
-    pub fn retain(&mut self, keep: impl Fn(u32) -> bool) {
-        let mut i = 0;
-        while i < self.panes.len() {
-            let (id, key) = (self.panes[i].anchor, self.panes[i].key);
-            if !keep(id) {
-                self.action(id, 3);
-                self.retired.push(id);
-                continue;
-            }
-            if keep(key) {
-                let new = self.free_key(&keep);
-                self.panes[i].key = new;
-                for p in &mut self.panes {
-                    if p.dock == Dock::Beside(key) {
-                        p.dock = Dock::Beside(new);
+    /// The Terminals still there: a page that stood beside one that went
+    /// becomes a tab, and a row key a Terminal took moves on.
+    pub fn retain(&mut self, there: impl Fn(u32) -> bool) {
+        for i in 0..self.pages.len() {
+            let key = self.pages[i].key;
+            if there(key) {
+                let new = self.free_key(&there);
+                self.pages[i].key = new;
+                for p in &mut self.pages {
+                    if p.dock == Dock::Tab(Place::After(key)) {
+                        p.dock = Dock::Tab(Place::After(new));
                     }
                 }
             }
-            if let Dock::Beside(target) = self.panes[i].dock
-                && !keep(target)
-                && self.anchor(target).is_none()
+            if let Dock::Beside(terminal) = self.pages[i].dock
+                && !there(terminal)
             {
-                self.panes[i].dock = Dock::Beside(id);
+                self.pages[i].dock = Dock::Tab(Place::Last);
             }
-            i += 1;
         }
     }
 
-    pub fn nudge(&mut self, id: u32, side: Side) -> bool {
+    pub fn nudge(&mut self, number: u32, side: Side) -> bool {
         let across = matches!(side, Side::Left | Side::Right);
-        let Some(slot) = self.slots.iter().find(|s| s.id == id && !s.zoom && s.across() == across) else {
+        let Some(slot) = self.slots.iter().find(|s| s.page == number && !s.zoom && s.line > 0 && s.across() == across) else {
             return false;
         };
         let d = slot.divider;
         let share = slot.share(f64::from(d.x) + f64::from(d.width) / 2.0, f64::from(d.y) + f64::from(d.height) / 2.0);
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.anchor == id) {
-            pane.share = (share + if side == slot.side { -0.05 } else { 0.05 }).clamp(0.1, 0.9);
+        let side_now = slot.side;
+        if let Some(page) = self.get_mut(number) {
+            page.share = (share + if side == side_now { -0.05 } else { 0.05 }).clamp(0.1, 0.9);
         }
         true
     }
 
     pub fn resize(&mut self, slot: Slot, point: Option<(f64, f64)>) {
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.anchor == slot.id) {
-            pane.share = point.map_or(0.5, |(x, y)| slot.share(x, y).clamp(0.1, 0.9));
+        if let Some(page) = self.get_mut(slot.page) {
+            page.share = point.map_or(0.5, |(x, y)| slot.share(x, y).clamp(0.1, 0.9));
         }
     }
 
-    pub fn split(&mut self, id: u32, part: &mut Rect, scale: f64, gap: i32) {
-        Self::branch(&self.panes, &mut self.slots, id, part, scale, gap);
-    }
-
-    pub fn standalone(&mut self, area: Rect, scale: f64, gap: i32) -> bool {
-        let Some(active) = self.active else { return false };
-        if let Some(pane) = self.panes.iter().find(|p| p.anchor == active && p.zoom) {
-            self.slots.push(Slot {
-                id: active,
-                side: pane.side.unwrap_or(Side::Right),
-                frame: area,
-                parent: area,
-                divider: Rect::default(),
-                zoom: true,
-                standalone: false,
-            });
-            return true;
-        }
-        let root = self.root(active);
-        let Some(id) = self.anchor(root) else { return false };
-        let mut frame = area;
-        self.split(root, &mut frame, scale, gap);
-        self.slots.push(Slot { id, frame, parent: area, divider: Rect::default(), side: Side::Right, zoom: true, standalone: true });
-        true
-    }
-
-    fn branch(panes: &[Pane], slots: &mut Vec<Slot>, key: u32, part: &mut Rect, scale: f64, gap: i32) {
-        for (i, p) in panes.iter().enumerate() {
-            if p.visible && p.dock == Dock::Beside(key) {
-                let mut slot = Self::cut(p, part, scale, gap);
-                Self::branch(&panes[i + 1..], slots, p.key, &mut slot.frame, scale, gap);
-                slots.push(slot);
-            }
+    /// A page that is a tab, in front: it takes all of the area.
+    pub fn alone(&mut self, number: u32, area: Rect) {
+        if let Some(key) = self.key(number) {
+            self.slots.push(Slot { page: number, key, side: Side::Right, frame: area, line: 0, divider: Rect::default(), zoom: false, corners: 0, parent: area });
         }
     }
 
-    fn cut(pane: &Pane, part: &mut Rect, scale: f64, gap: i32) -> Slot {
-        let id = pane.anchor;
-        let px = |n: f64| (n * scale).round() as i32;
-        let parent = *part;
-        let compact = matches!(pane.side, Some(Side::Left | Side::Right)) && parent.width < px(560.0) + gap;
-        let (web_width, terminal_width) = if compact { (px(180.0), px(120.0)) } else { (px(340.0), px(220.0)) };
-        let can_row = parent.width >= web_width + terminal_width + gap;
-        let short = matches!(pane.side, Some(Side::Up | Side::Down)) && parent.height < px(328.0) + gap;
-        let (web_height, terminal_height) = if short { (px(126.0), px(80.0)) } else { (px(208.0), px(120.0)) };
-        let can_stack = parent.height >= web_height + terminal_height + gap;
-        let side = match pane.side {
-            Some(side @ (Side::Left | Side::Right)) if can_row => side,
-            Some(side @ (Side::Up | Side::Down)) if can_stack => side,
-            _ if can_row && (parent.width >= px(760.0) || !can_stack) => Side::Right,
-            _ => Side::Down,
-        };
-        let mut slot = Slot { id, side, frame: parent, divider: Rect::default(), parent, zoom: !(can_row || can_stack), standalone: false };
-        // On a very small split keep the original Terminal size behind
-        // the browser. Hiding or zooming it never makes the PTY 1x1.
-        if !slot.zoom {
-            let (start, size, min_web, min_term) = if slot.across() {
-                (parent.x, parent.width, web_width, terminal_width)
-            } else {
-                (parent.y, parent.height, web_height, terminal_height)
-            };
-            let room = size - gap;
-            let web = ((f64::from(room) * pane.share).round() as i32).clamp(min_web, room - min_term);
-            let term = room - web;
-            let (a, b, d) = if matches!(side, Side::Left | Side::Up) {
-                (start, start + web + gap, start + web)
-            } else {
-                (start + term + gap, start, start + term)
-            };
-            let across = slot.across();
-            let slice = |pos, length| {
-                if across { Rect { x: pos, width: length, ..parent } } else { Rect { y: pos, height: length, ..parent } }
-            };
-            *part = slice(b, term);
-            slot.frame = slice(a, web);
-            slot.divider = slice(d, gap);
+    /// Rounds the pages that reach the bottom corners of `area`.
+    pub fn round(&mut self, area: Rect) {
+        let bottom = area.y + area.height;
+        for slot in &mut self.slots {
+            let r = slot.page_rect();
+            let low = r.y + r.height == bottom;
+            slot.corners = u8::from(low && r.x == area.x) | (u8::from(low && r.x + r.width == area.x + area.width) << 1);
         }
-        slot
+    }
+
+    /// Takes the room of the page beside Terminal `id` out of its part.
+    pub fn split(&mut self, id: u32, part: &mut Rect, scale: f64, gap: i32, line: i32) {
+        if let Some(page) = self.pages.iter().find(|p| p.dock == Dock::Beside(id)) {
+            let slot = cut(page, part, scale, gap, line);
+            self.slots.push(slot);
+        }
     }
 
     // No messages, string formatting or allocations on ordinary keystrokes.
@@ -463,39 +413,24 @@ impl Browsers {
             let _ = view.browser(if dragging { "drag-on" } else { "drag-off" });
             self.dragging = dragging;
         }
-        for id in self.retired.drain(..) {
-            let _ = view.browser(&format!("forget {id}"));
-        }
         let slots = if covered { &[][..] } else { &self.slots };
         if self.sent == slots && (slots.is_empty() || self.scale == scale) {
             return;
         }
         let mut layout = String::from("layout");
         for slot in slots {
-            let Rect { x, y, width, height } = slot.frame;
+            let Rect { x, y, width, height } = slot.page_rect();
             let pt = |n| (f64::from(n) / scale).round() as i32;
-            let _ = write!(
-                layout,
-                " {},{},{},{},{},{},{},{},{}",
-                slot.id,
-                pt(x),
-                pt(y),
-                pt(x + width) - pt(x),
-                pt(y + height) - pt(y),
-                slot.side as u32,
-                u8::from(slot.zoom),
-                u8::from(slot.standalone),
-                slot.strip_points(scale)
-            );
+            let _ = write!(layout, " {},{},{},{},{},{}", slot.page, pt(x), pt(y), pt(x + width) - pt(x), pt(y + height) - pt(y), slot.corners);
         }
         if view.browser(&layout).is_ok() {
-            // An overlay or a different row can detach the key window.
-            // Restore keyboard input only for a selected browser.
+            // An overlay or another workspace can take the keys away.
+            // Give them back to the page in front.
             if self.sent.is_empty()
-                && let Some(id) = self.active
-                && slots.iter().any(|s| s.id == id)
+                && let Some(number) = self.active
+                && slots.iter().any(|s| s.page == number)
             {
-                let _ = view.browser(&format!("focus {id}"));
+                let _ = view.browser(&format!("focus {number}"));
             }
             self.sent.clear();
             self.sent.extend_from_slice(slots);
@@ -504,67 +439,142 @@ impl Browsers {
     }
 }
 
+/// Cuts a page's room out of the part of the Terminal it stands beside: on
+/// its side if both fit, across the other way if not, or over all of it.
+fn cut(page: &Page, part: &mut Rect, scale: f64, gap: i32, line: i32) -> Slot {
+    let px = |n: f64| (n * scale).round() as i32;
+    let parent = *part;
+    let compact = matches!(page.side, Some(Side::Left | Side::Right)) && parent.width < px(560.0) + gap;
+    let (web_width, terminal_width) = if compact { (px(180.0), px(120.0)) } else { (px(340.0), px(220.0)) };
+    let can_row = parent.width >= web_width + terminal_width + gap;
+    let short = matches!(page.side, Some(Side::Up | Side::Down)) && parent.height < px(328.0) + gap;
+    let (web_height, terminal_height) = if short { (px(126.0), px(80.0)) } else { (px(208.0), px(120.0)) };
+    let can_stack = parent.height >= web_height + terminal_height + gap;
+    let side = match page.side {
+        Some(side @ (Side::Left | Side::Right)) if can_row => side,
+        Some(side @ (Side::Up | Side::Down)) if can_stack => side,
+        _ if can_row && (parent.width >= px(760.0) || !can_stack) => Side::Right,
+        _ => Side::Down,
+    };
+    let mut slot = Slot { page: page.number, key: page.key, side, frame: parent, line, divider: Rect::default(), parent, zoom: !(can_row || can_stack), corners: 0 };
+    // On a very small split keep the Terminal its size behind the page:
+    // a PTY is never made one cell wide.
+    if !slot.zoom {
+        let (start, size, min_web, min_term) = if slot.across() {
+            (parent.x, parent.width, web_width, terminal_width)
+        } else {
+            (parent.y, parent.height, web_height, terminal_height)
+        };
+        let room = size - gap;
+        let web = ((f64::from(room) * page.share).round() as i32).clamp(min_web, (room - min_term).max(min_web));
+        let term = room - web;
+        let (a, b, d) = if matches!(side, Side::Left | Side::Up) {
+            (start, start + web + gap, start + web)
+        } else {
+            (start + term + gap, start, start + term)
+        };
+        let across = slot.across();
+        let slice = |pos, length| {
+            if across { Rect { x: pos, width: length, ..parent } } else { Rect { y: pos, height: length, ..parent } }
+        };
+        *part = slice(b, term);
+        slot.frame = slice(a, web);
+        slot.divider = slice(d, gap);
+    }
+    slot
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn reparenting_browser_groups_cannot_create_cycles_or_change_ownership() {
-        let mut panes = Browsers::default();
-        for id in 1..=3 {
-            panes.action(id, 1);
-        }
-        let first = panes.key(1).unwrap();
-        let second = panes.key(2).unwrap();
-        let third = panes.key(3).unwrap();
-        panes.beside(2, first, Side::Down);
-        panes.beside(3, second, Side::Right);
-        panes.beside(1, third, Side::Left);
-        let mut order = vec![1];
-        panes.in_order(&mut order);
-        assert_eq!(order, [1, second, first, third]);
-        let mut area = Rect { x: 0, y: 0, width: 2400, height: 1200 };
-        let total = area.width * area.height;
-        panes.split(1, &mut area, 1.0, 8);
-        assert_eq!(panes.slots.len(), 3);
-        let area_of = |r: Rect| r.width * r.height;
-        let used = panes.slots.iter().map(|s| area_of(s.frame) + area_of(s.divider)).sum::<i32>();
-        assert_eq!(area_of(area) + used, total);
-        panes.action(2, 3);
-        assert_eq!(panes.host(3), 1);
-        assert_eq!(panes.anchor(first), Some(1));
-        assert_eq!(panes.anchor(third), Some(3));
-    }
-
-    #[test]
-    fn even_a_core_id_at_the_top_of_the_range_cannot_alias_a_browser_row() {
-        let mut panes = Browsers::default();
-        panes.register(6, |id| id == u32::MAX);
-        panes.action(6, 1);
-        let key = panes.key(6).unwrap();
-        assert_ne!(key, u32::MAX);
-        panes.action(7, 1);
-        panes.beside(7, key, Side::Left);
-        panes.retain(|id| [6, 7, key, u32::MAX].contains(&id));
-        assert_eq!(panes.anchor(key), None);
-        assert_eq!(panes.host(7), 6);
-        panes.set_title(6, "\u{202e}\nDocs\t");
-        assert_eq!(panes.title(panes.key(6).unwrap()), Some("Docs"));
-    }
-
-    #[test]
-    fn split_clamps_and_preserves_owner_bounds_on_every_edge() {
+    fn pages(numbers: &[u32]) -> Browsers {
         let mut browsers = Browsers::default();
-        browsers.action(1, 1);
-        for action in 5..=8 {
-            browsers.action(1, action);
+        for &n in numbers {
+            browsers.open(n, 1, Some("orbit".into()), Dock::Tab(Place::Last), |_| false);
+        }
+        browsers
+    }
+
+    #[test]
+    fn a_page_is_a_tab_of_its_own_with_a_row_key_no_terminal_has() {
+        let mut browsers = Browsers::default();
+        let key = browsers.open(700, 3, None, Dock::Tab(Place::Last), |id| id == u32::MAX);
+        assert_ne!(key, u32::MAX);
+        assert_eq!((browsers.page(key), browsers.key(700)), (Some(700), Some(key)));
+        assert_eq!(browsers.tabs().collect::<Vec<_>>(), [(Place::Last, key)]);
+        // Told again, it stays where it is.
+        assert_eq!(browsers.open(700, 9, None, Dock::Beside(9), |_| false), key);
+        assert_eq!(browsers.host(key), None);
+        browsers.set_title(700, "\u{202e}\nDocs\t");
+        assert_eq!(browsers.title(key), Some("Docs"));
+        browsers.set_title(700, "  ");
+        assert_eq!(browsers.title(key), Some("New Page"));
+    }
+
+    #[test]
+    fn one_page_stands_beside_a_terminal_and_the_one_before_becomes_the_tab_after_it() {
+        let mut browsers = pages(&[10, 11]);
+        let (first, second) = (browsers.key(10).unwrap(), browsers.key(11).unwrap());
+        browsers.dock(10, Dock::Beside(4));
+        assert_eq!((browsers.beside(4), browsers.host(first)), (Some(first), Some(4)));
+        browsers.dock(11, Dock::Beside(4));
+        assert_eq!(browsers.beside(4), Some(second));
+        assert_eq!(browsers.dock_of(first), Some(Dock::Tab(Place::After(4))));
+        let mut split = vec![3, 4];
+        browsers.in_order(&mut split);
+        assert_eq!(split, [3, 4, second]);
+        browsers.set_side(11, Some(Side::Left));
+        let mut split = vec![3, 4];
+        browsers.in_order(&mut split);
+        assert_eq!(split, [3, second, 4]);
+    }
+
+    #[test]
+    fn a_page_outlives_the_terminal_it_stood_beside_and_a_tab_after_a_closed_one_keeps_its_place() {
+        let mut browsers = pages(&[10, 11, 12]);
+        let (first, second, third) = (browsers.key(10).unwrap(), browsers.key(11).unwrap(), browsers.key(12).unwrap());
+        browsers.dock(10, Dock::Beside(4));
+        browsers.dock(11, Dock::Tab(Place::After(first)));
+        browsers.dock(12, Dock::Tab(Place::After(second)));
+        browsers.retain(|id| [1, 2, 3].contains(&id));
+        assert_eq!(browsers.dock_of(first), Some(Dock::Tab(Place::Last)));
+        browsers.show(11);
+        assert_eq!(browsers.close(11), Some((Dock::Tab(Place::After(first)), Some("orbit".into()), 1)));
+        assert_eq!(browsers.active, None);
+        assert_eq!(browsers.dock_of(third), Some(Dock::Tab(Place::After(first))));
+        // A Core number that reaches a row key moves the key on.
+        browsers.retain(|id| id == first || id == 4);
+        let moved = browsers.key(10).unwrap();
+        assert_ne!(moved, first);
+        assert_eq!(browsers.dock_of(third), Some(Dock::Tab(Place::After(moved))));
+    }
+
+    #[test]
+    fn the_page_used_last_is_found_among_those_asked_for() {
+        let mut browsers = pages(&[10, 11, 12]);
+        browsers.show(12);
+        browsers.show(10);
+        let twelve = browsers.key(12).unwrap();
+        assert_eq!(browsers.last_used(|_| true), browsers.key(10));
+        assert_eq!(browsers.last_used(|key| key == twelve || browsers.key(11) == Some(key)), Some(twelve));
+        assert_eq!(browsers.last_used(|_| false), None);
+    }
+
+    #[test]
+    fn beside_a_terminal_both_keep_their_least_on_every_side() {
+        let mut browsers = pages(&[10]);
+        browsers.dock(10, Dock::Beside(1));
+        for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
+            browsers.set_side(10, Some(side));
             for share in [-1.0, 0.5, 2.0] {
                 let mut term = Rect { x: 400, y: 655, width: 1801, height: 1207 };
                 let full = term;
                 browsers.slots.clear();
-                browsers.panes[0].share = share;
-                browsers.split(1, &mut term, 2.0, 16);
+                browsers.pages[0].share = share;
+                browsers.split(1, &mut term, 2.0, 16, 52);
                 let slot = browsers.slots[0];
+                assert_eq!(slot.side, side);
                 let (web, d) = (slot.frame, slot.divider);
                 let area = |r: Rect| r.width * r.height;
                 assert_eq!(area(term) + area(web) + area(d), area(full));
@@ -573,24 +583,35 @@ mod tests {
                 assert!(!overlap(term, web) && !overlap(d, term) && !overlap(d, web));
                 let ratio = slot.share(f64::from(d.x + d.width / 2), f64::from(d.y + d.height / 2));
                 assert!((ratio - f64::from(area(web)) / f64::from(area(web) + area(term))).abs() < 0.001);
+                assert_eq!(slot.page_rect(), Rect { y: web.y + 52, height: web.height - 52, ..web });
             }
         }
     }
 
     #[test]
-    fn narrow_cards_stack_and_background_tabs_do_not_take_space() {
-        let mut browsers = Browsers::default();
-        browsers.action(4, 1);
-        let mut r = Rect { width: 650, height: 670, ..Rect::default() };
-        browsers.split(2, &mut r, 1.0, 8);
+    fn a_narrow_part_stacks_the_page_and_a_tiny_one_lets_it_cover_the_terminal() {
+        let mut browsers = pages(&[10]);
+        browsers.dock(10, Dock::Beside(4));
+        let mut r = Rect { width: 300, height: 670, ..Rect::default() };
+        browsers.split(2, &mut r, 1.0, 8, 26);
         assert!(browsers.slots.is_empty());
-        browsers.split(4, &mut r, 1.0, 8);
+        browsers.split(4, &mut r, 1.0, 8, 26);
         assert_eq!(browsers.slots[0].side, Side::Down);
         assert_eq!(r.height, 331);
-        browsers.action(4, 2);
-        browsers.split(4, &mut r, 1.0, 8);
-        assert_eq!(browsers.slots.len(), 1);
-        browsers.retain(|_| false);
-        assert_eq!(browsers.retired, [4]);
+        // Not wide, it goes below; put on a side, it stays where both fit.
+        browsers.slots.clear();
+        let mut part = Rect { width: 650, height: 670, ..Rect::default() };
+        browsers.split(4, &mut part, 1.0, 8, 26);
+        assert_eq!(browsers.slots[0].side, Side::Down);
+        browsers.set_side(10, Some(Side::Right));
+        browsers.slots.clear();
+        let mut part = Rect { width: 650, height: 670, ..Rect::default() };
+        browsers.split(4, &mut part, 1.0, 8, 26);
+        assert_eq!((browsers.slots[0].side, part.width), (Side::Right, 302));
+        browsers.slots.clear();
+        let mut tiny = Rect { width: 200, height: 150, ..Rect::default() };
+        browsers.split(4, &mut tiny, 1.0, 8, 26);
+        assert!(browsers.slots[0].zoom && !browsers.slots[0].grabbed(1., 1., 1.));
+        assert_eq!(tiny, Rect { width: 200, height: 150, ..Rect::default() });
     }
 }

@@ -91,8 +91,10 @@ pub enum Command {
     SetUpAgents = 52,
     /// Go through the focused Terminal and select text from the keyboard.
     CopyMode = 53,
+    /// Go to the page used last in the workspace, or open one; from a page,
+    /// back to its Terminal. 56 switched between them before 0.17: never
+    /// used again.
     Browser = 55,
-    FocusBrowser = 56,
     Commands = 57,
     BrowserTab = 58,
     ReopenBrowser = 60,
@@ -110,7 +112,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 67] = [
+    const ALL: [Command; 66] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -165,7 +167,6 @@ impl Command {
         Command::SetUpAgents,
         Command::CopyMode,
         Command::Browser,
-        Command::FocusBrowser,
         Command::Commands,
         Command::BrowserTab,
         Command::ReopenBrowser,
@@ -180,15 +181,9 @@ impl Command {
         Command::NewWorkspace,
     ];
 
-    pub fn browser_action(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Browser => "toggle",
-            Self::FocusBrowser => "focus",
-            Self::BrowserTab => "new",
-            Self::ReopenBrowser => "reopen",
-            Self::MarkupBrowser => "annotate",
-            _ => return None,
-        })
+    /// Whether it is the browser's: there is none for a computer elsewhere.
+    pub fn browser(self) -> bool {
+        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser)
     }
 
     /// The command a menu item gives by its number.
@@ -221,7 +216,7 @@ impl Command {
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
-            CopyMode | Browser | FocusBrowser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            CopyMode | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -332,7 +327,6 @@ const APP_VIEW: Menu = view!(
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
-    Do("Switch Between Browser and Terminal", Command::FocusBrowser as isize, "b", COMMAND | OPTION),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),

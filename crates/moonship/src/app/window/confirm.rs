@@ -105,11 +105,6 @@ impl Viewer {
                 lines.push(line);
             }
         }
-        if ids.iter().any(|&id| bar.browsers.key(id).is_some()) {
-            lines.push((Tone::Plain, "Its browser pages close too, wherever they are.".into()));
-        } else if helpers.iter().any(|&helper| bar.browsers.key(helper).is_some()) {
-            lines.push((Tone::Plain, "The browser pages of its helpers close with them.".into()));
-        }
         let drafts: Vec<_> = self.chats.drafts().filter(|(computer, _)| computer.same(&self.connection)).map(|(_, terminal)| terminal).collect();
         if ids.iter().any(|id| drafts.contains(id)) {
             lines.push((Tone::Lost, "The reply you did not send is lost.".into()));

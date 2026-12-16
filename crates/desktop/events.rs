@@ -107,7 +107,7 @@ pub enum OptionKey {
 /// What the view tells its handler.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// A change requested by the native browser pane.
+    /// What the native browser tells of a page, by its number.
     Browser {
         id: u32,
         action: u32,

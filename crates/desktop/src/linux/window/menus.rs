@@ -82,7 +82,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Browser",
         &[
-            &["Browser", "Switch Between Browser and Terminal", "Mark Up Browser Screenshot…"],
+            &["Browser", "Mark Up Browser Screenshot…"],
             &["New Browser Page", "Reopen Closed Browser Page", "Open Development Server…"],
         ],
     ),
@@ -1047,7 +1047,6 @@ pub(super) mod sample {
                 Do("Changes", 67, "g", COMMAND | OPTION),
                 Separator,
                 Do("Browser", 55, "b", COMMAND | SHIFT),
-                Do("Switch Between Browser and Terminal", 56, "b", COMMAND | OPTION),
                 Do("New Browser Page", 58, "", 0),
                 Do("Reopen Closed Browser Page", 60, "t", COMMAND | SHIFT),
                 Do("Mark Up Browser Screenshot…", 61, "m", COMMAND | SHIFT),

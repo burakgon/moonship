@@ -815,6 +815,7 @@ impl Viewer {
             },
             Action::Start(name) => self.go_to_computer(view, name, Then::Start),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
+            Action::Open { computer, workspace, .. } if self.resume_page(view, &computer, &workspace) => {}
             Action::Open { computer, terminal: Some(id), .. } => {
                 if self.show_on(view, &computer, id) {
                     self.restore_workspace(view, id);
