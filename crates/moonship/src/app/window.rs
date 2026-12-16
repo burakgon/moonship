@@ -1372,6 +1372,11 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        // A field out of sight, as its tab can go behind the dots, would
+        // still take the keys: what is written by now is the name.
+        if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
+            self.keep_name(view);
+        }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }

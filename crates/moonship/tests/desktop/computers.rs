@@ -340,3 +340,42 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }
+
+#[test]
+fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    for host in [&pair.here, &pair.there] {
+        for _ in 3..=6 {
+            terminal_in(host, "Orbit", "Another shell");
+        }
+        host.ok(&["focus", "1"]);
+    }
+    let hide = |app: &mut App, name: &str| {
+        app.ask("resize 1280 800");
+        until(|| app.scene().contains("\npane 1 ") && app.scene().contains("\ntab 6 "));
+        app.right_click("tab 6");
+        app.choose("Rename…");
+        see(app, "\nrename card ");
+        app.ask(&format!("commit {name}"));
+        // Its tab goes behind the dots, and the field with it.
+        app.ask("resize 700 500");
+        until(|| !app.scene().contains("\nrename card ") && !app.scene().contains("\ntab 6 "));
+    };
+    let called = |app: &mut App, name: &str| {
+        app.ask("resize 1280 800");
+        until(|| app.scene().lines().any(|line| line.starts_with("tab 6 ") && line.ends_with(&format!(" {name}"))));
+    };
+    hide(&mut app, "Logs");
+    app.ask("commit for-the-shell");
+    until(|| pair.here.ok(&["read", "1"]).contains("for-the-shell"));
+    called(&mut app, "Logs");
+    // The Terminal of the same number on another computer keeps its own.
+    hide(&mut app, "Server");
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "over-there");
+    called(&mut app, "Another shell");
+    app.click("workspace local.Orbit");
+    see(&mut app, "active-computer local ");
+    called(&mut app, "Server");
+}
