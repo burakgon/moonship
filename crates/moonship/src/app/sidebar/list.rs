@@ -19,6 +19,17 @@ pub enum State {
 }
 
 impl State {
+    /// What it is looked for by, in the languages of those who do.
+    pub fn words(self) -> &'static str {
+        match self {
+            State::Quiet => "idle boşta",
+            State::Done => "done finished completed bitti tamamlandı",
+            State::Working => "working running çalışıyor",
+            State::Waiting => "waiting blocked attention question approval bekliyor soru onay",
+            State::Failed => "failed error hata başarısız",
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             State::Quiet => "quiet",
@@ -31,7 +42,7 @@ impl State {
 
     /// Its icon and ink: none for one that asks nothing. A state that was
     /// only guessed is drawn as quietly as the text beside it.
-    pub(super) fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
+    pub fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
         let status = &theme.chrome.status;
         let (icon, ink) = match self {
             State::Quiet => return None,
@@ -76,6 +87,20 @@ pub struct Entry {
     pub waiting: usize,
     /// It was asked for here and is not made yet.
     pub start: Option<u64>,
+}
+
+impl Entry {
+    pub fn aside(&self) -> &str {
+        &self.aside
+    }
+
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn guessed(&self) -> bool {
+        self.inferred
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +272,7 @@ fn first_line(text: &str) -> &str {
 }
 
 impl Bar {
-    pub(super) fn state(&self, id: u32) -> State {
+    pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
         match facts.attention_status() {
             "working" => State::Working,
@@ -376,12 +401,14 @@ impl Bar {
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = ws.main() || ws.name == ws.project;
         let leaving = self.leaving.contains(&ws.id);
+        // The folder a shell starts in is no project of that name.
+        let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
             terminal: if state == State::Quiet { last } else { speaks },
-            letters: letters(&ws.project),
+            letters: if home { "~".into() } else { letters(&ws.project) },
             hue,
-            name: if main { ws.project.clone() } else { ws.name.clone() },
+            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
             shared: if main { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),

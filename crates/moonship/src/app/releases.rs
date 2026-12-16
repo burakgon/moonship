@@ -98,14 +98,21 @@ pub(super) fn preview(version: Version, bytes: Option<Vec<u8>>) -> Preview {
     }
 }
 
+/// Whether this version came since the user was last told what is new. To
+/// whoever opens Moonship for the first time everything is.
 pub(super) fn unread() -> bool {
-    let Some(path) = restore::path() else {
-        return false;
-    };
-    std::fs::read_to_string(path.with_file_name("release-read"))
-        .ok()
-        .as_deref()
-        != Some(env!("CARGO_PKG_VERSION"))
+    last_read().is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
+}
+
+fn last_read() -> Option<String> {
+    std::fs::read_to_string(restore::path()?.with_file_name("release-read")).ok()
+}
+
+/// Remembers the version someone begins with.
+pub(super) fn begin() {
+    if last_read().is_none() {
+        mark_read();
+    }
 }
 
 pub(super) fn mark_read() {

@@ -11,7 +11,7 @@ use std::rc::Rc;
 const FIRST: isize = 1 << 18;
 const LAST: isize = (1 << 18) + 4095;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum Offer {
     Command(Command),
     List(Action),
@@ -49,6 +49,9 @@ enum Offer {
     Elsewhere(String, String),
     /// One that could not be made leaves the list.
     Dismiss(u64),
+    Preview(Rc<previews::Preview>, previews::Open),
+    /// Whether development servers are asked by HTTPS.
+    Secure(bool),
 }
 
 #[derive(Default)]
@@ -115,6 +118,20 @@ impl Viewer {
             Some(r) => view.pop_up_menu_at(menu.items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale),
             None => view.pop_up_menu(menu.items),
         }
+    }
+
+    pub(super) fn server_menu(&mut self, view: View, route: &Connection, server: crate::bridge::preview::Server, row: Rect) {
+        let mut menu = Menu::new();
+        let (preview, items) = self.preview_items(route, server);
+        for (how, title) in items {
+            if how == previews::Open::Stop {
+                menu.rule();
+            }
+            menu.add(title, Offer::Preview(preview.clone(), how));
+        }
+        menu.rule();
+        menu.choose("Use HTTPS", self.secure_previews, Offer::Secure(!self.secure_previews));
+        self.offer_at(view, menu, Some(row));
     }
 
     /// What a chip of the card for a new workspace offers.
@@ -426,6 +443,13 @@ impl Viewer {
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
+            Offer::Preview(preview, how) => {
+                if how != previews::Open::Stop {
+                    self.put_search_away(view);
+                }
+                self.open_preview(view, &preview, how);
+            }
+            Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));

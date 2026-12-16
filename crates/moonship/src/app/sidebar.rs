@@ -1045,12 +1045,6 @@ impl Bar {
         )
     }
 
-    pub fn folder_label(&self, id: u32) -> String {
-        self.works_in(id)
-            .map(|path| folder_name(path, &self.home))
-            .unwrap_or_default()
-    }
-
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
 
     pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
@@ -1523,13 +1517,24 @@ impl Bar {
         if let Some(icon) = self.state(id).icon(self.guessed(id), self.spin, theme) {
             return icon;
         }
+        let kind = self.kind(id);
+        (kind, if kind == Icon::Browser { c.secondary } else { c.tertiary })
+    }
+
+    /// What it is, whatever goes on in it.
+    pub fn kind(&self, id: u32) -> Icon {
         if self.browsers.anchor(id).is_some() {
-            (Icon::Browser, c.secondary)
+            Icon::Browser
         } else if self.agent(id).is_some() || self.conversation(id) {
-            (Icon::Agent, c.tertiary)
+            Icon::Agent
         } else {
-            (Icon::Prompt, c.tertiary)
+            Icon::Prompt
         }
+    }
+
+    /// The Terminal a Helper was opened from, or itself.
+    pub fn root(&self, id: u32) -> u32 {
+        self.sidebar.helpers.root(id)
     }
 
     pub fn conversation(&self, id: u32) -> bool {
@@ -1608,7 +1613,7 @@ impl Bar {
     }
 
     /// Whether an Agent's Status was guessed, not reported.
-    fn guessed(&self, id: u32) -> bool {
+    pub fn guessed(&self, id: u32) -> bool {
         self.agent(id).is_some_and(|facts| facts.inferred)
     }
 
@@ -1838,15 +1843,6 @@ fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let ring = Rect { x: card.x - edge, y: card.y - edge, width: card.width + 2 * edge, height: card.height + 2 * edge };
     marks.push(filled(ring, size::RADIUS + 0.5, scale, theme.chrome.edge));
     marks.push(filled(card, size::RADIUS, scale, tint(theme.background, 255)));
-}
-
-/// What a row calls a folder: the last part of its path, as a shell's
-/// prompt does; the home folder `~`.
-fn folder_name(folder: &str, home: &str) -> String {
-    if folder == home {
-        return "~".into();
-    }
-    folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").into()
 }
 
 /// The innermost row (`across`) or column holding Terminal `id` in `node`:

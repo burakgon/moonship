@@ -19,6 +19,7 @@ mod documents;
 mod explorer;
 mod projects;
 mod starting;
+mod finding;
 mod upkeep;
 mod confirm;
 mod quit;
@@ -44,7 +45,6 @@ use desktop::notify::{self, Auth};
 
 use super::alerts::{self, Alert, Alerts};
 use super::find_bar::FindBar;
-use super::switcher::{Card, Switcher};
 use super::naming::{Field, Named, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
 use super::trail::Trail;
@@ -275,6 +275,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
     }
     let told = sidebar::Shared::default();
+    super::releases::begin();
     let mut bar = Bar::new(told.clone());
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
@@ -459,7 +460,9 @@ fn open(
         upkeep: Default::default(),
         confirmation: None,
         notes: None,
-        switching: None,
+        finding: None,
+        linked: None,
+        secure_previews: false,
         renaming: None,
         trail: Trail::default(),
         context: None,
@@ -1049,9 +1052,10 @@ struct Viewer {
     upkeep: upkeep::Upkeep,
     confirmation: Option<confirm::Asked>,
     notes: Option<notes::Panel>,
-    /// The switcher, while it shows: ⌘P's card, to choose a Terminal by
-    /// typing.
-    switching: Option<Switcher>,
+    /// Search, while it shows.
+    finding: Option<super::finder::Finder>,
+    linked: Option<previews::Link>,
+    secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
     renaming: Option<Prompt>,
     /// The Terminals keys went to, for Navigate Back and Forward.
@@ -1293,7 +1297,7 @@ impl Viewer {
                 let id = changes.id;
                 // Keep the source review until the file has actually opened.
                 // Cancelling a delayed read must not fall through to a shell.
-                self.open_file(view, id, Some((path, line)));
+                self.open_file(view, id, path, line);
             }
             Outcome::Ask(text) => {
                 let (id, notes) = (changes.id, changes.origin());
@@ -1320,7 +1324,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) {
@@ -1435,14 +1439,10 @@ impl Viewer {
         }
         if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
         if self.connection.stale() {
-            // A lost connection must not trap an open preview or block
-            // stopping a port, nor keep the user here: Search and the keys
-            // for the list's rows lead to other computers.
-            let searching = self.switching.is_some();
-            let passes = |c: Command| c.without_computer() || searching && matches!(c, Command::SelectAll | Command::CloseTerminal);
+            // A lost connection must not keep the user here: Search and the
+            // keys for the list's rows lead to other computers.
             match &event {
-                Event::Command(n) if !Command::numbered(*n).is_some_and(passes) => return,
-                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_) if searching => {}
+                Event::Command(n) if !Command::numbered(*n).is_some_and(Command::without_computer) => return,
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
@@ -1587,7 +1587,6 @@ impl Viewer {
                 // of the switcher or the card that names a Terminal.
                 Some(Command::Settings) => {
                     self.put_away_hook(view);
-                    self.switching = None;
                     self.renaming = None;
                     self.toggle_settings(view);
                 }
@@ -1604,13 +1603,6 @@ impl Viewer {
                     renaming.select_all();
                     view.request_frame();
                 }
-                Some(Command::SelectAll) if let Some(switcher) = &mut self.switching => {
-                    switcher.edit(|text| {
-                        text.select_all();
-                        false
-                    });
-                    view.request_frame();
-                }
                 Some(Command::SelectAll)
                     if self.screen.is_none() && self.hooking.is_none()
                         && let Some(text) = self.panes.get_mut(self.focused).and_then(Pane::sought) =>
@@ -1621,8 +1613,6 @@ impl Viewer {
                 Some(command) => {
                     // Every other command puts the cards away: the one
                     // that asks, and the one the user opened.
-                    let switching = self.switching.is_some();
-                    let palette = self.switching.as_ref().is_some_and(|s| s.commands);
                     let in_front = self.put_away_cards(view);
                     match command {
                         // Close Terminal closes what is in front, as ⌘W
@@ -1653,11 +1643,6 @@ impl Viewer {
                                 view.request_frame();
                             }
                         }
-                        Command::OpenFile => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.open_file(view, id, None);
-                            }
-                        }
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::Review => {
@@ -1665,28 +1650,14 @@ impl Viewer {
                                 self.open_changes(view, id);
                             }
                         }
-                        Command::DevelopmentServers => self.show_servers(view),
+                        Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::Computers => {
                             self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
                             self.pressed = None;
                             view.request_frame();
                         }
-                        Command::Commands => {
-                            if palette {
-                                self.switch_to(view,None);
-                            } else if self.bar.is_some() {
-                                self.switching=Some(Switcher::commands());
-                            }
-                            view.request_frame();
-                        }
-                        Command::GoToTerminal => {
-                            if switching && !palette {
-                                self.switch_to(view,None);
-                            } else if let Some(next)=self.terminal_switcher() {
-                                self.switching=Some(next);
-                            }
-                            view.request_frame();
-                        }
+                        Command::Commands => self.search(view, super::finder::Scope::Commands),
+                        Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
                         Command::ShowWaitingAgent => self.show_waiting(view),
                         Command::NewPaneRight => self.open_from_selection(view, projects::Shortcut::Split(1)),
                         Command::NewPaneBelow => self.open_from_selection(view, projects::Shortcut::Split(3)),
@@ -1832,11 +1803,6 @@ impl Viewer {
                     return;
                 }
                 if self.chat_input(view, &Event::Key(key.clone())) {return;}
-                // The switcher takes every other key.
-                if self.switching.is_some() {
-                    self.switch_key(view, &key);
-                    return;
-                }
                 // So does the card that names a Terminal.
                 if self.renaming.is_some() {
                     self.rename_key(view, &key);
@@ -1875,7 +1841,6 @@ impl Viewer {
                 view.request_frame();
             }
             Event::Close => self.quit(view),
-            Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
             // A click elsewhere keeps the name as it is written by then.
             Event::Mouse(mouse) if let Some(field) = self.name_field() => {
                 if mouse.kind == MouseKind::Moved {
@@ -2110,14 +2075,6 @@ impl Viewer {
                     None => {}
                 }
             }
-            Event::Scroll(scroll) if self.switching.is_some() => {
-                if let Some((card, matches)) = self.switcher() && card.inside(scroll.x, scroll.y)
-                    && let Some(switcher) = &mut self.switching
-                {
-                    switcher.scroll(scroll.dy, scroll.precise, matches.len());
-                    view.request_frame();
-                }
-            }
             Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
                 if self.screen.is_none() && self.hooking.is_none()
@@ -2165,7 +2122,7 @@ impl Viewer {
             }
             // Nothing dropped goes past the settings screen or a card either.
             Event::Drop { .. } if self.screen.is_some() || self.hooking.is_some()
-                || self.switching.is_some() || self.renaming.is_some() => {}
+                || self.renaming.is_some() => {}
             // What is dropped is pasted into the Pane it was dropped on, as
             // Ghostty pastes it: a file by its path, escaped for a shell.
             Event::Drop { items, x, y } => {
@@ -2254,12 +2211,12 @@ impl Viewer {
     /// what the user opened. Whether one of them was in front, or the one
     /// about a hook.
     fn put_away_cards(&mut self, view: View) -> bool {
-        let in_front = self.hooking.is_some() || self.switching.is_some() || self.renaming.is_some() || self.screen.is_some();
+        let in_front = self.hooking.is_some() || self.finding.is_some() || self.renaming.is_some() || self.screen.is_some();
         if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
             self.confirmation = None;
         }
         self.put_away_hook(view);
-        self.switching = None;
+        self.finding = None;
         self.renaming = None;
         if self.screen.is_some() {
             self.toggle_settings(view);
@@ -2551,7 +2508,7 @@ impl Viewer {
 
     fn woken(&mut self, view: View) {
         self.refresh_machines(view);
-        self.refresh_previews(view);
+        self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
         }
@@ -3333,12 +3290,6 @@ impl Viewer {
             let bar = self.find_bar()?;
             pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
         }).unwrap_or_default();
-        let switching = match (self.switcher(), &self.switching) {
-            (Some((card, matches)), Some(switcher)) => {
-                card.describe(switcher, &self.connection, switcher.chosen(&matches))
-            }
-            _ => String::new(),
-        };
         let renaming = match (self.name_field(), &self.renaming) {
             (Some(field), Some(renaming)) => field.describe(renaming),
             _ => String::new(),
@@ -3351,74 +3302,13 @@ impl Viewer {
             _ => None,
         }).collect();
         rows.push_str(&self.describe_starting());
+        if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
-        rows + &panes + &scrollers + &screen + &hooking + &finding + &switching + &renaming + &context
-    }
-
-    fn show_servers(&mut self, view: View) {
-        let unavailable = self.connection.stale().then_some("Computer offline");
-        let waker = view.waker();
-        let mut picker =
-            Switcher::servers(self.connection.clone(), unavailable, move || waker.wake());
-        if let Some(old) = self
-            .switching
-            .take()
-            .filter(|s| s.on_route(&self.connection))
-        {
-            picker.set_https(old.https());
-            picker.edit(|text| {
-                *text = old.text;
-                true
-            });
-            picker.link = old.link;
-        }
-        self.switching = Some(picker);
-        self.pressed = None;
-        view.request_frame();
-    }
-
-    /// The switcher's card, laid out, and the Terminals it lists: while it
-    /// shows.
-    fn switcher(&self) -> Option<(Card, std::sync::Arc<[u32]>)> {
-        let (switcher, bar) = (self.switching.as_ref()?, self.bar.as_ref()?);
-        let matches = if switcher.commands {
-            let mut actions = super::switcher::matching_actions(&switcher.text.value);
-            if self.connection.remote() {
-                actions.retain(|&n| {
-                    Command::numbered(n as isize)
-                        .is_none_or(|command| command.browser_action().is_none())
-                });
-            }
-            actions.into()
-        } else {
-            switcher.targets()
-        };
-        let chosen = switcher.chosen_index(matches.len());
-        let details = !switcher.commands;
-        let main = Card::area(bar.main_area(), self.size, self.glyphs.scale);
-        let mut card = if switcher.details.is_some() {
-            Card::preview(main, self.glyphs.scale, &matches, chosen)
-        } else {
-            Card::new(main, self.glyphs.scale, &matches, chosen, details)
-        };
-        if switcher.has_servers() {
-            card.show_protocol(switcher);
-        } else if details {
-            for &index in &matches[card.visible()] {
-                if switcher
-                    .target(index)
-                    .is_none_or(|t| !self.switch_available(t))
-                {
-                    card.unavailable.push(index);
-                }
-            }
-        }
-        card.commands = switcher.commands;
-        Some((card, matches))
+        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
     }
 
     /// Opens the card that names Terminal `id`, with the name the Sidebar
@@ -3428,7 +3318,6 @@ impl Viewer {
         if !bar.ids().contains(&id) {
             return;
         }
-        self.switching = None;
         self.renaming = Some(Prompt::new(Named::Tab(id), bar.name(id).into_owned()));
         // One behind the dots, or of another workspace, comes to the front.
         if self.name_field().is_none() {
@@ -3440,7 +3329,6 @@ impl Viewer {
     fn rename_workspace(&mut self, view: View, id: String) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        self.switching = None;
         self.renaming = Some(Prompt::new(Named::Workspace(id), ws.name.clone()));
         view.request_frame();
     }
@@ -3468,9 +3356,6 @@ impl Viewer {
         }
         if let Some(renaming) = &self.renaming {
             return Some(renaming.copied());
-        }
-        if let Some(switcher) = &self.switching {
-            return Some(switcher.text.selected_text().filter(|_| switcher.details.is_none()));
         }
         let sought = self.panes.get(self.focused).and_then(Pane::says)?.text?;
         sought.selected_text().map(Some)
@@ -3504,180 +3389,6 @@ impl Viewer {
             }
         }
         view.request_frame();
-    }
-
-    fn switch_available(&self, target: &super::switcher::Jump) -> bool {
-        let bar = if target.route.same(&self.connection) {
-            self.bar.as_ref()
-        } else {
-            self.fleet.bar(&target.route)
-        };
-        !target.route.stale() && !target.route.retired() && bar.is_some_and(|b| {
-            target.available(b) && match target.destination {
-                super::switcher::Destination::Document { terminal, key } =>
-                    self.document_at(&target.route, b, terminal, key).is_some(),
-                _ => true,
-            }
-        })
-    }
-
-    /// Shows the Terminal the switcher chose, and puts it away.
-    fn switch_to(&mut self, view: View, id: Option<u32>) {
-        let Some(switcher) = self.switching.take() else {
-            return;
-        };
-        if switcher.has_servers() {
-            return self.choose_preview(view, switcher, id);
-        }
-        if let Some(target) = id.and_then(|index| switcher.target(index)) {
-            if self.switch_available(target) {
-                use super::switcher::Destination;
-                match &target.destination {
-                    Destination::Terminal(id) => self.visit_terminal(view, &target.route, *id),
-                    Destination::Workspace(id) => self.visit_saved(view, target.route.name(), id),
-                    Destination::Document { terminal, key } => {
-                        self.visit_terminal(view, &target.route, *terminal);
-                        if target.route.same(&self.connection)
-                            && self.bar.as_ref().and_then(Bar::focus) == Some(*terminal)
-                        {
-                            self.show_document(view, *key);
-                        }
-                    }
-                    Destination::Command(command) => self.run_from_search(view, *command as isize),
-                }
-            } else {
-                self.switching = Some(switcher);
-            }
-            view.request_frame();
-            return;
-        }
-        let commands = switcher.commands;
-        match id {
-            Some(id) if commands => {
-                view.request_frame();
-                self.run_from_search(view, id as isize);
-            }
-            Some(id) => self.look_at(view, id),
-            None => view.request_frame(),
-        }
-    }
-
-    /// A command that was looked for does what its shortcut does from the
-    /// same place.
-    fn run_from_search(&mut self, view: View, command: isize) {
-        self.return_to_document(view);
-        self.handle(view, Event::Command(command));
-    }
-
-    /// A key pressed while the switcher shows: up and down, or ⌃P and ⌃N,
-    /// choose; return shows what is chosen; escape puts it away; delete
-    /// takes back as in the find bar; what keys type is looked for.
-    fn switch_key(&mut self, view: View, key: &native::Key) {
-        const UP: u16 = 0x7e;
-        const DOWN: u16 = 0x7d;
-        const HOME: u16 = 0x73;
-        const END: u16 = 0x77;
-        const P: u16 = 0x23;
-        const N: u16 = 0x2d;
-        if key.kind != Some(KeyKind::Down) {
-            return;
-        }
-        let Some((card, matches)) = self.switcher() else { return };
-        let Some(switcher) = &mut self.switching else { return };
-        let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
-        if key.repeat && matches!(key.code, RETURN | ENTER) && switcher.has_servers() {
-            return;
-        }
-        // Home and End are the text's while there is any. These choose the
-        // first row and the last whatever is typed.
-        let (top, bottom) = if cfg!(target_os = "linux") {
-            ((HOME, modifiers::CONTROL), (END, modifiers::CONTROL))
-        } else {
-            ((UP, modifiers::COMMAND), (DOWN, modifiers::COMMAND))
-        };
-        let typed = switcher.details.is_none() && !switcher.text.value.is_empty();
-        match key.code {
-            _ if key.composing => switcher.edit(|text| text.edit_key(view, key)),
-            ESCAPE => return self.switch_to(view, None),
-            LEFT if switcher.details.is_some() && held == 0 => return self.switch_to(view, None),
-            LEFT | RIGHT if switcher.has_servers() && switcher.details.is_none() && held == 0 => {
-                switcher.set_https(key.code == RIGHT)
-            }
-            0x0f if switcher.can_reload_servers()
-                && (held == modifiers::COMMAND
-                    || (cfg!(target_os = "linux") && held == modifiers::CONTROL)) =>
-            {
-                return self.show_servers(view);
-            }
-            RETURN | ENTER => {
-                if let Some(id) = switcher.chosen(&matches) {
-                    self.switch_to(view, Some(id));
-                }
-                return;
-            }
-            0x30 if held == 0 => switcher.step(1, matches.len()), // Tab
-            0x30 if held == modifiers::SHIFT => switcher.step(-1, matches.len()),
-            code if (code, held) == top || (code, held) == (HOME, 0) && !typed => switcher.choose(0),
-            code if (code, held) == bottom || (code, held) == (END, 0) && !typed => switcher.choose(matches.len().saturating_sub(1)),
-            0x74 if held == 0 => switcher.step(-card.page_size(), matches.len()), // Page Up
-            0x79 if held == 0 => switcher.step(card.page_size(), matches.len()), // Page Down
-            UP if held == 0 => switcher.step(-1, matches.len()),
-            DOWN if held == 0 => switcher.step(1, matches.len()),
-            P if held == modifiers::CONTROL => switcher.step(-1, matches.len()),
-            N if held == modifiers::CONTROL => switcher.step(1, matches.len()),
-            _ => switcher.edit(|text| text.edit_key(view, key)),
-        }
-        view.request_frame();
-    }
-
-    /// The mouse while the switcher shows: over a row, it chooses it; a
-    /// click on one shows it; a click off the card puts the card away.
-    fn switch_mouse(&mut self, view: View, mouse: &native::Mouse) {
-        let Some((card, matches)) = self.switcher() else { return };
-        if let Some(switcher) = self.switching.as_mut().filter(|switcher| switcher.details.is_none()) {
-            let dragging = switcher.text.dragging;
-            if mouse.kind == MouseKind::Moved {
-                native::set_pointer(if card.typed_in().contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
-            }
-            if switcher.text.mouse(&mut self.glyphs, card.text(), card.typed_in(), mouse) || dragging {
-                view.request_frame();
-                return;
-            }
-        }
-        let row = card.row_at(mouse.x, mouse.y);
-        match mouse.kind {
-            MouseKind::Moved => {
-                if let (Some(index), Some(switcher)) = (row, &mut self.switching) {
-                    switcher.choose(index);
-                    view.request_frame();
-                }
-            }
-            MouseKind::Down if mouse.button == 0 => match row {
-                _ if card.back_at(mouse.x, mouse.y)
-                    && self.switching.as_ref().is_some_and(|s| s.details.is_some()) =>
-                {
-                    self.switch_to(view, None);
-                }
-                _ if card.reload_at(mouse.x, mouse.y)
-                    && self
-                        .switching
-                        .as_ref()
-                        .is_some_and(Switcher::can_reload_servers) =>
-                {
-                    self.show_servers(view)
-                }
-                _ if let Some(secure) = card.protocol_at(mouse.x, mouse.y)
-                    && let Some(switcher) = &mut self.switching =>
-                {
-                    switcher.set_https(secure);
-                    view.request_frame();
-                }
-                Some(index) => self.switch_to(view, matches.get(index).copied()),
-                None if !card.inside(mouse.x, mouse.y) => self.switch_to(view, None),
-                None => {}
-            },
-            _ => {}
-        }
     }
 
     fn draw(&mut self, view: View) {
@@ -3800,23 +3511,6 @@ impl Viewer {
         } else if let Some(key) = behind {
             self.editors.draw(key, view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
-        if let (Some((card, matches)), Some(switcher)) = (self.switcher(), &self.switching) {
-            let typed = switcher.text.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
-            let caret = card.cursor(&typed);
-            view.set_text_cursor(
-                caret.x.max(0) as usize,
-                caret.y.max(0) as usize,
-                caret.width as usize,
-                caret.height as usize,
-            );
-            card.marks(
-                switcher,
-                &self.theme,
-                typed,
-                switcher.chosen(&matches),
-                &mut over,
-            );
-        }
         if let (Some(field), Some(renaming), Some(bar)) = (self.name_field(), &self.renaming, &self.bar) {
             let name = renaming.name.shown(&mut self.glyphs, field.text(), (&self.marked.0, self.marked.1));
             let caret = field.cursor(&name);
@@ -3871,6 +3565,10 @@ impl Viewer {
         }
         self.draw_opening(&mut over);
         self.draw_starting(view, &mut over);
+        if let Some(finder) = &self.finding {
+            let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -4208,10 +3906,6 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::OpenFolder as isize));
                 reply(Ok(()));
             }
-            ["open-file"] => {
-                self.handle(view, Event::Command(Command::OpenFile as isize));
-                reply(Ok(()));
-            }
             ["review-changes"] => {
                 self.handle(view, Event::Command(Command::Review as isize));
                 reply(Ok(()));
@@ -4452,8 +4146,7 @@ fn shortcut_of(key: &native::Key) -> Option<Command> {
     ];
     Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
         (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-        (COMMAND, 0x1f) => Command::OpenFile,
-        (held, 0x1f) if held == COMMAND | OPTION => Command::OpenFolder,
+        (COMMAND, 0x1f) => Command::OpenFolder,
         (held, 0x05) if held == COMMAND | OPTION => Command::Review,
         (CONTROL, TAB) => Command::NextTerminal,
         (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,

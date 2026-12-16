@@ -98,7 +98,7 @@ impl Viewer {
             }
             ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),
             OPEN | SIDE if !target.directory => {
-                self.open_file(view, id, Some((target.path, 1)));
+                self.open_file(view, id, target.path, 1);
                 if *n == SIDE
                     && let Some(file) = &mut self.files
                 {
