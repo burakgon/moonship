@@ -353,6 +353,8 @@ struct Layout {
     code: Option<(Rect, i32)>,
     /// How high all rows are, in pixels.
     full: i32,
+    /// What is said under the fields ends in an ellipsis.
+    cut: bool,
     scale: f64,
 }
 
@@ -583,7 +585,7 @@ impl Computers {
             spots.push((spot, Rect { x: left, y: foot + px(5.), width, height: px(30.) }));
             left += width + px(8.);
         }
-        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, scale }
+        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale }
     }
 
     fn form_layout(&self, form: &Form, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
@@ -612,7 +614,8 @@ impl Computers {
             }
         }
         // What does not fit goes on the last line, which ends in an ellipsis.
-        if lines.len() < all && !lines.is_empty() {
+        let cut = lines.len() < all && !lines.is_empty();
+        if cut {
             let before: usize = lines[..lines.len() - 1].iter().map(|line| line.split_whitespace().count()).sum();
             let rest: Vec<_> = hint.split_whitespace().skip(before).collect();
             *lines.last_mut().unwrap() = rest.join(" ");
@@ -639,7 +642,7 @@ impl Computers {
         let main = Rect { x: x + inner - width(Style::Heading, main).max(px(76.)), y: buttons, width: width(Style::Heading, main).max(px(76.)), height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
         let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
-        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, scale }
+        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale }
     }
 
     fn phone_layout(&self, phone: &Phone, size: (usize, usize), scale: f64) -> Layout {
@@ -696,7 +699,7 @@ impl Computers {
         let main = (wide(Style::Heading, label, scale) + px(28.)).max(px(76.));
         let main = Rect { x: x + inner - main, y: card.y + card.height - px(18. + 44. - 5.), width: main, height: px(30.) };
         spots.push((Spot::Main, main));
-        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, scale }
+        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale }
     }
 
     /// The phone face's title and its one sentence, with the code shown or
@@ -1346,7 +1349,8 @@ impl Computers {
                     (Some((_, first)), Some((_, last))) => Rect { height: last.y + last.height - first.y, ..*first },
                     _ => Rect::default(),
                 };
-                let _ = writeln!(out, "computers-hint {} {shown} {said}", if wrong { "wrong" } else { "plain" });
+                let cut = if layout.cut { " cut" } else { "" };
+                let _ = writeln!(out, "computers-hint {} {shown}{cut} {said}", if wrong { "wrong" } else { "plain" });
                 for (spot, word, label) in [(Spot::Back, "computers-cancel", "Cancel"), (Spot::Main, "computers-main", form.main_label(machines))] {
                     if let Some(r) = layout.rect(&spot) {
                         let off = if spot == Spot::Main && form.waiting(machines) { " off" } else { "" };

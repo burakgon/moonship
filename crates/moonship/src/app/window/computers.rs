@@ -42,7 +42,10 @@ pub(super) enum Doing {
 
 struct Job {
     doing: Doing,
+    /// Asked to stop, and ended: a stop goes on until the job is over, as
+    /// a worker can start after the first try to stop it.
     stop: Arc<AtomicBool>,
+    over: Arc<AtomicBool>,
     answer: mpsc::Receiver<Result<(), String>>,
 }
 
@@ -180,10 +183,10 @@ impl Fleet {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
+        let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         self.errors.remove(&name);
         self.stopped.remove(&name);
-        self.jobs.insert(name.clone(), Job { doing: doing.clone(), stop: stop.clone(), answer: rx });
+        self.jobs.insert(name.clone(), Job { doing: doing.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
         self.due = None;
         let waker = view.waker();
         std::thread::spawn(move || {
@@ -203,6 +206,7 @@ impl Fleet {
                     connected
                 }),
             };
+            over.store(true, Ordering::SeqCst);
             let _ = tx.send(result);
             waker.wake();
         });
@@ -211,13 +215,24 @@ impl Fleet {
     /// Stops a computer connecting. The job that connects it ends by
     /// itself once its worker is gone.
     pub(super) fn stop(&mut self, view: View, name: String) {
-        if let Some(job) = self.jobs.get(&name) {
-            job.stop.store(true, Ordering::SeqCst);
-        }
+        let over = match self.jobs.get(&name) {
+            Some(job) => {
+                job.stop.store(true, Ordering::SeqCst);
+                job.over.clone()
+            }
+            None => Arc::new(AtomicBool::new(true)),
+        };
         self.stopped.insert(name.clone());
         let waker = view.waker();
         std::thread::spawn(move || {
-            let _ = bridge::change("disconnect", &name, "");
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let _ = bridge::change("disconnect", &name, "");
+                if over.load(Ordering::SeqCst) || Instant::now() > until {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             waker.wake();
         });
     }
