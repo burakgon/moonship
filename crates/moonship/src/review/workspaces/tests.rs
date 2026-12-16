@@ -54,7 +54,7 @@ impl Example {
         describe(&self.root, &self.home).unwrap()
     }
     fn add(&self, base: Key, name: &str) -> Result<Checkout> {
-        create(&self.root, &self.list(), &self.home, base, name)
+        create(&self.root, &self.list(), &self.home, base, name, &mut Creation::default())
     }
 }
 impl Drop for Example {
@@ -135,7 +135,7 @@ fn a_workspace_never_repairs_existing_folders_or_follows_a_replaced_parent() {
     assert_eq!(ex.git(&["branch", "--list", "ms/change"]), "");
     let inside = describe(&ex.root, Path::new(&ex.root)).unwrap();
     assert_eq!(
-        create(&ex.root, &inside, Path::new(&ex.root), key, "change"),
+        create(&ex.root, &inside, Path::new(&ex.root), key, "change", &mut Creation::default()),
         Err(Issue::InProject)
     );
 }
@@ -155,6 +155,9 @@ fn a_separate_task_starts_from_the_newest_copy_of_the_default_branch_whatever_is
     let first = ex.git(&["rev-parse", "HEAD"]);
     ex.git(&["update-ref", "refs/remotes/origin/main", first.trim()]);
     assert_eq!(default(), "main", "the same commit");
+    ex.git(&["remote", "add", "origin", &ex.root]);
+    assert_eq!(default(), "origin/main", "a refreshable copy, even before the next fetch");
+    ex.git(&["config", "--remove-section", "remote.origin"]);
     ex.git(&["switch", "-qc", "login"]);
     ex.save("title", "login");
     ex.git(&["commit", "-qam", "Login"]);

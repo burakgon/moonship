@@ -27,12 +27,13 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     ))
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY] [--agent PROGRAM] [--task TEXT].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM] [--task TEXT].";
 
 #[derive(Default)]
 struct Options<'a> {
     base: Option<&'a str>,
+    latest: bool,
     agent: &'a str,
     task: Option<&'a str>,
 }
@@ -46,7 +47,10 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             return Err(usage.into());
         }
         match flag {
-            "--base" if create && result.base.is_none() => result.base = Some(value),
+            "--base" | "--latest" if create && result.base.is_none() => {
+                result.base = Some(value);
+                result.latest = flag == "--latest";
+            }
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
             _ => return Err(usage.into()),
@@ -88,7 +92,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, incomplete: false };
+        let mut creation = workspaces::Creation { task: options.task, latest: options.latest, ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),
@@ -96,7 +100,10 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
                 let warning = if creation.incomplete {
                     r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#
                 } else { "" };
-                return Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}{warning}}}"#, quoted(&title)));
+                return Ok(format!(
+                    r#"{{"version":1,"terminal":{terminal},"name":{},"head":"{}","baseStatus":"{}"{warning}}}"#,
+                    quoted(&title), creation.head, creation.status,
+                ));
             }
             Ok(Answer::Created(_)) => return Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
             _ => return Err(super::CHECK.into()),

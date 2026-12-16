@@ -315,3 +315,90 @@ fn a_copy_problem_is_reported_without_following_links_overwriting_or_losing_the_
     assert!(!PathBuf::from(field(&choices, "destination")).join("again/.env").exists());
     assert!(host.ok(&["projects", "list"]).contains(r#""name":"Again""#));
 }
+
+fn remote(host: &Host) -> (PathBuf, String) {
+    let repo = host.repo();
+    let bare = host.0.join("remote.git");
+    git(&repo, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let card = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    (repo, field(&card, "id").to_owned())
+}
+
+fn remote_key(choices: &str) -> &str {
+    let before = choices.split_once(r#""name":"origin/main""#).unwrap().0;
+    before.rsplit_once(r#""key":""#).unwrap().1.split('"').next().unwrap()
+}
+
+#[test]
+fn latest_requests_the_server_tip_only_on_create_and_the_key_still_pins_the_preview() {
+    let (here, there) = (Host::new(), Host::new());
+    let (repo, id) = remote(&there);
+    let oid = |name: &str| fs::read_to_string(repo.join(".git/refs").join(name)).unwrap().trim().to_owned();
+    let original = oid("heads/main");
+    let other = there.0.join("Other");
+    git(&repo, &["clone", "-q", "../remote.git", other.to_str().unwrap()]);
+    fs::write(other.join("new"), "remote change").unwrap();
+    git(&other, &["add", "new"]);
+    git(&other, &["commit", "-qm", "Advance only on server"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let latest = fs::read_to_string(other.join(".git/refs/heads/main")).unwrap();
+    here.bridge_to(&there);
+    let on = |args: &[&str]| here.ok(&[&["--on", "studio", "projects"], args].concat());
+    let choices = on(&["bases", &id]);
+    assert_eq!(oid("remotes/origin/main"), original);
+    let key = remote_key(&choices);
+    let pinned = on(&["create", &id, "Pinned", "--base", key]);
+    assert_eq!(oid("heads/ms/pinned"), original);
+    assert_eq!(field(&pinned, "head"), original);
+    assert_eq!(field(&pinned, "baseStatus"), "local");
+    let fresh = on(&["create", &id, "Fresh", "--latest", key]);
+    assert_eq!(field(&fresh, "head"), latest.trim());
+    assert_eq!(field(&fresh, "baseStatus"), "fetched");
+    assert_eq!(oid("heads/ms/fresh"), latest.trim());
+    assert_eq!(oid("heads/main"), original);
+    assert_eq!(oid("remotes/origin/main"), latest.trim());
+    assert!(!repo.join("new").exists());
+    let error = there.fails(&["projects", "create", &id, "Stale", "--base", key]);
+    assert!(error.contains("changed"), "{error}");
+    there.fails(&["projects", "create", &id, "Both", "--base", key, "--latest", key]);
+    assert!(!repo.join(".git/refs/heads/ms/both").exists());
+}
+
+#[test]
+fn a_missing_or_slow_remote_uses_the_cached_commit_without_a_prompt() {
+    let host = Host::new();
+    let (repo, id) = remote(&host);
+    let cached = fs::read_to_string(repo.join(".git/refs/heads/main")).unwrap();
+    let choices = host.ok(&["projects", "bases", &id]);
+    let key = remote_key(&choices);
+    let create = |name| {
+        let start = std::time::Instant::now();
+        let result = host.ok(&["projects", "create", &id, name, "--latest", key]);
+        assert!(start.elapsed().as_secs() < 6, "slow fallback");
+        assert_eq!(field(&result, "baseStatus"), "cached");
+        assert_eq!(field(&result, "head"), cached.trim());
+    };
+    host.install("bin/slow", r#"#!/bin/sh
+set -eu
+test "$GIT_TERMINAL_PROMPT" = 0
+test "$SSH_ASKPASS_REQUIRE" = never
+test "$GIT_ASKPASS" = /usr/bin/false
+case "$GIT_SSH_COMMAND" in *BatchMode=yes*) ;; *) exit 1 ;; esac
+echo reached > "$HOME/started"
+sleep 10
+echo leaked > "$HOME/escaped"
+"#);
+    git(&repo, &["config", "remote.origin.uploadpack", host.0.join("bin/slow").to_str().unwrap()]);
+    host.ok(&["projects", "bases", &id]);
+    host.ok(&["projects", "create", &id, "Local", "--latest", field(&choices, "key")]);
+    host.fails(&["projects", "create", &id, "Absent", "--latest", key, "--agent", "none"]);
+    assert!(!host.0.join("started").exists());
+    create("Slow");
+    assert!(host.0.join("started").exists());
+    git(&repo, &["config", "--unset", "remote.origin.uploadpack"]);
+    fs::rename(host.0.join("remote.git"), host.0.join("away")).unwrap();
+    create("Offline");
+    assert!(!host.0.join("escaped").exists());
+}

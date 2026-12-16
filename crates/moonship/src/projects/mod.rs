@@ -55,7 +55,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   share ID NAME [--agent PROGRAM] [--task TEXT]
                                         start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
-  create ID NAME [--base KEY] [--agent PROGRAM] [--task TEXT]
+  create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT]
                                         create a worktree and open its first tab
   rename ID NAME                        change the workspace name, keeping folder and branch
   forget ID                             forget a closed workspace and keep files
@@ -63,6 +63,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         keeps, then delete it with the key shown
 
 Commands return JSON. Use workspace IDs from list on the same computer.
+Use --base to pin the listed commit or --latest to refresh a remote branch.
 Use --task with an interactive agent for a first message up to 16 KB.
 With a task, use "" for NAME to name the workspace from its first line.
 Use --task - to read from standard input.

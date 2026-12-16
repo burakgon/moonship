@@ -369,6 +369,9 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
 #[derive(Default)]
 pub(crate) struct Creation<'a> {
     pub task: Option<&'a str>,
+    pub latest: bool,
+    pub head: String,
+    pub status: &'static str,
     pub incomplete: bool,
 }
 
@@ -440,7 +443,8 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
                 let destination = format!("{}/{}", project.destination, name);
                 crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.title, &first)?;
             }
-            let created = create(&root, &project, &home, base, &name)?;
+            let created = create(&root, &project, &home, base, &name, creation)?;
+            creation.head.clone_from(&created.head);
             let main = project.checkouts.iter().find(|c| c.main).map_or(root.as_str(), |c| &c.path);
             creation.incomplete = include::setup(main, &created.path).is_err();
             if let Some(saved) = call.saved {

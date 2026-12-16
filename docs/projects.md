@@ -88,9 +88,9 @@ File menu, behind the **+** beside the tabs and in Quick open.
 - **Start from.** A new workspace starts from the project’s default branch.
   That is the branch the repository was cloned at, or else `main`, `master` or
   the one checked out in the project’s folder.
-  If the copy from `origin` has all the local commits and newer ones, the
-  workspace starts from that copy. Moonship doesn’t fetch. Run `git fetch`
-  first if you need the latest commits. The **+** on a workspace with a branch
+  If the copy from `origin` includes all the local commits, Moonship can
+  use that copy. Reading the list of starting points stays local.
+  The **+** on a workspace with a branch
   of its own goes on from that branch.
 - **This folder.** Choose it under **Start from** for a task with its own
   Terminals and the same files. It makes no branch, and edits land in the
@@ -108,6 +108,7 @@ it failed. Choose it to see the form again.
 
 ```sh
 moonship projects bases WORKSPACE
+moonship projects create WORKSPACE "Check release" --latest KEY
 moonship projects create WORKSPACE "Improve search"
 moonship projects create WORKSPACE "Search tests" --agent codex --task 'Test the new search filters'
 moonship projects share WORKSPACE "Review" --agent claude --task - < review.txt
@@ -121,9 +122,15 @@ starting points and interactive agents. Use a `key` from this computer’s
 report in place of `KEY`. If the branch moves, read the list again and review
 the new starting point. The desktop form keeps the name, branch and program
 you chose when you refresh. If the branch or program is gone, choose a
-replacement. Without `--base`, `create` uses the selected checkout’s current
-commit. Without `--agent`, both open a shell. Both return the new Terminal
-number in `terminal`.
+replacement. Use `--base KEY` to pin the commit shown. On a computer
+with `workspaceTasks`, use `--latest KEY` to refresh a remote branch when
+creating the workspace. Moonship allows three seconds and falls back to
+the local copy without asking for a password. The reply gives the actual
+commit in `head`. A `baseStatus` of `fetched` means the server answered,
+`cached` means the local copy was used and `local` means no fetch was
+needed or requested. With neither option, `create` uses the selected
+checkout’s current commit. Without `--agent`, both open a shell. Both
+return the new Terminal number in `terminal`.
 
 On computers with `"workspaceTasks":true` in `projects list`, choose a
 program from `taskAgents` and pass its first message with `--task`. Use

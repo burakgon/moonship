@@ -65,13 +65,7 @@ fn git(
     git_with_limit(folder, args, input, failure, Duration::from_secs(8))
 }
 
-fn git_with_limit(
-    folder: &Path,
-    args: &[&str],
-    input: Option<&[u8]>,
-    failure: &'static str,
-    timeout: Duration,
-) -> Result<Vec<u8>> {
+fn git_command(folder: &Path) -> Command {
     let mut cmd = Command::new("/usr/bin/git");
     cmd.current_dir(folder)
         .args([
@@ -87,7 +81,6 @@ fn git_with_limit(
             "-c",
             "core.quotePath=true",
         ])
-        .args(args)
         .env("LC_ALL", "C");
     for (k, _) in std::env::vars_os() {
         if k.as_encoded_bytes().starts_with(b"GIT_") {
@@ -96,6 +89,18 @@ fn git_with_limit(
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1");
+    cmd
+}
+
+fn git_with_limit(
+    folder: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    failure: &'static str,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
+    let mut cmd = git_command(folder);
+    cmd.args(args);
     let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
     // check-ignore exits 1 when no supplied path is ignored.
     let allow_one = args.contains(&"--no-index") || args.starts_with(&["--no-literal-pathspecs", "check-ignore"]);

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod folders;
 mod include;
+mod latest;
 mod protocol;
 pub(crate) mod removal;
 pub use folders::{Browse, Folders};
@@ -355,7 +356,10 @@ fn mark_default(root: &str, bases: &mut [Base]) {
     let found = names.map(|name| (name, place(name, false), place(&format!("origin/{name}"), true)));
     let default = match found.into_iter().find(|(_, local, remote)| local.is_some() || remote.is_some()) {
         Some((name, Some(local), Some(remote))) => {
-            let newer = bases[local].short != bases[remote].short
+            // With equal tips prefer the configured remote so a new
+            // client can request its latest commit at creation time.
+            let newer = (bases[local].short != bases[remote].short
+                || ask(&["remote", "get-url", "origin"]).is_some())
                 && ask(&[
                     "merge-base",
                     "--is-ancestor",
@@ -427,7 +431,9 @@ fn checked<'a>(root: &str, project: &'a Project, key: Key) -> Result<&'a Checkou
     Ok(row)
 }
 
-fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> Result<Checkout> {
+fn create(
+    root: &str, project: &Project, home: &Path, base: Key, name: &str, creation: &mut Creation<'_>,
+) -> Result<Checkout> {
     let label = slug(name);
     if label.is_empty() || label != name {
         return Err(Issue::Invalid);
@@ -440,7 +446,7 @@ fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> 
         .iter()
         .position(|b| b.key == base)
         .ok_or(Issue::Changed)?;
-    let head = if from == 0 {
+    let mut head = if from == 0 {
         project
             .checkouts
             .iter()
@@ -476,6 +482,15 @@ fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> 
         || !git(dir, &refs, None, super::FAILED).map_err(|_| Issue::Broken)?.is_empty()
     {
         return Err(Issue::Conflict);
+    }
+    creation.status = "local";
+    if creation.latest && project.bases[from].detail == "Remote branch" {
+        if let Some(newest) = latest::fetch(dir, &project.bases[from].name) {
+            head = newest;
+            creation.status = "fetched";
+        } else {
+            creation.status = "cached";
+        }
     }
     ensure_parent(project, home)?;
     // Reserve a private, empty folder atomically. Never take the place of
