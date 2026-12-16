@@ -13,6 +13,8 @@ struct ChatView: View {
     @FocusState private var composing: Bool
     /// The chat's height: a card leaves the feed at least 120 points.
     @State private var height: CGFloat = 800
+    /// Someone is writing: a card that comes now waits before it takes a press.
+    private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var above: CGFloat = 0
     @State private var composer: CGFloat = 120
 
@@ -75,11 +77,11 @@ struct ChatView: View {
             let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
             if let ask, ask["of"]?.string == "choose" {
-                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - above, typing: composing)
+                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - above, typing: typing)
                     .frame(maxWidth: 720).id(ask.id)
             } else {
                 if let ask {
-                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - above - composer, typing: composing)
+                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - above - composer, typing: typing)
                         .frame(maxWidth: 720).id(ask.id)
                 }
                 ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
@@ -157,7 +159,7 @@ struct ChatRowView: View {
         case .note(let item):
             ChatNote(item: item, feed: feed)
         case .ask(let item):
-            ChatAskLine(item: item, said: feed.said[item.id])
+            ChatAskLine(item: item, said: feed.said[item.id], me: feed.session.by)
         case .files(let turn):
             Button {
                 fleet.panel = .changes(host.id, terminal.id)
@@ -309,8 +311,10 @@ struct ChatStep: View {
                     }
                     .frame(width: 18)
                     Text(verbatim: item["title"]?.string ?? "").chatFont(size: 14.5, weight: .medium)
-                    Text(verbatim: item["what"]?.string ?? "").chatFont(size: 13.5, design: .monospaced)
-                        .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
+                        size: 13.5, design: .monospaced
+                    )
+                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
                     if let add = item["add"]?.int, add > 0 {
                         Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
@@ -480,30 +484,9 @@ struct ChatAskLine: View {
     let item: ChatItem
     /// This device's answer came second: who answered first, in the line.
     let said: String?
+    /// The name this device gives the chat: its own answers say "you".
+    let me: String
     @State private var whole = false
-
-    private var words: String {
-        let answer = item["answer"]
-        if item["of"]?.string == "allow" {
-            let choice = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
-            let verb =
-                choice?["main"]?.bool == true
-                ? String(localized: "Allowed")
-                : choice?["no"]?.bool == true
-                    ? String(localized: "Didn't allow") : (choice?["name"]?.string ?? String(localized: "Answered"))
-            let subject = (item["code"]?.string ?? item["what"]?.string ?? "")
-            return subject.isEmpty || choice?["standing"]?.bool == true ? verb : verb + " " + subject
-        }
-        var names = [String]()
-        for question in item["questions"]?.array ?? [] {
-            let picked = answer?["answers"]?[question["id"]?.string ?? ""]?.strings ?? []
-            for value in picked {
-                let choice = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }
-                names.append(choice?["name"]?.string ?? value)
-            }
-        }
-        return names.isEmpty ? String(localized: "Skipped") : names.joined(separator: ", ")
-    }
 
     var body: some View {
         if item.state == "answered" || item.state == "gone" {
@@ -515,10 +498,9 @@ struct ChatAskLine: View {
                         .chatFont(size: 13).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
                         .frame(width: 18)
                     Text(
-                        verbatim: item.state == "gone"
-                            ? String(localized: "No longer asked")
-                            : ChatVisible.text(words)
-                                + ((said ?? ChatWho.name(item["answer"]?["by"]?.string)).map { " · " + $0 } ?? "")
+                        verbatim: ChatAsk.line(
+                            item, said: said, me: me,
+                            device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
                     )
                     .chatFont(size: 14.5).lineLimit(whole ? nil : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)

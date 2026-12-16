@@ -142,10 +142,7 @@ final class ChatFeed {
         }
         var steps = [ChatItem]()
         // A step whose approval is still open isn't drawn as running: the card is it.
-        let asking = Set(
-            items.filter { $0.kind == "ask" && $0.state == "open" }.flatMap { ask in
-                [ask["code"]?.string, ask["what"]?.string].compactMap { $0 }
-            })
+        let asking = Set(items.filter { $0.kind == "ask" && $0.state == "open" }.compactMap { $0["step"]?.string })
         func flushSteps(open: Bool) {
             guard !steps.isEmpty else { return }
             defer { steps = [] }
@@ -176,7 +173,7 @@ final class ChatFeed {
                 let quick = !item.open && (item["ms"]?.int ?? 0) < 5000
                 if !(quick && turn != nil && !finished) { rows.append(.thought(item)) }
             case "step":
-                if !(item.state == "doing" && asking.contains(item["what"]?.string ?? "\u{0}")) { steps.append(item) }
+                if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
             case "plan": break
             case "note": rows.append(.note(item))
             case "ask": rows.append(.ask(item))

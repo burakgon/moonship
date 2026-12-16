@@ -66,7 +66,8 @@ import Testing
                 "state": "doing",
             ]),
             item([
-                "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "cargo bench", "state": "open",
+                "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "cargo bench", "step": "run",
+                "state": "open",
             ]),
         ]
         #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["turn-t", "slow", "ask"])
@@ -87,11 +88,69 @@ import Testing
     }
 
     @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
-        // A line break stays one, and says so; a bidi mark and controls are named.
-        #expect(ChatVisible.text("a\nb") == "a␊\nb")
+        // In what a program is given a line break says so; elsewhere it stays a break.
+        #expect(ChatVisible.text("a\nb", breaks: true) == "a␊\nb")
+        #expect(ChatVisible.text("a\nb") == "a\nb")
         #expect(ChatVisible.text("echo \u{202E}done") == "echo ‹U+202E›done")
         #expect(ChatVisible.text("x\ty\u{0}\u{7F}") == "x␉y␀␡")
+        // C1 controls, line and paragraph separators, a soft hyphen, a zero width space.
+        #expect(ChatVisible.text("a\u{85}b\u{2028}c\u{AD}d\u{200B}") == "a‹U+0085›b‹U+2028›c‹U+00AD›d‹U+200B›")
         #expect(ChatVisible.text("İstanbul 東京 🚀") == "İstanbul 東京 🚀")
+    }
+
+    @Test func allowCountsOnlyOnceTheWholeAndItsEndWereSeen() {
+        #expect(ChatAsk.press(cut: true, whole: false, seenEnd: true) == .fetch)
+        #expect(ChatAsk.press(cut: true, whole: true, seenEnd: false) == .show)
+        #expect(ChatAsk.press(cut: false, whole: false, seenEnd: false) == .show)
+        #expect(ChatAsk.press(cut: false, whole: false, seenEnd: true) == .send)
+        // A card that comes while someone writes waits a moment before a press counts.
+        #expect(ChatAsk.settle(typing: true) == .milliseconds(1500))
+        #expect(ChatAsk.settle(typing: false) == .zero)
+    }
+
+    @Test func hiddenLinesAreLinesOfTheCommandBelowTheView() {
+        // Nothing measured yet: all of it is out of sight.
+        #expect(ChatAsk.hidden(lines: 40, shown: []) == 40)
+        #expect(ChatAsk.hidden(lines: 40, shown: ["title", "line-0", "line-5"]) == 34)
+        #expect(ChatAsk.hidden(lines: 40, shown: ["line-39", "after-why"]) == 0)
+        #expect(ChatAsk.hidden(lines: 0, shown: ["title"]) == 0)
+    }
+
+    @Test func anAnsweredCardLeavesTheDesktopsLine() {
+        let choices: [[String: Any]] = [
+            ["id": "allow", "name": "Allow", "main": true],
+            ["id": "always", "name": "Always allow cargo", "standing": true],
+            ["id": "deny", "name": "Don’t Allow", "no": true],
+        ]
+        func allow(_ choice: String, by: String) -> ChatItem {
+            item([
+                "id": "a", "kind": "ask", "of": "allow", "title": "Run this command?", "code": "cargo check\n--all",
+                "choices": choices, "answer": ["by": by, "choice": choice], "state": "answered",
+            ])
+        }
+        #expect(
+            ChatAsk.line(allow("allow", by: "MacBook"), said: nil, me: "Ada's iPhone", device: "iPhone")
+                == "Allowed cargo check · MacBook")
+        #expect(
+            ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
+                == "Don’t Allow: cargo check · you, on the iPhone")
+        #expect(
+            ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
+                == "Always allow cargo · MacBook")
+        // This device's answer came second: the line says whose counted.
+        #expect(
+            ChatAsk.line(allow("allow", by: "MacBook"), said: "MacBook answered it already.", me: "x", device: "iPhone")
+                == "Allowed cargo check · MacBook answered it already.")
+        let question = item([
+            "id": "q", "kind": "ask", "of": "choose", "state": "answered",
+            "questions": [["id": "a", "title": "?", "choices": [["id": "keep", "name": "Keep its last frame"]]]],
+            "answer": ["by": "x", "answers": ["a": ["keep", "own words"]]],
+        ])
+        #expect(
+            ChatAsk.line(question, said: nil, me: "x", device: "iPad")
+                == "Keep its last frame, “own words” · you, on the iPad")
+        let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
+        #expect(ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? (withdrawn)")
     }
 
     @Test func languagesOverCodeAreNamed() {

@@ -50,7 +50,7 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
     public var at: Double
     public var fields: [String: ChatValue]
 
-    init?(_ value: ChatValue) {
+    public init?(_ value: ChatValue) {
         guard let fields = value.object, let id = fields["id"]?.string, !id.isEmpty, let kind = fields["kind"]?.string
         else { return nil }
         self.id = id
@@ -128,7 +128,7 @@ public final class ChatSession {
     public var onFailure: ((Error) -> Void)?
 
     private let app: String
-    private let by: String
+    public let by: String
     private let last: Int
     private weak var bridge: Bridge?
     private var stream: UInt32?
