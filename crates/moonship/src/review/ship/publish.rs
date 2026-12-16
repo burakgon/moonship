@@ -4,7 +4,7 @@ const TARGET: &str = "Choose one remote branch and push destination in Git first
 const DESTINATION: &str =
     "Use one HTTPS, SSH or local bare Git remote without embedded credentials.";
 const REJECTED: &str =
-    "Git did not confirm the push. Check the remote, permissions and hooks in Terminal.";
+    "Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.";
 const TRACKING: &str = "Pushed. Set the upstream branch in Terminal.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +20,32 @@ pub struct Push {
     local: Option<Local>,
     tracking: String,
     state: State,
+}
+
+impl Push {
+    /// Include the private parts of the local preview in a portable receipt.
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        use crate::wire::Writer;
+        fn settings(w: &mut Writer, s: &Settings) {
+            w.bytes(&s.config).u32(s.hooks as u32).u32(s.stamps.len() as u32);
+            for &(dev, ino, sec, nanos) in &s.stamps {
+                w.u64(dev).u64(ino).u64(sec as u64).u64(nanos as u64);
+            }
+        }
+        let mut w = Writer::default();
+        w.tag(1).str("push").str(&self.state.root).str(&self.state.head)
+            .str(&self.branch).str(&self.remote).str(&self.target).str(&self.destination)
+            .str(&self.tracking).u32(self.set_upstream as u32).u32(self.signed as u32);
+        for (dev, ino) in self.state.checkout {
+            w.u64(dev).u64(ino);
+        }
+        settings(&mut w, &self.state.settings);
+        if let Some(local) = &self.local {
+            w.u64(local.directory.0).u64(local.directory.1);
+            settings(&mut w, &local.settings);
+        }
+        crate::sys::sha256(&w.finish())
+    }
 }
 
 impl Config {
@@ -215,7 +241,13 @@ pub fn push(preview: Push) -> Result<String> {
             "ssh:https"
         },
     );
+    // A Bridge cannot answer a prompt. SSH may otherwise read /dev/tty
+    // even though Git has no standard input and askpass is disabled.
+    git.env("GIT_SSH_COMMAND", "/usr/bin/ssh -oBatchMode=yes -oConnectTimeout=8")
+        .env("GCM_INTERACTIVE", "never");
     git.args([
+        "-c",
+        "credential.interactive=false",
         "-c",
         "push.pushOption=",
         "-c",

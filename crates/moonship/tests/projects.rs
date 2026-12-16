@@ -217,6 +217,9 @@ mod deletion;
 #[path = "projects/removed.rs"]
 mod removed;
 
+#[path = "projects/ship.rs"]
+mod ship;
+
 #[path = "projects/workspaces.rs"]
 mod workspaces;
 

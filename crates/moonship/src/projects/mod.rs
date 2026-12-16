@@ -5,6 +5,7 @@ mod checkout;
 mod creation;
 mod deletion;
 mod names;
+mod shipping;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
@@ -58,6 +59,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT]
                                         create a worktree and open its first tab
   rename ID NAME                        change the workspace name, keeping folder and branch
+  push ID [KEY]                         preview a push or confirm with its key
   forget ID                             forget a closed workspace and keep files
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
@@ -117,11 +119,21 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
+    if matches!(args.first().copied(), Some("push")) {
+        if !remote {
+            return shipping::run(stream, args);
+        }
+        // The other Core sees its Bridge as the caller. Check this
+        // socket's process tree here too, before sending the request.
+        if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
+            exchange(&mut local, false, &["ship-access"])?;
+        }
+    }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
@@ -171,10 +183,10 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete", _]);
+    let reads = matches!(args, ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
-        (true, ["create", ..] | ["delete", _, _]) => 150,
+        (true, ["create" | "push", ..] | ["delete", _, _]) => 150,
         (true, ["bases" | "delete", ..]) => 75,
         _ => 10,
     };

@@ -35,6 +35,7 @@ impl Core {
             return Reply::Failed { reason };
         }
         let result = match args {
+            ["ship-access"] => Ok(Reply::Text { text: String::new() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
