@@ -18,6 +18,9 @@ use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
 use std::time::{Duration, Instant};
 
+/// The keys that allow, as the computer names them.
+const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘⏎" };
+
 /// How long a card that came while someone typed takes no key.
 pub const GUARD: Duration = Duration::from_millis(1500);
 
@@ -636,7 +639,7 @@ impl Talk {
                     let mut x = row.x;
                     for &n in ns {
                         let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
-                        let (name, key) = if is_no { (format!("{}…", name.trim_end_matches('…')), "") } else { (name, if main { "⌘⏎" } else { "" }) };
+                        let (name, key) = if is_no { (format!("{}…", name.trim_end_matches('…')), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
                         let w = px(button_width(&name, key, main));
                         let b = if is_no && !wrapped { Rect { x: row.x + row.width - w, width: w, ..row } } else { Rect { x, width: w, ..row } };
                         button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
@@ -833,7 +836,7 @@ fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
         if c.flag("no") {
             button_width(&format!("{}…", name.trim_end_matches('…')), "", false)
         } else {
-            button_width(name, if c.flag("main") { "⌘⏎" } else { "" }, c.flag("main"))
+            button_width(name, if c.flag("main") { ALLOW_KEY } else { "" }, c.flag("main"))
         }
     };
     let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].flag("main") || choices[*n].flag("no")).collect();
