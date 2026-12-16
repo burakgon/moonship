@@ -181,6 +181,37 @@ fn an_earlier_moonship_there_is_updated_from_its_row_and_its_programs_live_on() 
 }
 
 #[test]
+fn a_whole_moonship_there_updates_itself_and_nothing_is_put_over_it() {
+    let bare = Bare::new("Linux x86_64");
+    // The desktop package as 0.5.0 left it, and what its own updater does.
+    let root = bare.there.0.join(".local/lib/moonship");
+    for folder in ["bin", "share", "lib/moonship"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::create_dir_all(bare.there.0.join(".local/bin")).unwrap();
+    std::fs::write(root.join("share/moonship.svg"), "<svg/>").unwrap();
+    let package = |version: &str| format!("[ \"$1\" = --version ] && echo Moonship {version} && exit\n[ \"$1\" = update ] && exec /bin/sh \"$HOME/update\"\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship"));
+    program(&root.join("bin/moonship"), &package("0.5.0"));
+    std::os::unix::fs::symlink(bare.placed(), bare.there.0.join(".local/bin/moonship")).unwrap();
+    std::fs::write(bare.there.0.join("update"), "echo moonship: the download failed >&2; exit 1\n").unwrap();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let mut app = bare.window();
+    app.ask("computers");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "online | bare | the download failed");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    assert!(std::fs::read_to_string(bare.placed()).unwrap().contains("0.5.0"));
+    let new = format!("cat > \"$HOME/new\" <<'END'\n#!/bin/sh\n{}\nEND\nchmod 755 \"$HOME/new\"; mv \"$HOME/new\" \"$HOME/.local/lib/moonship/bin/moonship\"\n", package(VERSION));
+    std::fs::write(bare.there.0.join("update"), new).unwrap();
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · ada@bare");
+    assert_eq!(bare.left(), ["moonship"]);
+    assert!(root.join("share/moonship.svg").exists());
+}
+
+#[test]
 fn cancel_stops_it_on_the_way_and_leaves_nothing() {
     let bare = Bare::new("Linux x86_64");
     std::fs::write(bare.there.0.join("slow"), "").unwrap();
