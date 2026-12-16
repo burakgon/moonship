@@ -66,7 +66,7 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     AlertDialog(onDismissRequest = { if (!page.busy) fleet.back() },
         title = { Text(t(if (row.deletable) R.string.delete_title else R.string.remove_title, name)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("delete-question")) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("delete-question")) {
                 val seen = page.preview
                 val problem = page.error ?: page.problem?.let { t(it) }
                 if (seen == null && problem == null) Text(t(R.string.delete_looking), color = ink.muted)

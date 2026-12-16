@@ -143,6 +143,13 @@ internal class ShotsTest : ProjectClient() {
         }
         Thread.sleep(1_200)
         capture("pushed-$theme")
+        press("changes-more")
+        Thread.sleep(400)
+        capture("pushed-more-$theme")
+        click("step-delete")
+        waitFor("delete question") { (fleet.panel as? DeleteWorkspace)?.preview != null }
+        Thread.sleep(600)
+        capture("delete-$theme")
     }
 
     @Test fun pullRequest() {

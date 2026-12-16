@@ -46,7 +46,6 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         else t(if (file.staged) R.string.review_staged else R.string.review_working)
     val selectedNotes = page.matches(file).filter { it.fingerprint == patch.fingerprint }
     val allowNotes = !page.terminal.raw && page.ready
-    var showHeader by remember(view) { mutableStateOf(false) }
     var searching by remember(view) { mutableStateOf(false) }
     var query by remember(view) { mutableStateOf("") }
     var matches by remember(view) { mutableStateOf<List<Int>>(emptyList()) }
@@ -56,7 +55,6 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
     var range by remember(view) { mutableStateOf<IntRange?>(null) }
     var issue by remember(view) { mutableStateOf<Int?>(null) }
     fun jump(index: Int) {
-        if (index < patch.header) showHeader = true
         scope.launch { list.scrollToItem(index) }
     }
     fun nextHit(step: Int) {
@@ -87,10 +85,21 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
     }
 
     Column(Modifier.fillMaxSize()) {
-        Top(visibleText(file.filename), mode, {
+        val folder = file.path.substringBeforeLast('/', "")
+        val counts = listOfNotNull("+${patch.additions}".takeIf { patch.additions > 0 }, "−${patch.deletions}".takeIf { patch.deletions > 0 })
+        Top(visibleText(file.filename), (listOfNotNull(visibleText(folder).takeIf { it.isNotEmpty() }) + counts).joinToString("  "), {
             Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), enabled = !page.busy, onClick = back)
         }) {
             NotesTool(page)
+            if (!page.terminal.raw && !view.repo.readOnly) {
+                val anchorLine = range?.first?.let { patch.lines.getOrNull(it)?.after }
+                val current = ExactFile(page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
+                val session = page.terminal
+                Tool(G.FileCode, t(R.string.doc_open_working), Modifier.testTag("open-project-file"),
+                    enabled = page.ready && session.active && !session.ended && session.facts.folder.startsWith('/')) {
+                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current))
+                }
+            }
             Tool(G.TextWrap, t(R.string.review_wrap), active = wrap) { wrap = !wrap }
             Tool(G.Search, t(R.string.review_find), active = searching) { searching = !searching }
         }
@@ -108,30 +117,6 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
                 Tool(G.X, t(R.string.close)) { searching = false }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 44.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (patch.header > 0) TextButton(onClick = {
-                showHeader = !showHeader
-                jump(if (showHeader) 0 else patch.header)
-            },
-                modifier = Modifier.weight(1f, fill = false)) {
-                Glyph(if (showHeader) G.ChevronUp else G.ChevronDown, size = 17.dp)
-                Spacer(Modifier.width(5.dp))
-                Text(t(R.string.review_headers), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.weight(0.1f))
-            val description = t(R.string.review_delta, patch.additions, patch.deletions)
-            Row(Modifier.semantics { contentDescription = description }.background(ink.layer, RoundedCornerShape(10.dp))
-                .padding(horizontal = 11.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("+${patch.additions}", color = ink.good, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("−${patch.deletions}", color = ink.danger, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            }
-        }
-        if (!page.terminal.raw && !view.repo.readOnly && !searching && extending == null) {
-            val anchorLine = range?.first?.let { patch.lines.getOrNull(it)?.after }
-            val current = ExactFile(page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
-            OpenProjectFile(fleet, page.terminal, compact = true, available = page.ready, initial = current)
-        }
         if (extending != null) {
             Row(Modifier.fillMaxWidth().background(ink.layer).padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +126,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("diff-list"), state = list) {
             items(patch.lines.size, key = { it }) { index ->
-                if (showHeader || index >= patch.header) {
+                if (index >= patch.header && patch.lines[index].kind != PatchKind.Header) {
                     val line = patch.lines[index]
                     val note = selectedNotes.any { index in it.range }
                     val picked = range?.contains(index) == true || extending == index || matches.getOrNull(match) == index
@@ -162,12 +147,11 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
             }
         }
         HorizontalDivider(color = ink.hairline)
-        if (allowNotes && extending == null && !searching) {
-            CopyText(t(R.string.review_tip), Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tool(G.ChevronUp, t(R.string.review_previous), enabled = patch.hunks.isNotEmpty()) { move(false) }
-            Tool(G.ChevronDown, t(R.string.review_next), enabled = patch.hunks.isNotEmpty()) { move(true) }
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (allowNotes && extending == null && !searching) t(R.string.review_tip) else "", Modifier.weight(1f),
+                color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2)
+            Tool(G.ChevronUp, t(R.string.review_previous), color = ink.text, enabled = patch.hunks.isNotEmpty()) { move(false) }
+            Tool(G.ChevronDown, t(R.string.review_next), color = ink.text, enabled = patch.hunks.isNotEmpty()) { move(true) }
         }
     }
 
@@ -227,12 +211,11 @@ private fun DiffRow(
     val color = when (line.kind) {
         PatchKind.Addition -> ink.good
         PatchKind.Deletion -> ink.danger
-        PatchKind.Hunk -> ink.tint
         PatchKind.Note, PatchKind.Header -> ink.muted
         else -> ink.text
     }
     val fill = when {
-        picked -> ink.tint.copy(alpha = 0.24f)
+        picked -> ink.text.copy(alpha = 0.14f)
         note -> ink.warning.copy(alpha = 0.15f)
         line.kind == PatchKind.Addition || line.kind == PatchKind.Deletion -> color.copy(alpha = 0.10f)
         line.kind == PatchKind.Hunk -> color.copy(alpha = 0.07f)
@@ -242,6 +225,18 @@ private fun DiffRow(
         Modifier.combinedClickable(role = Role.Button, onClick = click, onLongClick = extend,
             onClickLabel = t(R.string.review_add_note), onLongClickLabel = t(R.string.review_range))
     } else Modifier
+    if (line.kind == PatchKind.Hunk) {
+        val where = line.text.substringAfter("@@", "").substringAfter("@@", "").trim()
+        val start = Regex("""\+([0-9]+)""").find(line.text)?.groupValues?.get(1)?.toIntOrNull()
+        val label = where.ifEmpty { start?.let { t(R.string.review_line, it) }.orEmpty() }
+        Row(Modifier.fillMaxWidth().testTag("diff-line-${line.index}").padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(visibleText(label), color = ink.quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f, false))
+            HorizontalDivider(Modifier.weight(1f), color = ink.hairline)
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().testTag("diff-line-${line.index}").background(fill).then(action)
         .heightIn(min = if (largeText && enabled) 48.dp else 32.dp)
         .padding(horizontal = 7.dp, vertical = if (line.kind == PatchKind.Hunk) 8.dp else 6.dp)) {

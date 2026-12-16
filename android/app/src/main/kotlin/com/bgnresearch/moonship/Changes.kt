@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.selectAll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,15 +53,23 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
         if (!panel) Top(t(R.string.changes), page.desk.workspace?.displayName ?: page.host.profile.name,
             { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
             NotesTool(page)
-            Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("changes-refresh"), enabled = !page.busy, color = ink.muted) {
-                page.refresh()
-                desk.read(force = true)
+            // With no next step, what else can be done waits behind "…".
+            val others = if (page.next() == null) page.others(null) else emptyList()
+            if (others.isNotEmpty()) Box {
+                var open by remember { mutableStateOf(false) }
+                Tool(G.Ellipsis, t(R.string.ship_more), Modifier.testTag("changes-more")) { open = true }
+                StepsMenu(fleet, page, others, open) { open = false }
             }
         }
         if (page.busy && repo == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         ErrorNote(page.status?.let { t(it) }) { page.refresh() }
         val nothing = repo != null && changed.isEmpty() && desk.commits?.isEmpty() == true && ship?.pr == null && (ship?.ahead ?: 0) == 0
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp)) {
+        @OptIn(ExperimentalMaterial3Api::class)
+        PullToRefreshBox(page.busy && repo != null, {
+            page.refresh()
+            desk.read(force = true)
+        }, Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("changes-list"), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp)) {
             item("branch") { BranchLine(page) }
             ship?.pr?.let { pr -> item("pr") { PullLine(pr) } }
             if (desk.supported && ship != null) item("next") { NextStep(fleet, page) }
@@ -71,6 +80,7 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
                     Text(t(R.string.ship_none), color = ink.quiet, fontSize = 15.sp)
                 }
             }
+        }
         }
     }
     desk.committing?.let { CommitSheet(page, it) }
@@ -157,7 +167,7 @@ private fun label(step: Step, page: ReviewPage): String {
     }
 }
 
-private fun ReviewPage.next(): Step? = when (desk.status?.next) {
+internal fun ReviewPage.next(): Step? = when (desk.status?.next) {
     "commit" -> Step.Commit
     "push" -> Step.Push
     "open" -> Step.Open
@@ -167,7 +177,7 @@ private fun ReviewPage.next(): Step? = when (desk.status?.next) {
 }
 
 /** What else can be done now, for the caret's menu. */
-private fun ReviewPage.others(main: Step?): List<Step> {
+internal fun ReviewPage.others(main: Step?): List<Step> {
     val ship = desk.status ?: return emptyList()
     return buildList {
         if (ship.files > 0) add(Step.Commit)
@@ -186,6 +196,24 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
         Step.Open -> desk.pull()
         Step.View -> desk.status?.pr?.url?.let(open)
         Step.Delete -> desk.workspace?.let { fleet.open(DeleteWorkspace(page.host, it)) }
+    }
+}
+
+/** The other steps there are now; Delete workspace… last, after a divider. */
+@Composable
+private fun StepsMenu(fleet: Fleet, page: ReviewPage, steps: List<Step>, open: Boolean, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val link = { url: String ->
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: ActivityNotFoundException) {}
+    }
+    DropdownMenu(open, dismiss) {
+        for (step in steps.filter { it != Step.Delete }) DropdownMenuItem(text = { Text(label(step, page)) },
+            modifier = Modifier.testTag("step-" + step.name.lowercase()), onClick = { dismiss(); take(fleet, page, step, link) })
+        if (Step.Delete in steps) {
+            if (steps.size > 1) HorizontalDivider(color = ink.hairline)
+            DropdownMenuItem(text = { Text(label(Step.Delete, page), color = ink.danger) },
+                modifier = Modifier.testTag("step-delete"), onClick = { dismiss(); take(fleet, page, Step.Delete, link) })
+        }
     }
 }
 
@@ -216,24 +244,14 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
                 }
                 Text(title, color = ink.base, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1)
             }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(ink.base.copy(alpha = .18f)))
-            Box {
+            if (others.isNotEmpty()) Box(Modifier.width(1.dp).fillMaxHeight().background(ink.base.copy(alpha = .18f)))
+            if (others.isNotEmpty()) Box {
                 val more = t(R.string.ship_more)
                 Box(Modifier.width(48.dp).fillMaxHeight().clickable(enabled = busy == null, role = Role.Button) { menu = true }
                     .semantics { contentDescription = more }.testTag("next-more"), contentAlignment = Alignment.Center) {
                     Sign(S.Down, tint = ink.base, size = 18.dp)
                 }
-                DropdownMenu(menu, { menu = false }) {
-                    for (step in others) DropdownMenuItem(text = { Text(label(step, page), color = if (step == Step.Delete) ink.danger else ink.text) },
-                        modifier = Modifier.testTag("step-" + step.name.lowercase()),
-                        onClick = { menu = false; take(fleet, page, step, open) })
-                    if (others.isNotEmpty()) HorizontalDivider(color = ink.hairline)
-                    DropdownMenuItem(text = { Text(t(R.string.refresh)) }, onClick = {
-                        menu = false
-                        page.refresh()
-                        desk.read(force = true)
-                    })
-                }
+                StepsMenu(fleet, page, others, menu) { menu = false }
             }
         }
         val lines = listOfNotNull(desk.note?.let { it to true }, page.done?.let { it to false },
@@ -337,7 +355,7 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
     }
     LaunchedEffect(message.text) { desk.message = message.text.toString() }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = if (ink.dark) (if (ink.base == Color.Black) Color(0xFF161618) else ink.layer) else Color.White
+    val card = ink.card
     ModalBottomSheet({ desk.committing = null }, sheetState = sheet, containerColor = card, contentColor = ink.text,
         modifier = Modifier.testTag("commit-sheet")) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 18.dp).imePadding()) {
@@ -373,7 +391,11 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
                             if (it) chosen.add(path) else chosen.remove(path)
                         }.padding(horizontal = 4.dp).testTag("commit-file-$path"),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Checkbox(on, null, enabled = choice.choosable)
+                        // Ink on paper, also where this computer commits only what is staged.
+                        Checkbox(on, null, enabled = choice.choosable, colors = CheckboxDefaults.colors(
+                            checkedColor = ink.text, checkmarkColor = ink.base, uncheckedColor = ink.quiet,
+                            disabledCheckedColor = ink.text, disabledUncheckedColor = ink.quiet.copy(alpha = .5f),
+                        ))
                         LetterOf(file)
                         FileName(file, Modifier.weight(1f))
                         desk.counts[path]?.let { Counts(it.first, it.second, 13) }
@@ -415,7 +437,7 @@ private fun PullSheet(page: ReviewPage, answer: PullAnswer) {
         focus.requestFocus()
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = if (ink.dark) (if (ink.base == Color.Black) Color(0xFF161618) else ink.layer) else Color.White
+    val card = ink.card
     ModalBottomSheet({ desk.pulling = null }, sheetState = sheet, containerColor = card, contentColor = ink.text,
         modifier = Modifier.testTag("pull-sheet")) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
