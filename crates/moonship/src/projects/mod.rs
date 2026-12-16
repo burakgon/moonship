@@ -45,7 +45,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   list                                  show saved workspaces, bots and agents
   add PATH                              remember a folder on this computer
   open ID                               start a shell in this workspace
-  share ID NAME                         start a separate workspace using the same files
+  share ID NAME [--agent PROGRAM]       start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
   create ID NAME [--base KEY] [--agent PROGRAM] [--link OWNER/REPO#N]
                                         create a worktree and open its first tab
@@ -130,6 +130,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
+    }
+    if !remote && let ["share", id, name, options @ ..] = args {
+        return creation::share(stream, id, name, options);
     }
     if !remote && let ["github", id] = args {
         return github::list(|| exchange(&mut stream, false, &["folder", id]));

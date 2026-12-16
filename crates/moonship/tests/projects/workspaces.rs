@@ -72,22 +72,13 @@ fn a_window_from_before_an_update_sees_each_folder_once_with_all_its_terminals()
     let main = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").to_owned();
     host.ok(&["projects", "open", &main]);
     host.ok(&["projects", "share", &main, "Reading list"]);
-    let ask = |args: &[&str]| {
-        let mut call = vec![56];
-        call.extend((args.len() as u32).to_le_bytes());
-        for arg in args {
-            call.extend((arg.len() as u32).to_le_bytes());
-            call.extend(arg.as_bytes());
-        }
-        host.core(&call).read()
-    };
     let count = |reply: &[u8], text: &str| reply.windows(text.len()).filter(|w| *w == text.as_bytes()).count();
-    let old = ask(&["list"]);
+    let old = host.core(&["list"]);
     assert_eq!((old[0], &old[1..5]), (25, &1u32.to_le_bytes()[..]), "{old:?}");
     assert_eq!((count(&old, folder.to_str().unwrap()), count(&old, "Reading list")), (1, 0));
     let ids = [2u32, 1, 2].map(u32::to_le_bytes).concat();
     assert!(old.windows(ids.len()).any(|w| w == ids), "both Terminals: {old:?}");
-    let new = ask(&["with-titles", "list"]);
+    let new = host.core(&["with-titles", "list"]);
     assert_eq!((count(&new, folder.to_str().unwrap()), count(&new, "Reading list")), (2, 1));
 }
 
@@ -299,6 +290,42 @@ fn shared_folder_rejects_ambiguous_titles_and_resolves_ids_on_the_right_computer
     assert_eq!(here.ok(&["layout"]), "");
     assert!(!folder.join(".git/refs/heads/main").exists());
     assert!(!there.0.join("Moonship Workspaces").exists());
+}
+
+#[test]
+fn a_shared_workspace_starts_with_an_agent_of_its_computer_or_is_not_made() {
+    let (here, there) = (Host::new(), Host::new());
+    let folder = there.0.join("Notes");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("plan"), "Draft of the plan").unwrap();
+    let main = there.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&main, "id");
+    here.bridge_to(&there);
+    there.install(".local/bin/codex", "#!/bin/sh\necho \"Codex reads: $(cat plan)\"\nexec cat\n");
+    here.install(".local/bin/pi", "#!/bin/sh\nexec cat\n");
+    let before = there.ok(&["projects", "list"]);
+    for options in [
+        &["--agent"][..], &["--agent", ""], &["--agent", "pi"], &["--agent", "sh"], &["--agent", "/bin/sh"],
+        &["codex", "/bin/sh"], &["--base", "codex"], &["--agent", "codex", "--link"],
+    ] {
+        let args = [&["--on", "studio", "projects", "share", id, "Plan review"], options].concat();
+        here.fails(&args);
+        there.fails(&args[2..]);
+        assert_eq!(there.ok(&["projects", "list"]), before, "{options:?}");
+    }
+    // The program its worker found must be the one the Core finds.
+    for agent in [["codex", "/bin/sh"], ["pi", "/bin/sh"], ["--agent", "codex"]] {
+        assert_eq!(there.core(&[&["share", id, "Plan review"][..], &agent].concat())[0], 4, "{agent:?}");
+        assert_eq!(there.ok(&["projects", "list"]), before, "{agent:?}");
+    }
+    assert_eq!(
+        here.ok(&["--on", "studio", "projects", "share", id, "Plan review", "--agent", "codex"]),
+        r#"{"version":1,"terminal":1}"#
+    );
+    until(|| there.ok(&["read", "1"]).contains("Codex reads: Draft of the plan"));
+    let listing = there.ok(&["projects", "list"]);
+    let (_, review) = listing.split_once(r#""name":"Plan review""#).unwrap();
+    assert!(review.contains(r#""terminals":[1]"#), "{listing}");
 }
 
 #[test]

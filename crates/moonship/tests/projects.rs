@@ -116,9 +116,15 @@ exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' M
         Self::send(&entry.path(), data)
     }
 
-    /// As a window on this computer does.
-    fn core(&self, data: &[u8]) -> Client {
-        Self::send(&self.0.join("r/core.sock"), data)
+    /// As a window on this computer asks its Core.
+    fn core(&self, args: &[&str]) -> Vec<u8> {
+        let mut call = vec![56];
+        call.extend((args.len() as u32).to_le_bytes());
+        for arg in args {
+            call.extend((arg.len() as u32).to_le_bytes());
+            call.extend(arg.as_bytes());
+        }
+        Self::send(&self.0.join("r/core.sock"), &call).read()
     }
 
     fn send(socket: &std::path::Path, data: &[u8]) -> Client {

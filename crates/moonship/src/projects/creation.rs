@@ -72,6 +72,18 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
     }
 }
 
+/// The computer that has the folder finds the agent, as for a checkout.
+pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
+    let agent = match options {
+        [] => "",
+        ["--agent", name] if !name.is_empty() => name,
+        _ => return Err("Use projects share ID NAME [--agent PROGRAM].".into()),
+    };
+    let (argv, _) = workspaces::program(agent).map_err(Issue::message)?;
+    let executable = if agent.is_empty() { "" } else { &argv[0] };
+    super::exchange(&mut core, false, &["share", id, title, agent, executable])
+}
+
 pub(crate) fn creation_slot(
     core: &mut UnixStream, source: &str, folder: &str, link: &str, title: &str,
 ) -> Result<(), Issue> {

@@ -1,6 +1,19 @@
 //! Bind project actions to this Core and its live layout.
 use super::*;
 use crate::projects::Call;
+use crate::review::workspaces::Issue;
+
+/// What a workspace starts with: its command and environment.
+type Startup = (Vec<String>, Vec<String>);
+
+/// The worker that asks found this agent as well. Start no other.
+fn startup(agent: &str, executable: &str) -> Result<Startup, String> {
+    let program = crate::review::workspaces::program(agent).map_err(Issue::message)?;
+    if !agent.is_empty() && program.0[0] != executable {
+        return Err(Issue::Unavailable.message().into());
+    }
+    Ok(program)
+}
 
 impl Core {
     pub(super) fn project_request(&mut self, client: RawFd, call: Call) -> Reply {
@@ -42,21 +55,16 @@ impl Core {
             ["creation-slot", source, folder, link, title @ ..] if title.len() <= 1 => self.projects
                 .creation_slot(source, folder, link, title.first().copied().unwrap_or(""))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
-            ["open", id] => self.open_workspace(id, "", "").map(|terminal| Reply::Text {
+            ["open", id] => startup("", "").and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
-            ["share", source, title] => self.projects.share(source, title.trim()).and_then(|id| {
-                let terminal = self.open_workspace(&id, "", "").map_err(|_| {
-                    "Workspace saved. Open it from Projects to retry the terminal.".to_owned()
-                })?;
-                Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
-            }),
+            ["share", source, title, agent, executable] => self.share_folder(source, title, agent, executable),
             ["open-created", source, folder, link, agent, executable, title @ ..] if title.len() <= 1 => self
                 .projects
                 .remember_created(source, folder, link, title.first().copied().unwrap_or(""))
                 .map(|id| {
                     // The card survives a missing or changed startup program.
-                    let terminal = self.open_workspace(&id, agent, executable).unwrap_or(0);
+                    let terminal = startup(agent, executable).and_then(|program| self.open_workspace(&id, program)).unwrap_or(0);
                     Reply::Text { text: terminal.to_string() }
                 }),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
@@ -159,12 +167,19 @@ impl Core {
         Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#))
     }
 
-    fn open_workspace(&mut self, id: &str, agent: &str, executable: &str) -> Result<u32, String> {
+    /// A workspace of its own in a folder another one has. Nothing is saved
+    /// for an agent that this computer cannot start.
+    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str) -> Result<Reply, String> {
+        let program = startup(agent, executable)?;
+        let id = self.projects.share(source, title.trim())?;
+        let terminal = self
+            .open_workspace(&id, program)
+            .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
+        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
+    }
+
+    fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
-        let (argv, env) = crate::review::workspaces::program(agent).map_err(|e| e.message())?;
-        if !agent.is_empty() && argv[0] != executable {
-            return Err("The selected agent has changed.".into());
-        }
         let terminal = self
             .open_in(&argv, &folder, &env, None, Some(id))
             .map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
