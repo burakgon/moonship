@@ -336,12 +336,23 @@ fn relay(id: &str) -> Result<(), String> {
     let stream = stream(id)?;
     let (mut from, mut to) = (stream.try_clone().map_err(|e| e.to_string())?, stream);
     let up = std::thread::spawn(move || {
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to);
+        pump(&mut std::io::stdin().lock(), &mut to);
         let _ = to.shutdown(std::net::Shutdown::Write);
     });
-    let _ = std::io::copy(&mut from, &mut std::io::stdout().lock());
+    pump(&mut from, &mut std::io::stdout().lock());
     drop(up);
     Ok(())
+}
+
+/// Bytes from one to the other as they come. Not `io::copy`, which on
+/// Linux splices and so holds what came until more does.
+fn pump(from: &mut impl Read, to: &mut impl Write) {
+    let mut buffer = [0u8; 16384];
+    while let Ok(n) = from.read(&mut buffer) {
+        if n == 0 || to.write_all(&buffer[..n]).and_then(|()| to.flush()).is_err() {
+            break;
+        }
+    }
 }
 
 /// A client's connection to a chat, past its first part.
