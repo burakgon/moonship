@@ -480,7 +480,7 @@ fn open(
         starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
-        foregrounds: Arc::default(),
+        foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
         app,
@@ -1081,7 +1081,9 @@ struct Viewer {
     starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
-    foregrounds: pane::Foregrounds,
+    /// For each tab to close, how many Terminals the Core is asked about,
+    /// and what it has told of them.
+    foregrounds: Vec<(usize, pane::Foregrounds)>,
     app: App,
     control: bool,
     controls: Controls,
@@ -1634,7 +1636,7 @@ impl Viewer {
                             if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
                                 let _ = view.browser(&format!("close-tab {id}"));
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.ask_to_close(id);
+                                self.ask_to_close(&[id]);
                             }
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
@@ -2273,38 +2275,46 @@ impl Viewer {
         }
     }
 
-    /// Asks the Core what runs in Terminal `id`, to close it.
-    fn ask_to_close(&self, id: u32) {
-        let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, self.foregrounds.clone()))));
+    /// Asks the Core what runs in Terminals, to close them together.
+    fn ask_to_close(&mut self, ids: &[u32]) {
+        let answers = pane::Foregrounds::default();
+        for &id in ids {
+            let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
+        }
+        self.foregrounds.push((ids.len(), answers));
     }
 
-    /// Closes Terminal `id` as asked, now that the Core has told what runs
-    /// in it: at once, unless that would end a program's work or leave
-    /// Helpers behind; then the user is asked first.
-    fn close_or_ask(&mut self, view: View, id: u32, answer: Option<(String, bool)>) {
-        let Some(bar) = self.bar.as_ref().filter(|bar| bar.ids().contains(&id)) else { return };
-        let helpers = bar.helpers_of(id);
-        let running = match answer {
-            Some((_, false)) => None,
-            Some((name, true)) if !name.is_empty() => Some(name),
-            // Not knowing what runs, the App says so.
-            _ => Some("A program".to_owned()),
-        };
-        let browser = bar.browsers.key(id).is_some();
+    /// Closes Terminals as asked, now that the Core has told what runs in
+    /// each: at once, unless that would end a program's work or leave
+    /// Helpers behind; then the user is asked first, once for all of them.
+    fn close_or_ask(&mut self, view: View, mut told: Vec<(u32, Option<(String, bool)>)>) {
+        let Some(bar) = &self.bar else { return };
+        told.retain(|(id, _)| bar.ids().contains(id));
+        if told.is_empty() {
+            return;
+        }
+        let ids: Vec<u32> = told.iter().map(|&(id, _)| id).collect();
+        let helpers: Vec<u32> = ids.iter().flat_map(|&id| bar.helpers_of(id)).collect();
+        // A program the Core could not tell of has no name.
+        let running: Vec<String> = told.into_iter().map(|(_, answer)| answer.unwrap_or((String::new(), true))).filter(|(_, busy)| *busy).map(|(name, _)| name).collect();
+        let browser = ids.iter().any(|&id| bar.browsers.key(id).is_some());
         let helper_browser = helpers.iter().any(|&helper| bar.browsers.key(helper).is_some());
         let mut unsent = false;
         let mut helper_draft = false;
         for (computer, terminal) in self.chats.drafts() {
             if computer.same(&self.connection) {
-                unsent |= terminal == id;
+                unsent |= ids.contains(&terminal);
                 helper_draft |= helpers.contains(&terminal);
             }
         }
-        if running.is_none() && helpers.is_empty() && !browser && !unsent {
-            let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+        if running.is_empty() && helpers.is_empty() && !browser && !unsent {
+            for id in ids {
+                let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+            }
             return;
         }
-        let mut card = CloseCard::new(id, bar.name(id).into_owned(), running, helpers, browser, helper_browser);
+        let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
+        let mut card = CloseCard::new(ids, title, &running, helpers, browser, helper_browser);
         card.unsent = match (unsent, helper_draft) {
             (true, true) => Some("Closing tabs discards their unsent replies."),
             (true, false) => Some("Your unsent reply will be lost."),
@@ -2320,16 +2330,18 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Closes the Terminal the card asked about, and its Helpers if the
+    /// Closes the Terminals the card asked about, and their Helpers if the
     /// user left them to close too.
     fn close_asked(&mut self, view: View) {
         if let Some(card) = self.closing.take() {
-            let request = if card.with_helpers {
-                Request::CloseWith { id: card.id, helpers: card.helpers }
-            } else {
-                Request::Close { id: card.id, helpers: false }
-            };
-            let _ = self.requests.send((request, None));
+            for id in card.ids {
+                let request = if card.with_helpers {
+                    Request::CloseWith { id, helpers: card.helpers.clone() }
+                } else {
+                    Request::Close { id, helpers: false }
+                };
+                let _ = self.requests.send((request, None));
+            }
             view.request_frame();
         }
     }
@@ -2669,9 +2681,15 @@ impl Viewer {
                 reply_text(&view.pasteboard_text().unwrap_or_default());
             }
         }
-        let answers = std::mem::take(&mut *self.foregrounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, answer) in answers {
-            self.close_or_ask(view, id, answer);
+        for (count, answers) in std::mem::take(&mut self.foregrounds) {
+            let mut told = answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if told.len() == count {
+                let told = std::mem::take(&mut *told);
+                self.close_or_ask(view, told);
+            } else {
+                drop(told);
+                self.foregrounds.push((count, answers));
+            }
         }
         if let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) {
             // A CLI upgrade inside this window keeps every socket open.
@@ -2688,10 +2706,11 @@ impl Viewer {
                 self.notebooks.prune(&self.connection, |id| bar.has_terminal(id));
             }
             // A Terminal gone while the card asked about it needs no asking.
-            if let Some(card) = &self.closing
-                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&card.id))
-            {
-                self.closing = None;
+            if let Some(card) = &mut self.closing {
+                card.ids.retain(|id| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id)));
+                if card.ids.is_empty() {
+                    self.closing = None;
+                }
             }
             // Nor does one gone while it was being named need a name: its
             // card, shown no more, would still take the keys.

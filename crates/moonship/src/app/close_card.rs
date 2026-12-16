@@ -41,11 +41,11 @@ pub enum CloseControl {
     Helpers,
 }
 
-/// The card, asking whether to close Terminal `id`.
+/// The card, asking whether to close a Terminal, or all those of a tab.
 pub struct CloseCard {
-    pub id: u32,
+    pub ids: Vec<u32>,
     title: String,
-    /// The program whose work closing ends, if any.
+    /// What it says of the programs whose work closing ends, if any.
     running: Option<String>,
     /// Which Helpers the user saw counted, and whether they close too.
     pub helpers: Vec<u32>,
@@ -58,11 +58,31 @@ pub struct CloseCard {
     controls: Vec<(CloseControl, Rect)>,
 }
 
+/// What closing ends: the programs by their names, each named once.
+fn ends(running: &[String]) -> Option<String> {
+    let mut names = Vec::<&str>::new();
+    for name in running {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    let (last, rest) = names.split_last()?;
+    let process = if running.len() == 1 { "process" } else { "processes" };
+    Some(if names.contains(&"") {
+        format!("Closing ends the {process} running there.")
+    } else if rest.is_empty() {
+        format!("Closing ends the running {last} {process}.")
+    } else {
+        format!("Closing ends the running {} and {last} {process}.", rest.join(", "))
+    })
+}
+
 impl CloseCard {
-    /// Asks about Terminal `id`, called `title`. As decided, its Helpers
-    /// close with it unless the user says otherwise.
-    pub fn new(id: u32, title: String, running: Option<String>, helpers: Vec<u32>, browser: bool, helper_browser: bool) -> CloseCard {
-        CloseCard { id, title, running, browser, helper_browser, unsent: None, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
+    /// Asks about Terminals, called `title`, with the names of the programs
+    /// that run there; one nobody knows has none. As decided, their Helpers
+    /// close with them unless the user says otherwise.
+    pub fn new(ids: Vec<u32>, title: String, running: &[String], helpers: Vec<u32>, browser: bool, helper_browser: bool) -> CloseCard {
+        CloseCard { ids, title, running: ends(running), browser, helper_browser, unsent: None, with_helpers: !helpers.is_empty(), helpers, scale: 1.0, card: Rect::default(), controls: Vec::new() }
     }
 
     /// Lays the card out in the middle of a window `size` pixels, `scale`
@@ -131,9 +151,9 @@ impl CloseCard {
         card::frame(self.card, scale, theme, marks);
         let (left, width) = (self.card.x + px(size::PAD), self.card.width - 2 * px(size::PAD));
         marks.push(label(Cow::Owned(format!("Close “{}”?", self.title)), Style::Heading, left, self.card.y + px(size::TITLE_BASE), width, Align::Start, chrome.label));
-        if let Some(program) = &self.running {
+        if let Some(running) = &self.running {
             let y = self.card.y + px(size::TITLE) + px(size::LINE_BASE);
-            marks.push(label(Cow::Owned(format!("Closing ends the running {program} process.")), Style::Entry, left, y, width, Align::Start, chrome.secondary));
+            marks.push(label(Cow::Borrowed(running), Style::Entry, left, y, width, Align::Start, chrome.secondary));
         }
         if self.browser || self.helper_browser {
             let message = if self.browser {
@@ -174,6 +194,27 @@ impl CloseCard {
                     marks.push(label(Cow::Borrowed("Cancel"), Style::Entry, place.x, place.y + px(size::BUTTON_BASE), place.width, Align::Center, chrome.label));
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_tells_what_it_ends_naming_each_program_once() {
+        let says = |names: &[&str]| ends(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+        assert_eq!(says(&[]), None);
+        for (names, told) in [
+            (&["cat"][..], "Closing ends the running cat process."),
+            (&["cat", "cat"], "Closing ends the running cat processes."),
+            (&["cat", "vim"], "Closing ends the running cat and vim processes."),
+            (&["cat", "vim", "cat", "zsh"], "Closing ends the running cat, vim and zsh processes."),
+            (&[""], "Closing ends the process running there."),
+            (&["cat", ""], "Closing ends the processes running there."),
+        ] {
+            assert_eq!(says(names).as_deref(), Some(told));
         }
     }
 }

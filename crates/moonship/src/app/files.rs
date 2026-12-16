@@ -240,6 +240,12 @@ impl Files {
     pub fn close_tab(&mut self,view:View) -> Outcome {
         self.activate(view,Action::Close)
     }
+    /// Its path in the project, and from the root of its computer.
+    pub fn places(&self) -> Option<(String, String)> {
+        let root = self.catalog.as_ref().map_or(&self.folder, |catalog| &catalog.root);
+        let path = self.path()?;
+        Some((path.to_owned(), format!("{}/{path}", root.trim_end_matches('/'))))
+    }
     pub fn path(&self) -> Option<&str> {
         self.current().map(|editor| editor.doc.path.as_str())
     }

@@ -4,7 +4,7 @@
 use super::*;
 use super::handing::Words;
 use crate::app::new_workspace::{Change, Line, Part};
-use crate::app::sidebar::{Action, Tab};
+use crate::app::sidebar::{Action, Tab, documents::Action as Document};
 use std::rc::Rc;
 
 /// The numbers of their items, beside the commands of the menu bar.
@@ -30,6 +30,12 @@ enum Offer {
     /// A Pane, a Helper or a browser page gets a tab of its own.
     Detach(u32),
     Close(u32),
+    /// All the Panes of a tab.
+    CloseTab(Vec<u32>),
+    /// A file goes beside the Terminal, or back to its tab.
+    Dock(u64, bool),
+    CloseDocument(u64),
+    Copy(String),
     /// An Agent to give words to: a Terminal's, or a new one.
     Ask(u32, Rc<Words>),
     AskNew(agents::Agent, Rc<Words>),
@@ -83,6 +89,7 @@ impl Menu {
     }
 }
 
+const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
 const COMMAND: usize = modifiers::COMMAND;
 const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
 
@@ -162,9 +169,21 @@ impl Viewer {
     /// tab, the line over a Pane or a button of the strip, or on a Pane
     /// whose program does not take the mouse, or does with Shift held.
     pub(super) fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> bool {
+        self.context = None;
         let Some(bar) = &self.bar else { return false };
         if let Some(action) = bar.list_action_at(x, y) {
             let menu = self.list_menu(action);
+            self.offer(view, menu);
+            return true;
+        }
+        if let Some(Document::Select(key) | Document::Close(key)) = bar.document_at(x, y) {
+            let menu = self.document_menu(key);
+            self.offer(view, menu);
+            return true;
+        }
+        // A cross is a part of what it closes.
+        if let Some(Button::Close(id)) = bar.button_at(x, y) {
+            let menu = self.tab_menu(id, bar.tab_at(x, y).is_some());
             self.offer(view, menu);
             return true;
         }
@@ -253,7 +272,40 @@ impl Viewer {
         menu.rule();
         self.beside_items(&mut menu, id);
         menu.rule();
-        menu.command("Close", Offer::Close(id), "w", COMMAND);
+        // ⌘W closes one Pane.
+        let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.anchor(id).is_none()).collect();
+        if whole && panes.len() > 1 {
+            menu.add("Close", Offer::CloseTab(panes));
+        } else {
+            menu.command("Close", Offer::Close(id), "w", COMMAND);
+        }
+        menu
+    }
+
+    /// The menu of an open file's tab, with the words of the tree's, or of
+    /// the review's.
+    fn document_menu(&self, key: u64) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        let front = self.files.as_deref().filter(|file| file.tab == key);
+        if let Some(file) = front.or_else(|| self.editors.file(key)) {
+            let beside = front.is_some() && bar.file_dock().is_some();
+            if beside {
+                menu.add("Move to Its Own Tab", Offer::Dock(key, false));
+            } else if bar.can_dock_file() {
+                menu.add("Move Beside Terminal", Offer::Dock(key, true));
+            }
+            if let Some((path, full)) = file.places() {
+                menu.rule();
+                menu.add("Copy Relative Path", Offer::Copy(path));
+                menu.add("Copy Path", Offer::Copy(full.clone()));
+                if !self.connection.remote() {
+                    menu.add(REVEAL, Offer::Reveal(full));
+                }
+            }
+            menu.rule();
+        }
+        menu.command("Close", Offer::CloseDocument(key), "w", COMMAND);
         menu
     }
 
@@ -283,7 +335,7 @@ impl Viewer {
                     menu.add("Pin to Top", Offer::Pin(vec![first], true));
                 }
                 if !self.connection.remote() && !ws.folder.is_empty() {
-                    menu.add(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, Offer::Reveal(ws.folder.clone()));
+                    menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
                 }
             }
             Action::Starting(id) => {
@@ -387,6 +439,23 @@ impl Viewer {
                 self.look_at(view, id);
             }
             Offer::Close(id) => self.close(view, id),
+            Offer::CloseTab(ids) => {
+                let ids: Vec<_> = ids.into_iter().filter(there).collect();
+                self.ask_to_close(&ids);
+            }
+            Offer::Dock(key, beside) => {
+                self.show_document(view, key);
+                if let Some(file) = self.files.as_mut().filter(|file| file.tab == key) {
+                    file.split = beside.then_some(5000);
+                    file.terminal_focus = false;
+                }
+            }
+            Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
+            Offer::Copy(text) => {
+                if let Err(reason) = view.set_pasteboard_text(&text) {
+                    eprintln!("moonship: cannot copy: {reason}");
+                }
+            }
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, id),
@@ -405,22 +474,25 @@ impl Viewer {
         if let Some(page) = bar.browsers.anchor(id) {
             let _ = view.browser(&format!("close-pane {page}"));
         } else if bar.ids().contains(&id) {
-            self.ask_to_close(id);
+            self.ask_to_close(&[id]);
         }
     }
 
-    fn reveal(&mut self, folder: &str) {
+    /// Shows a folder or a file where the system shows files.
+    fn reveal(&mut self, path: &str) {
+        let path = PathBuf::from(path);
         if self.control {
-            self.opened = Some(PathBuf::from(folder));
+            self.opened = Some(path);
             return;
         }
-        let folder = PathBuf::from(folder);
-        let _ = std::thread::Builder::new().name("reveal-folder".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("reveal".into()).spawn(move || {
             let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" });
             if cfg!(target_os = "macos") {
-                command.arg("-R");
+                command.arg("-R").arg(path);
+            } else {
+                command.arg(if path.is_dir() { path.as_path() } else { path.parent().unwrap_or(&path) });
             }
-            let _ = command.arg(folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+            let _ = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
         });
     }
 }

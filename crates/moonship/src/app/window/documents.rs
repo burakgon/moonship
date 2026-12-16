@@ -433,7 +433,7 @@ impl Viewer {
         }
     }
 
-    fn document_action(&mut self, view: View, a: Action) {
+    pub(super) fn document_action(&mut self, view: View, a: Action) {
         match a {
             Action::Split(key) => {
                 if let Some(f) = &mut self.files
