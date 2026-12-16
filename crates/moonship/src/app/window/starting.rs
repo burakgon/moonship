@@ -255,8 +255,11 @@ impl Viewer {
     }
 
     fn start_card(&mut self, view: View) {
-        let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
-        let order = card.order();
+        let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
+        let mut order = card.order();
+        // As a chat where the settings say so and the computer can.
+        let program = self.program_for(&order.agent, None);
+        let Some(bar) = &self.bar else { return };
         // Without a word to tell it by, work in the project's folder is a
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
@@ -267,11 +270,12 @@ impl Viewer {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
             view.request_frame();
-            return match agents::Agent::named(&order.agent) {
-                Some(agent) => self.open_agent_in(view, Some(ws), agent),
+            return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
+                Some(agent) => self.open_agent_in(view, Some(ws), agent, None),
                 None => self.open_workspace_tab(view, ws.id),
             };
         }
+        order.agent = program;
         self.starting.count += 1;
         let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, order);
         let name = start.name();

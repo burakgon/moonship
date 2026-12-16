@@ -247,7 +247,7 @@ fn read_settings(now: &Settings) -> Option<(Settings, Vec<settings::Problem>)> {
             }
             Some((settings, problems))
         }
-        Ok(None) => Some((Settings::default(), Vec::new())),
+        Ok(None) => Some((Settings::first(), Vec::new())),
         Err(reason) => {
             eprintln!("moonship: {reason}");
             None
@@ -2631,14 +2631,31 @@ impl Viewer {
         self.start_terminal(view, Request::Open { argv, cwd, env }, None);
     }
 
-    /// Opens a coding agent in a tab of its own, in the workspace in front.
+    /// Opens a coding agent in a tab of its own, in the workspace in front,
+    /// in the form the settings say.
     fn open_agent(&mut self, view: View, agent: agents::Agent) {
-        let Some(bar) = &self.bar else { return };
-        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
-        self.open_agent_in(view, workspace, agent);
+        self.open_agent_as(view, agent, None);
     }
 
-    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent) {
+    /// The same, as a chat or in a Terminal.
+    fn open_agent_as(&mut self, view: View, agent: agents::Agent, chat: Option<bool>) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        self.open_agent_in(view, workspace, agent, chat);
+    }
+
+    /// What an agent is started as, wherever one is started: `chat:NAME`
+    /// where the computer can talk with it in a chat (CONTRACT.md §2,
+    /// "Starting one") and that form is asked for, or the settings say it;
+    /// else its own name, for its own program in a Terminal.
+    pub(super) fn program_for(&self, name: &str, chat: Option<bool>) -> String {
+        let name = name.strip_prefix("chat:").unwrap_or(name);
+        let can = self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.iter().any(|a| a == name));
+        if can && chat.unwrap_or(self.settings.chat) && !name.is_empty() { format!("chat:{name}") } else { name.to_owned() }
+    }
+
+    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent, chat: Option<bool>) {
+        let program = self.program_for(agent.name(), chat);
         let Some(bar) = &self.bar else { return };
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
         // Another computer of before 0.17 looks for an agent outside its
@@ -2646,7 +2663,10 @@ impl Viewer {
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
         let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
-        if self.connection.remote() {
+        if program.starts_with("chat:") {
+            // The computer makes its own chat program of the one word.
+            argv = vec![program];
+        } else if self.connection.remote() {
             argv.push(agent.name().to_owned());
         }
         let request = match workspace {

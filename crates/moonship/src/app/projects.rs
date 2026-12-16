@@ -69,6 +69,7 @@ struct Directory {
     tasks: bool,
     agents: Vec<String>,
     task_agents: Vec<String>,
+    chat_agents: Vec<String>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -220,6 +221,8 @@ fn decode(body: &str) -> Option<Directory> {
         tasks: says("workspaceTasks"),
         // Before 0.17 a computer did not tell which of them take a task.
         task_agents: names("taskAgents").unwrap_or_else(|| agents.iter().filter(|name| crate::agents::interactive(name)).cloned().collect()),
+        // Since 0.18: the agents the computer can talk with in a chat.
+        chat_agents: names("chatAgents").unwrap_or_default(),
         agents,
     })
 }
@@ -265,6 +268,8 @@ pub struct Projects {
     /// workspaces and their end.
     pub tasks: bool,
     pub task_agents: Vec<String>,
+    /// The agents the computer can talk with in a chat; none before 0.18.
+    pub chat_agents: Vec<String>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -439,6 +444,7 @@ impl Projects {
                         self.generation = self.generation.wrapping_add(1);
                         self.agents = rows.agents;
                         self.task_agents = rows.task_agents;
+                        self.chat_agents = rows.chat_agents;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;

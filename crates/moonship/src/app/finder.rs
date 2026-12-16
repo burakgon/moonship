@@ -29,6 +29,9 @@ pub enum Goal {
     Command(Command),
     /// One that listens on the computer it was found on.
     Server(Connection, Server),
+    /// An agent to start in the workspace in front: as a chat, or in a
+    /// Terminal.
+    Agent(crate::agents::Agent, bool),
 }
 
 /// What is looked through.
@@ -129,6 +132,37 @@ impl Finder {
         let mut this = Self { list: Picker::default(), places, commands, names: None, servers: None, rows: vec![], scope };
         this.find();
         this
+    }
+
+    /// The agents of the computer in front, each in its two forms where it
+    /// can be a chat there: "Claude Code as a chat", "Claude Code in a
+    /// Terminal".
+    pub fn with_agents(mut self, agents: &[(crate::agents::Agent, bool)]) -> Self {
+        if self.scope == Scope::Servers {
+            return self;
+        }
+        for &(agent, chat) in agents {
+            for as_chat in [true, false] {
+                if as_chat && !chat {
+                    continue;
+                }
+                let name = if as_chat { format!("{} as a chat", agent.title()) } else { format!("{} in a Terminal", agent.title()) };
+                let words = [fold(&name), fold("agent start new tab"), fold(if as_chat { "chat conversation sohbet" } else { "terminal tui" })];
+                self.commands.push(Entry {
+                    goal: Goal::Agent(agent, as_chat),
+                    face: Face::Icon(Icon::Agent),
+                    name,
+                    aside: String::new(),
+                    end: String::new(),
+                    state: Default::default(),
+                    inferred: false,
+                    words,
+                    tab: false,
+                });
+            }
+        }
+        self.find();
+        self
     }
 
     /// The files of a folder are found too: those that are known already, or

@@ -78,6 +78,23 @@ pub(super) enum Offer {
     PageBeside(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
+    /// How agents open, as the settings say it: as chats, or in Terminals.
+    OpenAs(bool),
+    /// A chat's own: its form, and what its "…" did.
+    TalkDo(u32, TalkDo),
+    /// A Terminal of an agent that can be a chat, which then goes on as one.
+    AsChat(u32),
+}
+
+/// What a chat's menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TalkDo {
+    Terminal,
+    Chat,
+    Find,
+    CopyLast,
+    Compact,
+    Clear,
 }
 
 #[derive(Default)]
@@ -196,6 +213,9 @@ impl Viewer {
                 Line::Rule => menu.rule(),
             }
         }
+        if part == Part::Agent {
+            self.open_as_lines(&mut menu);
+        }
         if part == Part::Project {
             for (name, bar) in self.fleet.ready_bars() {
                 let projects: Vec<_> = bar.projects.mains().collect();
@@ -304,6 +324,18 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
+    /// Under the agents: how they open, two lines with a tick, where this
+    /// computer can talk with any in a chat.
+    fn open_as_lines(&self, menu: &mut Menu) {
+        if self.bar.as_ref().is_none_or(|bar| bar.projects.chat_agents.is_empty()) {
+            return;
+        }
+        menu.rule();
+        menu.items.push(MenuItem::Heading("Agents open".into()));
+        menu.choose("As a Chat", self.settings.chat, Offer::OpenAs(true));
+        menu.choose("In a Terminal", !self.settings.chat, Offer::OpenAs(false));
+    }
+
     /// What a button opens when it is pressed: what goes in a new tab, or
     /// the tabs there is no room for.
     pub(super) fn press_menu(&mut self, view: View, button: Button) -> bool {
@@ -314,6 +346,7 @@ impl Viewer {
                 for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
                     menu.add(agent.title(), Offer::Agent(agent));
                 }
+                self.open_as_lines(&mut menu);
                 if self.has_browser() {
                     menu.rule();
                     menu.add("Browser", Offer::Command(Command::BrowserTab));
@@ -420,7 +453,25 @@ impl Viewer {
         if bar.browsers.page(id).is_some() {
             return self.page_tab_menu(id);
         }
+        // A chat goes on as its agent's own program, and back; a Terminal of
+        // an agent this computer can talk with goes on as a chat.
+        let talk = self.talks.form(&self.connection, bar, id);
+        match talk.as_deref() {
+            Some("chat") => menu.add("Continue as Terminal", Offer::TalkDo(id, TalkDo::Terminal)),
+            Some(_) => menu.add("Continue as Chat", Offer::TalkDo(id, TalkDo::Chat)),
+            None if bar.terminal_facts(id).is_some_and(|f| f.app == "claude") && bar.projects.chat_agents.iter().any(|a| a == "claude") => {
+                menu.add("Continue as Chat", Offer::AsChat(id));
+            }
+            None => {}
+        }
         menu.add("Rename…", Offer::Rename(id));
+        if talk.as_deref() == Some("chat") {
+            menu.rule();
+            menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", COMMAND);
+            menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
+            menu.add("Compact", Offer::TalkDo(id, TalkDo::Compact));
+            menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
+        }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
         } else if !whole && bar.split_of(id).len() > 1 {
@@ -596,6 +647,9 @@ impl Viewer {
             }
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
+            Offer::OpenAs(chat) => self.set_open_as(view, chat),
+            Offer::TalkDo(id, what) => self.talk_do(view, id, what),
+            Offer::AsChat(id) => self.start_terminal(view, Request::AsChat { id }, Some("Claude Code")),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {
@@ -678,5 +732,34 @@ impl Viewer {
             }
             let _ = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
         });
+    }
+}
+
+impl Viewer {
+    /// How agents open from now on: the setting, written as any other.
+    fn set_open_as(&mut self, view: View, chat: bool) {
+        let _ = self.write_setting(view, "agents-open-as", if chat { "chat" } else { "terminal" });
+    }
+
+    /// What a chat's menu chose.
+    fn talk_do(&mut self, view: View, id: u32, what: TalkDo) {
+        match what {
+            TalkDo::Find => {
+                if self.bar.as_ref().is_some_and(|bar| bar.selection() != Some(id)) {
+                    self.look_at(view, id);
+                }
+                self.handle(view, Event::Command(Command::Find as isize));
+            }
+            TalkDo::CopyLast => {
+                if let Some(text) = self.talks.last_answer(&self.connection, id) {
+                    let _ = view.set_pasteboard_text(&text);
+                }
+            }
+            TalkDo::Terminal => self.talks.act(&self.connection, id, crate::app::talk::Act::Form(false)),
+            TalkDo::Chat => self.talks.act(&self.connection, id, crate::app::talk::Act::Form(true)),
+            TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
+            TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
+        }
+        view.request_frame();
     }
 }

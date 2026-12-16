@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 8] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder"];
+pub const NAMES: [&str; 9] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder", "agents-open-as"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -59,6 +59,9 @@ pub struct Settings {
     /// Where a new Terminal starts when no Terminal's folder is there to
     /// start in, as written: `~`, a path from it, or a full path.
     pub folder: String,
+    /// Whether an agent that can be a chat opens as one, or as its own
+    /// program in a Terminal, as before 0.18.
+    pub chat: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +75,7 @@ impl Default for Settings {
             option: OptionKey::AltOnUsLayouts,
             command: String::new(),
             folder: "~".into(),
+            chat: false,
         }
     }
 }
@@ -170,6 +174,13 @@ impl Settings {
                 }
                 self.command = value.into();
             }
+            "agents-open-as" => {
+                self.chat = match value {
+                    "chat" => true,
+                    "terminal" => false,
+                    _ => return Err(format!("agents-open-as is chat or terminal, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -193,6 +204,7 @@ impl Settings {
             "option" => self.option = now.option,
             "command" => self.command.clone_from(&now.command),
             "folder" => self.folder.clone_from(&now.folder),
+            "agents-open-as" => self.chat = now.chat,
             _ => {}
         }
     }
@@ -217,7 +229,8 @@ impl fmt::Display for Settings {
         } else {
             writeln!(f, "command = {}", self.command)?;
         }
-        writeln!(f, "folder = {}", self.folder)
+        writeln!(f, "folder = {}", self.folder)?;
+        writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })
     }
 }
 
@@ -316,10 +329,18 @@ pub fn typed(name: &str, text: &str) -> Result<String, String> {
 }
 
 /// The settings the file says now, each line not understood leaving its
-/// setting as by default; the defaults if there is none, or it cannot be
-/// read.
+/// setting as by default; those of a first launch if there is none, or it
+/// cannot be read.
 pub fn current() -> Settings {
-    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::default, |(settings, _)| settings)
+    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::first, |(settings, _)| settings)
+}
+
+impl Settings {
+    /// The settings of someone who has none yet: a first launch opens agents
+    /// as chats. Who has a settings file keeps Terminals until they choose.
+    pub fn first() -> Settings {
+        Settings { chat: true, ..Settings::default() }
+    }
 }
 
 /// Where the settings are: `MOONSHIP_SETTINGS`, as tests say, or
@@ -474,7 +495,7 @@ pub fn run() -> Result<bool, String> {
         }
         None => {
             println!("# {} (there is none: the defaults)", path.display());
-            (Settings::default(), Vec::new())
+            (Settings::first(), Vec::new())
         }
     };
     print!("{settings}");
@@ -521,6 +542,9 @@ impl std::fmt::Display for Unwritten {
 pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unwritten> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
+        // A first setting keeps how agents open as a first launch has it,
+        // which a file without it would not.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "agents-open-as" => format!("{HEADER}agents-open-as = chat\n"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
         Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
     };
@@ -568,6 +592,27 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_open_as_chats_on_a_first_launch_and_as_before_for_who_has_settings() {
+        let (settings, problems) = Settings::parse("agents-open-as = chat\n", &Settings::default());
+        assert!(problems.is_empty() && settings.chat, "{problems:?}");
+        // A file of before 0.18 says nothing of it: Terminals, as then.
+        assert!(!Settings::parse("theme = dark\n", &Settings::default()).0.chat);
+        assert!(Settings::first().chat);
+        assert!(Settings::parse("agents-open-as = soon\n", &Settings::default()).1.len() == 1);
+        // A first setting written keeps the first launch's chats.
+        let dir = std::env::temp_dir().join(format!("ms-open-as-{}", std::process::id()));
+        let path = dir.join("settings");
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = write_setting(&path, "sounds", "off").unwrap();
+        assert!(text.ends_with("agents-open-as = chat\nsounds = off\n"), "{text}");
+        assert!(Settings::parse(&text, &Settings::default()).0.chat);
+        std::fs::remove_file(&path).unwrap();
+        let text = write_setting(&path, "agents-open-as", "terminal").unwrap();
+        assert!(!text.contains("chat"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_command_is_a_program_and_its_arguments_and_a_folder_one_there_is() {

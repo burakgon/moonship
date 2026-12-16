@@ -7107,7 +7107,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = download",
             "option = automatic",
             "command =",
-            "folder = ~"
+            "folder = ~",
+            "agents-open-as = chat"
         ]
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
@@ -7129,7 +7130,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = check",
             "option = left-alt",
             "command = tmux new -A -s main",
-            "folder = ~/code"
+            "folder = ~/code",
+            "agents-open-as = terminal"
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
@@ -7153,7 +7155,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = download",
             "option = automatic",
             "command =",
-            "folder = ~"
+            "folder = ~",
+            "agents-open-as = terminal"
         ]
     );
     let problems: Vec<&str> = stderr.lines().collect();
@@ -7547,14 +7550,14 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = chat\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
     app.click_at(shown.center("setting", "sounds"));
-    file_until(&path, |text| text == format!("{SETTINGS_HEADER}sounds = off\n"));
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}agents-open-as = chat\nsounds = off\n"));
     // As kept with dotfiles, the file links to one elsewhere: it stays a
     // link, and the one it links to changes.
     let kept = ms.dir.join("dotfiles").join("moonship");
@@ -7929,7 +7932,7 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
     letters(&mut app, &[(0x28, "k"), (0x1f, "o"), (0x02, "d")]);
     settings_field_until(&mut app, Some(("folder", false, "~/kod")));
     key(&mut app, "down", 0x24, 0, RETURN);
-    file_until(&path, |text| text == format!("{SETTINGS_HEADER}folder = ~/kod\n"));
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}agents-open-as = chat\nfolder = ~/kod\n"));
     settings_field_until(&mut app, None);
     // A command with a hyphen, quotes and a backslash.
     app.click_at(shown.center("setting", "command"));
@@ -7965,7 +7968,7 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
     key(&mut app, "down", 0x00, COMMAND, ["a", "a", "A"]);
     settings_field_until(&mut app, Some(("command", true, "sh -c \"a\\\"b\"")));
     key(&mut app, "down", 0x24, 0, RETURN);
-    file_until(&path, |text| text == format!("{SETTINGS_HEADER}folder = ~/kod\ncommand = sh -c \"a\\\"b\"\n"));
+    file_until(&path, |text| text == format!("{SETTINGS_HEADER}agents-open-as = chat\nfolder = ~/kod\ncommand = sh -c \"a\\\"b\"\n"));
     settings_field_until(&mut app, None);
 }
 

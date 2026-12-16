@@ -271,8 +271,9 @@ impl Composer {
 
     /// How high the dock is, in points: what stands over the composer, and
     /// the composer.
-    pub fn height(&self, width: f64, queued: usize, scale: f64) -> f64 {
-        self.card_height(width, scale) + queued.min(3) as f64 * (QUEUED + 6.) + if queued > 3 { 24. } else { 0. }
+    /// `most` queued rows are shown, the rest told in a line.
+    pub fn height(&self, width: f64, queued: usize, most: usize, scale: f64) -> f64 {
+        self.card_height(width, scale) + queued.min(most) as f64 * (QUEUED + 6.) + if queued > most { 24. } else { 0. }
     }
 
     fn field_rows(&self, width: f64, scale: f64) -> f64 {
@@ -320,6 +321,8 @@ pub enum Press {
 /// What the dock shows, as the chat knows it.
 pub struct Shown<'a> {
     pub queued: Vec<(String, String)>,
+    /// How many queued rows there is room for.
+    pub queue_most: usize,
     pub held: Option<String>,
     pub fresh: bool,
     pub can_send: bool,
@@ -346,10 +349,15 @@ impl Composer {
         let mut hits = vec![];
         // The queue, over the composer, the oldest first.
         let mut y = card.y - px(6.);
-        let rows: Vec<&(String, String)> = shown.queued.iter().take(3).collect();
-        if shown.queued.len() > 3 {
+        let most = shown.queue_most;
+        let rows: Vec<&(String, String)> = shown.queued.iter().take(most).collect();
+        if shown.queued.len() > most {
             y -= px(24.);
-            let more = format!("{} more wait", shown.queued.len() - 3);
+            let more = match (most, shown.queued.len() - most) {
+                (0, 1) => "A message waits".to_owned(),
+                (0, n) => format!("{n} messages wait"),
+                (_, n) => format!("{n} more wait"),
+            };
             p.text(Rect { x: column.x + px(12.), y, width: column.width, height: px(20.) }, &more, Style::Message, Align::Start, c.tertiary);
             y -= px(4.);
         }
@@ -430,19 +438,54 @@ impl Composer {
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
         let mut model = Rect::default();
         let mut mode = Rect::default();
+        // In a narrow column the effort goes first, then the mode keeps only
+        // its icon, then the model's name is cut.
+        let model_o = option("model");
+        let mode_o = option("mode");
+        let effort = option("effort").and_then(|e| e.str("shown").map(str::to_owned));
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8.) - x) / scale;
+        let chip_w = |name: &str, effort: Option<&str>| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + 6. + 11. + 8.;
+        let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+        let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+        let has_model = model_o.is_some();
+        let has_mode = mode_o.is_some();
+        let mode_full = if has_mode { chip_w(&mode_name, None) } else { 0. };
+        let mode_icon = if has_mode { 8. + 15. + 6. + 11. + 8. } else { 0. };
+        let mut show_effort = effort.is_some();
+        let mut icon_mode = false;
+        let model_w = |with: bool| if has_model { chip_w(&model_name, if with { effort.as_deref() } else { None }) } else { 0. };
+        if model_w(true) + 4. + mode_full > room {
+            show_effort = false;
+            if model_w(false) + 4. + mode_full > room {
+                icon_mode = true;
+            }
+        }
+        let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
         for which in ["model", "mode"] {
-            let Some(o) = option(which) else { continue };
+            let Some(o) = (if which == "model" { model_o.clone() } else { mode_o.clone() }) else { continue };
             let name = o.str("shown").unwrap_or_default().to_owned();
-            let effort = (which == "model").then(|| option("effort").and_then(|e| e.str("shown").map(str::to_owned))).flatten();
-            let nw = text::wide(Style::Tab, &name);
+            let effort = (which == "model" && show_effort).then(|| effort.clone()).flatten();
+            let icon = which == "mode" && icon_mode;
+            let nw = if icon { 15. } else { text::wide(Style::Tab, &name) };
             let ew = effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
-            let r = Rect { x, width: px(8. + nw + ew + 6. + 11. + 8.), ..chip };
+            let mut width = 8. + nw + ew + 6. + 11. + 8.;
+            let mut nw = nw;
+            if which == "model" && width > model_room {
+                nw = (nw - (width - model_room)).max(10.);
+                width = model_room;
+            }
+            let r = Rect { x, width: px(width), ..chip };
             let press = if which == "model" { Press::Model } else { Press::Mode };
             if hover == Some(&press) {
                 p.fill(r, 8., tint(c.label, 0x10));
             }
             let locked = o.flag("locked");
-            p.text(Rect { x: r.x + px(8.), width: px(nw) + 4, ..r }, &name, Style::Tab, Align::Start, if locked { c.tertiary } else { c.secondary });
+            let ink = if locked { c.tertiary } else { c.secondary };
+            if icon {
+                p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::Settings, 15., ink);
+            } else {
+                p.text(Rect { x: r.x + px(8.), width: px(nw) + 2, ..r }, &name, Style::Tab, Align::Start, ink);
+            }
             if let Some(effort) = &effort {
                 p.text(Rect { x: r.x + px(8. + nw + 6.), width: px(ew) + 4, ..r }, effort, Style::Entry, Align::Start, c.tertiary);
             }

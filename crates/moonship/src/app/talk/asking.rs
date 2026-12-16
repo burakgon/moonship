@@ -97,6 +97,23 @@ impl Talk {
         self.open_ask().is_some_and(|a| a.str("of") == "choose")
     }
 
+    /// How high the card is, uncut, in points; none without one.
+    pub fn card_natural(&self, width: f64) -> f64 {
+        self.open_ask().map_or(0., |ask| card_height(ask, self.asking.as_ref(), width))
+    }
+
+    /// Rows of buttons over the last, in a column `width` points wide.
+    pub fn button_rows_over(&self, width: f64) -> usize {
+        self.open_ask().filter(|a| a.str("of") == "allow").map_or(0, |ask| allow_rows(ask, width - 32.).len().saturating_sub(1))
+    }
+
+    /// Scrolls the inside of a card that is cut.
+    pub fn scroll_card(&mut self, dy: f64, width: f64) {
+        let Some(cap) = self.card_cap.get() else { return };
+        let most = (self.card_natural(width) - cap).max(0.);
+        self.card_scroll = (self.card_scroll - dy).clamp(0., most);
+    }
+
     /// How high the cards over the composer are, in points.
     pub fn cards_height(&self, width: f64) -> f64 {
         let mut h = if self.conv.state.flag("signin") { 40. } else { 0. };
@@ -314,10 +331,15 @@ impl Talk {
         let width = f64::from(column.width) / scale;
         let mut hits = vec![];
         let mut y = foot;
+        self.card_rect = None;
         let hover = self.card_hover.clone();
         if let Some(ask) = self.open_ask().cloned() {
-            let h = px(card_height(&ask, self.asking.as_ref(), width));
+            let natural = card_height(&ask, self.asking.as_ref(), width);
+            let cap = self.card_cap.get().filter(|c| *c < natural);
+            let scroll = if cap.is_some() { self.card_scroll.min(natural - cap.unwrap_or(natural)) } else { 0. };
+            let h = px(cap.unwrap_or(natural));
             let card = Rect { x: column.x, y: y - px(8.) - h, width: column.width, height: h };
+            self.card_rect = Some(card);
             y = card.y;
             let dark = t.is_dark();
             p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
@@ -332,10 +354,23 @@ impl Talk {
             let head = Rect { height: px(20.), ..inner };
             p.sized(Rect { width: px(17.), ..head }, Icon::Question, 17., c.status[2]);
             let aside = if questions.len() > 1 { format!("{} of {}", asking.question + 1, questions.len()) } else { ask.str("what").to_owned() };
-            let aw = px(text::wide(Style::Message, &aside));
+            // The title first: the place beside it gives way, then goes.
+            let room = head.width - px(26.) - px(12.);
+            let mut aw = px(text::wide(Style::Message, &aside)).min((room - px(text::wide(Style::Strong, &title))).max(0));
+            if aw < px(60.) {
+                aw = 0;
+            }
             p.text(Rect { x: head.x + px(26.), width: head.width - px(26.) - aw - px(12.), ..head }, &title, Style::Strong, Align::Start, c.label);
             p.text(Rect { x: head.x + head.width - aw, width: aw + 2, ..head }, &aside, Style::Message, Align::Start, c.tertiary);
-            let mut at = head.y + head.height;
+            // What is between the title and the buttons moves inside a card
+            // that is cut; the buttons stay at its foot.
+            let buttons_y = card.y + card.height - px(14. + 32.);
+            let over = px(40.) * self.button_rows_over(width) as i32;
+            let inside = Rect { x: card.x, y: head.y + head.height + px(2.), width: card.width, height: (buttons_y - over - px(8.) - head.y - head.height).max(0) };
+            if cap.is_some() {
+                p.marks.push(Mark::Clip(Some(inside)));
+            }
+            let mut at = head.y + head.height - px(scroll);
             if ask.str("of") == "allow" {
                 let code = ask.str("code");
                 if !code.is_empty() {
@@ -350,30 +385,27 @@ impl Talk {
                 let why = ask.str("why");
                 if !why.is_empty() {
                     p.text(Rect { x: inner.x, y: at + px(8.), width: inner.width, height: px(18.) }, why, Style::Entry, Align::Start, c.secondary);
-                    at += px(26.);
                 }
-                let row = Rect { x: inner.x, y: at + px(12.), width: inner.width, height: px(32.) };
-                let mut x = row.x;
+                if cap.is_some() {
+                    p.marks.push(Mark::Clip(None));
+                    fade_edges(p, inside, scroll, natural - cap.unwrap_or(natural), tint(super::view::composer_face(t), 0xff));
+                }
                 let guard = self.held_back();
-                let mut no = None;
-                for (id, name, main, is_no) in self.choices() {
-                    if is_no {
-                        no = Some((id, name));
-                        continue;
+                let choices = self.choices();
+                for (k, ns) in allow_rows(&ask, width - 32.).iter().enumerate() {
+                    let row = Rect { x: inner.x, y: buttons_y - px(40.) * k as i32, width: inner.width, height: px(32.) };
+                    let mut x = row.x;
+                    for &n in ns {
+                        let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
+                        let (name, key) = if is_no { (format!("{}…", name.trim_end_matches('…')), "") } else { (name, if main { "⌘⏎" } else { "" }) };
+                        let w = px(button_width(&name, key, main));
+                        let b = if is_no { Rect { x: row.x + row.width - w, width: w, ..row } } else { Rect { x, width: w, ..row } };
+                        button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
+                        hits.push((Pick::Choice(id), b));
+                        if !is_no {
+                            x += b.width + px(7.);
+                        }
                     }
-                    let key = if main { "⌘⏎" } else { "" };
-                    let w = button_width(&name, key, main);
-                    let b = Rect { x, width: px(w), ..row };
-                    button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
-                    hits.push((Pick::Choice(id), b));
-                    x += b.width + px(7.);
-                }
-                if let Some((id, name)) = no {
-                    let name = format!("{}…", name.trim_end_matches('…'));
-                    let w = button_width(&name, "", false);
-                    let b = Rect { x: row.x + row.width - px(w), width: px(w), ..row };
-                    button(p, t, b, &name, "", false, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
-                    hits.push((Pick::Choice(id), b));
                 }
             } else if let Some(q) = question {
                 let mut oy = at + px(9.);
@@ -413,10 +445,17 @@ impl Talk {
                     if !about.is_empty() {
                         p.text(Rect { y: words.y + px(19.), height: px(17.), ..words }, &about, Style::Entry, Align::Start, c.secondary);
                     }
-                    hits.push((if own { Pick::Own } else { Pick::Option(n) }, r));
+                    let seen = if cap.is_some() { meet(r, inside) } else { r };
+                    if seen.height > 0 {
+                        hits.push((if own { Pick::Own } else { Pick::Option(n) }, seen));
+                    }
                     oy += r.height;
                 }
-                let row = Rect { x: inner.x, y: oy + px(12.), width: inner.width, height: px(32.) };
+                if cap.is_some() {
+                    p.marks.push(Mark::Clip(None));
+                    fade_edges(p, inside, scroll, natural - cap.unwrap_or(natural), tint(super::view::composer_face(t), 0xff));
+                }
+                let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
                 let guard = self.held_back();
                 let last = asking.question + 1 >= questions.len();
                 let answer = if last { "Answer" } else { "Next" };
@@ -491,6 +530,10 @@ impl Talk {
             let chosen = asking.and_then(|a| a.chosen.get(question)).map(|l| l.join(",")).unwrap_or_default();
             let _ = writeln!(out, "talk-ask {} 0 0 0 0 {} {} question {} at {} chosen {} guarded {}", ask.id, ask.str("of"), ask.str("title"), question + 1, at, chosen, self.held_back());
         }
+        if let Some(r) = self.card_rect {
+            let cut = self.card_cap.get().map_or(0., |cap| self.card_full.get() - cap);
+            let _ = writeln!(out, "talk-card card {} {} {} {} cut {} scrolled {}", r.x, r.y, r.width, r.height, cut.round(), self.card_scroll.round());
+        }
         for (pick, r) in &self.card_hits {
             let name = match pick {
                 Pick::Choice(id) => format!("choice-{id}"),
@@ -507,18 +550,81 @@ impl Talk {
 }
 
 /// How high a card is for a column `width` points wide.
-fn card_height(ask: &super::model::Item, asking: Option<&Asking>, _width: f64) -> f64 {
+fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64) -> f64 {
     let top = 15. + 20.;
     let foot = 12. + 32. + 14.;
     if ask.str("of") == "allow" {
         let lines = ask.str("code").lines().take(6).count();
         let pre = if lines > 0 { 11. + 20. + 19. * lines as f64 } else { 0. };
         let why = if ask.str("why").is_empty() { 0. } else { 26. };
-        return top + pre + why + foot;
+        let rows = allow_rows(ask, width - 32.).len() as f64;
+        return top + pre + why + foot + (rows - 1.).max(0.) * (32. + 8.);
     }
     let question = ask.j.arr("questions").get(asking.map_or(0, |a| a.question)).cloned().unwrap_or_default();
     let options: f64 = question.arr("choices").iter().map(|c| if c.str("about").is_some_and(|a| !a.is_empty()) { 54. } else { 37. }).sum::<f64>() + if question.flag("own") { 37. } else { 0. };
     top + 9. + options + foot
+}
+
+/// An approval's buttons in rows, `width` points wide, the last row first:
+/// the main one and the "no" stay at the foot, at its ends; the others
+/// go on the same row while there is room, else on rows over it.
+fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
+    let choices = ask.j.arr("choices");
+    let wide = |n: usize| {
+        let c = &choices[n];
+        let name = c.str("name").unwrap_or_default();
+        if c.flag("no") {
+            button_width(&format!("{}…", name.trim_end_matches('…')), "", false)
+        } else {
+            button_width(name, if c.flag("main") { "⌘⏎" } else { "" }, c.flag("main"))
+        }
+    };
+    let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].flag("main") || choices[*n].flag("no")).collect();
+    let others: Vec<usize> = (0..choices.len()).filter(|n| !ends.contains(n)).collect();
+    let all: f64 = (0..choices.len()).map(wide).sum::<f64>() + 7. * choices.len().saturating_sub(1) as f64;
+    if all <= width {
+        return vec![(0..choices.len()).collect()];
+    }
+    let mut rows = vec![ends];
+    let mut row: Vec<usize> = vec![];
+    let mut used = 0.;
+    for n in others {
+        let w = wide(n);
+        if !row.is_empty() && used + 7. + w > width {
+            rows.push(std::mem::take(&mut row));
+            used = 0.;
+        }
+        used += if row.is_empty() { w } else { 7. + w };
+        row.push(n);
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
+/// The inside of a cut card fades at an edge with more beyond it.
+fn fade_edges(p: &mut Paint<'_, '_>, inside: Rect, scroll: f64, most: f64, face: [u8; 4]) {
+    let step = (1.5 * p.scale).round().max(1.) as i32;
+    let steps = 5;
+    for s in 0..steps {
+        let alpha = (255 * (steps - s) / (steps + 1)) as u8;
+        let ink = [face[0], face[1], face[2], alpha];
+        if scroll > 0.5 {
+            p.fill(Rect { x: inside.x + step, y: inside.y + s * step, width: inside.width - 2 * step, height: step }, 0., ink);
+        }
+        if scroll < most - 0.5 {
+            p.fill(Rect { x: inside.x + step, y: inside.y + inside.height - (s + 1) * step, width: inside.width - 2 * step, height: step }, 0., ink);
+        }
+    }
+}
+
+fn meet(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
 }
 
 fn button_width(name: &str, key: &str, _main: bool) -> f64 {

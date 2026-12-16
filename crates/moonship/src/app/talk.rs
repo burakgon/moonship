@@ -27,6 +27,15 @@ use std::time::{Duration, Instant};
 use view::{Frame, Hit, Talk};
 pub(crate) use view::Want;
 
+/// What the window asks of a chat from its menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// Go on as a chat, or as the agent's own program in the Terminal.
+    Form(bool),
+    Compact,
+    Clear,
+}
+
 /// A chat not shown for this long lets its line go.
 const REST: Duration = Duration::from_secs(30);
 
@@ -48,7 +57,7 @@ impl Talks {
 
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        Frame::of(shown, scale, |width| talk.dock_height(width, scale))
+        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room))
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -211,6 +220,8 @@ impl Talks {
                 let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
                 if talk.dock.field.contains(s.x, s.y) {
                     talk.composer.editor.scroll(s.dy, s.precise, talk.dock.field, scale);
+                } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
+                    talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale);
                 } else if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
                     if !talk.pan(&frame, s.x, s.y, dx * step) {
                         return Some(None);
@@ -292,6 +303,28 @@ impl Talks {
         let Some(id) = bar.selection() else { return };
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.attach(paths);
+        }
+    }
+
+    /// The form of the chat in Terminal `id`, if it holds one: "chat" or
+    /// "terminal".
+    pub fn form(&self, route: &Connection, bar: &Bar, id: u32) -> Option<String> {
+        bar.chat_of(id)?;
+        let talks = self.talks.borrow();
+        Some(talks.iter().find(|t| t.terminal == id && t.route.same(route)).map_or("chat", |t| t.conv.form()).to_owned())
+    }
+
+    /// The source of the last thing the agent said in the chat of `id`.
+    pub fn last_answer(&self, route: &Connection, id: u32) -> Option<String> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
+        talk.conv.items.iter().rev().find(|i| i.kind == "text" && !i.str("text").trim().is_empty()).map(|i| i.str("text").to_owned())
+    }
+
+    /// Does what a menu asked of the chat of `id`.
+    pub fn act(&mut self, route: &Connection, id: u32, act: Act) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
+            talk.act(act);
         }
     }
 

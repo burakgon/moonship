@@ -420,3 +420,183 @@ fn a_question_is_answered_by_its_numbers_one_at_a_time() {
     let answer = answer_of(&host, &id, "i3").unwrap();
     assert!(answer.contains(r#""q1":["keep"]"#) && answer.contains(r#""q2":["tabs","split"]"#), "{answer}");
 }
+
+#[test]
+fn a_chat_goes_on_as_its_terminal_and_back_from_the_tabs_menu() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    let menu = app.menu_of(&format!("tab {id}"));
+    assert_eq!(menu[..2], ["Continue as Terminal".to_owned(), "Rename…".to_owned()], "{menu:?}");
+    assert!(["Find…", "Copy Last Answer", "Compact", "New Conversation"].iter().all(|item| menu.iter().any(|m| m == item)), "{menu:?}");
+    // A played chat has no agent of its own to go on as: the program says
+    // so, and the window tells it.
+    app.choose("Continue as Terminal");
+    see(&mut app, "talk-warning 1 0 0 0 0 This agent cannot go on as a Terminal.");
+    let _ = id;
+    // What the agent said last is copied as it was written.
+    app.menu_of(&format!("tab {id}"));
+    app.choose("Copy Last Answer");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(app.ask("copy").contains("cost **nothing** now"));
+}
+
+/// A stand-in Claude Code where the computer finds it: it can be a chat
+/// there.
+fn with_claude(host: &Client) {
+    install_in(host, "claude", "#!/bin/sh\nexec cat\n");
+    let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
+    let host = Client::new();
+    with_claude(&host);
+    let mut app = open(&host);
+    see(&mut app, "\nbutton new-tab ");
+    // A first launch opens agents as chats.
+    let menu = app.menu_of("button new-tab");
+    assert!(menu.iter().filter(|m| *m == "Claude Code").count() == 1 && menu.iter().any(|m| m == "As a Chat") && menu.iter().any(|m| m == "In a Terminal"), "{menu:?}");
+    app.choose("Claude Code");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")) {
+        assert!(std::time::Instant::now() < deadline, "no chat: {}\n{}", host.ok(&["layout"]), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Chosen once, Terminal is what follows, and the settings say so.
+    app.menu_of("button new-tab");
+    app.choose("In a Terminal");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = terminal")));
+    let chats = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count();
+    let tabs = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
+    let before = (chats(), tabs());
+    app.menu_of("button new-tab");
+    app.choose("Claude Code");
+    until(|| tabs() > before.1);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(chats(), before.0, "{}", host.ok(&["layout"]));
+}
+
+#[test]
+fn search_finds_an_agent_as_a_chat_and_in_a_terminal() {
+    let host = Client::new();
+    with_claude(&host);
+    let mut app = open(&host);
+    see(&mut app, "\nbutton new-tab ");
+    app.search("claude");
+    let picks = app.picks();
+    assert!(picks.iter().any(|p| p.starts_with("*Claude Code as a chat") || p.starts_with("Claude Code as a chat")), "{picks:?}");
+    assert!(picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code in a Terminal")), "{picks:?}");
+    app.pick("Claude Code as a chat");
+    until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
+}
+
+#[test]
+fn the_windows_keys_work_while_the_composer_has_the_keys() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit a draft");
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
+    // ⌘T: a new Terminal, and no "t" in the field.
+    press(&mut app, 0x11, COMMAND, ["t", "t", "T"]);
+    until(|| tabs(&host) == 2);
+    // Back at the chat, its draft is as it was; ⌘1 goes to the first
+    // workspace and types nothing.
+    app.click(&format!("tab {id}"));
+    see(&mut app, "\ntalk-composer ");
+    assert_eq!(composer(&mut app), "a draft");
+    press(&mut app, 0x12, COMMAND, ["1", "1", "!"]);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(composer(&mut app), "a draft");
+    // ⌘W asks to close the chat's tab, or closes it: either way the field
+    // takes no "w".
+    press(&mut app, 0x0d, COMMAND, ["w", "w", "W"]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("talk-composer") || composer(&mut app) == "a draft", "{scene}");
+}
+
+#[test]
+fn a_turkish_at_sign_opens_the_files_by_the_sign_that_arrives_not_the_key() {
+    let host = Client::new();
+    play(&host, DONE);
+    std::fs::write(host.0.join("Orbit/render.rs"), "fn draw() {}\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    // Option with Q types "@" there: the files of the workspace are offered.
+    press(&mut app, 0x0c, OPTION, ["@", "q", "Q"]);
+    see(&mut app, " render.rs\n");
+    // "{" with Option and 7 is a sign like any other: no menu.
+    press(&mut app, 0x31, 0, [" ", " ", " "]);
+    press(&mut app, 0x1a, OPTION, ["{", "7", "/"]);
+    until(|| !app.scene().contains("\ntalk-dock menu-"));
+    assert_eq!(composer(&mut app), "@ {");
+}
+
+/// What the agent offers to choose, as Claude Code does.
+const OPTIONS: &str = r#"{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat","options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"effort","name":"Effort","value":"high","shown":"High","choices":[{"id":"high","name":"High"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","choices":[{"id":"default","name":"Ask before edits"}]}]}}"#;
+
+fn right(r: [i32; 4]) -> i32 {
+    r[0] + r[2]
+}
+
+#[test]
+fn a_chat_in_a_narrow_split_shortens_its_foot_and_wraps_its_buttons() {
+    let host = Client::new();
+    let script = format!("{}{OPTIONS}\n{}", DONE.lines().next().unwrap().to_owned() + "\n", approval(0).lines().skip(2).collect::<Vec<_>>().join("\n") + "\n");
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("resize 980 800");
+    see(&mut app, "\ntalk-ask i3 ");
+    app.ask("focus in");
+    app.ask("commit not yet");
+    app.ask("command 19");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.ask("command 19");
+    until(|| app.scene().lines().filter(|l| l.starts_with("pane ")).count() == 3);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    let wide: f64 = scene.lines().find_map(|l| l.strip_prefix("talk-feed ")).and_then(|l| l.split(" points ").nth(1)).and_then(|l| l.split(' ').next()).unwrap().parse().unwrap();
+    assert!(wide < 330., "{scene}");
+    let (model, mode, send) = (rect_of(&scene, "talk-dock model "), rect_of(&scene, "talk-dock mode "), rect_of(&scene, "talk-dock send "));
+    assert!(right(model) <= mode[0] && right(mode) <= send[0], "{scene}");
+    // The buttons of the approval never lie over each other.
+    let buttons: Vec<[i32; 4]> = ["allow", "always", "deny"].iter().map(|b| rect_of(&scene, &format!("talk-card choice-{b} "))).collect();
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let (a, b) = (buttons[a], buttons[b]);
+        assert!(right(a) <= b[0] || right(b) <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1], "{scene}");
+    }
+}
+
+#[test]
+fn much_at_the_foot_of_a_low_window_leaves_the_feed_its_room_and_the_card_scrolls() {
+    let host = Client::new();
+    let code: Vec<String> = (0..14).map(|n| format!("cargo bench case_{n:02} -- --baseline hidden")).collect();
+    let ask = format!(r#"{{"after":0,"hold":true,"set":[{{"id":"i7","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":{:?},"why":"To compare.","choices":[{{"id":"allow","name":"Allow","main":true}},{{"id":"deny","name":"Don’t Allow","no":true}}],"state":"open"}}]}}"#, code.join("\n"));
+    let script = format!(
+        "{}\n{OPTIONS}\n{}\n{ask}\n",
+        DONE.lines().next().unwrap(),
+        r#"{"after":0,"set":[{"id":"i1","kind":"user","text":"Skip the frames","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"plan","turn":"i2","steps":[{"text":"Measure","state":"done"},{"text":"Compare","state":"doing"}]},{"id":"i5","kind":"user","text":"Then the changelog","files":[],"state":"waiting"},{"id":"i6","kind":"user","text":"And the old numbers","files":[],"state":"waiting"}]}"#
+    );
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("resize 1280 500");
+    see(&mut app, "\ntalk-card card ");
+    let scene = app.scene();
+    let high: f64 = scene.lines().find_map(|l| l.strip_prefix("talk-feed ")).and_then(|l| l.split(" wide ").nth(1)).and_then(|l| l.split(' ').next()).unwrap().parse().unwrap();
+    assert!(high >= 120., "{scene}");
+    let card = scene.lines().find(|l| l.starts_with("talk-card card ")).unwrap().to_owned();
+    assert!(!card.contains(" cut 0 "), "{card}");
+    let r = rect_of(&scene, "talk-card card ");
+    app.ask(&format!("wheel {} {} -6", r[0] + r[2] / 2, r[1] + r[3] / 3));
+    until(|| !app.scene().contains(" scrolled 0"));
+    // The buttons stay where they are, at the card's foot.
+    assert_eq!(rect_of(&app.scene(), "talk-card choice-allow "), rect_of(&scene, "talk-card choice-allow "));
+}

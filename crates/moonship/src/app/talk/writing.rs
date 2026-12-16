@@ -9,6 +9,13 @@ use crate::chat::js::J;
 use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
 use std::time::Instant;
 
+/// What the feed keeps of the height when much stands at the foot, and the
+/// least a card is then, in points.
+const FEED_LEAST: f64 = 120.;
+const CARD_LEAST: f64 = 116.;
+/// Queued rows shown, when there is room.
+const QUEUE_MOST: usize = 3;
+
 /// Codes of the keys the composer reads itself.
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
@@ -19,14 +26,41 @@ const DOWN: u16 = 0x7d;
 
 impl Talk {
     /// How high the dock is for a column `width` points wide.
-    pub fn dock_height(&self, width: f64, scale: f64) -> f64 {
+    /// The feed keeps at least this much, in points: a card that would
+    /// take more scrolls in itself.
+    /// Where that is too little, the queue is told in fewer rows first,
+    /// then the card is cut, down to a line of what it shows.
+    pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
         let held = if self.conv.state.get("held").is_some() { 28. } else { 0. };
         let cards = self.cards_height(width);
-        if self.question_shown() {
-            // A question takes the composer's place.
-            return cards - 8. + held;
+        let card = self.card_natural(width);
+        let question = self.question_shown();
+        let queue = self.queued().len();
+        let total = |rows: usize, cut: f64| {
+            if question {
+                // A question takes the composer's place.
+                cards - cut - 8. + held
+            } else {
+                self.composer.height(width, queue, rows, scale) + held + cards - cut
+            }
+        };
+        self.card_full.set(card);
+        self.card_cap.set(None);
+        let mut rows = QUEUE_MOST;
+        let most = (room - FEED_LEAST).max(0.);
+        let mut height = total(rows, 0.);
+        while height > most && !question && rows > 0 && queue > 0 && card > 0. {
+            rows = rows.min(queue) - 1;
+            height = total(rows, 0.);
         }
-        self.composer.height(width, self.queued().len(), scale) + held + cards
+        self.queue_most.set(rows);
+        let least = CARD_LEAST + 40. * self.button_rows_over(width) as f64;
+        if height > most && card > least {
+            let cut = (height - most).min(card - least);
+            self.card_cap.set(Some(card - cut));
+            height = total(rows, cut);
+        }
+        height
     }
 
     /// The messages that wait, oldest first: their ids and words.
@@ -73,6 +107,7 @@ impl Talk {
         let state = self.conv.state.clone();
         let shown = Shown {
             queued,
+            queue_most: self.queue_most.get(),
             held,
             fresh,
             can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.text().trim().is_empty()),
@@ -502,6 +537,38 @@ impl Talk {
             Press::Go => {
                 self.ask(J::obj().with("do", "go"));
             }
+        }
+    }
+
+    /// What the window's menus ask: the form, compacting, a new
+    /// conversation. Going on as a Terminal while it works stops it first.
+    pub fn act(&mut self, act: super::Act) {
+        match act {
+            super::Act::Form(chat) => {
+                let form = if chat { "chat" } else { "terminal" };
+                if !chat && self.working() {
+                    self.composer.warning = Some("Stopping it, then it goes on as a Terminal.".into());
+                    self.form_after_stop = Some(form);
+                    self.stop();
+                } else {
+                    self.ask(J::obj().with("do", "form").with("form", form));
+                }
+            }
+            super::Act::Compact => {
+                self.ask(J::obj().with("do", "compact"));
+            }
+            super::Act::Clear => {
+                self.ask(J::obj().with("do", "clear"));
+            }
+        }
+    }
+
+    /// Asks for the form that waited for the turn to stop, once it has.
+    pub fn after_stop(&mut self) {
+        if self.form_after_stop.is_some() && !self.working() {
+            let form = self.form_after_stop.take().unwrap_or("terminal");
+            self.composer.warning = None;
+            self.ask(J::obj().with("do", "form").with("form", form));
         }
     }
 

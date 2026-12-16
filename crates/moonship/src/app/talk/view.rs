@@ -45,14 +45,15 @@ pub struct Frame {
 impl Frame {
     /// Where a chat's parts are in its Pane: its dock as high as `dock`
     /// asks, in points, for a column as wide as there is room for.
-    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64) -> f64) -> Frame {
+    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
-        let dock_height = px(DOCK_TOP + dock(width) + DOCK_BOTTOM);
+        let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM;
+        let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
         let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
         Frame { area, room: shown.room, feed, column, dock, scale }
@@ -121,6 +122,15 @@ pub struct Talk {
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<super::asking::Pick>,
     pub(super) spin: u8,
+    /// A form asked for while it worked, to ask for once it stopped.
+    pub(super) form_after_stop: Option<&'static str>,
+    /// How high the card may be, where the dock would leave the feed too
+    /// little, and how far its inside is scrolled.
+    pub(super) card_cap: std::cell::Cell<Option<f64>>,
+    pub(super) card_scroll: f64,
+    pub(super) card_rect: Option<Rect>,
+    pub(super) card_full: std::cell::Cell<f64>,
+    pub(super) queue_most: std::cell::Cell<usize>,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -181,6 +191,12 @@ impl Talk {
             card_hover: None,
             card_pressed: None,
             spin: 0,
+            form_after_stop: None,
+            card_cap: std::cell::Cell::new(None),
+            card_scroll: 0.,
+            card_rect: None,
+            card_full: std::cell::Cell::new(0.),
+            queue_most: std::cell::Cell::new(3),
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -304,6 +320,7 @@ impl Talk {
             self.follow = true;
         }
         self.follow_ask();
+        self.after_stop();
         for id in std::mem::take(&mut self.conv.stale) {
             self.ask(J::obj().with("do", "item").with("id", id));
         }
@@ -676,6 +693,8 @@ impl Talk {
         let (height, end) = self.settle(frame);
         let origin = self.origin(frame, height);
         let _ = writeln!(out, "talk-column {} {} {} {} {}", self.terminal, frame.column.x, frame.column.y, frame.column.width, frame.column.height);
+        let points = |v: i32| (f64::from(v) / frame.scale).round();
+        let _ = writeln!(out, "talk-feed {} {} {} {} {} points {} wide {} high", self.terminal, frame.feed.x, frame.feed.y, frame.feed.width, frame.feed.height, points(frame.column.width), points(frame.feed.height));
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
             out,

@@ -12,7 +12,12 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let front = (self.connection.name(), bar);
         let bars = std::iter::once(front).chain(self.fleet.ready_bars().filter(|(name, _)| *name != front.0));
-        let mut finder = Finder::open(bars, scope, self.connection.remote());
+        let agents: Vec<(agents::Agent, bool)> = agents::AGENTS
+            .into_iter()
+            .filter(|agent| self.connection.available(*agent))
+            .map(|agent| (agent, bar.projects.chat_agents.iter().any(|a| a == agent.name())))
+            .collect();
+        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents);
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
         }
@@ -99,6 +104,7 @@ impl Viewer {
                 self.open_server(view, preview);
             }
             // It does what its keys do from the same place.
+            Goal::Agent(agent, chat) => self.open_agent_as(view, agent, Some(chat)),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));
