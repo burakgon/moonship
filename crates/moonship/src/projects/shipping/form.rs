@@ -79,6 +79,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) 
         return Err(CHANGED.into());
     }
     if let Some(pr) = &server.pull {
+        super::merged::observe(id, push, pr);
         return Ok(answer(pr, false));
     }
     if !server.write {

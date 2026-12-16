@@ -23,6 +23,18 @@ pub struct Push {
 }
 
 impl Push {
+    /// Pruning a remote ref after a merge changes the push receipt,
+    /// but not which commit GitHub says was merged.
+    pub(crate) fn merged_tip(&self, workspace: &str) -> (&str, [u8; 32]) {
+        let mut w = crate::wire::Writer::default();
+        w.tag(1).str("merged").str(workspace).str(&self.state.root).str(&self.state.head)
+            .str(&self.branch).str(&self.remote).str(&self.target).str(&self.destination);
+        for (dev, ino) in self.state.checkout {
+            w.u64(dev).u64(ino);
+        }
+        (&self.state.head, crate::sys::sha256(&w.finish()))
+    }
+
     /// Include the private parts of the local preview in a portable receipt.
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         use crate::wire::Writer;

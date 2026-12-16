@@ -355,3 +355,85 @@ fn a_lost_reply_never_repeats_the_write_even_if_the_read_is_stale() {
     assert_eq!(writes.lines().count(), 1);
     assert!(writes.contains(r#""draft":false"#));
 }
+
+impl Topic {
+    fn worktree() -> Self {
+        let mut t = Self::new();
+        git(&t.folder, &["switch", "main"]);
+        t.host.ok(&["projects", "create", &t.id, "Find"]);
+        let list = t.host.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).find(|row| row.contains("ms/find")).unwrap();
+        t.id = row[..32].into();
+        let work = PathBuf::from(field(row, "folder"));
+        std::fs::write(work.join("notes"), "search\n").unwrap();
+        git(&work, &["add", "notes"]);
+        git(&work, &["commit", "-m", "Search"]);
+        t.tip = std::fs::read_to_string(t.folder.join(".git/refs/heads/ms/find")).unwrap().trim().into();
+        // A squash on main has the same files but a different object ID.
+        git(&t.folder, &["merge", "--squash", "ms/find"]);
+        git(&t.folder, &["commit", "-m", "Search (#12)"]);
+        t.base = std::fs::read_to_string(t.folder.join(".git/refs/heads/main")).unwrap().trim().into();
+        t.folder = work;
+        let reply = t.reply(&t.pr("MERGED", "SUCCESS")).replace("topic", "ms/find");
+        t.save(&reply.replace(&format!(r#""head":{{"name":"ms/find","target":{{"oid":"{}"}}}}"#, t.tip), r#""head":null"#));
+        t
+    }
+
+    fn plan(&self) -> String {
+        self.host.ok(&["projects", "delete", &self.id])
+    }
+}
+
+#[test]
+fn a_verified_squash_keeps_deletion_offline_after_pruning_the_remote_branch() {
+    let t = Topic::worktree();
+    assert_eq!(integer(&t.plan(), "commits"), 1);
+    let here = Host::new();
+    here.bridge_to(&t.host);
+    git(&t.folder, &["update-ref", "refs/remotes/origin/ms/find", "HEAD"]);
+    let merged = here.ok(&["--on", "studio", "projects", "ship", &t.id, "--refresh"]);
+    assert_eq!(field(&merged, "next"), "delete", "{merged}");
+    assert!(merged.contains(r#""published":false"#));
+    git(&t.folder, &["update-ref", "-d", "refs/remotes/origin/ms/find"]);
+    t.host.install("bin/gh", "#!/bin/sh\ntouch \"$HOME/unexpected\"\nexit 1\n");
+    let plan = t.plan();
+    assert_eq!(integer(&plan, "commits"), 0, "{plan}");
+    let result = t.host.ok(&["projects", "delete", &t.id, field(&plan, "key")]);
+    assert_eq!(field(&result, "branch"), "");
+    assert!(!t.folder.exists());
+    assert!(!t.host.0.join("Orbit/.git/refs/heads/ms/find").exists());
+    assert!(!t.host.0.join("unexpected").exists());
+}
+
+#[test]
+fn merge_evidence_never_promotes_an_old_confirmation_or_covers_a_new_commit() {
+    let t = Topic::worktree();
+    let old = t.plan();
+    let reply = std::fs::read_to_string(t.host.0.join("reply")).unwrap();
+    for wrong in [
+        reply.replace(&t.tip, &t.base),
+        reply.replace("MERGED", "CLOSED"),
+        reply.replace("ms/find", "ms/fork"),
+        reply.replace(r#""isCrossRepository":false"#, r#""isCrossRepository":true"#),
+        reply.replace(&format!(r#""oid":"{}""#, t.tip), &format!(r#""oid":"{}""#, t.base)),
+    ] {
+        t.save(&wrong);
+        assert_ne!(field(&t.refresh(), "next"), "delete");
+        assert_eq!(integer(&t.plan(), "commits"), 1);
+    }
+    t.save(&reply);
+    assert_eq!(field(&t.refresh(), "next"), "delete");
+    t.host.fails(&["projects", "delete", &t.id, field(&old, "key")]);
+    let current = t.plan();
+    assert_eq!(integer(&current, "commits"), 0);
+    git(&t.folder, &["remote", "set-url", "origin", "git@github.com:another/Orbit.git"]);
+    assert_eq!(integer(&t.plan(), "commits"), 1);
+    git(&t.folder, &["remote", "set-url", "origin", "git@github.com:team/Orbit.git"]);
+    git(&t.folder, &["commit", "--allow-empty", "-m", "More work"]);
+    t.host.fails(&["projects", "delete", &t.id, field(&current, "key")]);
+    let plan = t.plan();
+    assert_eq!(integer(&plan, "commits"), 2);
+    let kept = t.host.ok(&["projects", "delete", &t.id, field(&plan, "key")]);
+    assert_eq!(field(&kept, "branch"), "ms/find");
+    assert!(t.host.0.join("Orbit/.git/refs/heads/ms/find").exists());
+}

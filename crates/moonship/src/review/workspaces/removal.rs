@@ -235,7 +235,7 @@ fn visible(name: &OsStr) -> String {
 
 /// Deletes the worktree after the Terminals in it have closed. `lost` is
 /// what the user saw would go. If anything fails, it is back in its place.
-pub(crate) fn remove(folder: &str, title: &str, lost: &[String]) -> Result<Kept> {
+pub(crate) fn remove(folder: &str, title: &str, lost: &[String], merged: Option<&str>) -> Result<Kept> {
     const PLACE: &str = "Git couldn’t set this folder aside. Nothing was deleted.";
     let dir = Path::new(folder);
     let (main, _) = checkouts(folder).map_err(|_| UNREADABLE)?;
@@ -260,7 +260,7 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String]) -> Result<Kept>
         let _ = fs::rename(&gone, &waiting.dir);
         return Err(back(PLACE.into()));
     }
-    Ok(Kept { stash, branch: drop_branch(main, dir) })
+    Ok(Kept { stash, branch: drop_branch(main, dir, merged) })
 }
 
 /// Moves uncommitted files to the stash, and makes sure that they were all
@@ -293,7 +293,7 @@ fn stash(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, &'static str
 
 /// Deletes the branch made along with `folder`, unless it has commits that
 /// are nowhere else or is checked out again. Returns the one that stays.
-fn drop_branch(main: &Path, folder: &Path) -> String {
+fn drop_branch(main: &Path, folder: &Path, merged: Option<&str>) -> String {
     let Some(name) = branch(main, folder) else { return String::new() };
     let full = format!("refs/heads/{name}");
     let drop = || -> Option<()> {
@@ -301,7 +301,9 @@ fn drop_branch(main: &Path, folder: &Path) -> String {
         let head = std::str::from_utf8(&head).ok()?.trim();
         let used = git(main, &["worktree", "list", "--porcelain", "-z"], None, FAILED).ok()?;
         let line = format!("branch {full}");
-        if only_on(main, head, Some(&name)).ok()? > 0 || used.split(|b| *b == 0).any(|l| l == line.as_bytes()) {
+        if used.split(|b| *b == 0).any(|l| l == line.as_bytes())
+            || merged != Some(head) && only_on(main, head, Some(&name)).ok()? > 0
+        {
             return None;
         }
         // Only as it was when its commits were counted.

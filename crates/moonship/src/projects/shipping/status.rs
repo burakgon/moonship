@@ -67,6 +67,9 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         p = current;
         match answer {
             Ok(s) => {
+                if let (Some(push), Some(pr)) = (&p.push, &s.pull) {
+                    super::merged::observe(id, push, pr);
+                }
                 p.base.clone_from(s.pull.as_ref().map_or(&s.base, |pr| &pr.base));
                 if p.compare(folder, s.head.as_deref(), &s.start).is_err() {
                     p.behind = true;

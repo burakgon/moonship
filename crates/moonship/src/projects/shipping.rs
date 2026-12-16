@@ -7,6 +7,7 @@ use crate::wire::Writer;
 use std::os::unix::net::UnixStream;
 
 mod form;
+pub(super) mod merged;
 mod remote;
 mod status;
 

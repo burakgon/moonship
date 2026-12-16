@@ -2,6 +2,7 @@
 //! Moonship made it. The first call tells what goes and what is kept, the
 //! second brings the key of that answer back. The computer that has the
 //! folder does all of it, for every client. ADR 0014 has the rules.
+use super::shipping::merged;
 use crate::json::quoted;
 use crate::review::workspaces::{home, removal};
 use crate::sys;
@@ -93,7 +94,7 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     let facts = super::exchange(&mut core, false, &["deletion", id])?;
     let facts = Facts::read(&facts).ok_or(super::UPDATE)?;
     let fate = Fate::of(&facts)?;
-    let plan = if fate == Fate::Deleted {
+    let mut plan = if fate == Fate::Deleted {
         if let Some(other) = facts.others.first() {
             return Err(format!("“{other}” uses this folder too. Delete it first."));
         }
@@ -103,6 +104,14 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     };
     // What is kept can still change until then: it's kept all the same.
     let mut seen = vec!["delete", id, fate.word(), &facts.folder, &facts.terminals];
+    // A merge learned between preview and confirmation must never
+    // turn "keep the branch" into "delete it" without another look.
+    let merged = if plan.commits > 0 { merged::tip(id, &facts.folder, &plan.branch) } else { None };
+    if let Some(head) = &merged {
+        plan.commits = 0;
+        seen[0] = "delete-merged";
+        seen.push(head);
+    }
     seen.extend(plan.lost.iter().map(String::as_str));
     let seen: String = sys::sha256(seen.join("\0").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let name = facts.name();
@@ -122,11 +131,12 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     let groups = super::exchange(&mut core, false, &["deleting", id, fate.word(), &facts.terminals])?;
     wait(&groups);
     let kept = if fate == Fate::Deleted {
-        removal::remove(&facts.folder, &name, &plan.lost)?
+        removal::remove(&facts.folder, &name, &plan.lost, merged.as_deref())?
     } else {
         removal::Kept::default()
     };
     super::exchange(&mut core, false, &["deleted", id])?;
+    merged::forget(id);
     if fate == Fate::Deleted {
         removal::sweep(&facts.folder);
     }
