@@ -190,6 +190,11 @@ extension Fleet {
                     for _ in 0..<80 where host.atWork(id) { try await Task.sleep(for: .milliseconds(100)) }
                 }
                 if terminal.chatForm != nil {
+                    // Its program there would be cut in the middle: the computer knows only of a chat's own turn.
+                    guard !host.atWork(id) else {
+                        notice = ChatWords.local("Claude Code is working: stop it first.")
+                        return
+                    }
                     terminal.chatFeed().continueAs("chat")
                     return
                 }
