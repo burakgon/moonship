@@ -507,8 +507,14 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    let mut command = vec![self.exe.to_str()?.to_owned(), "exec-agent".into()];
-                    command.extend(resume::trusted(&r.argv)?);
+                    // A chat opens again in this very Moonship; an agent is
+                    // found by its bare name.
+                    let trusted = resume::trusted(&r.argv)?;
+                    let mut command = vec![self.exe.to_str()?.to_owned()];
+                    match trusted.first().map(String::as_str) {
+                        Some("moonship") => command.extend(trusted.into_iter().skip(1)),
+                        _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
+                    }
                     // A configured command may itself be an agent. The
                     // first word then says nothing about the login shell.
                     let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;

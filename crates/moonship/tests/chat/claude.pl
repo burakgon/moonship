@@ -17,6 +17,7 @@ my $file = "$home/projects/stand-in/$session.jsonl";
 sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('pid', $$);
+logged('parent', getppid());
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
 if ($resume && !-e $file) {
     print STDERR "No conversation found with session ID: $session\n";
@@ -96,7 +97,7 @@ sub turn {
     my ($word) = $text =~ /^(\S+)/;
     $word //= '';
     mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
-    open my $t, '>>', $file; print $t $json->encode({ type => 'user', text => $text }), "\n"; close $t;
+    open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n"; close $t;
     logged('turn', $text);
     if ($word eq 'unsure') { logged('took', $uuid); exit 4 }
     state('running');
@@ -106,6 +107,36 @@ sub turn {
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
     if ($word eq 'die') { exit 3 }
+    if ($word eq 'spawn') {
+        # Leaves a process of its own behind, in a session of its own.
+        my $child = fork();
+        if ($child == 0) { require POSIX; POSIX::setsid(); exec 'sleep', '300'; exit 0 }
+        logged('spawned', $child);
+        $word = 'wait';
+    }
+    if ($word eq 'crash') {
+        # It finishes its answer in its own transcript, then streams slowly.
+        open my $t, '>>', $file;
+        print $t $json->encode({ type => 'assistant', uuid => 'a1', message => { id => 'msg_t', role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => 'Finished before the crash.' }] } }), "\n";
+        close $t;
+        logged('crashing');
+        $word = 'wait';
+    }
+    if ($word eq 'background') {
+        system_('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_bash', description => 'npm run dev' }]);
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'Started it in the background.');
+        finish($uuid);
+        while (defined(my $next = take())) {
+            if (($next->{type} // '') eq 'user' && $next->{message}{content}[-1]{text} =~ /^stop it/) {
+                system_('background_tasks_changed', tasks => []);
+                return turn($next);
+            }
+            push @later, $next;
+            last;
+        }
+        return;
+    }
     if ($word eq 'late') {
         # Claude says it is idle only once the next message came, as when
         # the next one is sent the moment the turn ended.

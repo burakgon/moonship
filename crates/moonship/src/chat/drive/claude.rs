@@ -93,6 +93,8 @@ pub struct Claude {
     /// Begin under the session's id however Claude's files look.
     fresh: bool,
     limit_until: Option<f64>,
+    /// Claude runs work in the background: a command or a sub-agent.
+    background: bool,
 }
 
 impl Claude {
@@ -134,6 +136,7 @@ impl Claude {
             tried_fresh: false,
             fresh: false,
             limit_until: None,
+            background: false,
         }
     }
 
@@ -165,6 +168,9 @@ impl Claude {
             "stdio",
             "--thinking-display",
             "summarized",
+            // So that Full access can be chosen later; the mode stays what
+            // the person's settings or the chat say.
+            "--allow-dangerously-skip-permissions",
         ]);
         if let Some(model) = &self.model {
             command.args(["--model", model]);
@@ -311,20 +317,21 @@ impl Claude {
             let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
             options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
         }
-        let mut modes = vec![("default", "Ask before edits"), ("acceptEdits", "Edit automatically"), ("plan", "Plan first")];
+        // Moonship's words, with Claude's own in `about`.
+        let mut modes = vec![("default", "Ask before edits", "Default"), ("acceptEdits", "Edit without asking", "Accept edits")];
         if found.is_none_or(|m| m.flag("supportsAutoMode")) {
-            modes.push(("auto", "Auto"));
+            modes.push(("auto", "Auto", "Auto mode"));
         }
+        modes.push(("plan", "Plan", "Plan mode"));
+        modes.push(("bypassPermissions", "Full access", "Bypass permissions"));
         let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
         // The person's settings may start it in a mode Moonship offers no
         // way into: it is shown as what it is.
-        match mode.as_str() {
-            "bypassPermissions" => modes.push(("bypassPermissions", "Bypass permissions")),
-            "dontAsk" => modes.push(("dontAsk", "Don’t ask")),
-            _ => {}
+        if mode == "dontAsk" {
+            modes.push(("dontAsk", "Don’t ask", "Don’t ask"));
         }
-        let shown = modes.iter().find(|(id, _)| *id == mode).map_or(mode.as_str(), |(_, name)| name).to_owned();
-        let choices: Vec<J> = modes.iter().map(|(id, name)| J::obj().with("id", *id).with("name", *name)).collect();
+        let shown = modes.iter().find(|(id, _, _)| *id == mode).map_or(mode.as_str(), |(_, name, _)| name).to_owned();
+        let choices: Vec<J> = modes.iter().map(|(id, name, about)| J::obj().with("id", *id).with("name", *name).with("about", *about)).collect();
         options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
         J::Arr(options)
     }
@@ -365,6 +372,7 @@ impl Claude {
                 };
                 self.events.push(Event::State(J::obj().with("doing", doing)));
             }
+            "background_tasks_changed" => self.background = !frame.arr("tasks").is_empty(),
             "session_state_changed" => match frame.str("state") {
                 Some("running") if self.working => self.running = true,
                 // Idle ends a turn even when no result came (orca.md 2.1);
@@ -1110,6 +1118,19 @@ impl Driver for Claude {
             process.end();
         }
     }
+
+    fn busy(&self) -> bool {
+        self.working || self.background || (self.process.is_some() && !self.ready)
+    }
+
+    fn rest(&mut self) -> bool {
+        let Some(mut process) = self.process.take() else { return false };
+        process.rest();
+        self.ready = false;
+        self.held.clear();
+        self.sent.clear();
+        true
+    }
 }
 
 /// What a tool call is, in words: its verb, its title while it runs and
@@ -1237,6 +1258,67 @@ pub fn uuid_of(key: &str) -> String {
     b[8] = (b[8] & 0x3f) | 0x80;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// What Claude's own transcript of `session` tells of the turn opened by
+/// the message with `key`: its items, and whether it ended, finished.
+/// Texts already known are not told again.
+pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<(Vec<J>, Option<&'static str>)> {
+    let text = std::fs::read_to_string(transcript(session)?).ok()?;
+    let opener = uuid_of(key);
+    let mut lines = text.lines().filter_map(J::parse);
+    lines.by_ref().find(|e| e.str("type") == Some("user") && e.str("uuid") == Some(opener.as_str()))?;
+    let known_texts: Vec<&str> = known.iter().filter_map(|i| i.str("text")).collect();
+    let (mut items, mut steps): (Vec<J>, HashMap<String, usize>) = (Vec::new(), HashMap::new());
+    let mut finished = false;
+    for entry in lines {
+        let message = entry.get("message").cloned().unwrap_or_default();
+        match entry.str("type") {
+            Some("assistant") => {
+                let id = message.str("id").unwrap_or_default().to_owned();
+                for (k, block) in message.arr("content").iter().enumerate() {
+                    match block.str("type") {
+                        Some(kind @ ("text" | "thinking")) => {
+                            let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
+                            if words.trim().is_empty() || known_texts.contains(&words) {
+                                continue;
+                            }
+                            let kind = if kind == "text" { "text" } else { "thought" };
+                            items.push(J::obj().with("id", format!("{id}.r{k}")).with("kind", kind).with("text", words));
+                        }
+                        Some("tool_use") => {
+                            let name = block.str("name").unwrap_or_default();
+                            let input = block.get("input").cloned().unwrap_or_default();
+                            if matches!(name, "AskUserQuestion" | "ExitPlanMode" | "TodoWrite") {
+                                continue;
+                            }
+                            let (verb, _, done, what) = describe(name, &input, folder);
+                            let step = J::obj().with("id", block.str("id").unwrap_or_default()).with("kind", "step").with("verb", verb).with("title", done).with("what", what).with("state", "stopped");
+                            steps.insert(block.str("id").unwrap_or_default().to_owned(), items.len());
+                            items.push(step);
+                        }
+                        _ => {}
+                    }
+                }
+                finished = message.str("stop_reason") == Some("end_turn") && !message.arr("content").iter().any(|b| b.str("type") == Some("tool_use"));
+            }
+            Some("user") => {
+                let results: Vec<&J> = message.arr("content").iter().filter(|b| b.str("type") == Some("tool_result")).collect();
+                if results.is_empty() && !entry.flag("isMeta") && matches!(message.get("content"), Some(J::Str(_)) | Some(J::Arr(_))) {
+                    // The next message of the person: this turn is over.
+                    break;
+                }
+                for result in results {
+                    if let Some(&at) = steps.get(result.str("tool_use_id").unwrap_or_default()) {
+                        let state = if result.flag("is_error") { "failed" } else { "done" };
+                        items[at].set("state", state);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((items, finished.then_some("done")))
 }
 
 /// Where Claude keeps the transcript of `session`, if it has one.

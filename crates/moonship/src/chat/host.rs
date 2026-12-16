@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -22,6 +22,9 @@ const OWED_MAX: usize = 64 << 20;
 /// How many items a client may ask for in its first part.
 const LAST_MAX: usize = 500;
 const EMPTY: Kevent = Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 };
+/// How long a chat is quiet before its agent's process ends: the next
+/// message resumes it. `MOONSHIP_CHAT_QUIET_MS` says otherwise, as tests do.
+const QUIET: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug)]
 struct Client {
@@ -94,6 +97,20 @@ pub struct Host {
     keeper: Option<sys::Pid>,
     interactive: bool,
     watched: Vec<RawFd>,
+    quiet: Duration,
+    /// Since when nothing works, and whether the agent has rested since.
+    quiet_since: Option<Instant>,
+    rested: bool,
+    /// The program's own file as it was when it started: an update puts
+    /// another in its place.
+    exe: Option<(PathBuf, u64)>,
+    /// What keeps the computer from sleeping while a turn runs.
+    awake: Option<std::process::Child>,
+}
+
+fn identity(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| m.ino() ^ (m.dev() << 32))
 }
 
 impl Host {
@@ -103,7 +120,25 @@ impl Host {
         if interactive {
             kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         }
-        Ok(Host { talk, driver, show, listener, path, kq, clients: HashMap::new(), keeper: keeper(), interactive, watched: Vec::new() })
+        let quiet = std::env::var("MOONSHIP_CHAT_QUIET_MS").ok().and_then(|ms| ms.parse().ok()).map_or(QUIET, Duration::from_millis);
+        let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
+        Ok(Host {
+            talk,
+            driver,
+            show,
+            listener,
+            path,
+            kq,
+            clients: HashMap::new(),
+            keeper: keeper(),
+            interactive,
+            watched: Vec::new(),
+            quiet,
+            quiet_since: Some(Instant::now()),
+            rested: false,
+            exe,
+            awake: None,
+        })
     }
 
     pub fn run(mut self) -> Result<(), String> {
@@ -111,7 +146,8 @@ impl Host {
         self.settle();
         loop {
             self.watch_driver();
-            let wake = [self.talk.wake(), self.driver.wake()].into_iter().flatten().min();
+            let rest = self.quiet_since.filter(|_| !self.rested).map(|since| since + self.quiet);
+            let wake = [self.talk.wake(), self.driver.wake(), rest].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
@@ -137,7 +173,68 @@ impl Host {
             self.driver.tick(now);
             self.talk.tick(now);
             self.settle();
+            if !self.rested && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
+                self.rested = true;
+                self.driver.rest();
+                self.settle();
+                self.replace_if_updated();
+            }
         }
+    }
+
+    /// Quiet, and the app was updated meanwhile: the program goes on as the
+    /// new one, in place, from the journal.
+    fn replace_if_updated(&mut self) {
+        let Some((path, id)) = &self.exe else { return };
+        if identity(path).is_none_or(|now| now == *id) {
+            return;
+        }
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let (Ok(program), Ok(chat)) = (CString::new(path.as_os_str().as_bytes()), CString::new(self.talk.chat.as_str())) else { return };
+        let argv = [program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat];
+        let env: Vec<CString> = std::env::vars_os()
+            .filter_map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
+            .collect();
+        self.awake(false);
+        let _ = std::fs::remove_file(&self.path);
+        let error = sys::exec(&program, &argv, &env);
+        // It could not: this one goes on.
+        eprintln!("moonship: the update could not take over this chat ({error})");
+        let _ = listen(&self.path).map(|listener| {
+            let _ = self.kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
+            self.listener = listener;
+        });
+    }
+
+    /// Keeps the computer awake while a turn runs; it may still sleep when
+    /// its lid is closed on battery.
+    fn awake(&mut self, on: bool) {
+        if !on {
+            if let Some(mut child) = self.awake.take() {
+                let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return;
+        }
+        if self.awake.is_some() {
+            return;
+        }
+        use std::os::unix::process::CommandExt;
+        let me = std::process::id().to_string();
+        let mut command = if cfg!(target_os = "macos") {
+            let mut c = std::process::Command::new("/usr/bin/caffeinate");
+            c.args(["-i", "-w", &me]);
+            c
+        } else {
+            let Some(inhibit) = ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().find(|p| Path::new(p).exists()) else { return };
+            let mut c = std::process::Command::new(inhibit);
+            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "sleep", "infinity"]);
+            c
+        };
+        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+        self.awake = command.spawn().ok();
     }
 
     /// Waits on the descriptors the driver has now.
@@ -163,6 +260,14 @@ impl Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
         }
+        let working = self.talk.working();
+        if working || self.driver.busy() {
+            self.quiet_since = None;
+            self.rested = false;
+        } else if self.quiet_since.is_none() {
+            self.quiet_since = Some(Instant::now());
+        }
+        self.awake(working);
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
@@ -351,6 +456,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.awake(false);
         self.driver.end();
         let _ = std::fs::remove_file(&self.path);
     }

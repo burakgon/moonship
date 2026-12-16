@@ -119,13 +119,43 @@ impl Talk {
 
     /// The conversation `chat` of this computer, as its journal left it:
     /// what was being sent is `unsure`, a turn that never ended ended
-    /// `unknown`, a card that waited is gone. Nothing is sent again.
-    pub fn open(chat: &str) -> Result<Talk, String> {
+    /// `unknown`, a card that waited is gone. Nothing is sent again. `first`
+    /// is done to it before what was left open is ended.
+    pub fn open_then(chat: &str, first: impl FnOnce(&mut Talk)) -> Result<Talk, String> {
         let path = journal::path(chat).ok_or("no state folder for conversations")?;
         let (journal, head, seen) = Journal::open(&path).map_err(|e| format!("no conversation {chat} here ({e})"))?;
         let mut talk = Self::with(chat, head, journal, seen);
+        first(&mut talk);
         talk.settle_after_open();
         Ok(talk)
+    }
+
+    /// The turn that was open when the program went, the key of the message
+    /// that opened it, and what is known of it, before `open` ends it.
+    pub fn lost_turn(&self) -> Option<(J, String, Vec<J>)> {
+        let talk = self;
+        let turn = talk.entries.iter().rev().find(|e| e.kind == "turn")?.item.clone()?;
+        if turn.get("end").is_some() {
+            return None;
+        }
+        let id = turn.str("id")?.to_owned();
+        let at = turn.num("at")?;
+        let opener = talk.entries.iter().rev().filter(|e| e.kind == "user" && e.at < at).find_map(|e| e.item.as_ref()?.str("key").map(str::to_owned))?;
+        let items = talk.entries.iter().filter(|e| e.turn.as_deref() == Some(id.as_str())).filter_map(|e| talk.item(&e.id)).collect();
+        Some((turn, opener, items))
+    }
+
+    /// Finishes a turn the program lost from what the agent's own
+    /// transcript tells: its items, and how it ended (rule 8).
+    pub fn finish_lost(&mut self, turn: &J, items: Vec<J>, end: Option<&'static str>) {
+        for item in items {
+            self.put(item);
+        }
+        if let Some(end) = end {
+            let mut done = turn.clone().with("end", end);
+            done.remove("ms");
+            self.put(done);
+        }
     }
 
     fn with(chat: &str, head: J, journal: Journal, seen: Vec<Seen>) -> Talk {
@@ -228,6 +258,11 @@ impl Talk {
         let at = self.next_at;
         self.next_at += 1.0;
         at
+    }
+
+    /// Whether a turn runs.
+    pub fn working(&self) -> bool {
+        self.running.is_some()
     }
 
     #[cfg(test)]

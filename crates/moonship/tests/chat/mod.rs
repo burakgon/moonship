@@ -3,6 +3,7 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+mod care;
 mod claude;
 
 /// A client of a chat's socket, from outside every Terminal: a window's

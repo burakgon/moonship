@@ -55,6 +55,16 @@ pub struct Message<'a> {
 }
 
 pub trait Driver {
+    /// Whether the agent works, in a turn or in the background: a chat
+    /// is quiet only when not.
+    fn busy(&self) -> bool {
+        false
+    }
+    /// The chat has been quiet long enough: the agent's process ends, if it
+    /// has one, and the next message starts it again. True if it had one.
+    fn rest(&mut self) -> bool {
+        false
+    }
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

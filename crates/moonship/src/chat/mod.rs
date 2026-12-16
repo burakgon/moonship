@@ -32,6 +32,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
     match args {
         ["--play", file] => program(Start::Play(file)).map(|()| 0),
         ["--open", chat] => program(Start::Open(chat)).map(|()| 0),
+        ["--guard", group, chat] => drive::process::watch(group, chat).map(|()| 0),
         ["--agent", agent, rest @ ..] => {
             let mut new = New { agent, ..New::default() };
             let mut rest = rest.iter();
@@ -80,7 +81,6 @@ struct New<'a> {
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
-    crate::sys::helper_hangup();
     let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
     let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
@@ -110,7 +110,20 @@ fn program(start: Start) -> Result<(), String> {
             if !journal::valid(chat) {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
             }
-            let talk = talk::Talk::open(chat)?;
+            // A turn the program lost is finished from Claude's own
+            // transcript, where it has one (rule 8); else it ends unknown.
+            let talk = talk::Talk::open_then(chat, |talk| {
+                if talk.head.str("agent") != Some("claude") || talk.head.flag("play") {
+                    return;
+                }
+                let Some((turn, key, known)) = talk.lost_turn() else { return };
+                let place = talk.head.str("folder").unwrap_or_default().to_owned();
+                let session = talk.head.str("session").unwrap_or_default().to_owned();
+                let Some((items, end)) = drive::claude::lost_turn(&session, &key, &known, &place) else { return };
+                let id = turn.str("id").unwrap_or_default().to_owned();
+                let items = items.into_iter().map(|item| item.with("turn", id.as_str())).collect();
+                talk.finish_lost(&turn, items, end);
+            })?;
             let driver: Box<dyn drive::Driver> = match talk.head.str("agent") {
                 _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
                 Some("claude") => {

@@ -1,0 +1,200 @@
+//! The care of a chat's program for its agent's process: ended as a whole,
+//! rested when quiet, awake while at work, the program renewed after an
+//! update, brought back after a reboot and a crash.
+use super::claude::{log, logged, quiet, send, STAND_IN};
+use super::*;
+
+/// A chat with the stand-in claude, opened with `env` more.
+fn chat_with(ms: &Moonship, env: &[(&str, &str)]) -> (String, Client) {
+    // A Terminal's program is not given the opener's MOONSHIP_ variables.
+    let exe = ms.dir.join("moonship");
+    let set: String = env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
+    let id = ms.open(&["sh", "-c", &format!("{set}exec '{}' chat --agent claude", exe.display())]);
+    let (mut client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    (id, client)
+}
+
+fn stand_in() -> Moonship {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    ms
+}
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+fn gone_within(pid: &str, seconds: u64) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while alive(pid) {
+        if Instant::now() >= deadline {
+            let ps = Command::new("ps").args(["-ax", "-o", "pid,ppid,pgid,stat,command"]).output().unwrap();
+            let ps = String::from_utf8_lossy(&ps.stdout);
+            let mine: Vec<&str> = ps.lines().filter(|l| !l.contains("zsh") && (l.contains("ms-chat") || l.contains("sleep 300") || l.contains(pid))).collect();
+            panic!("{pid} still runs:\n{}", mine.join("\n"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn pids(log: &str, what: &str) -> Vec<String> {
+    log.lines().filter_map(|l| l.strip_prefix(what)).map(|p| p.trim().to_owned()).collect()
+}
+
+#[test]
+fn closing_a_chat_ends_its_agent_and_whatever_carries_its_mark() {
+    let ms = stand_in();
+    let (id, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "spawn a server");
+    let log = logged(&ms, "spawned ");
+    // As long as the guard takes to note what the agent started.
+    std::thread::sleep(Duration::from_millis(700));
+    let agent = pids(&log, "pid ").pop().unwrap();
+    let left = pids(&log, "spawned ").pop().unwrap();
+    assert!(alive(&agent) && alive(&left));
+    ms.ok(&["close", &id]);
+    gone_within(&agent, 6);
+    gone_within(&left, 6);
+}
+
+#[test]
+fn a_crash_of_the_program_in_a_turn_ends_its_agent_and_the_turn_is_finished_from_claudes_transcript() {
+    let ms = stand_in();
+    let (id, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "crash now");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let log = logged(&ms, "crashing");
+    let (agent, program) = (pids(&log, "pid ").pop().unwrap(), pids(&log, "parent ").pop().unwrap());
+    let chat = client.ask(r#"{"do":"item","id":"i1"}"#);
+    assert!(chat.contains("crash now"));
+    Command::new("kill").args(["-9", &program]).status().unwrap();
+    gone_within(&agent, 6);
+    // Opened again, as after a reboot: the lost turn ends as Claude's own
+    // transcript tells it ended, and nothing starts by itself.
+    let hello = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jsonl")).unwrap();
+    let chat_id = hello.file_stem().unwrap().to_str().unwrap().to_owned();
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &chat_id]);
+    let (_, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains("Finished before the crash.") && first.contains(r#""end":"done""#) && !first.contains("unknown"), "{first}");
+    assert_eq!(log_count(&ms, "argv "), 1, "the agent was started again");
+    drop(id);
+}
+
+fn log_count(ms: &Moonship, what: &str) -> usize {
+    log(ms).matches(what).count()
+}
+
+#[test]
+fn a_quiet_chat_rests_its_agent_unless_it_works_in_the_background_and_the_next_message_resumes_it() {
+    let ms = stand_in();
+    let (_, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "700")]);
+    send(&mut client, "background please");
+    quiet(&mut client);
+    let first = pids(&log(&ms), "pid ").pop().unwrap();
+    // Work in the background keeps it.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(&first));
+    send(&mut client, "stop it now");
+    quiet(&mut client);
+    gone_within(&first, 5);
+    send(&mut client, "hello again");
+    let back = quiet(&mut client);
+    assert!(back.contains("You said: hello again"), "{back}");
+    let log = log(&ms);
+    assert!(log.lines().rfind(|l| l.starts_with("argv ")).unwrap().contains("--resume "), "{log}");
+}
+
+#[test]
+fn a_turn_keeps_the_computer_awake_until_it_ends() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let ms = stand_in();
+    let (_, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "wait a while");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let program = pids(&log(&ms), "parent ").pop().unwrap();
+    let awake = || {
+        let out = Command::new("pgrep").args(["-f", &format!("caffeinate -i -w {program}")]).output().unwrap();
+        !out.stdout.is_empty()
+    };
+    assert!(awake());
+    client.ask(r#"{"do":"stop"}"#);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while awake() {
+        assert!(Instant::now() < deadline, "still kept awake");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journal() {
+    let ms = stand_in();
+    let (id, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "700")]);
+    send(&mut client, "before the update");
+    quiet(&mut client);
+    let program = pids(&log(&ms), "parent ").pop().unwrap();
+    let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
+    let epoch = field(&first[0], "epoch").unwrap();
+    let chat = field(&first[0], "chat").unwrap();
+    ms.install_update();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Asks for the first part, if the program answers: it may be leaving.
+    let first_part = || -> Option<String> {
+        let mut stream = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).ok()?;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+        stream.write_all(b"{\"hello\":1,\"app\":\"test\",\"last\":40}\n").ok()?;
+        let mut all = String::new();
+        let mut reader = BufReader::new(stream);
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            all.push_str(&line);
+            if line.starts_with(r#"{"ready":true"#) {
+                return Some(all);
+            }
+        }
+    };
+    let renewed = loop {
+        if let Some(again) = first_part().filter(|again| field(again, "epoch").is_some_and(|e| e != epoch)) {
+            break again;
+        }
+        assert!(Instant::now() < deadline, "the program never renewed itself");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(renewed.contains(&format!(r#""chat":"{chat}""#)) && renewed.contains("You said: before the update"), "{renewed}");
+    // The same process, the same Terminal.
+    assert!(alive(&program));
+    let ps = Command::new("ps").args(["-o", "command=", "-p", &program]).output().unwrap();
+    assert!(String::from_utf8_lossy(&ps.stdout).contains("chat --open"), "{ps:?}");
+    drop(client);
+}
+
+#[test]
+fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
+    let ms = stand_in();
+    let (id, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "before the reboot");
+    quiet(&mut client);
+    send(&mut client, "approve");
+    client.until(|l| l.contains(r#""kind":"ask""#));
+    let agent = pids(&log(&ms), "pid ").pop().unwrap();
+    let layout = ms.ok(&["layout"]);
+    assert!(layout.contains(&format!("chat {id} ")), "{layout}");
+    ms.reboot();
+    gone_within(&agent, 6);
+    let ids = ms.ok(&["restore"]);
+    let back = ids.lines().next().unwrap().to_owned();
+    let (_, first) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains("You said: before the reboot") && first.contains(r#""state":"gone""#), "{first}");
+    assert!(first.contains(r#""end":"unknown""#) && first.contains(r#""phase":"quiet""#), "{first}");
+    assert_eq!(log_count(&ms, "argv "), 1, "the agent was started by the reboot");
+}

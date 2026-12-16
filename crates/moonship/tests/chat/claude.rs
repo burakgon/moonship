@@ -2,7 +2,7 @@
 //! the recordings in probe/rec have it (`claude.pl`).
 use super::*;
 
-const STAND_IN: &str = include_str!("claude.pl");
+pub(super) const STAND_IN: &str = include_str!("claude.pl");
 
 /// A Moonship whose `claude` is the stand-in, and a chat with it.
 fn claude_chat() -> (Moonship, String, Client) {
@@ -17,12 +17,12 @@ fn claude_chat() -> (Moonship, String, Client) {
     (ms, id, client)
 }
 
-fn log(ms: &Moonship) -> String {
+pub(super) fn log(ms: &Moonship) -> String {
     std::fs::read_to_string(ms.dir.join("home/claude.log")).unwrap_or_default()
 }
 
 /// Waits until the stand-in's log says something.
-fn logged(ms: &Moonship, wanted: &str) -> String {
+pub(super) fn logged(ms: &Moonship, wanted: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let log = log(ms);
@@ -34,12 +34,12 @@ fn logged(ms: &Moonship, wanted: &str) -> String {
     }
 }
 
-fn send(client: &mut Client, text: &str) -> String {
+pub(super) fn send(client: &mut Client, text: &str) -> String {
     let answer = client.ask(&format!(r#"{{"do":"send","text":{text:?},"when":"now"}}"#));
     field(&answer, "id").unwrap_or_else(|| panic!("not sent: {answer}"))
 }
 
-fn quiet(client: &mut Client) -> String {
+pub(super) fn quiet(client: &mut Client) -> String {
     client.until(|l| l.contains(r#""phase":"quiet""#)).join("\n")
 }
 
