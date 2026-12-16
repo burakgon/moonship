@@ -24,7 +24,7 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 
 ## Open an interactive agent
 
-Choose **Agents → New Agent Tab…** or select **Agent tab** in the Agents view. Check the folder and computer, select an installed client and open it. **Recheck** lists installed clients again without starting them. An interactive tab lets a person work with an agent directly. To assign a tracked job with a receipt, use **Message** or `moonship assign`.
+Choose the agent behind the **+** beside the tabs, or give it a task with **New workspace**. Both start the agent as it is. To start one with Moonship’s tools, use the command below in a terminal. To assign a tracked job with a receipt, use `moonship assign`.
 
 Moonship checks the computer’s PATH and common package manager folders, including versioned Node installs. If you use a custom location, put the executable or a link to it in `~/.local/bin`. A shell alias alone won’t appear in the list.
 
@@ -48,9 +48,7 @@ Use one command in an existing Moonship terminal on the computer where the progr
 | Pi | A local extension registers the available tools | Supported question tool calls and their results |
 | Other | Copy the stdio command or give the client the CLI guide | Use the signal tool or CLI |
 
-Use `--questions` only with permission. Existing persistent integrations keep their own behavior. Use `--browser` only when the agent may access signed-in pages. Use `--review` to share Git changes in the current project. Each tab starts with all three options off. The interactive launcher does not add global integrations or change any client's tool approval policy. **Other** gives the command for clients with their own setup interface.
-
-A new tab request is bound to the original terminal, folder, client and options. If the reply is lost, use **Retry** to check that same request. The last 256 launches are remembered across live upgrades. After a computer restart or a lost connection, check the original computer's tabs before starting the job again.
+Use `--questions` only with permission. Existing persistent integrations keep their own behavior. Use `--browser` only when the agent may access signed-in pages. Use `--review` to share Git changes in the current project. All three options are off unless you name them. The interactive launcher does not add global integrations or change any client's tool approval policy.
 
 ## Connect an MCP client
 
@@ -80,7 +78,7 @@ The server opens no network listener. It supports [MCP 2026-07-28](https://model
 
 ### Git review
 
-On Moonship 0.13 or later, choose **Share Git changes** when opening a new agent tab in a trusted project. For a custom client choose **Other**, select the option and copy the resulting command, `moonship mcp --review`. If you save server settings, the options apply whenever your client starts that server. Check the folder and the client before sending any code.
+Start the client with `moonship agent NAME --review` in a project you trust. For a custom client use `moonship mcp --review`. If you save server settings, the options apply whenever your client starts that server. Check the folder and the client before sending any code.
 
 | Goal | MCP tool | Command inside the project Terminal |
 |---|---|---|
