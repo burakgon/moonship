@@ -808,3 +808,75 @@ fn what_was_sent_with_a_message_stands_over_it_and_opens_as_files_opens_it() {
     until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("notes.md")) && !app.scene().contains("no longer in the project"));
     let _ = before;
 }
+
+/// A picture as a PNG, `width` by `height`, of one colour.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let mut crc = !0u32;
+        for &b in &out[start..] {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+    }
+    let mut raw = vec![];
+    for _ in 0..height {
+        raw.push(0);
+        for _ in 0..width {
+            raw.extend([0x4f, 0x7d, 0xff]);
+        }
+    }
+    // Stored, not squeezed: a zlib stream of blocks of at most 65535.
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (k, block) in blocks.iter().enumerate() {
+        z.push(u8::from(k + 1 == blocks.len()));
+        z.extend((block.len() as u16).to_le_bytes());
+        z.extend((!(block.len() as u16)).to_le_bytes());
+        z.extend(*block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = vec![];
+    head.extend(width.to_be_bytes());
+    head.extend(height.to_be_bytes());
+    head.extend([8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+#[test]
+fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let picture = folder.join("window.png");
+    std::fs::write(&picture, png(300, 200)).unwrap();
+    let path = quoted(&picture.display().to_string());
+    let script = format!("{}\n{{\"after\":0,\"set\":[{{\"id\":\"i1\",\"kind\":\"user\",\"text\":\"What is this?\",\"files\":[{{\"name\":\"window.png\",\"type\":\"image/png\",\"bytes\":1,\"path\":{path}}}],\"state\":\"sent\"}}]}}\n", DONE.lines().next().unwrap());
+    play(&host, &script);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-files i1 ");
+    // As itself: as high as a picture, not a chip; read beside the window.
+    let [_, _, _, h] = rect_of(&app.scene(), "talk-files i1 ");
+    assert!(h >= 2 * 100, "{}", app.scene());
+    see(&mut app, "\ntalk-pictures 1 0 0 0 0 asked 1 made 1 failed 0");
+    // One about to be sent is itself in the composer.
+    app.ask("focus in");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+    see(&mut app, " asked 2 made 2 failed 0");
+}

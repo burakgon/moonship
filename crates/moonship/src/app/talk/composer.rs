@@ -20,8 +20,9 @@ use std::path::PathBuf;
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: f64 = 8.;
-/// A file's tile over the field.
+/// A file's tile over the field, and a picture's own in it.
 const TILE: f64 = 52.;
+pub const THUMB: f64 = 44.;
 /// A queued message's row over the composer, and the menu's rows.
 const QUEUED: f64 = 34.;
 const MENU_ROW: f64 = 30.;
@@ -321,6 +322,8 @@ pub enum Press {
 /// What the dock shows, as the chat knows it.
 pub struct Shown<'a> {
     pub queued: Vec<(String, String)>,
+    /// Each file's picture, where it is one and was made.
+    pub thumbs: Vec<Option<u64>>,
     /// How many queued rows there is room for.
     pub queue_most: usize,
     pub held: Option<String>,
@@ -401,11 +404,18 @@ impl Composer {
             for (n, file) in self.files.iter().enumerate() {
                 let label = file.name.clone();
                 let size = if let Some(why) = &file.failed { why.clone() } else if file.ready() { bytes(file.bytes) } else { format!("{} %", (file.sent * 100).checked_div(file.bytes.max(1)).unwrap_or(0)) };
-                let w = px((text::wide(Style::Entry, &label).max(text::wide(Style::Note, &size)) + 22. + 16. + 9.).min(240.));
+                // A picture is itself, 44 points square; another file its
+                // symbol.
+                let thumb = shown.thumbs.get(n).copied().flatten();
+                let lead = if thumb.is_some() { 4. + THUMB + 9. } else { 11. + 15. + 9. };
+                let w = px((text::wide(Style::Entry, &label).max(text::wide(Style::Note, &size)) + lead + 8.).min(240.));
                 let tile = Rect { x, y: inner_y, width: w, height: px(TILE) };
                 p.fill(tile, 11., tint(c.label, 0x14));
-                p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, if file.picture() { Icon::Picture } else { Icon::File }, 15., c.secondary);
-                let words = Rect { x: tile.x + px(11. + 15. + 9.), y: tile.y + px(9.), width: tile.width - px(11. + 15. + 9. + 8.), height: px(18.) };
+                match thumb {
+                    Some(key) => p.marks.push(Mark::Picture { key, x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB) as u16, height: px(THUMB) as u16 }),
+                    None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, if file.picture() { Icon::Picture } else { Icon::File }, 15., c.secondary),
+                }
+                let words = Rect { x: tile.x + px(lead), y: tile.y + px(9.), width: tile.width - px(lead + 8.), height: px(18.) };
                 p.text(words, &label, Style::Entry, Align::Start, c.label);
                 p.text(Rect { y: words.y + px(18.), height: px(14.), ..words }, &size, Style::Note, Align::Start, if file.failed.is_some() { c.status[4] } else { c.tertiary });
                 let x_box = Rect { x: tile.x + tile.width - px(12.), y: tile.y - px(5.), width: px(17.), height: px(17.) };

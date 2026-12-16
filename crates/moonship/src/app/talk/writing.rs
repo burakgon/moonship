@@ -127,8 +127,17 @@ impl Talk {
             "Ask for the next step"
         };
         let state = self.conv.state.clone();
+        // Pictures about to be sent are themselves, 44 points square.
+        let side = (super::composer::THUMB * frame.scale).round() as usize;
+        let thumbs: Vec<Option<u64>> = self
+            .composer
+            .files
+            .iter()
+            .map(|f| if f.picture() { self.pictures.want(&self.waker, &f.path.to_string_lossy(), side, side, 6. * frame.scale) } else { None })
+            .collect();
         let shown = Shown {
             queued,
+            thumbs,
             queue_most: self.queue_most.get(),
             held,
             fresh,

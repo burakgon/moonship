@@ -168,6 +168,10 @@ pub struct Talk {
     /// What its find bar looks for, and how many matches were drawn last.
     pub(super) find: Option<super::find::Find>,
     found_drawn: usize,
+    /// Pictures sent and to be sent, as thumbnails; and how a thread that
+    /// made one wakes the window.
+    pub(super) pictures: super::pictures::Pictures,
+    pub(super) waker: desktop::window::Waker,
 }
 
 /// What a chat asks the window to do.
@@ -237,6 +241,8 @@ impl Talk {
             focused: false,
             find: None,
             found_drawn: 0,
+            pictures: Default::default(),
+            waker: view.waker(),
             files: None,
             files_coming: None,
         }
@@ -283,10 +289,12 @@ impl Talk {
 
     /// Takes what the line heard; whether anything changed.
     pub fn poll(&mut self) -> bool {
-        let Some(line) = &self.line else { return false };
+        // A picture made meanwhile is drawn.
+        let made = self.pictures.poll();
+        let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
-            return false;
+            return made;
         }
         let mut changed = Changed::default();
         let mut redraw = false;
@@ -372,6 +380,8 @@ impl Talk {
             {
                 self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
             }
+            // Pictures of this computer's chats can be read to be shown.
+            self.cache.thumbs = !self.route.remote();
             let built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
             if !self.follow
                 && let Some((id, part, offset)) = &self.anchor
@@ -757,7 +767,9 @@ impl Talk {
                 _ => false,
             };
             let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
-            drawn += paint_row(row, k, p, t, x, y, frame, spin, lit, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice));
+            let (pictures, waker) = (&mut self.pictures, &self.waker);
+            let mut want = |path: &str, w: i32, h: i32| pictures.want(waker, path, w.max(0) as usize, h.max(0) as usize, feed::THUMB_RADIUS * scale);
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, lit, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
         }
         self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
@@ -777,6 +789,10 @@ impl Talk {
         let _ = writeln!(out, "talk-column {} {} {} {} {}", self.terminal, frame.column.x, frame.column.y, frame.column.width, frame.column.height);
         let points = |v: i32| (f64::from(v) / frame.scale).round();
         let _ = writeln!(out, "talk-feed {} {} {} {} {} points {} wide {} high", self.terminal, frame.feed.x, frame.feed.y, frame.feed.width, frame.feed.height, points(frame.column.width), points(frame.feed.height));
+        let (asked, made, failed) = self.pictures.counts();
+        if asked > 0 {
+            let _ = writeln!(out, "talk-pictures {} 0 0 0 0 asked {asked} made {made} failed {failed}", self.terminal);
+        }
         if let Some(find) = &self.find {
             let (count, missing) = find.count();
             let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
@@ -945,7 +961,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     // A file sent with a message opens as Files opens it, where the chat's
     // computer said where it is.
     if let Body::Files { chips } = &row.body {
-        let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + feed::CHIP)?;
+        let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
         return (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1));
     }
     if let Some(laid) = laid_of(row) {
@@ -1002,7 +1018,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
 type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, (selection, found): Marked<'_>, pans: &[f64]) -> usize {
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&str, i32, i32) -> Option<u64>) -> usize {
     let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
@@ -1165,7 +1181,26 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Files { chips } => {
             for chip in chips {
-                let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(feed::CHIP) };
+                let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(chip.height) };
+                if chip.thumb {
+                    // The picture itself, once read; its place till then.
+                    match want(&chip.path, r.width, r.height) {
+                        Some(key) => p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 }),
+                        // Till it is read, or where it cannot be: its
+                        // symbol and its name.
+                        None => {
+                            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                            p.sized(Rect { height: r.height - px(18.), ..r }, Icon::Picture, 18., c.tertiary);
+                            p.text(Rect { x: r.x + px(8.), y: r.y + r.height - px(30.), width: r.width - px(16.), height: px(18.) }, &chip.name, Style::Note, Align::Center, c.secondary);
+                        }
+                    }
+                    continue;
+                }
+                if chip.more > 0 {
+                    p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x14));
+                    p.text(r, &format!("+{}", chip.more), Style::Heading, Align::Center, c.label);
+                    continue;
+                }
                 p.fill(r, 10., tint(c.label, 0x14));
                 p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
                 p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);

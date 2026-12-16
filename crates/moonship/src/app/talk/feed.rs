@@ -53,11 +53,22 @@ pub struct Chip {
     pub x: f64,
     pub y: f64,
     pub width: f64,
+    pub height: f64,
+    /// Drawn as the picture itself; or, with a number, the pictures more
+    /// than are shown.
+    pub thumb: bool,
+    pub more: usize,
 }
 
 /// A file chip's height, and the room between chips.
 pub const CHIP: f64 = 36.;
 const CHIP_GAP: f64 = 6.;
+/// A picture sent, at most, and its corners.
+pub const THUMB: (f64, f64) = (180., 120.);
+pub const THUMB_RADIUS: f64 = 8.;
+/// The pictures shown before "+3", and how wide that is.
+const THUMBS_MOST: usize = 3;
+const MORE: f64 = 64.;
 
 /// A line of a box: a diff's, a command's output, what was found.
 #[derive(Debug, Clone)]
@@ -169,6 +180,8 @@ pub struct Cache {
     /// By item and part: the item's change and the width it was laid out
     /// for, and what it gave; or only how high it is, far from the view.
     laid: HashMap<(String, u8), (u64, i64, Rc<Laid>)>,
+    /// Whether pictures sent can be read here, to be shown as themselves.
+    pub thumbs: bool,
 }
 
 impl Cache {
@@ -505,17 +518,49 @@ impl<'a> Builder<'a> {
                     let room = width * 0.8;
                     let mut chips = vec![];
                     let (mut x, mut y, mut widest) = (0., 0., 0f64);
-                    for f in files {
+                    // Pictures that can be read here are themselves, side by
+                    // side, as many as go, then how many more; the rest
+                    // are chips.
+                    let readable = |f: &crate::chat::js::J| {
+                        let kind = f.str("type").unwrap_or_default();
+                        self.cache.thumbs && f.str("path").is_some_and(|p| p.starts_with('/')) && (kind == "image/png" || cfg!(target_os = "macos") && kind.starts_with("image/"))
+                    };
+                    let pictures: Vec<&crate::chat::js::J> = files.iter().filter(|f| readable(f)).collect();
+                    // As many as go beside each other, with room for "+3"
+                    // where there are more.
+                    let fit = |n: usize, more: bool| n as f64 * (THUMB.0 + CHIP_GAP) + if more { MORE + CHIP_GAP } else { 0. } <= room + CHIP_GAP;
+                    let shown = if pictures.len() <= THUMBS_MOST && fit(pictures.len(), false) {
+                        pictures.len()
+                    } else {
+                        (1..=THUMBS_MOST.min(pictures.len())).rev().find(|&n| fit(n, n < pictures.len())).unwrap_or(1)
+                    };
+                    for f in &pictures[..shown] {
+                        let (w, h) = (THUMB.0.min(room), THUMB.1);
+                        chips.push(Chip { name: f.str("name").unwrap_or("picture").to_owned(), picture: true, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: h, thumb: true, more: 0 });
+                        x += w + CHIP_GAP;
+                        widest = widest.max(x - CHIP_GAP);
+                    }
+                    if pictures.len() > shown {
+                        chips.push(Chip { name: String::new(), picture: true, path: String::new(), x, y, width: MORE, height: THUMB.1, thumb: false, more: pictures.len() - shown });
+                        x += MORE + CHIP_GAP;
+                        widest = widest.max(x - CHIP_GAP);
+                    }
+                    if !pictures.is_empty() {
+                        (x, y) = (0., y + THUMB.1 + CHIP_GAP);
+                    }
+                    for f in files.iter().filter(|f| !readable(f)) {
                         let name = f.str("name").unwrap_or("file").to_owned();
                         let w = (11. + 15. + 8. + text::wide(Style::Entry, &name) + 12.).min(room);
                         if x > 0. && x + w > room {
                             (x, y) = (0., y + CHIP + CHIP_GAP);
                         }
                         let picture = f.str("type").is_some_and(|t| t.starts_with("image/"));
-                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w });
+                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: CHIP, thumb: false, more: 0 });
                         x += w + CHIP_GAP;
                         widest = widest.max(x - CHIP_GAP);
                     }
+                    let _ = (x, y);
+                    let high = chips.iter().map(|c| c.y + c.height).fold(0., f64::max);
                     // Each line of chips ends at the right.
                     let mut lines: Vec<f64> = chips.iter().map(|c| c.y).collect();
                     lines.dedup();
@@ -525,7 +570,7 @@ impl<'a> Builder<'a> {
                             c.x += widest - end;
                         }
                     }
-                    self.push(item, 2, Kind::Files, y + CHIP, width - widest, widest, Body::Files { chips }, None);
+                    self.push(item, 2, Kind::Files, high, width - widest, widest, Body::Files { chips }, None);
                 }
                 if item.str("text").trim().is_empty() && !files.is_empty() {
                     return;
