@@ -276,6 +276,8 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     var loading = false
     var failure: String?
     var desktop = false
+    /// The page is light: glass over it is light too.
+    var light = true
     var viewport: CGFloat = 0
     var zoom: CGFloat = 1 { didSet { web.pageZoom = zoom } }
     var back = false
@@ -416,6 +418,11 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loading = false
         update()
+        // The bar over the page takes the page's appearance.
+        var white: CGFloat = 1
+        webView.underPageBackgroundColor.resolvedColor(with: webView.traitCollection)
+            .getWhite(&white, alpha: nil)
+        light = white > 0.5
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

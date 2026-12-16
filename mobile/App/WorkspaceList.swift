@@ -320,7 +320,7 @@ struct WorkspaceList: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(theme.backdrop)
-        .navigationTitle("Workspaces")
+        .navigationTitle(fleet.expanded ? "" : String(localized: "Workspaces"))
         .navigationBarTitleDisplayMode(fleet.expanded ? .inline : .large)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

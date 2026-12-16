@@ -5,6 +5,9 @@ struct MainArea: View {
     @Bindable var host: Computer
     let titleAtLeadingEdge: Bool
     var desktop = false
+    /// In a wide window's card, beside the panel.
+    var wide = false
+    var panel: Binding<Bool> = .constant(false)
     private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil }
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
@@ -71,7 +74,24 @@ struct MainArea: View {
             }
             if let terminal = host.selectedTerminal {
                 ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
-                ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ChangesPill(host: host, terminal: terminal) {
+                        if wide {
+                            host.inspectorTool = .changes
+                            panel.wrappedValue = true
+                        } else {
+                            fleet.panel = .changes(host.id, terminal.id)
+                        }
+                    }
+                }
+                if wide && host.profile.mode == .moonship {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(panel.wrappedValue ? "Hide panel" : "Show panel", systemImage: "sidebar.right") {
+                            panel.wrappedValue.toggle()
+                        }
+                        .accessibilityIdentifier("toggle-panel")
+                    }
+                }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Workspace", systemImage: "ellipsis") { TerminalMenu(host: host, id: terminal.id) }
@@ -155,6 +175,7 @@ struct WorkspaceHeading: View {
 struct ChangesPill: View {
     let host: Computer
     let terminal: Terminal
+    let open: () -> Void
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
@@ -162,7 +183,7 @@ struct ChangesPill: View {
         let ship = item.flatMap { host.projects.ships[$0.id.key] }
         if let ship, ship.files > 0 || ship.ahead > 0 || ship.pr != nil || ship.next != .none {
             Button {
-                fleet.panel = .changes(host.id, terminal.id)
+                open()
             } label: {
                 HStack(spacing: 5) {
                     if ship.files > 0 && ship.linesComplete {
@@ -184,7 +205,7 @@ struct ChangesPill: View {
             .accessibilityValue(Text(verbatim: "+\(ship.added) −\(ship.removed)"))
             .accessibilityIdentifier("changes-pill")
         } else if item == nil || host.projects.catalog == nil {
-            Button("Changes", systemImage: "arrow.triangle.branch") { fleet.panel = .changes(host.id, terminal.id) }
+            Button("Changes", systemImage: "arrow.triangle.branch", action: open)
                 .tint(.primary).accessibilityIdentifier("changes-pill")
         }
     }

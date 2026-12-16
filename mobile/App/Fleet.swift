@@ -105,7 +105,7 @@ final class Fleet {
         if !showsDetail { host.selectedTerminal?.keyboard = false }
         host.reconcile()
     }
-    var visibility: NavigationSplitViewVisibility = .automatic
+    var visibility: NavigationSplitViewVisibility = .all
     var locked = Preferences.shared.lock
     var expanded = false
     var roomForPanes = false {

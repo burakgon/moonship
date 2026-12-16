@@ -40,6 +40,8 @@ struct WindowRoot: View {
             && host.terminals.isEmpty
     }
     @State private var book = false
+    @State private var hinge: CGFloat?
+    @State private var fold: CGFloat = 0
     @State private var hiddenForSpace = false
 
     init(fleet: Fleet = Fleet()) { _fleet = State(initialValue: fleet) }
@@ -51,13 +53,11 @@ struct WindowRoot: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicType
 
-    /// In book posture the sidebar shares the leading panel with a terminal.
-    /// Leave a useful line of text there when reopening it to drag a tab.
+    /// In book posture the list fills the leading half, up to the hinge,
+    /// and the workspace the other: nothing lies across the fold.
     private var sidebarWidth: CGFloat {
-        guard book, fleet.current?.group?.ids.count ?? 0 > 1,
-            !dynamicType.isAccessibilitySize, availableWidth > 0
-        else { return 260 }
-        return max(194, min(260, floor(availableWidth * 0.5 - 284)))
+        if book, let hinge, hinge > 200 { return floor(hinge) }
+        return 300
     }
 
     /// A person may reopen the sidebar to drag out another pane. A
@@ -102,8 +102,7 @@ struct WindowRoot: View {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
                 WorkspaceList(narrow: sidebarWidth < 244)
                     .navigationSplitViewColumnWidth(
-                        min: min(224, sidebarWidth), ideal: sidebarWidth,
-                        max: sidebarWidth < 260 ? sidebarWidth : 350)
+                        min: book ? sidebarWidth : 260, ideal: sidebarWidth, max: book ? sidebarWidth : 360)
             } detail: {
                 detail
             }
@@ -112,9 +111,10 @@ struct WindowRoot: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let host = fleet.current {
-            MainArea(host: host, titleAtLeadingEdge: horizontal == .regular && book && fleet.visibility == .detailOnly)
-                .id(host.id)
+        if let host = fleet.current, horizontal == .regular {
+            WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id)
+        } else if let host = fleet.current {
+            MainArea(host: host, titleAtLeadingEdge: false).id(host.id)
         } else {
             ContentUnavailableView("Choose a computer", systemImage: "laptopcomputer")
         }
@@ -204,10 +204,12 @@ struct WindowRoot: View {
         } action: { width in
             availableWidth = width
         }
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.reservedRegions(kind: .division).contains { $0.isActive && $0.frame.height > $0.frame.width }
+        .onGeometryChange(for: CGRect?.self) { proxy in
+            proxy.reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame
         } action: {
-            book = $0
+            hinge = $0?.minX
+            fold = $0?.width ?? 0
+            book = $0 != nil
         }
         .onChange(of: spaceRequest, initial: true) { _, request in
             if request != nil {

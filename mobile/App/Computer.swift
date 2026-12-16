@@ -86,7 +86,7 @@ final class Computer: Identifiable {
     var address = ""
     var layout = Sidebar()
     let projects = Projects()
-    var inspectorTool: InspectorTool = .files
+    var inspectorTool: InspectorTool = .changes
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
     var selected: TerminalID? {
@@ -1412,7 +1412,7 @@ final class Computer: Identifiable {
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
         projects.disconnect()
-        inspectorTool = .files
+        inspectorTool = .changes
         connectionID = UUID()
         earlyScreen?.detach()
         earlyScreen = nil

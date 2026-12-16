@@ -201,66 +201,94 @@ struct PatchView: View {
         let matched = hits.indices.contains(hit) && hits[hit] == row.id
         let color = ink(row.kind)
         let number = row.number.map(String.init) ?? ""
-        return HStack(alignment: .firstTextBaseline, spacing: 9) {
-            if row.number != nil {
-                Text(verbatim: number)
-                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                    .foregroundStyle(active ? theme.tint : .secondary).lineLimit(1)
-                    .frame(minWidth: CGFloat(max(2, patch.numberWidth)) * 7, alignment: .trailing)
-                    .accessibilityHidden(true)
+        if row.kind == .range { return AnyView(hunk(row)) }
+        return AnyView(
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                if row.number != nil {
+                    Text(verbatim: number)
+                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                        .foregroundStyle(active ? theme.tint : .secondary).lineLimit(1)
+                        .frame(minWidth: CGFloat(max(2, patch.numberWidth)) * 7, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
+                if marked != nil {
+                    Image(systemName: "text.bubble.fill").font(.caption).foregroundStyle(Color.accentColor)
+                        .accessibilityLabel("Review notes")
+                }
+                text(row)
+                    .font(.system(row.number == nil ? .caption : .footnote, design: .monospaced))
+                    .foregroundStyle(row.kind == .range ? theme.tint : row.number == nil ? theme.muted : Color.primary)
+                    .fixedSize(horizontal: !wrap, vertical: true)
             }
-            if marked != nil {
-                Image(systemName: "text.bubble.fill").font(.caption).foregroundStyle(Color.accentColor)
-                    .accessibilityLabel("Review notes")
+            .padding(.vertical, row.number == nil ? 3 : 5)
+            .padding(.horizontal, 12)
+            // The colour may go under the side of a cover display; the text ends before.
+            .safeAreaPadding(.trailing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(matched ? Color.yellow.opacity(0.23) : active ? theme.tint.opacity(0.22) : color.opacity(0.13))
+            .overlay(alignment: .leading) { (active ? theme.tint : color).frame(width: 3) }
+            .contentShape(.rect)
+            .onTapGesture {
+                guard row.number != nil else { return }
+                searching = false
+                if extending, let selected {
+                    do {
+                        range = try patch.selection(selected, through: row.id)
+                        extending = false
+                    } catch { issue = error.localizedDescription }
+                } else {
+                    selected = active ? nil : row.id
+                    range = nil
+                }
             }
-            text(row)
-                .font(.system(row.number == nil ? .caption : .footnote, design: .monospaced))
-                .foregroundStyle(row.kind == .range ? theme.tint : row.number == nil ? theme.muted : Color.primary)
-                .fixedSize(horizontal: !wrap, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("diff-row-\(row.id)")
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityValue(
+                row.number == nil
+                    ? Text("")
+                    : (row.kind == .deletion
+                        ? Text("Original line \(row.number ?? 0)") : Text("Line \(row.number ?? 0)"))
+            )
+            .contextMenu {
+                Button("Copy line", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.text }
+                if row.number != nil, host.profile.mode == .moonship {
+                    if let marked {
+                        Button("Edit note", systemImage: "pencil") { editing = marked }
+                    }
+                    Button("Add note", systemImage: "plus.bubble") { comment(patch, start: row.id, end: row.id) }
+                    Button("Select lines", systemImage: "selection.pin.in.out") {
+                        selected = row.id
+                        extend()
+                    }
+                    Button("Send line to agent", systemImage: "text.bubble") { add(patch, index: row.id, whole: false) }
+                    Button("Send change to agent", systemImage: "plus.bubble") {
+                        add(patch, index: row.id, whole: true)
+                    }
+                }
+            })
+    }
+
+    /// "@@ −1 +1 @@ fn draw" as a quiet divider: the function, or the line.
+    private func hunk(_ row: ReviewPatch.Line) -> some View {
+        let parts = row.text.components(separatedBy: "@@")
+        let name = parts.count > 2 ? parts[2...].joined(separator: "@@").trimmingCharacters(in: .whitespaces) : ""
+        let start =
+            parts.count > 1
+            ? parts[1].split(separator: " ").first { $0.hasPrefix("+") }.flatMap {
+                Int($0.dropFirst().split(separator: ",").first ?? "")
+            }
+            : nil
+        let label = !name.isEmpty ? name : start.map { String(localized: "Line \($0)") } ?? ""
+        return HStack(spacing: 8) {
+            Rectangle().fill(Ink.rule).frame(width: 14, height: 1)
+            Text(verbatim: label).font(.caption.monospaced()).foregroundStyle(Ink.tertiary).lineLimit(1)
+            Rectangle().fill(Ink.rule).frame(height: 1)
         }
-        .padding(.vertical, row.number == nil ? 3 : 5)
-        .padding(.horizontal, 12)
-        .contentMargins(for: .container, edges: .trailing)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(matched ? Color.yellow.opacity(0.23) : active ? theme.tint.opacity(0.22) : color.opacity(0.13))
-        .overlay(alignment: .leading) { (active ? theme.tint : color).frame(width: 3) }
-        .contentShape(.rect)
-        .onTapGesture {
-            guard row.number != nil else { return }
-            searching = false
-            if extending, let selected {
-                do {
-                    range = try patch.selection(selected, through: row.id)
-                    extending = false
-                } catch { issue = error.localizedDescription }
-            } else {
-                selected = active ? nil : row.id
-                range = nil
-            }
-        }
+        .padding(.horizontal, 12).padding(.top, row.id > 0 ? 14 : 4).padding(.bottom, 4)
+        .safeAreaPadding(.trailing)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("diff-row-\(row.id)")
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityValue(
-            row.number == nil
-                ? Text("")
-                : (row.kind == .deletion ? Text("Original line \(row.number ?? 0)") : Text("Line \(row.number ?? 0)"))
-        )
-        .contextMenu {
-            Button("Copy line", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.text }
-            if row.number != nil, host.profile.mode == .moonship {
-                if let marked {
-                    Button("Edit note", systemImage: "pencil") { editing = marked }
-                }
-                Button("Add note", systemImage: "plus.bubble") { comment(patch, start: row.id, end: row.id) }
-                Button("Select lines", systemImage: "selection.pin.in.out") {
-                    selected = row.id
-                    extend()
-                }
-                Button("Add line to draft", systemImage: "text.bubble") { add(patch, index: row.id, whole: false) }
-                Button("Add change to draft", systemImage: "plus.bubble") { add(patch, index: row.id, whole: true) }
-            }
-        }
     }
 
     private func tools(_ patch: ReviewPatch) -> some View {

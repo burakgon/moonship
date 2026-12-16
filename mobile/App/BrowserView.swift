@@ -112,6 +112,13 @@ struct BrowserView: View {
             .glassEffect(in: .capsule)
         }
         .padding(.horizontal, 10).padding(.bottom, 6)
+        .environment(\.colorScheme, barScheme)
+    }
+
+    /// Over a page, the page's appearance; else the app's.
+    private var barScheme: ColorScheme {
+        if let page = browser.current, !editing { return page.light ? .light : .dark }
+        return theme.isDark ? .dark : .light
     }
 
     @ViewBuilder private var field: some View {
