@@ -28,3 +28,19 @@ Once the Terminals are closed, Git moves the folder beside its place, where noth
 - A branch merged by squashing stays if its remote copy is gone, because its commits are nowhere else. Moonship says so and doesn't ask GitHub.
 - If the computer stops halfway, the folder is under a hidden name beside its place. While there was still work to keep, Git knows it there and the next look at that workspace puts it back. After that only its files are left, and the next deletion in the project removes them. The card of a missing folder can be deleted like any other.
 - Git only removes a worktree with submodules by force, so such a workspace is still deleted by hand.
+
+## Recovering an interrupted stash
+
+Git shares one stash list across worktrees. Another workspace, or the user,
+can add to it before recovery. Even a workspace name and a branch can be
+used again. Each deletion now gives the waiting folder a random suffix
+before starting Git and puts that same suffix after the workspace name in
+the stash message. No second write after Git has moved the files is needed
+to connect the two.
+
+Recovery and a failed deletion look up that entry, check the original
+commit and apply the exact object with its index. The stash entry stays
+as a backup. An ambiguous match or a conflict calls for looking at the
+files and stash in a Terminal. A waiting folder from an earlier version
+has no suffix, so Moonship puts it back without guessing which stash to
+apply.

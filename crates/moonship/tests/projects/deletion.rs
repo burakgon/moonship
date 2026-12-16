@@ -488,3 +488,91 @@ fn another_computers_workspace_is_deleted_there() {
     }
     assert!(task.host.ok(&["projects", "list"]).contains(&task.main));
 }
+
+#[test]
+fn recovery_restores_the_exact_stash_with_its_index_even_after_another_push() {
+    use std::fs;
+    let task = Task::new();
+    let host = &task.host;
+    fs::write(task.folder.join("notes"), "staged\n").unwrap();
+    git(&task.folder, &["add", "notes"]);
+    fs::write(task.folder.join("notes"), "working\n").unwrap();
+    fs::write(task.folder.join("draft"), "new\n").unwrap();
+
+    // Hold Git at the checkout it does after recording the stash. Kill
+    // just the CLI worker, then let its Git finish removing the files.
+    fs::write(task.repo.join(".git/info/attributes"), "notes filter=pause\n").unwrap();
+    host.install("bin/pause", r#"#!/bin/sh
+if test -f "$HOME/once"; then
+    rm "$HOME/once"
+    touch "$HOME/stashed"
+    for i in $(seq 1 300); do
+        test -f "$HOME/finish" && break
+        sleep 0.02
+    done
+fi
+cat
+"#);
+    git(&task.repo, &["config", "filter.pause.smudge", host.0.join("bin/pause").to_str().unwrap()]);
+    let seen = task.look();
+    fs::write(host.0.join("once"), "").unwrap();
+    let mut worker = host.command(&["projects", "delete", &task.id, field(&seen, "key")]).spawn().unwrap();
+    until(|| host.0.join("stashed").exists() || worker.try_wait().unwrap().is_some());
+    assert!(host.0.join("stashed").exists(), "did not reach stash cleanup");
+    let kept = says(&task.repo, &["rev-parse", "refs/stash"]);
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+    fs::write(host.0.join("finish"), "").unwrap();
+    let aside = task.folder.parent().unwrap().join(&task.beside()[0]);
+    until(|| fs::read_to_string(aside.join("notes")).is_ok_and(|s| s == "first\n")
+        && !aside.join("draft").exists() && !task.repo.join(".git/worktrees/sidebar-review/index.lock").exists());
+
+    // A different user action, even with the same label, must survive.
+    fs::write(task.repo.join("unrelated"), "leave in stash").unwrap();
+    git(&task.repo, &["stash", "push", "-u", "-qm", r#"Moonship workspace "Sidebar review""#]);
+    let newer = says(&task.repo, &["rev-parse", "refs/stash"]);
+    assert_ne!(newer, kept);
+    host.ok(&["handoff"]);
+    let recovered = task.look();
+    assert_eq!(integer(&recovered, "uncommitted"), 2, "{recovered}");
+    assert_eq!(fs::read_to_string(task.folder.join("notes")).unwrap(), "working\n");
+    assert_eq!(says(&task.folder, &["show", ":notes"]), "staged");
+    assert_eq!(fs::read_to_string(task.folder.join("draft")).unwrap(), "new\n");
+    assert!(!task.folder.join("unrelated").exists());
+    assert_eq!(says(&task.repo, &["rev-parse", "refs/stash"]), newer);
+    assert_eq!(task.look(), recovered);
+    task.stands();
+}
+
+#[test]
+fn deletion_shows_and_closes_nested_helpers_and_rejects_an_unseen_helper() {
+    let task = Task::new();
+    let host = &task.host;
+    // Their own current folders have nothing to do with ownership.
+    let helper = |parent: &str| host.ok(&["open", "--parent", parent, "--", "cat"]);
+    assert_eq!(helper("1"), "2");
+    assert_eq!(helper("2"), "3");
+    host.ok(&["projects", "open", &task.main]);
+    assert_eq!(helper("4"), "5");
+    host.ok(&["handoff"]);
+    let before = task.look();
+    assert!(before.contains(r#""terminals":[1,2,3]"#), "{before}");
+    assert_eq!(helper("3"), "6");
+    let error = host.fails(&["projects", "delete", &task.id, field(&before, "key")]);
+    assert!(error.contains("changed"), "{error}");
+    for id in ["1", "2", "3", "4", "5", "6"] {
+        host.ok(&["read", id]);
+    }
+    let seen = task.look();
+    assert!(seen.contains(r#""terminals":[1,2,3,6]"#), "{seen}");
+    task.delete(&seen);
+    task.gone();
+    for id in ["1", "2", "3", "6"] {
+        host.fails(&["read", id]);
+    }
+    for id in ["4", "5"] {
+        host.ok(&["read", id]);
+    }
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(r#""terminals":[4,5]"#), "{list}");
+}

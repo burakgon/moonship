@@ -70,29 +70,29 @@ impl Fate {
         }
     }
 
-    fn of(facts: &Facts) -> Self {
+    fn of(facts: &Facts) -> Result<Self, String> {
         let folder = Path::new(&facts.folder);
         let made = home().is_some_and(|home| removal::made(folder, &home));
         if facts.shared {
-            return Self::Shared;
+            return Ok(Self::Shared);
         }
         if made {
-            removal::recover(folder);
+            removal::recover(folder)?;
         }
-        if !folder.is_dir() {
+        Ok(if !folder.is_dir() {
             Self::Missing
         } else if made && super::checkout::describe(&facts.folder).is_some_and(|(root, _)| root != facts.folder) {
             Self::Deleted
         } else {
             Self::Kept
-        }
+        })
     }
 }
 
 pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
     let facts = super::exchange(&mut core, false, &["deletion", id])?;
     let facts = Facts::read(&facts).ok_or(super::UPDATE)?;
-    let fate = Fate::of(&facts);
+    let fate = Fate::of(&facts)?;
     let plan = if fate == Fate::Deleted {
         if let Some(other) = facts.others.first() {
             return Err(format!("“{other}” uses this folder too. Delete it first."));

@@ -1,6 +1,9 @@
 //! Deletes a worktree that Moonship made, without ever forcing Git. What is
 //! nowhere else is kept: uncommitted files in the stash, commits on their
 //! branch. ADR 0014 has the rules.
+mod recovery;
+pub(crate) use recovery::recover;
+use recovery::Waiting;
 use super::super::{FAILED, MANY, git, git_with_limit};
 use super::{FOLDER, checkouts, repository, sys};
 use std::ffi::OsStr;
@@ -46,22 +49,6 @@ pub(crate) struct Kept {
 /// Whether `folder` is where Moonship puts the worktrees it makes.
 pub(crate) fn made(folder: &Path, home: &Path) -> bool {
     folder.parent().and_then(Path::parent).is_some_and(|place| place == home.join(FOLDER))
-}
-
-/// Where a worktree waits while the work in it is being kept. Git knows it
-/// there, so that nothing is lost if the computer stops now.
-fn aside(folder: &Path) -> Option<PathBuf> {
-    Some(folder.with_file_name(format!(".deleting-{}", folder.file_name()?.to_str()?)))
-}
-
-/// Takes back a worktree whose deletion was interrupted.
-pub(crate) fn recover(folder: &Path) {
-    if let Some(aside) = aside(folder)
-        && aside.is_dir()
-        && folder.symlink_metadata().is_err()
-    {
-        let _ = shift(&aside, &aside, folder);
-    }
 }
 
 /// Git's own move keeps its entry right, and refuses a locked worktree.
@@ -253,14 +240,11 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String]) -> Result<Kept>
     let dir = Path::new(folder);
     let (main, _) = checkouts(folder).map_err(|_| UNREADABLE)?;
     let main = Path::new(&main);
-    let waiting = aside(dir).ok_or(UNREADABLE)?;
-    if waiting.symlink_metadata().is_ok() {
-        return Err(format!("An earlier deletion left {}. Check that folder first.", visible(waiting.as_os_str())));
-    }
-    shift(main, dir, &waiting).map_err(|_| PLACE)?;
-    let back = |reason: String| match shift(main, &waiting, dir) {
+    let waiting = Waiting::new(dir)?;
+    shift(main, dir, &waiting.dir).map_err(|_| PLACE)?;
+    let back = |reason: String| match waiting.back(main, dir) {
         Ok(()) => reason,
-        Err(_) => format!("{reason} The folder is now at {}.", visible(waiting.as_os_str())),
+        Err(problem) => format!("{reason} {problem}"),
     };
     // Nothing finds the folder by its path any more, so that what Git says
     // of it now is all there is.
@@ -270,19 +254,20 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String]) -> Result<Kept>
     let gone = crate::consult::receipt()
         .ok()
         .map(|id| dir.with_file_name(format!("{GONE}{id}")))
-        .filter(|gone| fs::rename(&waiting, gone).is_ok());
-    let Some(gone) = gone else { return Err(back(unstash(&waiting, &stash, PLACE.into()))) };
-    if git(main, &["worktree", "remove", "--", waiting.to_str().ok_or(UNREADABLE)?], None, FAILED).is_err() {
-        let _ = fs::rename(&gone, &waiting);
-        return Err(back(unstash(&waiting, &stash, PLACE.into())));
+        .filter(|gone| fs::rename(&waiting.dir, gone).is_ok());
+    let Some(gone) = gone else { return Err(back(PLACE.into())) };
+    if git(main, &["worktree", "remove", "--", waiting.dir.to_str().ok_or(UNREADABLE)?], None, FAILED).is_err() {
+        let _ = fs::rename(&gone, &waiting.dir);
+        return Err(back(PLACE.into()));
     }
     Ok(Kept { stash, branch: drop_branch(main, dir) })
 }
 
 /// Moves uncommitted files to the stash, and makes sure that they were all
 /// and that nothing else would be lost with the folder.
-fn keep(dir: &Path, main: &Path, title: &str, lost: &[String]) -> Result<String> {
+fn keep(waiting: &Waiting, main: &Path, title: &str, lost: &[String]) -> Result<String> {
     const FULL: &str = "Git couldn’t put the uncommitted files in its stash. Nothing was deleted.";
+    let dir = &waiting.dir;
     let found = changes(dir)?;
     let mut stash = String::new();
     if !found.is_empty() {
@@ -292,10 +277,10 @@ fn keep(dir: &Path, main: &Path, title: &str, lost: &[String]) -> Result<String>
             git(dir, &[&["add", "--"], &announced[..]].concat(), None, FAILED).map_err(|_| FULL)?;
         }
         stash = format!("Moonship workspace \"{title}\"");
-        self::stash(dir, &["push", "--quiet", "--include-untracked", "--message", &stash]).map_err(|_| FULL)?;
+        waiting.push(&stash).map_err(|_| FULL)?;
     }
     if !changes(dir)?.is_empty() || self::lost(dir, main)? != lost {
-        return Err(unstash(dir, &stash, BUSY.into()));
+        return Err(BUSY.into());
     }
     Ok(stash)
 }
@@ -304,15 +289,6 @@ fn keep(dir: &Path, main: &Path, title: &str, lost: &[String]) -> Result<String>
 /// in the stash and still leaves them in the folder.
 fn stash(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, &'static str> {
     git_with_limit(dir, &[&["--no-literal-pathspecs", "stash"], args].concat(), None, FAILED, Duration::from_secs(90))
-}
-
-/// The workspace stays after all, with the files it had.
-fn unstash(dir: &Path, stash: &str, reason: String) -> String {
-    if stash.is_empty() || self::stash(dir, &["pop", "--quiet", "--index"]).is_ok() {
-        reason
-    } else {
-        format!("{reason} Its uncommitted files are in Git’s stash.")
-    }
 }
 
 /// Deletes the branch made along with `folder`, unless it has commits that
