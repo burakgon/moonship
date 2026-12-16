@@ -90,16 +90,14 @@ GtkWidget *areaNew(Hooks *hooks) {
 }
 
 struct Button {
-  std::string id, label, icon, title;
+  std::string id, label, icon;
   double x = 0, y = 0, w = 0, h = 28;
-  bool enabled = true, chosen = false;
-  int tint = 0; // 1 accent, 2 red, 3 green
-  P tab;
-  std::vector<BrowserActivity> rows;
+  bool enabled = true;
 };
 
+// A page the window shows: its address row and the page under it.
 struct Pane {
-  unsigned anchor = 0;
+  unsigned number = 0;
   GtkWidget *root = nullptr, *chrome = nullptr, *entry = nullptr, *web = nullptr;
   GtkIMContext *im = nullptr;
   P page;
@@ -120,12 +118,12 @@ double stripColor[3] = {0.11, 0.11, 0.12};
 bool dragging;
 GtkCssProvider *style;
 
-Pane *paneFor(unsigned anchor) {
-  auto found = panes.find(anchor);
+Pane *paneFor(unsigned number) {
+  auto found = panes.find(number);
   return found == panes.end() ? nullptr : found->second;
 }
 Pane *paneOf(const P &page) {
-  Pane *pane = page ? paneFor(page->anchor) : nullptr;
+  Pane *pane = page ? paneFor((unsigned)page->number) : nullptr;
   return pane && pane->page == page ? pane : nullptr;
 }
 bool dark() { return 0.2126 * stripColor[0] + 0.7152 * stripColor[1] + 0.0722 * stripColor[2] < 0.5; }
@@ -291,182 +289,14 @@ void drawIcon(cairo_t *cr, const std::string &name, double x, double y, double s
   cairo_restore(cr);
 }
 
-static PangoLayout *label(GtkWidget *widget, const std::string &words, double size, bool medium) {
-  PangoLayout *layout = gtk_widget_create_pango_layout(widget, words.c_str());
-  PangoFontDescription *font =
-      pango_font_description_copy(pango_context_get_font_description(
-          gtk_widget_get_pango_context(widget)));
-  pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
-  pango_font_description_set_weight(font, medium ? PANGO_WEIGHT_MEDIUM : PANGO_WEIGHT_NORMAL);
-  pango_layout_set_font_description(layout, font);
-  pango_font_description_free(font);
-  pango_layout_set_single_paragraph_mode(layout, TRUE);
-  return layout;
-}
-static double textWidth(GtkWidget *widget, const std::string &words) {
-  PangoLayout *layout = label(widget, words, 12, true);
-  int w = 0;
-  pango_layout_get_pixel_size(layout, &w, nullptr);
-  g_object_unref(layout);
-  return w;
-}
-
-// ---- The strip ----------------------------------------------------------
-
-// Same geometry as the AppKit strip. Its origin is the bottom left there
-// and the top left here.
-static void layoutStrip(Pane *pane) {
+// The address row Chrome draws in its own windows: back, forward, reload,
+// the address and Chromium's own menu.
+static void layoutToolbar(Pane *pane) {
   P self = pane->page;
   if (!self)
     return;
-  auto tabs = group(pane->anchor);
-  double width = pane->frame.width;
-  int tall = self->stripHeight;
-  bool stacked = tall > 40;
-  double y = stacked ? 35 : 4;
   std::vector<Button> out;
-  out.reserve(32);
-  auto button = [&](const std::string &key, const std::string &tip, const char *icon,
-                    const std::string &title, double x, double w) -> Button & {
-    Button b;
-    b.id = key;
-    b.label = tip;
-    b.icon = icon ? icon : "";
-    b.title = title;
-    b.x = x;
-    b.y = tall - y - 28;
-    b.w = MAX(1.0, w);
-    out.push_back(b);
-    return out.back();
-  };
-  double end = width - 4;
-  auto right = [&](const char *key, const std::string &tip, const char *icon) -> Button & {
-    end -= 28;
-    return button(key, tip, icon, "", end, 28);
-  };
-  if (width >= 180)
-    right("close", "Close Tab (Ctrl+W)", "close");
-  if (width >= 240)
-    right("hide", "Hide Browser Pane (Ctrl+Shift+B)", "minus");
-  if (width >= 314)
-    right("zoom",
-          self->standalone ? "Return to Terminal Split"
-          : self->zoomed   ? "Restore Split"
-                           : "Zoom Browser Pane (Ctrl+Shift+Enter)",
-          self->zoomed ? "shrink" : "expand");
-  right("more", "Browser Actions", "more");
-  if (width >= 350 && !self->standalone)
-    right("axis", self->side < 2 ? "Move Below" : "Move Right",
-          self->side < 2 ? "rows" : "columns");
-  double tabsEnd = end;
-  if (stacked) {
-    y = 3;
-    end = width - 4;
-  }
-  // Keep the controls stationary during agent activity, even on fast polls.
-  double floorX = stacked ? MIN(175.0, MAX(96.0, width - 116)) : (width >= 620 ? 279 : 94);
-  double badge = !stacked && end >= 176 ? MIN(width >= 800 ? 148.0 : 112.0, end - 94) : 0;
-  double statusX = end - badge;
-  if (badge)
-    end = statusX - 4;
-  if (captureRecording(self)) {
-    double w = end >= floorX + 80 ? 80 : 28;
-    long seconds = captureSeconds(self);
-    char time[16];
-    g_snprintf(time, sizeof(time), seconds >= 60 ? "1:00" : "0:%02ld", seconds);
-    end -= w;
-    button("record", "Stop Recording", "stop", w > 28 ? time : "", end, w).tint = 2;
-  } else if (captureBusy(self)) {
-    if (end >= floorX + 28)
-      right("processing", "Preparing Capture…", "hourglass").enabled = false;
-  } else if (!captureDraft(self) && end >= floorX + 56) {
-    right("record", "Record Page (silent, up to 60 seconds)", "record");
-    right("annotate", "Mark Up Screenshot (Ctrl+Shift+M)", "pencil");
-  }
-  if (captureDraft(self) && end >= floorX + 28) {
-    double w = stacked && end >= floorX + 87 ? 87 : 28;
-    end -= w;
-    button("review", "Review Capture…", "picture", w > 28 ? "Review" : "", end, w).tint = 1;
-  }
-  if (captureShared(self) && end >= floorX + 28)
-    right("unshare", "Capture shared. Click to revoke access.", "shared").tint = 3;
-  if (end >= floorX + 28) {
-    Button &pick = right("pick",
-                         self->picking  ? "Select an element or click to cancel"
-                         : self->picked ? "Element selected. Click to select another."
-                                        : "Select Element for Agents",
-                         self->picking ? "cancel" : self->picked ? "check" : "scope");
-    if (self->picking || self->picked)
-      pick.tint = 1;
-  }
-  if (end >= floorX + 28 && !self->tools)
-    right("tools", "Developer Tools (Ctrl+Shift+I)", "code");
-  if (stacked || badge) {
-    double room = stacked ? end - 10 : badge;
-    auto rows = agentActivity(pane->anchor, 0);
-    std::string detail, names;
-    for (auto &row : rows) {
-      detail += (detail.empty() ? "" : "\n") + row.detail;
-      names += (names.empty() ? "" : " · ") + row.name;
-    }
-    bool busy = !rows.empty();
-    std::string tip = busy ? detail + (rows.size() > 1 ? "\nChoose an agent to visit"
-                                                        : "\nGo to this agent")
-                           : "Focus Terminal (Ctrl+Alt+B) · All Moonship agents can access "
-                             "these tabs";
-    Button &status = button(busy ? "agents" : "terminal", tip, busy ? "sparkles" : "terminal",
-                            room >= 94 ? "Terminal" : "", stacked ? 5 : statusX, room);
-    if (busy) {
-      // Keep the terminal number visible even in a narrow split.
-      std::string suffix = rows.size() > 1 ? " +" + std::to_string(rows.size() - 1) : "";
-      std::string text = "#" + std::to_string(rows[0].terminal) + suffix;
-      for (const std::string &option : {rows.size() == 1 ? detail : names, rows[0].name + suffix})
-        if (textWidth(pane->chrome, option) <= room - 36) {
-          text = option;
-          break;
-        }
-      status.title = text;
-      status.rows = rows;
-      status.tint = 1;
-    }
-  }
-  if (stacked) {
-    end = tabsEnd;
-    y = 35;
-  }
-  if (width >= 140)
-    right("new", "New Tab (Ctrl+T)", "plus");
-  long capacity = MAX(1L, (long)((end - 25) / 104));
-  if ((long)tabs.size() > capacity && end >= 76) {
-    right("all", "All Tabs (Ctrl+Tab)", "chevron-down");
-    capacity = MAX(1L, (long)((end - 25) / 104));
-  }
-  long count = MIN(capacity, (long)tabs.size());
-  long index = 0;
-  for (size_t i = 0; i < tabs.size(); i++)
-    if (tabs[i] == self)
-      index = (long)i;
-  long first = MAX(0L, index - count + 1);
-  double w = MIN(240.0, floor((end - 25) / MAX(1L, count)));
-  for (long j = 0; j < count && w >= 20; j++) {
-    P page = tabs[first + j];
-    std::string name = tabName(page);
-    std::string tip = name + "\n" + page->address;
-    auto actors = agentActivity(page->anchor, page->number);
-    std::string last = lastAgent(page);
-    if (!actors.empty())
-      for (auto &row : actors)
-        tip += "\n" + row.detail;
-    else if (!last.empty())
-      tip += "\nLast access by " + last;
-    Button &b = button("tab-" + std::to_string(page->number), tip,
-                       actors.empty() ? "globe" : "sparkles", w > 62 ? name : "", 25 + j * w,
-                       w - 2);
-    b.tab = page;
-    b.chosen = page == self;
-  }
-  // The address row. Chrome draws these inside its own windows.
-  double row = tall + (kToolbar - 28) / 2.0;
+  double row = (kToolbar - 28) / 2.0;
   auto nav = [&](const char *key, const char *tip, const char *icon, double x, bool enabled) {
     Button b;
     b.id = key;
@@ -484,6 +314,7 @@ static void layoutStrip(Pane *pane) {
     nav("stop", "Stop Loading", "close", 66, true);
   else
     nav("reload", "Reload (Ctrl+R)", "reload", 66, true);
+  nav("menu", "Extensions", "more", MAX(100.0, pane->frame.width - 34.0), true);
   pane->buttons.swap(out);
   if (pane->chrome)
     gtk_widget_queue_draw(pane->chrome);
@@ -503,48 +334,17 @@ static void drawChrome(Pane *pane, GtkSnapshot *snapshot, int width, int height)
   graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)width, (float)height);
   cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
   cairo_set_source_rgb(cr, stripColor[0], stripColor[1], stripColor[2]);
-  rounded(cr, 0, 0, width, height + 10, 10);
-  cairo_save(cr);
   cairo_rectangle(cr, 0, 0, width, height);
-  cairo_clip(cr);
   cairo_fill(cr);
-  cairo_restore(cr);
-  // The handle that drags the pane to a split or the sidebar.
-  ink(cr, 0.55);
-  for (int row = -1; row <= 1; row++)
-    for (int col = 0; col < 2; col++) {
-      cairo_arc(cr, 10.25 + col * 5, 17.75 + row * 5, 1.25, 0, 2 * G_PI);
-      cairo_fill(cr);
-    }
   for (auto &b : pane->buttons) {
     bool down = pane->pressed == b.id, hot = pane->hot == b.id && b.enabled;
-    if (down || hot || b.chosen || b.tint) {
-      tinted(cr, b.tint ? b.tint : b.chosen ? 1 : 0, down ? 0.24 : hot ? 0.17 : 0.115);
+    if (down || hot) {
+      tinted(cr, 0, down ? 0.24 : 0.17);
       rounded(cr, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 7);
       cairo_fill(cr);
     }
-    double strength = !b.enabled ? 0.28 : b.chosen || b.tint == 1 ? 0.92 : 0.62;
-    bool titled = !b.title.empty();
-    double ix = titled ? b.x + 8 : b.x + (b.w - 16) / 2;
-    if (!b.icon.empty()) {
-      tinted(cr, b.tint == 2 || b.tint == 3 ? b.tint : 0, strength);
-      drawIcon(cr, b.icon, ix, b.y + (b.h - 16) / 2, 16);
-    }
-    if (titled) {
-      double left = b.icon.empty() ? b.x + 7 : ix + 21;
-      double room = b.x + b.w - 7 - left;
-      if (room > 6) {
-        PangoLayout *layout = label(pane->chrome, b.title, 12, true);
-        pango_layout_set_width(layout, (int)(room * PANGO_SCALE));
-        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
-        int h = 0;
-        pango_layout_get_pixel_size(layout, nullptr, &h);
-        tinted(cr, b.tint == 2 ? 2 : 0, strength);
-        cairo_move_to(cr, left, b.y + (b.h - h) / 2.0);
-        pango_cairo_show_layout(cr, layout);
-        g_object_unref(layout);
-      }
-    }
+    tinted(cr, 0, b.enabled ? 0.62 : 0.28);
+    drawIcon(cr, b.icon, b.x + (b.w - 16) / 2, b.y + (b.h - 16) / 2, 16);
   }
   ink(cr, 0.1);
   cairo_rectangle(cr, 0, height - 1, width, 1);
@@ -566,68 +366,10 @@ std::vector<MenuItem> browserMenu(const P &self) {
     };
     m.push_back(i);
   };
-  auto separator = [&] {
-    MenuItem i;
-    i.separator = true;
-    m.push_back(i);
-  };
-  item("Focus Terminal   Ctrl+Alt+B", "terminal");
-  item(self->standalone ? "Return to Terminal Split"
-       : self->zoomed   ? "Restore Split"
-                        : "Zoom Browser Pane",
-       "zoom");
-  item("Hide Browser Pane   Ctrl+Shift+B", "hide");
-  separator();
-  if (!self->standalone)
-    item("Move to Tab", "detach");
-  item("Move Left", "left");
-  item("Move Right", "right");
-  item("Move Above", "above");
-  item("Move Below", "below");
-  if (!self->standalone)
-    item("Reset Split", "reset");
-  separator();
-  if (self->back)
-    item("Back   Alt+Left", "back");
-  if (self->forward)
-    item("Forward   Alt+Right", "forward");
-  item("Reload   Ctrl+R", "reload");
-  if (webURL(self->address)) {
-    item("Copy Address", "copy");
-    item("Open in Default Browser", "external");
-  }
-  item(self->picking ? "Cancel Element Selection" : "Select Element for Agents", "pick");
-  separator();
-  if (!captureBusy(self) && !captureDraft(self)) {
-    item("Mark Up Screenshot   Ctrl+Shift+M", "annotate");
-    item("Record Page  ·  60 s max", "record");
-  }
-  if (captureDraft(self))
-    item("Review Capture…", "review");
-  if (captureRecording(self))
-    item("Stop Recording", "record");
-  if (captureShared(self))
-    item("Revoke Shared Capture", "unshare");
-  separator();
-  item("Preview 390 × 844", "phone");
-  item("Preview 768 × 1024", "tablet");
-  item("Use Pane Size", "fit");
-  if (!self->tools)
-    item("Developer Tools   Ctrl+Shift+I", "tools");
-  separator();
   item("Manage Extensions…", "manage-extensions");
   item("Visit Chrome Web Store…", "visit-store");
   if (browserTesting())
     item("Close Extensions", "close-admin");
-  separator();
-  if (hasClosedTab(self->anchor))
-    item("Reopen Closed Tab   Ctrl+Shift+T", "reopen");
-  item("Save Tabs…", "save-tabs");
-  item("Restore Saved Tabs", "restore-tabs");
-  item("Forget Saved Tabs", "forget-tabs");
-  separator();
-  item("New Tab   Ctrl+T", "new");
-  item("Close Tab   Ctrl+W", "close");
   return m;
 }
 
@@ -711,46 +453,10 @@ static void pressButton(Pane *pane, const Button &pressed) {
   if (!page || !pressed.enabled)
     return;
   Button b = pressed;
-  if (b.id == "more") {
+  if (b.id == "menu")
     popupMenu(pane->chrome, b.x, b.y + b.h + 3, browserMenu(page));
-  } else if (b.id == "all") {
-    std::vector<MenuItem> items;
-    for (auto &tab : group(pane->anchor)) {
-      MenuItem item;
-      item.label = tabName(tab);
-      item.checked = tab == page;
-      std::weak_ptr<Page> weak = tab;
-      item.run = [weak] {
-        if (P tab = weak.lock())
-          tab->activate(true);
-      };
-      items.push_back(item);
-    }
-    popupMenu(pane->chrome, b.x, b.y + b.h + 3, items);
-  } else if (b.id == "agents") {
-    if (b.rows.size() == 1 || browserTesting()) {
-      if (!b.rows.empty())
-        page->visitAgent(b.rows[0].terminal);
-      return;
-    }
-    std::vector<MenuItem> items;
-    for (auto &row : b.rows) {
-      MenuItem item;
-      item.label = row.detail;
-      unsigned terminal = row.terminal;
-      std::weak_ptr<Page> weak = page;
-      item.run = [weak, terminal] {
-        if (P page = weak.lock())
-          page->visitAgent(terminal);
-      };
-      items.push_back(item);
-    }
-    popupMenu(pane->chrome, b.x, b.y + b.h + 3, items);
-  } else if (b.tab) {
-    b.tab->activate(true);
-  } else {
+  else
     page->perform(b.id);
-  }
 }
 
 // ---- Keys ---------------------------------------------------------------
@@ -963,25 +669,7 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
     page->perform(keyval == GDK_KEY_Left ? "back" : "forward");
     return true;
   }
-  bool tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
-  if (tab && (held == control || held == (control | shift))) {
-    selectPage(page);
-    switchPage(held & shift ? -1 : 1);
-    return true;
-  }
-  if (held == control && (keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down)) {
-    selectPage(page);
-    switchPage(keyval == GDK_KEY_Page_Up ? -1 : 1);
-    return true;
-  }
   if (held == control) {
-    if (key >= '1' && key <= '9') {
-      auto tabs = group(page->anchor);
-      size_t i = key == '9' ? tabs.size() - 1 : key - '1';
-      if (i < tabs.size())
-        tabs[i]->activate(true);
-      return true;
-    }
     switch (key) {
       case 'l': page->focusLocation(); return true;
       case 'f': enterFind(pane); return true;
@@ -994,7 +682,7 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
       case '-': page->zoom(-1); return true;
       case '0': page->zoom(0); return true;
       case 'w': page->requestClose(); return true;
-      case 't': page->newTab(); return true;
+      case 't': tell(page, PageNew); return true;
       case 'r': page->browser->reload(page->browser); return true;
       case '[': page->perform("back"); return true;
       case ']': page->perform("forward"); return true;
@@ -1005,14 +693,8 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
     }
   }
   if (held == (control | shift)) {
-    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
-      page->perform("zoom");
-      return true;
-    }
     switch (key) {
-      case 't': page->perform("reopen"); return true;
       case 'm': page->perform("annotate"); return true;
-      case 'b': hidePane(page); return true;
       case 'g':
         if (pane->finding)
           page->find(gtk_editable_get_text(GTK_EDITABLE(pane->entry)), false, true);
@@ -1023,26 +705,22 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
       case '+': page->zoom(1); return true;
     }
   }
-  if (held == (control | alt) || held == (control | alt | shift)) {
-    if (key == 'b') {
-      page->perform("terminal");
-      return true;
-    }
-    if (key == 'i') {
-      page->inspect();
-      return true;
-    }
-    PaneAction direction = keyval == GDK_KEY_Left    ? FocusLeft
-                           : keyval == GDK_KEY_Right ? FocusRight
-                           : keyval == GDK_KEY_Down  ? FocusBelow
-                           : keyval == GDK_KEY_Up    ? FocusAbove
-                                                     : (PaneAction)0;
-    if (direction) {
-      ::pane(page->anchor, direction);
-      return true;
-    }
+  if ((held == (control | alt) || held == (control | alt | shift)) && key == 'i') {
+    page->inspect();
+    return true;
   }
   return false;
+}
+
+// The window's own chords, typed in a page: its tabs, Search and its
+// menus. Plain Ctrl and Alt chords stay the page's.
+static bool windowChord(guint keyval, GdkModifierType state) {
+  unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+  bool tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
+  if (held == GDK_CONTROL_MASK)
+    return tab || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down ||
+           (keyval >= GDK_KEY_1 && keyval <= GDK_KEY_9);
+  return (held & GDK_CONTROL_MASK) && (held & (GDK_SHIFT_MASK | GDK_ALT_MASK));
 }
 
 gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
@@ -1052,9 +730,8 @@ gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
   bool inWeb = focus == pane->web;
   if (shortcut(pane, keyval, keycode, state, inWeb))
     return TRUE;
-  // The App's command palette stays one chord away from a page.
-  unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
-  if (held == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && gdk_keyval_to_lower(keyval) == 'p') {
+  // The window's chords reach it from a page, as its menus do.
+  if (windowChord(keyval, state)) {
     GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(browserOverlay()));
     if (terminal)
       return gtk_event_controller_key_forward(controller, terminal);
@@ -1190,7 +867,7 @@ void webPress(Pane *pane, guint button, int count, double x, double y, GdkModifi
     return;
   stopFling(pane);
   selectPage(page);
-  ::pane(page->anchor, PaneFocus);
+  tell(page, PagePressed);
   if (!browserTesting()) {
     gtk_widget_grab_focus(pane->web);
     // A press ends a composition, as it does in a native field.
@@ -1354,11 +1031,11 @@ void rootFocus(GtkEventControllerFocus *, gpointer data) {
   Pane *pane = (Pane *)data;
   if (pane->page) {
     selectPage(pane->page);
-    ::pane(pane->anchor, PaneFocus);
+    tell(pane->page, PagePressed);
   }
 }
 
-// ---- The strip's pointer ------------------------------------------------
+// ---- The address row's pointer ------------------------------------------
 
 void chromeMotion(GtkEventControllerMotion *, double x, double y, gpointer data) {
   Pane *pane = (Pane *)data;
@@ -1384,31 +1061,6 @@ void chromePressed(GtkGestureClick *gesture, int, double x, double y, gpointer d
   if (!page)
     return;
   gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-  if (button == 3) {
-    // Never close the selected page when a different tab was right-clicked.
-    if (b && b->tab && !b->chosen) {
-      std::weak_ptr<Page> weak = b->tab;
-      MenuItem show, close;
-      show.label = "Show Tab";
-      show.run = [weak] {
-        if (P tab = weak.lock())
-          tab->activate(true);
-      };
-      close.label = "Close Tab";
-      close.run = [weak] {
-        if (P tab = weak.lock())
-          tab->requestClose();
-      };
-      popupMenu(pane->chrome, x, y, {show, close});
-    } else
-      popupMenu(pane->chrome, x, y, browserMenu(page));
-    return;
-  }
-  if (button == 2) {
-    if (b && b->tab)
-      b->tab->requestClose();
-    return;
-  }
   if (button == 1 && b && b->enabled) {
     pane->pressed = b->id;
     gtk_widget_queue_draw(pane->chrome);
@@ -1512,7 +1164,9 @@ void restyle() {
              "background:rgba(%s,0.04);outline:none;}"
              "entry.moonship-address>text>placeholder{color:rgba(%s,0.5);}"
              "entry.moonship-address>text>selection{background:rgba(79,125,255,0.45);"
-             "color:rgba(%s,0.95);}",
+             "color:rgba(%s,0.95);}"
+             ".moonship-left{border-bottom-left-radius:12px;}"
+             ".moonship-right{border-bottom-right-radius:12px;}",
              fg, fg, fg, fg, fg, fg, fg);
   gtk_css_provider_load_from_string(style, css);
 }
@@ -1604,9 +1258,9 @@ void webMapped(GtkWidget *widget, gpointer data) {
   }
 }
 
-Pane *makePane(unsigned anchor) {
+Pane *makePane(unsigned number) {
   Pane *pane = new Pane;
-  pane->anchor = anchor;
+  pane->number = number;
   Hooks *root = new Hooks;
   Hooks *chrome = new Hooks;
   Hooks *web = new Hooks;
@@ -1627,15 +1281,12 @@ Pane *makePane(unsigned anchor) {
   gtk_accessible_update_property(GTK_ACCESSIBLE(pane->entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
                                  "Address and search bar", -1);
   gtk_accessible_update_property(GTK_ACCESSIBLE(pane->chrome), GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                 "Browser tabs and pane controls", -1);
+                                 "Back, forward, reload and the address", -1);
 
-  // The root is never a target itself. A press between the tabs reaches
-  // the Terminal view below, which drags the pane by its header.
+  // The root is never a target itself.
   root->contains = [](double, double) { return false; };
   root->allocate = [pane](int width, int height) {
-    P page = pane->page;
-    int strip = page ? page->stripHeight : 36;
-    int top = MIN(height, strip + kToolbar);
+    int top = MIN(height, (int)kToolbar);
     GtkAllocation bar = {0, 0, width, top};
     gtk_widget_measure(pane->chrome, GTK_ORIENTATION_HORIZONTAL, -1, nullptr, nullptr, nullptr,
                        nullptr);
@@ -1646,7 +1297,7 @@ Pane *makePane(unsigned anchor) {
     gtk_widget_measure(pane->entry, GTK_ORIENTATION_VERTICAL, -1, &tall, nullptr, nullptr,
                        nullptr);
     tall = MAX(tall, 30);
-    GtkAllocation field = {100, strip + (kToolbar - tall) / 2, MAX(minimum, width - 108), tall};
+    GtkAllocation field = {100, (kToolbar - tall) / 2, MAX(minimum, width - 142), tall};
     gtk_widget_size_allocate(pane->entry, &field, -1);
     GtkAllocation view = {0, top, width, MAX(0, height - top)};
     gtk_widget_measure(pane->web, GTK_ORIENTATION_HORIZONTAL, -1, nullptr, nullptr, nullptr,
@@ -1657,12 +1308,7 @@ Pane *makePane(unsigned anchor) {
     drawChrome(pane, snapshot, width, height);
   };
   chrome->contains = [pane](double x, double y) {
-    P page = pane->page;
-    if (!page || x < 0 || y < 0 || x >= pane->frame.width)
-      return false;
-    if (y >= page->stripHeight)
-      return y < page->stripHeight + kToolbar;
-    return buttonAt(pane, x, y) != nullptr;
+    return pane->page && x >= 0 && y >= 0 && x < pane->frame.width && y < (double)kToolbar;
   };
   web->draw = [pane](GtkSnapshot *snapshot, int width, int height) {
     drawWeb(pane, snapshot, width, height);
@@ -1734,7 +1380,7 @@ Pane *makePane(unsigned anchor) {
 
   gtk_widget_set_visible(pane->root, FALSE);
   gtk_overlay_add_overlay(GTK_OVERLAY(browserOverlay()), pane->root);
-  panes[anchor] = pane;
+  panes[number] = pane;
   return pane;
 }
 } // namespace
@@ -1771,10 +1417,14 @@ int paneRefresh() {
   int rate = monitor ? (gdk_monitor_get_refresh_rate(monitor) + 500) / 1000 : 60;
   return CLAMP(rate ? rate : 60, 30, 120);
 }
-void showPane(const P &page, const GdkRectangle &frame) {
-  Pane *pane = paneFor(page->anchor);
+void showPane(const P &page, const GdkRectangle &frame, unsigned corners) {
+  Pane *pane = paneFor((unsigned)page->number);
   if (!pane)
-    pane = makePane(page->anchor);
+    pane = makePane((unsigned)page->number);
+  // Round where it meets the card's corners, as the card is.
+  const char *round[] = {(corners & 1) ? "moonship-left" : "moonship-page",
+                         (corners & 2) ? "moonship-right" : "moonship-page", nullptr};
+  gtk_widget_set_css_classes(pane->root, round);
   bool moved = memcmp(&pane->frame, &frame, sizeof(frame)) != 0;
   pane->frame = frame;
   if (pane->page != page) {
@@ -1788,14 +1438,14 @@ void showPane(const P &page, const GdkRectangle &frame) {
     stopFling(pane);
   }
   page->attached = true;
-  resizePage(page, frame.width, frame.height - page->stripHeight - kToolbar);
+  resizePage(page, frame.width, frame.height - kToolbar);
   if (!page->awake && page->host) {
     page->awake = true;
     page->host->was_hidden(page->host, 0);
   }
   if (!page->texture && page->host)
     page->host->invalidate(page->host, PET_VIEW);
-  layoutStrip(pane);
+  layoutToolbar(pane);
   syncToolbar(page);
   setPageCursor(page);
   setPageTooltip(page);
@@ -1838,11 +1488,11 @@ void leavePane(const P &page) {
   pane->composing = false;
   gtk_widget_set_visible(pane->root, FALSE);
 }
-void removePane(unsigned anchor) {
-  Pane *pane = paneFor(anchor);
+void removePane(unsigned number) {
+  Pane *pane = paneFor(number);
   if (!pane)
     return;
-  panes.erase(anchor);
+  panes.erase(number);
   stopFling(pane);
   if (pane->page)
     pane->page->attached = false;
@@ -1856,22 +1506,9 @@ void removePane(unsigned anchor) {
   // A handler of this pane may still be on the stack.
   soon([pane] { delete pane; });
 }
-void drawTabs(unsigned anchor) {
-  Pane *pane = paneFor(anchor);
-  if (pane && pane->page && pane->root)
-    layoutStrip(pane);
-}
 bool paneAttached(const P &page) { return page && page->attached && paneOf(page); }
-bool stripAttached(unsigned anchor) {
-  Pane *pane = paneFor(anchor);
-  return pane && pane->page && pane->root && gtk_widget_get_visible(pane->root);
-}
-int stripBarHeight(unsigned anchor) {
-  Pane *pane = paneFor(anchor);
-  return pane && pane->page ? pane->page->stripHeight : 0;
-}
-bool paneHasFocus(unsigned anchor) {
-  Pane *pane = paneFor(anchor);
+bool paneHasFocus(unsigned number) {
+  Pane *pane = paneFor(number);
   GtkWindow *window = browserWindow();
   GtkWidget *focus = window ? gtk_window_get_focus(window) : nullptr;
   return pane && pane->root && focus &&
@@ -1921,7 +1558,7 @@ void syncToolbar(const P &page) {
   Pane *pane = paneOf(page);
   if (!pane)
     return;
-  layoutStrip(pane);
+  layoutToolbar(pane);
   if (pane->finding || pane->edited)
     return;
   std::string shown = page->address == "about:blank" ? "" : page->address;
@@ -2333,11 +1970,7 @@ bool testClick(const P &page, const std::string &identifier) {
     return captureTest(page, identifier.substr(7));
   if (starts("menu-")) {
     std::string action = identifier.substr(5);
-    static const char *allowed[] = {"phone", "tablet", "fit", "detach", "terminal", "left",
-                                    "right", "above", "below", "reset", "save-tabs",
-                                    "restore-tabs", "forget-tabs", "reopen", "unshare", "copy",
-                                    "tools", "pick", "review", "record", "annotate",
-                                    "manage-extensions", "visit-store", "close-admin"};
+    static const char *allowed[] = {"manage-extensions", "visit-store", "close-admin"};
     bool known = false;
     for (const char *name : allowed)
       known |= action == name;

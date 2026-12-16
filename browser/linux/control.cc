@@ -139,7 +139,7 @@ void Page::stopPicking() {
   picking = false;
   inspection("Overlay.setInspectMode", obj({{"mode", "none"}}));
   inspection("Overlay.disable", Json::object());
-  refreshTabs(anchor);
+  refreshTabs(shared_from_this());
 }
 void Page::pickElement() {
   if (picking) {
@@ -157,7 +157,7 @@ void Page::pickElement() {
                         {"showStyles", true},
                         {"contentColor", obj({{"r", 51}, {"g", 132}, {"b", 255}, {"a", 0.25}})},
                         {"borderColor", obj({{"r", 51}, {"g", 132}, {"b", 255}, {"a", 0.9}})}})}}));
-  refreshTabs(anchor);
+  refreshTabs(shared_from_this());
 }
 
 void Page::finish(const std::string &data, const std::string &reason) {
