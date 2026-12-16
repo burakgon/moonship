@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 
 pub(super) const BINARY: &str = "This file has no lines to show.";
 
+/// How many lines were added and removed, where the file has lines.
+type Lines = Option<(usize, usize)>;
+
 #[derive(Debug)]
 pub(crate) struct Changed {
     pub file: File,
     pub staged: bool,
     pub unstaged: bool,
-    /// How many lines were added and removed, where the file has lines.
-    pub lines: Option<(usize, usize)>,
+    pub lines: Lines,
 }
 
 #[derive(Debug, Default)]
@@ -72,7 +74,7 @@ pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
 
 /// The rows of `--numstat -z`: a file, a renamed one by its new name, and
 /// its lines where it has any.
-fn numbers(diff: &str) -> Result<Vec<(&str, Option<(usize, usize)>)>> {
+fn numbers(diff: &str) -> Result<Vec<(&str, Lines)>> {
     let mut rows = Vec::new();
     let mut fields = diff.split_terminator('\0');
     while let Some(row) = fields.next() {
