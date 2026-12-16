@@ -999,6 +999,15 @@ static void fitBrowser(void) {
   for (Page *page in pages.copy)
     present(page);
 }
+// For tests: the colour scheme Chromium was asked for.
+static NSString *schemeOf(Page *page) {
+  cef_request_context_t *context = page && page->host ? page->host->get_request_context(page->host) : NULL;
+  if (!context)
+    return @"";
+  cef_color_variant_t mode = context->get_chrome_color_scheme_mode(context);
+  releaseCEF(context);
+  return mode == CEF_COLOR_VARIANT_DARK ? @"dark" : mode == CEF_COLOR_VARIANT_LIGHT ? @"light" : @"system";
+}
 // Chromium light or dark as the theme is, whatever the system's look.
 // Chromium takes the new scheme at once but does not always draw a window
 // open in it again (seen with CEF 156): each is told its theme changed.
@@ -1724,7 +1733,13 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"activity" : [agentActivity(page) componentsJoinedByString:@" "],
     @"chrome" : @(page && page->host->get_runtime_style(page->host) == CEF_RUNTIME_STYLE_CHROME),
     @"toolbar" : @(page ? page->toolbar.height : 0),
-    @"content" : @(page ? page->content.height : 0)
+    @"content" : @(page ? page->content.height : 0),
+    // Chromium's window without a title's round corners, able to take the
+    // keys, and light or dark as asked.
+    @"titled" : @((page.nativeWindow.styleMask & NSWindowStyleMaskTitled) != 0),
+    @"canKey" : @(page.nativeWindow.canBecomeKeyWindow),
+    @"key" : @(page.nativeWindow.isKeyWindow),
+    @"scheme" : schemeOf(page)
   };
   actionResult = [[NSString alloc] initWithData:jsonData(state) encoding:NSUTF8StringEncoding];
   return actionResult.UTF8String;
