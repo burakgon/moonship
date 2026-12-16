@@ -10,6 +10,7 @@ struct ChatView: View {
     @Environment(\.theme) private var theme
     @State private var atEnd = true
     @State private var position = ScrollPosition(edge: .bottom)
+    @FocusState private var composing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,6 +28,9 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollPosition($position)
+            // Reading puts the keyboard away: a scroll or a tap in the feed.
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { composing = false })
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -54,7 +58,7 @@ struct ChatView: View {
                 }
             }
             ChatQueue(feed: feed)
-            ChatComposer(host: host, terminal: terminal, feed: feed)
+            ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
         }
         .background(Color(rgb: theme.background))
         .onAppear { feed.attach(host.bridge) }

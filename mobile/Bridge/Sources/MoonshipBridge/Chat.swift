@@ -59,6 +59,9 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
         self.fields = fields
     }
 
+    /// An item from its JSON object, as the program writes it.
+    public init?(json: [String: Any]) { self.init(ChatValue(json)) }
+
     public subscript(key: String) -> ChatValue? { fields[key] }
     public var turn: String? { fields["turn"]?.string }
     public var text: String { fields["text"]?.string ?? "" }
@@ -75,6 +78,8 @@ public struct ChatHello: Sendable, Equatable {
 /// The chat as a whole: its phase, what waits, what it can do.
 public struct ChatState: Sendable, Equatable {
     public let fields: [String: ChatValue]
+    public init(json: [String: Any]) { fields = ChatValue(json).object ?? [:] }
+    init(fields: [String: ChatValue]) { self.fields = fields }
     public subscript(key: String) -> ChatValue? { fields[key] }
     public var phase: String { fields["phase"]?.string ?? "quiet" }
     public var asks: [String] { fields["asks"]?.strings ?? [] }

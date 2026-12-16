@@ -1,0 +1,68 @@
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// How the feed lays out a conversation (CONTRACT.md §5).
+@MainActor @Suite struct ChatFeedRows {
+    private func item(_ json: [String: Any]) -> ChatItem { ChatItem(json: json)! }
+
+    private func ids(_ rows: [ChatFeed.Row]) -> [String] { rows.map(\.id) }
+
+    private var finished: [ChatItem] {
+        [
+            item(["id": "u1", "kind": "user", "at": 1, "text": "Skip idle frames", "state": "sent"]),
+            item(["id": "t1", "kind": "turn", "at": 2, "began": 0, "ms": 72000, "end": "done", "files": 4]),
+            item(["id": "a", "kind": "text", "at": 3, "turn": "t1", "text": "First"]),
+            item(["id": "s", "kind": "step", "at": 4, "turn": "t1", "verb": "read", "state": "done"]),
+            item(["id": "b", "kind": "text", "at": 5, "turn": "t1", "text": "Last"]),
+        ]
+    }
+
+    @Test func aFinishedTurnFoldsToItsHeadItsLastWordsAndItsFiles() {
+        let rows = ChatFeed.rows(finished, state: nil, opened: [])
+        #expect(ids(rows) == ["u1", "turn-t1", "b", "files-t1"])
+    }
+
+    @Test func anOpenedTurnShowsEverything() {
+        let rows = ChatFeed.rows(finished, state: nil, opened: ["t1"])
+        #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "files-t1"])
+    }
+
+    @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
+        var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
+        for n in 0..<5 {
+            items.append(
+                item(["id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read", "state": "done"]))
+        }
+        let rows = ChatFeed.rows(items, state: ChatState(json: ["phase": "asking"]), opened: [])
+        guard case .steps(_, let folded, let shown) = rows.last else {
+            Issue.record("no row of steps")
+            return
+        }
+        #expect(folded.map(\.id) == ["s0", "s1"] && shown.map(\.id) == ["s2", "s3", "s4"])
+        #expect(ChatTime.summary(folded) == "Read 2 files")
+        let open = ChatFeed.rows(items, state: nil, opened: ["fold-s0"])
+        guard case .steps(_, let none, let all) = open.last else { return }
+        #expect(none.isEmpty && all.count == 5)
+    }
+
+    @Test func aWaitingMessageStandsAboveTheComposerNotInTheFeed() {
+        let items = [
+            item(["id": "u1", "kind": "user", "at": 1, "text": "Now", "state": "sent"]),
+            item(["id": "q", "kind": "user", "at": 2, "text": "Then the changelog", "state": "waiting"]),
+        ]
+        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["u1"])
+    }
+
+    @Test func timesReadAsADuration() {
+        #expect(ChatTime.duration(72000) == "1 m 12 s")
+        #expect(ChatTime.duration(400) == "1 s")
+        #expect(ChatTime.worked(444_000, end: "stopped") == "Stopped after 7 m 24 s")
+    }
+
+    @Test func languagesOverCodeAreNamed() {
+        #expect(ChatCode.name("rs") == "Rust" && ChatCode.name("ts") == "TypeScript" && ChatCode.name("sh") == "Shell")
+        #expect(ChatCode.name("zig") == "zig")
+    }
+}

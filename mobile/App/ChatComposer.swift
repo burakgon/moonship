@@ -94,7 +94,7 @@ struct ChatComposer: View {
     @State private var camera = false
     @State private var commands: [(name: String, about: String)] = []
     @State private var paths: [String]?
-    @FocusState private var focused: Bool
+    var focused: FocusState<Bool>.Binding
 
     private var chat: String { terminal.chatID ?? "" }
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
@@ -162,7 +162,7 @@ struct ChatComposer: View {
                     }
                 }
                 TextField(placeholder, text: $text, axis: .vertical)
-                    .font(.system(size: 16)).lineLimit(1...8).focused($focused)
+                    .font(.system(size: 16)).lineLimit(1...8).focused(focused)
                     .accessibilityIdentifier("chat-field")
                 HStack(spacing: 14) {
                     Menu {

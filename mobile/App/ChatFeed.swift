@@ -122,7 +122,9 @@ final class ChatFeed {
     /// words; a running one shows what comes, with steps beyond the last
     /// three of a row folded. Messages waiting in the queue stand above the
     /// composer, not here.
-    var rows: [Row] {
+    var rows: [Row] { Self.rows(items, state: state, opened: opened) }
+
+    static func rows(_ items: [ChatItem], state: ChatState?, opened: Set<String>) -> [Row] {
         var rows = [Row]()
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var lastWords = [String: String]()
