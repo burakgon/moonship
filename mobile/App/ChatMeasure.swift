@@ -58,7 +58,8 @@
             }
             link.invalidate()
             let result: [String: Any] = [
-                "items": feed.items.count, "first": first, "pageSizes": Array(sizes.prefix(12)), "pages": pages, "frames": frames, "late": late,
+                "items": feed.items.count, "first": first, "pageSizes": Array(sizes.prefix(12)),
+                "pages": pages, "frames": frames, "late": late,
                 "longestMs": Int(longest * 1000), "seconds": Int(Date().timeIntervalSince(began)),
                 "largestJump": jumps.max() ?? 0, "jumpsOverOnePoint": jumps.filter { $0 > 1 }.count,
             ]
