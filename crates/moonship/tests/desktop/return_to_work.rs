@@ -610,6 +610,21 @@ fn a_split_command_leaves_a_tool_but_never_a_file() {
     }
 }
 
+/// How the right panel draws the buttons of its files and its changes, a
+/// pixel of each beside the icon: the one it shows has a fill.
+fn panel_buttons(host: &Client, app: &mut App) -> [[u8; 3]; 2] {
+    let frame = host.0.join("panel.png");
+    app.ask(&format!("frame {}", frame.display()));
+    let (width, _, rgba) = ::desktop::png::read(&frame).unwrap();
+    let scene = app.scene();
+    ["button nav-files ", "button nav-changes "].map(|button| {
+        let line = scene.lines().find_map(|l| l.strip_prefix(button)).unwrap();
+        let r: Vec<usize> = line.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        let at = ((r[1] + r[3] / 2) * width + r[0] + r[2] / 10) * 4;
+        <[u8; 3]>::try_from(&rgba[at..at + 3]).unwrap()
+    })
+}
+
 #[test]
 fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     let host = Client::new();
@@ -619,6 +634,13 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
         until(|| app.scene().contains("change-file "));
+        if width == 1280 {
+            let alone = panel_buttons(&host, &mut app);
+            assert_ne!(alone[0], alone[1]);
+            app.ask("settings");
+            assert_eq!(panel_buttons(&host, &mut app), alone);
+            send_key(&mut app, 0x35, 0);
+        }
         for tool in ["settings", "workspace-board", "agent-inbox", "command 26", "command 26"] {
             app.ask(tool);
             if !tool.starts_with("command") {

@@ -4474,10 +4474,12 @@ impl Viewer {
         // Rows that move glide to their places, a step each frame.
         let gliding = self.bar.as_mut().is_some_and(|bar| bar.glide(started));
         let step = if self.turning { self.step_at(started) } else { self.stilled };
+        let reviewing = self.reviewing();
         if let Some(bar) = &mut self.bar {
             use sidebar::Tool;
             let previous = bar.section;
-            bar.inspector_section=self.services.tool();
+            // A review has the Inspector, behind a tool as well.
+            bar.inspector_section = if reviewing { Some(Tool::Changes) } else { self.services.tool() };
             bar.section = if self.pages.visible() { self.pages.active }
                 else if self.inbox.as_ref().is_some_and(|i| i.visible) { Some(Tool::Agents) }
                 else if self.files.is_some() { Some(Tool::Files) }
@@ -4495,7 +4497,6 @@ impl Viewer {
         }
         let surface = self.review_surface();
         let behind = self.behind();
-        let reviewing = self.reviewing();
         let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         if !reviewing
             && !self.pages.visible()
