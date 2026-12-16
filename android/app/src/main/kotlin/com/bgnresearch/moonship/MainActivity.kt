@@ -170,7 +170,10 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
         }
     }
     BackHandler(!fleet.locked && (page != null || host != null)) { fleet.back() }
-    Box(Modifier.fillMaxSize().background(ink.base).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // A workspace is one surface with its terminal, up to the status bar.
+    val surface = if (page == null && host != null && !fleet.locked) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
+        else ink.base
+    Box(Modifier.fillMaxSize().background(surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when {
             fleet.locked -> Locked(unlock)
             !fleet.loaded && !error -> CircularProgressIndicator(Modifier.align(Alignment.Center))

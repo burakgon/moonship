@@ -1,6 +1,5 @@
 <resources>
     <string name="projects">Projects</string>
-    <string name="close_tab">Close %1$s</string>
     <string name="nav_search_project">Find a file in this project</string>
     <string name="project_add">Add project</string>
     <string name="project_add_hint">Choose a folder on %1$s or enter a path starting with / or ~. Git is optional.</string>

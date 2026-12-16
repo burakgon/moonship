@@ -49,6 +49,7 @@ import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
 
 internal fun String.hasLineBreak() = '\n' in this || '\r' in this
 
@@ -62,10 +63,10 @@ internal class PasteTarget(val target: Target, val text: String, val enter: Bool
     val needsReview get() = enter || multiline && session.screen?.bracketedPaste != true
 }
 
+/** Photo or File from the key bar's "+": the uploaded file's path is typed into the terminal. */
+internal class Attaching(val target: Target, val photo: Boolean)
+
 internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
-    var actions by mutableStateOf<Target?>(null)
-    var launching by mutableStateOf(false)
-    var tabOptions by mutableStateOf<Target?>(null)
     var rename by mutableStateOf<Target?>(null)
     var closing by mutableStateOf<CloseIntent?>(null)
     var clear by mutableStateOf<Target?>(null)
@@ -73,9 +74,10 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var link by mutableStateOf<WebInvitation?>(null)
     var composing by mutableStateOf<Target?>(null)
     var finding by mutableStateOf<Target?>(null)
+    var attaching by mutableStateOf<Attaching?>(null)
 
     val keyBarAvailable get() = fleet.selected === host && !fleet.locked && fleet.panel == null &&
-        actions == null && !launching && tabOptions == null && rename == null && closing == null && clear == null &&
+        rename == null && closing == null && clear == null && attaching == null &&
         paste == null && link == null && composing == null && finding == null
 
     fun tabShortcut(event: KeyEvent): Boolean {
@@ -154,7 +156,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
 }
 
 @Composable
-internal fun Workspace(fleet: Fleet, host: Computer) {
+internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
     val state = remember(host) { WorkspaceState(fleet, host) }
     val active = host.selectedSession
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -163,10 +165,14 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
         if (!ime && keyboardVisible) host.selectedSession?.takeUnless { it.recovering || it.error != null }?.keyboard = false
         keyboardVisible = ime
     }
+    ShipWatch(host)
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Panes of a Split are tabs on a phone; a wide screen shows the Split.
         val wide = maxWidth >= 700.dp
         LaunchedEffect(wide) { host.expandWorkspace(wide) }
-        WorkspaceLayout(state, maxWidth, maxHeight, wide) {
+        // One surface with the terminal, as in the mock-up: no band around it.
+        Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt()))) {
+            if (!host.fullScreen) WorkspaceHeader(state, back)
             Status(fleet, host)
             val tree = host.group
             Box(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
@@ -220,8 +226,28 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
         SideEffect { host.cancelClose() }
     }
     WorkspaceDialogs(state)
-    if (state.launching) TabMenu(state)
-    state.tabOptions?.let { TabActions(state, it) }
+}
+
+/** Read what comes next for the workspace in front: when it comes to the
+ * front, when one of its agents changes, and every 4 seconds while an agent
+ * works there and the screen shows. Nothing reads while nobody looks. */
+@Composable
+internal fun ShipWatch(host: Computer) {
+    val row = host.projects.active ?: return
+    if (row.id.isEmpty() || !host.interactive) return
+    val signals = row.terminals.mapNotNull(host.sessions::get).map { it.signal }
+    val working = Signal.Working in signals
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(host, row.id, signals, host.connectionId) {
+        host.ships.read(row.id, github = true)
+        if (!working) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(4_000)
+                host.ships.read(row.id)
+            }
+        }
+    }
 }
 
 @Composable

@@ -67,7 +67,6 @@
     <string name="compose_enter_hint">This inserts the text and presses Return. A shell may run the command immediately.</string>
     <string name="compose_discard">Discard draft</string>
     <string name="rename">Rename</string>
-    <string name="more_tools">More tools</string>
     <string name="split_drag">Resize split</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
     <string name="terminal_restoring">Restoring this screen…</string>

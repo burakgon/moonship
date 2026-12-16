@@ -17,6 +17,9 @@ internal class ShotsTest : ProjectClient() {
         ui.runOnUiThread { fleet.settings.selectTheme(theme) }
         loginDirect()
         waitFor("sample workspaces", 30_000) { listed() >= 8 }
+        waitFor("saved workspaces", 40_000) {
+            fleet.saved.first().projects.listing.workspaces.count { it.id.isNotEmpty() && it.terminals.isNotEmpty() } >= 8
+        }
         ui.runOnUiThread {
             // A second computer that is not reachable: its heading says Offline.
             fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true)
@@ -28,5 +31,41 @@ internal class ShotsTest : ProjectClient() {
     @Test fun workspaces() {
         home()
         capture("home-$theme")
+    }
+
+    private fun openMain() {
+        val id = ui.runOnUiThread {
+            val rows = fleet.saved.first().projects.listing.workspaces
+            rows.firstOrNull { it.id.isNotEmpty() && it.folder == it.root && it.git }?.id
+                ?: throw AssertionError(fleet.saved.first().projects.let { "${it.failure?.let(context.resources::getResourceEntryName)} ${it.detail} ${it.legacy}" })
+        }
+        click("workspace-$id")
+        waitFor("main workspace") { fleet.selected?.selectedSession?.screen?.text?.contains("dirty flag") == true }
+        waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
+        Thread.sleep(1_500)
+    }
+
+    @Test fun workspace() {
+        home()
+        openMain()
+        capture("workspace-$theme")
+        press("workspace-tools")
+        Thread.sleep(600)
+        capture("more-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        press("workspace-new-tab")
+        Thread.sleep(600)
+        capture("new-tab-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        press("terminal-more")
+        Thread.sleep(600)
+        capture("plus-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        press("terminal-keyboard")
+        Thread.sleep(1_500)
+        capture("keyboard-$theme")
+        press("terminal-keyboard")
+        Thread.sleep(1_500)
+        capture("keyboard-closed-$theme")
     }
 }

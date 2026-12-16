@@ -37,4 +37,12 @@
     <string name="new_space_menu">New workspace…</string>
     <string name="rename_title">Rename workspace</string>
     <string name="space_ended">Ended</string>
+    <string name="back_waiting">Back, %1$d waiting</string>
+    <string name="key_more">Compose, photo, file or paste</string>
+    <string name="key_photo">Photo</string>
+    <string name="key_file">File</string>
+    <plurals name="file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
 </resources>

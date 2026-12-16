@@ -24,39 +24,6 @@ import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal object RemotePicture {
-    suspend fun decode(bytes: ByteArray): Bitmap = withContext(Dispatchers.Default) {
-        try {
-            if (bytes.size !in 1..(32 shl 20)) throw LinkException(Failure.Overflow)
-            // Check dimensions before decoding. The original may be a very
-            // tall full-page capture, or a simulator on a high-DPI display.
-            val header = BitmapFactory.Options().also { it.inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, header)
-            val width = header.outWidth
-            val height = header.outHeight
-            if (width <= 0 || height <= 0 || height > 64_000_000 / width) throw LinkException(Failure.Invalid)
-            val size = Dimensions(width, height).fit(4_194_304L, 3072)
-            if (Build.VERSION.SDK_INT >= 28) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.setTargetSize(size.width, size.height)
-                }
-            } else {
-                val options = BitmapFactory.Options()
-                while (width / options.inSampleSize.coerceAtLeast(1) > size.width * 2 ||
-                    height / options.inSampleSize.coerceAtLeast(1) > size.height * 2
-                ) options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                    ?: throw LinkException(Failure.Invalid)
-                if (bitmap.width == size.width && bitmap.height == size.height) bitmap
-                else bitmap.scale(size.width, size.height).also { bitmap.recycle() }
-            }
-        } catch (_: OutOfMemoryError) {
-            throw LinkException(Failure.Overflow)
-        }
-    }
-}
-
 /** Pan only as far as the scaled image extends. Anchor a pinch or double
  * tap at the point the user touched, including letterboxed images. */
 @Composable

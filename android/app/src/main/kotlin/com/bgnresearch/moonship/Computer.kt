@@ -93,6 +93,7 @@ internal class Computer(
         private set
     val sessions = mutableStateMapOf<Int, Session>()
     val projects = WorkspaceLibrary(this)
+    val ships = ShipBook(this)
     val agents = AgentBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
@@ -1165,6 +1166,7 @@ internal class Computer(
         programs = emptyList()
         agents.clear()
         projects.clear()
+        ships.clear()
         recent.clear()
         connectedBefore = false
         automaticAttempt = false

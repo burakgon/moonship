@@ -37,4 +37,12 @@
     <string name="new_space_menu">Yeni çalışma alanı…</string>
     <string name="rename_title">Çalışma alanını yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
+    <string name="back_waiting">Geri, %1$d bekliyor</string>
+    <string name="key_more">Yaz, fotoğraf, dosya veya yapıştır</string>
+    <string name="key_photo">Fotoğraf</string>
+    <string name="key_file">Dosya</string>
+    <plurals name="file_count">
+        <item quantity="one">%1$d dosya</item>
+        <item quantity="other">%1$d dosya</item>
+    </plurals>
 </resources>

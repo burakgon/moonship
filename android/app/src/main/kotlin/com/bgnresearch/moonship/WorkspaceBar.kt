@@ -2,6 +2,9 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -10,112 +13,244 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.*
 import kotlinx.coroutines.launch
 
+/** The bar of a workspace: back with the number of other workspaces that
+ * wait, its name and branch, the changes, and "…"; then its tabs. */
 @Composable
-internal fun WorkspaceHeader(state: WorkspaceState) {
+internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
     val host = state.host
     val current = host.selectedSession
     val row = host.projects.active
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).heightIn(min = 54.dp).testTag("workspace-heading"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))
-            .clickable { state.fleet.home() }.testTag("workspace-back"), verticalAlignment = Alignment.CenterVertically) {
-            val label = t(R.string.back)
-            Glyph(G.ChevronLeft, Modifier.padding(13.dp).semantics { contentDescription = label }, ink.text)
+    var more by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp).testTag("workspace-heading"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (back) {
             val waiting = state.fleet.waiting().size
-            if (waiting > 0) Text(waiting.toString(), Modifier.padding(end = 12.dp))
-        }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(row?.displayName ?: host.profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
-            if (!row?.branch.isNullOrEmpty()) Text(row!!.branch, maxLines = 1, fontSize = 12.sp,
-                lineHeight = 16.sp, color = ink.muted, overflow = TextOverflow.Ellipsis)
-        }
-        if (current != null) {
-            Tool(G.Diff, t(R.string.changes), Modifier.testTag("workspace-changes"), color = ink.text) {
-                state.fleet.open(ReviewPage(current))
+            val label = if (waiting > 0) t(R.string.back_waiting, waiting) else t(R.string.back)
+            Row(Modifier.height(44.dp).widthIn(min = 44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
+                .clickable(role = Role.Button) { state.fleet.home() }.semantics { contentDescription = label }
+                .testTag("workspace-back").padding(start = 11.dp, end = if (waiting > 0) 14.dp else 11.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Sign(S.Back, tint = ink.text, size = 22.dp)
+                if (waiting > 0) Text(waiting.toString(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink.warning)
             }
-            Tool(G.Ellipsis, t(R.string.more), Modifier.background(ink.text.copy(alpha = .09f), CircleShape)
-                .testTag("workspace-tools"), color = ink.text) { state.actions = Target(current) }
+        } else Spacer(Modifier.width(4.dp))
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            val title = row?.displayName ?: host.profile.name
+            Text(visibleText(title), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, modifier = Modifier.semantics { heading() })
+            val under = row?.branch?.takeIf { it.isNotEmpty() && it != title }
+                ?: if (row == null) "" else host.profile.name.takeIf { !host.profile.isBridge }.orEmpty()
+            if (under.isNotEmpty()) Text(visibleText(under), maxLines = 1, fontSize = 12.5.sp, lineHeight = 16.sp,
+                color = ink.muted, overflow = TextOverflow.MiddleEllipsis)
+        }
+        val ship = row?.id?.let { host.ships.answers[it] }
+        if (ship != null && ship.files > 0 && current != null) {
+            val label = t(R.string.changes)
+            Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
+                .clickable(role = Role.Button) { state.openChanges() }
+                .semantics(mergeDescendants = true) { contentDescription = label }
+                .testTag("workspace-changes").padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (ship.linesComplete) {
+                    Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("−${ship.removed}", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                } else Text(pluralStringResource(R.plurals.file_count, ship.files, ship.files), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (current != null) Box {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f)).testTag("workspace-tools")) {
+                Round(S.More, t(R.string.more)) { more = true }
+            }
+            MoreMenu(state, Target(current), more) { more = false }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (current != null) TerminalTabs(state, current.id, host.projects.tabs)
-        Tool(G.Plus, t(R.string.new_tab_here), Modifier.testTag("workspace-new-tab"), color = ink.muted, enabled = host.interactive) {
-            state.launching = true
-        }
-    }
+    TabStrip(state)
+}
+
+internal val activeTab: Color @Composable get() = when {
+    !ink.dark -> ink.text.copy(alpha = .07f)
+    ink.base == Color.Black -> Color(0xFF1C1C1E)
+    else -> ink.layer
 }
 
 @Composable
-internal fun TabMenu(state: WorkspaceState) {
+private fun TabStrip(state: WorkspaceState) {
     val host = state.host
-    val session = host.selectedSession
-    Sheet(t(R.string.new_tab_here), { state.launching = false }) {
-        Detail(t(R.string.terminal), Modifier.testTag("launch-shell"), icon = G.SquareTerminal) {
-            state.launching = false
-            state.stateNewTab()
-        }
-        if (host.profile.isBridge && session != null) {
-            for (command in host.projects.listing.agents.ifEmpty { host.programs }) {
-                val program = AgentProgram.named(command) ?: continue
-                Detail(program.label, Modifier.testTag("launch-" + command), icon = G.Bot) {
-                    state.launching = false
-                    val opening = host.beginOpening() ?: return@Detail
-                    host.scope.launch {
-                        try {
-                            val id = AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
-                            host.selectOpened(id, opening)
-                        } catch (error: Exception) {
-                            opening.finish()
-                            host.notice = error.projectMessage()
-                        }
+    val focus = LocalFocusManager.current
+    val scroll = rememberLazyListState()
+    val ids = host.projects.tabs
+    val current = host.selected
+    val documents = host.projects.documents
+    val document = host.selectedSession?.document
+    var adding by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(current, ids, documents, document) {
+        val at = if (document == null) ids.indexOf(current) else ids.size + documents.indexOf(document)
+        if (at < 0) return@LaunchedEffect
+        val visible = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
+        if (visible == null || visible.offset < 0 || visible.offset + visible.size > scroll.layoutInfo.viewportEndOffset)
+            scroll.animateScrollToItem(at)
+    }
+    LazyRow(Modifier.fillMaxWidth().height(44.dp).testTag("workspace-tabs"), state = scroll,
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        items(ids, key = { it }) { id ->
+            val session = host.sessions[id] ?: return@items
+            val active = current == id && document == null
+            val title = visibleText(session.stripTitle)
+            Box {
+                Row(Modifier.height(34.dp).clip(RoundedCornerShape(11.dp)).background(if (active) activeTab else Color.Transparent)
+                    .testTag("workspace-tab-$id").semantics { selected = active }
+                    .combinedClickable(enabled = !session.closing, role = Role.Tab,
+                        onLongClickLabel = t(R.string.pane_options, title), onLongClick = { focus.clearFocus(); options = id },
+                        onClick = {
+                            if (host.sessions[id] !== session || session.closing) return@combinedClickable
+                            focus.clearFocus()
+                            host.select(id)
+                        })
+                    .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TabSign(session, active)
+                    Text(title, Modifier.widthIn(max = 170.dp), fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = if (active) ink.text else ink.muted,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal)
+                }
+                DropdownMenu(options == id, { options = null }) {
+                    val target = Target(session)
+                    Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { options = null; state.rename = target }
+                    Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) {
+                        options = null
+                        if (target.valid) state.closing = CloseIntent(target)
                     }
                 }
             }
         }
-        Detail(t(R.string.browser), Modifier.testTag("launch-browser"), icon = G.Globe) {
-            state.launching = false
-            state.fleet.open(BrowserPage(host))
+        items(documents, key = { "document/" + it.absolute }) { tab ->
+            val active = document === tab
+            val label = remember(tab, documents) { visibleText(tab.title(documents)) }
+            Row(Modifier.height(34.dp).clip(RoundedCornerShape(11.dp)).background(if (active) activeTab else Color.Transparent)
+                .testTag("file-tab-${tab.path}").semantics { selected = active; contentDescription = visibleText(tab.path) }
+                .clickable(role = Role.Tab) { focus.clearFocus(); tab.select() }.padding(start = 12.dp, end = if (active) 2.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Glyph(G.FileCode, tint = ink.muted, size = 15.dp)
+                Text(label, Modifier.widthIn(max = 150.dp), color = if (active) ink.text else ink.muted, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                if (tab.dirty) Box(Modifier.size(6.dp).background(ink.tint, CircleShape))
+                if (active) Box(Modifier.size(30.dp).clip(CircleShape).clickable(enabled = !tab.saving, role = Role.Button) { tab.leaving = true }
+                    .semantics { contentDescription = label }.testTag("file-tab-close"), contentAlignment = Alignment.Center) {
+                    Glyph(G.X, tint = ink.muted, size = 14.dp)
+                }
+            }
+        }
+        item("new") {
+            Box {
+                val label = t(R.string.new_tab_here)
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).clickable(enabled = host.interactive, role = Role.Button) { adding = true }
+                    .semantics { contentDescription = label }.testTag("workspace-new-tab"), contentAlignment = Alignment.Center) {
+                    Sign(S.Plus, tint = ink.muted, size = 18.dp)
+                }
+                NewTabMenu(state, adding) { adding = false }
+            }
         }
     }
 }
 
+/** A tab is called by its name, else by its agent, else as its program calls it. */
+internal val Session.stripTitle: String
+    get() = facts.name.ifBlank {
+        val agent = AgentProgram.named(facts.app) ?: AgentProgram.named(facts.program.substringAfterLast('/'))
+        if (agent != null && !facts.conversation) agent.label else tabTitle
+    }
+
+/** A tab's sign: what its agent is doing, else what kind of program it is. */
 @Composable
-internal fun ActionSheet(state: WorkspaceState, target: Target) {
-    val host = target.host
-    fun dismiss() { state.actions = null }
-    fun open(page: Panel) { dismiss(); if (target.selected) state.fleet.open(page) }
-    Sheet(target.session.tabTitle, ::dismiss) {
-        if (!target.valid) ErrorNote(t(R.string.target_changed))
-        else {
-            Detail(t(R.string.space_find), Modifier.testTag("terminal-find"), icon = G.Search) {
-                dismiss()
-                state.finding = target
-            }
-            if (host.canUseFiles || !target.session.raw) Detail(t(R.string.files), Modifier.testTag("workspace-files"), icon = G.Folder) {
-                if (host.canUseFiles) open(FileBrowser(host, target.session)) else open(ProjectFilesPage(target.session))
-            }
-            Detail(t(R.string.browser), Modifier.testTag("workspace-browser"), icon = G.Globe) { open(BrowserPage(host)) }
-            if (host.canReadVideo) Detail(t(R.string.space_screens), Modifier.testTag("workspace-screens"), icon = G.Monitor) {
-                open(LivePage(host))
-            }
-            Detail(t(R.string.space_full), Modifier.testTag("workspace-full"), icon = G.Fullscreen) { dismiss(); host.full() }
-            Rule()
-            if (!target.session.raw) Detail(t(R.string.tab_rename_now), Modifier.testTag("tab-rename"), icon = G.Pencil) {
-                dismiss(); state.rename = target
-            }
-            Detail(t(R.string.tab_close_now), Modifier.testTag("tab-close"), icon = G.X, danger = true) {
-                dismiss(); state.closing = CloseIntent(target)
+private fun TabSign(session: Session, active: Boolean) {
+    val signal = session.signal
+    if (signal != Signal.None) {
+        SessionMark(session, 15.dp)
+        return
+    }
+    val tint = if (active) ink.text else ink.muted
+    val agent = session.facts.status.isNotEmpty() || session.facts.conversation || session.facts.app.isNotEmpty()
+    Sign(if (agent) S.Star else S.Prompt, tint = tint, size = 15.dp)
+}
+
+@Composable
+internal fun Choice(icon: G, text: Int, tag: String = "", danger: Boolean = false, enabled: Boolean = true, choose: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(t(text), color = if (danger) ink.danger else ink.text) },
+        leadingIcon = { Glyph(icon, tint = if (danger) ink.danger else ink.muted, size = 20.dp) },
+        modifier = if (tag.isBlank()) Modifier else Modifier.testTag(tag), enabled = enabled, onClick = choose,
+    )
+}
+
+/** "+" at the end of the tabs: a shell, the installed agents by name, a browser. */
+@Composable
+private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit) {
+    val host = state.host
+    DropdownMenu(open, dismiss) {
+        Choice(G.SquareTerminal, R.string.terminal, "launch-shell") { dismiss(); state.stateNewTab() }
+        val session = host.selectedSession
+        if (host.profile.isBridge && session != null) {
+            val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
+            for (command in names) {
+                val program = AgentProgram.named(command) ?: continue
+                DropdownMenuItem(text = { Text(program.label) }, leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
+                    modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
             }
         }
+        Choice(G.Globe, R.string.browser, "launch-browser") { dismiss(); state.fleet.open(BrowserPage(host)) }
     }
+}
+
+/** "…": Find, Files, Browser, Screens, Full screen, then the tab's own two. */
+@Composable
+private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismiss: () -> Unit) {
+    val host = target.host
+    fun go(page: Panel) { dismiss(); if (target.selected) state.fleet.open(page) }
+    DropdownMenu(open, dismiss) {
+        Choice(G.Search, R.string.space_find, "terminal-find") { dismiss(); state.finding = target }
+        if (host.canUseFiles || !target.session.raw) Choice(G.Folder, R.string.files, "workspace-files") {
+            if (host.canUseFiles) go(FileBrowser(host, target.session)) else go(ProjectFilesPage(target.session))
+        }
+        Choice(G.Globe, R.string.browser, "workspace-browser") { go(BrowserPage(host)) }
+        if (host.canReadVideo) Choice(G.Monitor, R.string.space_screens, "workspace-screens") { go(LivePage(host)) }
+        if (host.ships.supported == false && !target.session.raw) Choice(G.Diff, R.string.changes, "workspace-review") {
+            dismiss(); state.openChanges()
+        }
+        Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
+        HorizontalDivider(color = ink.hairline)
+        if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
+        Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }
+    }
+}
+
+internal fun WorkspaceState.launch(program: AgentProgram) {
+    val session = host.selectedSession ?: return
+    val opening = host.beginOpening() ?: return
+    host.scope.launch {
+        try {
+            val id = AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
+            host.selectOpened(id, opening)
+        } catch (error: Exception) {
+            opening.finish()
+            host.notice = error.projectMessage()
+        }
+    }
+}
+
+internal fun WorkspaceState.openChanges() {
+    val current = host.selectedSession ?: return
+    fleet.open(ReviewPage(current))
 }

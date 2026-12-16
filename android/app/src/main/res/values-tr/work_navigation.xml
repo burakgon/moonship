@@ -1,6 +1,5 @@
 <resources>
     <string name="projects">Projeler</string>
-    <string name="close_tab">%1$s sekmesini kapat</string>
     <string name="nav_search_project">Projede dosya ara</string>
     <string name="project_add">Proje ekle</string>
     <string name="project_add_hint">%1$s bilgisayarında bir klasör seçin veya / ya da ~ ile başlayan bir yol girin. Git gerekmez.</string>

@@ -189,6 +189,13 @@ internal class DraftDestination private constructor(
     }
 
     companion object {
+        /** Types the path into the terminal itself, as a file dropped on a terminal does. */
+        fun terminal(target: Target): DraftDestination {
+            val session = target.session
+            return DraftDestination(target.host, session.facts.label + " · #${target.id}", session.references,
+                { target.selected && session.acceptsInput }, { "" }, { if (target.selected) session.paste(it) }, 1_048_576)
+        }
+
         fun command(target: Target): DraftDestination {
             val session = target.session
             return DraftDestination(target.host, session.facts.label + " · #${target.id}", session.references,

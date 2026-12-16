@@ -359,7 +359,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
     var forget by remember { mutableStateOf(false) }
     val usable = live && host.projects.available && row.id.isNotEmpty()
     val id = row.id.ifBlank { row.folder }
-    val pull = host.projects.pulls[row.id]
+    val pull = host.ships.pull(row.id)?.number
     val allow = localNetwork()
     val description = listOfNotNull(visibleText(entry.name), visibleText(entry.aside).takeIf { it.isNotEmpty() }, line,
         if (signal != Signal.None) t(signal.label) else null, pull?.let { "#$it" }).joinToString(", ")
@@ -452,7 +452,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
 private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: ListSize, live: Boolean) {
     val name = session.latestTurn?.agent?.agentTitle() ?: session.facts.app.ifBlank { session.tabTitle }
     val line = session.says().takeIf { it != name }.orEmpty()
-    Row(Modifier.fillMaxWidth().padding(start = if (size === phoneList) 38.dp else 32.dp, end = 20.dp)
+    Row(Modifier.fillMaxWidth().padding(start = if (size === phoneList) 38.dp else 32.dp, end = 8.dp + size.side)
         .heightIn(min = size.helper).clickable(live) { fleet.show(host, session.id) }.testTag("helper-${session.id}")
         .alpha(if (live) 1f else .55f),
         verticalAlignment = Alignment.CenterVertically) {
@@ -463,6 +463,9 @@ private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: List
         Text(visibleText(name), fontSize = (size.line).sp, maxLines = 1, fontWeight = FontWeight.Medium, color = ink.text)
         Spacer(Modifier.width(9.dp))
         Text(line, Modifier.weight(1f), color = ink.muted, fontSize = size.line.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (live && session.signal >= Signal.Waiting) SessionMark(session, 16.dp)
+        // The mark stands on the same line as the rows' marks above it.
+        if (live && session.signal != Signal.None) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            SessionMark(session, 16.dp)
+        }
     }
 }

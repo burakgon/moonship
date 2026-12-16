@@ -58,7 +58,6 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
 internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
     val context = LocalContext.current
-    state.actions?.let { ActionSheet(state, it) }
     state.rename?.let { target ->
         var text by remember(target) { mutableStateOf(target.session.facts.name) }
         val cancel = { state.rename = null }
@@ -123,8 +122,12 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
         }
     }
     state.composing?.let { target -> Composer(target) { state.composing = null } }
+    state.attaching?.let { attach ->
+        AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },
+            start = if (attach.photo) AttachStart.Photo else AttachStart.File)
+    }
     val terminal = host.selectedSession
-    if (state.actions == null && state.composing == null && state.paste == null) terminal?.clipboard?.let { text ->
+    if (state.composing == null && state.paste == null) terminal?.clipboard?.let { text ->
         Confirm(t(R.string.terminal_clipboard), text.take(1_024), t(R.string.copy),
             { terminal.clipboard = null }) { context.copy(text); terminal.clipboard = null }
     }

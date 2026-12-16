@@ -60,4 +60,6 @@
     <string name="file_unsupported_open">Dosyayı açabilecek uygulama yok.</string>
     <string name="file_sftp_missing">Dosyalar için güncel bir Direct yardımcısı veya SSH oturumu gerekiyor.</string>
     <string name="file_drop">İncelemek için bir dosya bırakın</string>
+    <string name="picture_zoom_in">Yakınlaştır</string>
+    <string name="picture_zoom_out">Uzaklaştır</string>
 </resources>

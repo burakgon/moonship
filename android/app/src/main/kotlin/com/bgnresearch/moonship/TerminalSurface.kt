@@ -390,10 +390,6 @@ private fun PaneSurface(
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
                     }
-                    androidx.compose.material3.IconButton(
-                        onClick = { host.select(session.id); workspace.actions = Target(session) },
-                        modifier = Modifier.size(34.dp).semantics { contentDescription = options },
-                    ) { Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp) }
                 }
             }
             if (session.showChat) WorkspaceChat(workspace, session)
@@ -419,8 +415,5 @@ private fun PaneSurface(
             }
         }
         motion.slide?.let { SlidePreview(it, motion) }
-        if (motion.scale < 0.9f) {
-            Glyph(G.LayoutGrid, tint = tint, size = 40.dp, modifier = Modifier.align(Alignment.Center))
-        }
     }
 }

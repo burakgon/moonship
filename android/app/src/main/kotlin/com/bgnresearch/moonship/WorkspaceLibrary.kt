@@ -31,8 +31,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
     val available get() = host.interactive && snapshot != null && !changing
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
-    /** Pull request numbers this session has read in Changes, by workspace. */
-    val pulls = mutableStateMapOf<String, Int>()
     var showProjects by mutableStateOf(true)
     var showContext by mutableStateOf<Boolean?>(null)
 

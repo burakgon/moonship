@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -49,9 +50,11 @@ internal fun References(
     }
 }
 
+internal enum class AttachStart { Photo, File }
+
 @Composable
 internal fun AttachmentPicker(
-    pin: DraftDestination, close: () -> Unit, extra: @Composable () -> Unit = {},
+    pin: DraftDestination, close: () -> Unit, extra: @Composable () -> Unit = {}, start: AttachStart? = null,
 ) {
     val activity = LocalActivity.current
     val context = LocalContext.current
@@ -110,8 +113,23 @@ internal fun AttachmentPicker(
         }
     }
 
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { choose(it) }
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { choose(it, true) }
+    // Started from the key bar's "+": the system picker comes first, and
+    // nothing chosen there leaves nothing behind.
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it == null && start != null) close() else choose(it)
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        if (it == null && start != null) close() else choose(it, true)
+    }
+    var started by rememberSaveable(pin) { mutableStateOf(false) }
+    LaunchedEffect(pin, start) {
+        if (start == null || started) return@LaunchedEffect
+        started = true
+        try {
+            if (start == AttachStart.Photo) pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            else pickFile.launch(arrayOf("*/*"))
+        } catch (_: Exception) { problem = R.string.failure_read }
+    }
     val target = remember(activity, pin) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) { hovering = true }

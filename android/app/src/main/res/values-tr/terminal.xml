@@ -67,7 +67,6 @@
     <string name="compose_enter_hint">Metin eklenir ve Enter’a basılır. Kabuk komutu hemen çalıştırabilir.</string>
     <string name="compose_discard">Taslağı sil</string>
     <string name="rename">Yeniden adlandır</string>
-    <string name="more_tools">Diğer araçlar</string>
     <string name="split_drag">Bölme boyutunu değiştir</string>
     <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki terminaller artık bulunmayabilir.</string>
     <string name="terminal_restoring">Ekran yeniden yükleniyor…</string>
