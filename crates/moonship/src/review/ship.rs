@@ -6,6 +6,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+mod progress;
+pub(crate) use progress::{Progress, progress};
 mod publish;
 pub use publish::{Push, push, push_preview};
 #[cfg(test)]
@@ -226,6 +228,7 @@ impl Config {
 }
 
 struct Checkout {
+    busy: bool,
     branch: String,
     config: Config,
     state: State,
@@ -269,6 +272,11 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
 }
 
 fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {
+    let checkout = inspect(root, hooks)?;
+    if checkout.busy { Err(IN_PROGRESS) } else { Ok(checkout) }
+}
+
+fn inspect(root: &str, hooks: &[&str]) -> Result<Checkout> {
     let paths = read(
         root,
         &[
@@ -292,6 +300,7 @@ fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {
     {
         return Err(READ);
     }
+    let mut busy = false;
     for name in [
         "index.lock",
         "MERGE_HEAD",
@@ -303,11 +312,12 @@ fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {
         "BISECT_START",
     ] {
         if Path::new(git).join(name).try_exists().map_err(|_| READ)? {
-            return Err(IN_PROGRESS);
+            busy = true;
+            break;
         }
     }
     let current = read(root, &["symbolic-ref", "--quiet", "HEAD"])
-        .map_err(|_| "Check out a branch in Terminal first.")?;
+        .map_err(|_| if busy { IN_PROGRESS } else { "Check out a branch in Terminal first." })?;
     let current = current.trim_end();
     let branch = current
         .strip_prefix("refs/heads/")
@@ -332,6 +342,7 @@ fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {
     };
     let (config, settings) = settings(root, hook_dir, hooks)?;
     Ok(Checkout {
+        busy,
         branch: branch.into(),
         config,
         state: State {

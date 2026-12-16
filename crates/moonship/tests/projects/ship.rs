@@ -101,3 +101,75 @@ fn commit_staged_files_on_a_saved_workspace_without_a_terminal() {
     assert!(there.ok(&["layout"]).is_empty());
     git(&repo, &["diff", "--cached", "--exit-code"]);
 }
+
+#[test]
+fn local_step_counts_each_path_once_and_remembers_the_chosen_start() {
+    let host = Host::new();
+    let main = host.repo();
+    git(&main, &["remote", "add", "origin", "https://github.com/team/Orbit.git"]);
+    let source = field(&host.ok(&["projects", "add", main.to_str().unwrap()]), "id").to_owned();
+    host.install("bin/gh", "#!/bin/sh\ntouch \"$HOME/network\"\nexit 1\n");
+    git(&main, &["switch", "-c", "release"]);
+    std::fs::write(main.join("notes"), "old\n").unwrap();
+    git(&main, &["add", "notes"]);
+    git(&main, &["commit", "-m", "Release"]);
+    git(&main, &["switch", "main"]);
+    let bases = host.ok(&["projects", "bases", &source]);
+    let key = bases.split_once(r#""name":"release""#).unwrap().0.rsplit_once(r#""key":""#).unwrap().1;
+    host.ok(&["projects", "create", &source, "Sidebar review", "--base", &key[..64]]);
+    let folder = PathBuf::from(field(&bases, "destination")).join("sidebar-review");
+    let list = host.ok(&["projects", "list"]);
+    let id = &list.split(r#"{"id":""#).find(|row| row.contains("Sidebar review")).unwrap()[..32];
+    let read = || host.ok(&["projects", "ship", id]);
+    let initial = read();
+    assert_eq!(field(&initial, "branch"), "ms/sidebar-review");
+    assert_eq!(field(&initial, "base"), "release");
+    assert_eq!(integer(&initial, "ahead"), 0);
+    assert_eq!(field(&initial, "next"), "none");
+    git(&folder, &["commit", "--allow-empty", "-m", "One"]);
+    let ready = read();
+    assert_eq!(field(&ready, "next"), "push");
+    assert_eq!(integer(&ready, "ahead"), 1);
+    assert!(ready.contains(r#""published":false"#) && ready.contains(r#""refresh":true"#));
+    std::fs::write(folder.join("notes"), "first\n").unwrap();
+    git(&folder, &["add", "notes"]);
+    std::fs::write(folder.join("notes"), "second\nthird\n").unwrap();
+    std::fs::write(folder.join("new"), "one\ntwo").unwrap();
+    std::fs::write(folder.join("binary"), b"a\0b\n").unwrap();
+    let dirty = read();
+    assert_eq!(field(&dirty, "next"), "commit");
+    assert_eq!(integer(&dirty, "files"), 3);
+    assert_eq!(integer(&dirty, "added"), 4);
+    assert_eq!(integer(&dirty, "removed"), 1);
+    assert!(!host.0.join("network").exists());
+}
+
+#[test]
+fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
+    let host = Host::new();
+    let plain = host.ok(&["projects", "add", "~"]);
+    let id = field(&plain, "id");
+    let read = || host.ok(&["projects", "ship", id]);
+    assert!(field(&read(), "reason").contains("git init"));
+    git(&host.0, &["init", "-q", "-b", "main"]);
+    std::fs::write(host.0.join(".gitignore"), "r/\nstate/\n").unwrap();
+    git(&host.0, &["add", ".gitignore"]);
+    let first = read();
+    assert_eq!(field(&first, "next"), "commit", "{first}");
+    assert_eq!(integer(&first, "added"), 2);
+    git(&host.0, &["commit", "-m", "Start"]);
+    assert!(field(&read(), "reason").contains("remote"));
+    git(&host.0, &["remote", "add", "origin", "https://example.invalid/team/Orbit"]);
+    assert_eq!(field(&read(), "next"), "push");
+    git(&host.0, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let published = read();
+    assert_eq!(field(&published, "next"), "none");
+    assert!(field(&published, "reason").contains("server"));
+    assert!(published.contains(r#""refresh":false"#));
+    std::fs::write(host.0.join(".git/MERGE_HEAD"), "busy").unwrap();
+    std::fs::write(host.0.join("changes"), "work\n").unwrap();
+    let busy = read();
+    assert_eq!(field(&busy, "next"), "none");
+    assert!(field(&busy, "reason").contains("Finish"));
+    assert_eq!(integer(&busy, "files"), 1);
+}

@@ -18,7 +18,7 @@ pub struct Push {
     pub destination: String,
     pub set_upstream: bool,
     local: Option<Local>,
-    tracking: String,
+    pub(super) tracking: String,
     state: State,
 }
 
@@ -149,11 +149,13 @@ fn destination(url: &str) -> Result<Option<Local>> {
 }
 
 pub fn push_preview(root: &str) -> Result<Push> {
-    let Checkout {
-        branch,
-        config,
-        state,
-    } = checkout(root, &["pre-push", "reference-transaction"])?;
+    preview(root, checkout(root, HOOKS)?)
+}
+
+pub(super) const HOOKS: &[&str] = &["pre-push", "reference-transaction"];
+
+pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
+    let Checkout { branch, config, state, .. } = checkout;
     if state.head.is_empty() {
         return Err("Make a commit before pushing this branch.");
     }
@@ -197,6 +199,9 @@ pub fn push_preview(root: &str) -> Result<Push> {
         }
     }
     read(root, &["check-ref-format", &format!("refs/heads/{target}")]).map_err(|_| TARGET)?;
+    if config.get(&format!("remote.{remote}.url")).is_none() {
+        return Err("Add a Git remote named origin or set the upstream in Terminal.");
+    }
     let urls = read(root, &["remote", "get-url", "--push", "--all", remote]).map_err(|_| TARGET)?;
     let url = urls.strip_suffix('\n').ok_or(DESTINATION)?;
     let local = destination(url)?;

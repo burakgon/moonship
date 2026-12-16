@@ -523,6 +523,19 @@ fn create(
         Duration::from_secs(90),
     )
     .map_err(|_| Issue::Check)?;
+    // --no-track keeps the starting branch out of the push destination.
+    // Remember it separately for a future pull request. Older worktrees
+    // and checkouts without a writable config use the repository default.
+    let base = &project.bases[from];
+    let name = if base.detail == "Remote branch" {
+        base.name.split_once('/').map(|(_, branch)| branch)
+    } else {
+        Some(base.name.as_str())
+    };
+    if let Some(name) = name.filter(|name| *name != "HEAD") {
+        let key = format!("branch.{branch}.moonshipBase");
+        let _ = git(dir, &["config", "--local", &key, name], None, super::FAILED);
+    }
     let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
     after
         .into_iter()

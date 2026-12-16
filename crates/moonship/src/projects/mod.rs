@@ -4,6 +4,7 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
+mod github;
 mod names;
 mod shipping;
 use crate::wire::{self, Reply, Request};
@@ -59,6 +60,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT]
                                         create a worktree and open its first tab
   rename ID NAME                        change the workspace name, keeping folder and branch
+  ship ID [--refresh]                   show the next step, optionally checking GitHub
   commit ID [KEY MESSAGE]               preview staged paths or commit with the key
   push ID [KEY]                         preview a push or confirm with its key
   forget ID                             forget a closed workspace and keep files
@@ -128,7 +130,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if matches!(args.first().copied(), Some("push" | "commit")) {
+    if matches!(args.first().copied(), Some("ship" | "push" | "commit")) {
         if !remote {
             return shipping::run(stream, args);
         }
@@ -187,11 +189,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit", _]);
+    let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["bases" | "delete", ..]) => 75,
+        (true, ["ship" | "bases" | "delete", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

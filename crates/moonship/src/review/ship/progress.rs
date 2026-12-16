@@ -1,0 +1,152 @@
+//! Everything available without a network request. Work from the same
+//! checkout and destination that a confirmation will have to pass.
+use super::*;
+use crate::sys::document;
+use std::io::Read;
+
+#[derive(Debug, Default)]
+pub(crate) struct Progress {
+    pub branch: String,
+    pub head: String,
+    pub base: String,
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+    pub ahead: usize,
+    pub blocked: bool,
+    pub behind: bool,
+    pub published: bool,
+    pub push: Option<Push>,
+    pub reason: &'static str,
+}
+
+/// Prefer the recorded start. Without one, follow the same convention
+/// as New workspace until GitHub can tell us its default.
+fn base(root: &str, repo: &Checkout) -> Result<(String, String)> {
+    let start = repo.config.get(&format!("branch.{}.moonshipbase", repo.branch)).filter(|s| safe(s));
+    let cloned = read(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).unwrap_or_default();
+    let cloned = cloned.trim().strip_prefix("refs/remotes/origin/");
+    let candidates = start.into_iter().chain(cloned).chain(["main", "master"]).chain([repo.branch.as_str()]);
+    let names: Vec<_> = candidates.filter(|s| safe(s)).collect();
+    let refs: Vec<_> = names.iter().flat_map(|name| [
+        format!("refs/remotes/origin/{name}"), format!("refs/heads/{name}"),
+    ]).collect();
+    let mut args = vec!["for-each-ref", "--format=%(refname)%00%(objectname)"];
+    args.extend(refs.iter().map(String::as_str));
+    let output = read(root, &args)?;
+    for (pair, name) in refs.chunks_exact(2).zip(names) {
+        for full in pair {
+            if let Some(hash) = output.lines().find_map(|s| s.strip_prefix(full)?.strip_prefix('\0'))
+                && oid(hash)
+            {
+                return Ok((name.into(), hash.into()));
+            }
+        }
+    }
+    Ok((repo.branch.clone(), String::new()))
+}
+
+pub(crate) fn progress(root: &str) -> Result<Progress> {
+    let repo = inspect(root, publish::HOOKS)?;
+    let (base, start) = base(root, &repo)?;
+    let mut p = Progress {
+        branch: repo.branch.clone(), head: repo.state.head.clone(), base, ..Progress::default()
+    };
+    p.changes(root)?;
+    if repo.busy || p.blocked {
+        p.blocked = true;
+        p.reason = if repo.busy { IN_PROGRESS } else { CONFLICT };
+        return Ok(p);
+    }
+    match publish::preview(root, repo) {
+        Ok(push) => p.push = Some(push),
+        Err(reason) => p.reason = reason,
+    }
+    let tracking = p.push.as_ref().and_then(|push| {
+        let name = format!("refs/remotes/{}/{}\0", push.remote, push.target);
+        push.tracking.lines().find_map(|s| s.strip_prefix(&name)).filter(|s| oid(s))
+    });
+    p.published = tracking.is_some();
+    if !p.head.is_empty() {
+        let relative = tracking.or_else(|| (p.base != p.branch).then_some(start.as_str()));
+        if let Some(other) = relative.filter(|s| !s.is_empty()) {
+            let range = format!("{}...{other}", p.head);
+            let counts = read(root, &["rev-list", "--left-right", "--count", &range, "--"])?;
+            let (ahead, behind) = counts.trim().split_once('\t').ok_or(READ)?;
+            p.ahead = ahead.parse().map_err(|_| READ)?;
+            p.behind = p.published && behind != "0";
+        } else {
+            p.ahead = read(root, &["rev-list", "--count", &p.head, "--"])?.trim().parse().map_err(|_| READ)?;
+        }
+    }
+    Ok(p)
+}
+
+impl Progress {
+    fn changes(&mut self, root: &str) -> Result<()> {
+        let rows = read(root, &[
+            "status", "--porcelain=v1", "-bz", "--untracked-files=all", "--renames", "--ignore-submodules=all",
+        ])?;
+        let list = super::super::status(root.into(), rows.as_bytes())?;
+        let mut paths = std::collections::HashSet::new();
+        let mut budget = 32 << 20;
+        for file in &list.files {
+            self.blocked |= file.status == 'U';
+            paths.insert(&file.path);
+            if file.status == '?' {
+                self.added += untracked(root, &file.path, &mut budget)?;
+            }
+        }
+        self.files = paths.len();
+        if self.files == 0 {
+            return Ok(());
+        }
+        // One diff against the working copy. Summing two diffs would
+        // count the same line again if edited after staging.
+        let empty;
+        let from = if self.head.is_empty() {
+            empty = read(root, &["hash-object", "-t", "tree", "/dev/null"])?;
+            empty.trim()
+        } else {
+            &self.head
+        };
+        let diff = read(root, &[
+            "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--find-renames",
+            "--ignore-submodules=all", from, "--",
+        ])?;
+        let mut rows = diff.split_terminator('\0');
+        while let Some(row) = rows.next() {
+            let mut fields = row.splitn(3, '\t');
+            for count in [&mut self.added, &mut self.removed] {
+                let n = fields.next().ok_or(READ)?;
+                if n != "-" {
+                    *count += n.parse::<usize>().map_err(|_| READ)?;
+                }
+            }
+            if fields.next().ok_or(READ)?.is_empty() {
+                // With -z both paths of a rename come after the counts.
+                rows.nth(1).ok_or(READ)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// Never follow a link or read a pipe to count new lines. As with Git's
+// numstat, binary files count as files but contribute no lines.
+fn untracked(root: &str, name: &str, budget: &mut u64) -> Result<usize> {
+    let path = Path::new(root).join(name);
+    let dir = document::folder(path.parent().ok_or(READ)?).map_err(|_| READ)?;
+    let Some(file) = document::read(&dir, name.rsplit('/').next().ok_or(READ)?).ok() else { return Ok(0) };
+    let meta = file.metadata().map_err(|_| READ)?;
+    if !meta.is_file() || meta.len() > *budget {
+        return Ok(0);
+    }
+    let mut bytes = Vec::new();
+    file.take(*budget).read_to_end(&mut bytes).map_err(|_| READ)?;
+    *budget -= bytes.len() as u64;
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return Ok(0);
+    }
+    Ok(bytes.split_inclusive(|b| *b == b'\n').count())
+}
