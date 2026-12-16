@@ -96,7 +96,26 @@ impl Progress {
     pub(crate) fn stuck(root: &str, branch: String, reason: &'static str) -> Self {
         let head = read(root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).unwrap_or_default();
         let head = head.trim();
-        Self { branch, head: head.into(), changes: changes(root, head).unwrap_or_default(), blocked: true, reason, ..Self::default() }
+        let (changes, reason) = changes(root, head).map_or_else(|unread| (Changes::default(), unread), |changes| (changes, reason));
+        Self { branch, head: head.into(), changes, blocked: true, reason, ..Self::default() }
+    }
+
+    /// Why nothing can be done here, once something waits for it: files to
+    /// commit, or commits that are not where they belong.
+    pub(crate) fn guidance(&self, root: &str) -> &'static str {
+        // What Git cannot tell counts as there.
+        let some = |args: &[&str]| read(root, args).map_or(true, |found| !found.is_empty());
+        let waits = !self.changes.files.is_empty() || match self.reason {
+            READ | IN_PROGRESS | CONFLICT | INVALID => true,
+            DETACHED => some(&["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--remotes", "--tags"]),
+            // Without a remote nobody asked to push the project's own branch.
+            _ if self.blocked || self.base == self.branch => {
+                !self.head.is_empty() && some(&["remote"])
+                    && some(&["rev-list", "--max-count=1", &self.head, "--not", "--remotes"])
+            }
+            _ => self.ahead > 0,
+        };
+        if waits { self.reason } else { "" }
     }
 
     /// An unfetched remote tip may not exist here. Never fetch implicitly
