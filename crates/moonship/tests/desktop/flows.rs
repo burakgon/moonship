@@ -1,14 +1,22 @@
 //! Drive the native window through the same pointer and keyboard path as a user.
 use super::*;
 
-#[path = "boards.rs"]
-mod boards;
-#[path = "bots.rs"]
-mod bots;
-#[path = "tabs.rs"]
-mod tabs;
+#[path = "conversations.rs"]
+mod conversations;
+#[path = "creation.rs"]
+mod creation;
+#[path = "editing.rs"]
+mod editing;
+#[path = "handing.rs"]
+mod handing;
+#[path = "menus.rs"]
+mod menus;
 #[path = "opening.rs"]
 mod opening;
+#[path = "return_to_work.rs"]
+mod return_to_work;
+#[path = "tabs.rs"]
+mod tabs;
 
 fn first_workspace(list: &str) -> &str {
     list.split_once("\"workspaces\":[{\"id\":\"")
@@ -164,6 +172,36 @@ fn install_in(home: &Client, relative: &str, script: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// A Git project with an origin on GitHub, and a Terminal in it. The gh the
+/// host finds is a stand-in that knows nothing: no test asks GitHub.
+fn github_fixture(host: &Client) {
+    let dir = host.0.join("Orbit");
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["remote", "add", "origin", "https://github.com/team/Orbit.git"],
+    ] {
+        let result = Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .env("HOME", &host.0)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    install_in(host, "gh", "#!/bin/sh\nexit 1\n");
+    // Start the host with the stand-in first, even on a machine with a
+    // system gh.
+    let out = host
+        .command(&["open", "--", "cat"])
+        .current_dir(dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", host.0.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[test]

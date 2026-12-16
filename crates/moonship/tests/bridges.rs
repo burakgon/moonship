@@ -153,6 +153,20 @@ fn until(mut condition: impl FnMut() -> bool) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+/// Waits until the scene has these words, and tells what it had instead.
+#[track_caller]
+fn see(app: &mut App, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    loop {
+        let scene = app.scene();
+        if scene.contains(what) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "missing {what} in {scene}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_target_is_explicit_and_profiles_cannot_add_shell_or_ssh_options() {
     let client = Client::new();
@@ -339,8 +353,6 @@ fn pause_bridge(pair: &Pair) -> PausedBridge {
     PausedBridge(Some(pid))
 }
 
-#[path = "agent_inbox/flows.rs"]
-mod agent_inbox;
 #[path = "project_files/flows.rs"]
 mod project_files;
 #[path = "desktop/flows.rs"]
@@ -883,70 +895,6 @@ esac
 }
 
 #[test]
-fn a_remote_login_prompt_names_the_host_and_keeps_the_draft_private_until_retry() {
-    use std::os::unix::fs::PermissionsExt;
-    let pair = Pair::new();
-    let agent = pair.there.0.join(".local/bin/agy");
-    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-    std::fs::write(&agent, r#"#!/bin/sh
-[ "$1" = models ] || { touch "$HOME/submitted"; exit 2; }
-if [ ! -f "$HOME/authenticated" ]; then
-    echo 'Error: Please sign in to view available models. private-log' >&2
-    exit 1
-fi
-printf 'gemini-low\tGemini (Low)\n'
-"#).unwrap();
-    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    let button = "button nav-new-task";
-    until(|| app.scene().contains(button));
-    app.right_click(button);
-    app.ask("context-choose Message Gemini · Antigravity…");
-    app.ask("paste Check the layout");
-    until(|| app.scene().contains("composer retry "));
-    let scene = app.scene();
-    assert!(scene.contains("Run agy login on studio") && !scene.contains("private-log"), "{scene}");
-    app.click("composer send");
-    assert!(app.scene().contains("Check the layout"));
-    std::fs::write(pair.there.0.join("authenticated"), "").unwrap();
-    app.click("composer retry");
-    until(|| app.scene().contains("composer model "));
-    let scene = app.scene();
-    assert!(scene.contains("Check the layout") && scene.contains("gemini-low@low"));
-    assert!(!pair.there.0.join("submitted").exists());
-}
-
-#[test]
-fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
-    use std::os::unix::fs::PermissionsExt;
-    let pair = Pair::new();
-    for (home, name) in [(&pair.here, "here"), (&pair.there, "there")] {
-        let agent = home.0.join(".local/bin/agy");
-        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-        std::fs::write(&agent, format!("#!/bin/sh\n[ \"$1\" = models ] || exit 1\nprintf '{name}-medium\\t{name} (Medium)\\n{name}-high\\t{name} (High)\\n'\n")).unwrap();
-        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    let button = "button nav-new-task";
-    until(|| app.scene().contains(button));
-    app.right_click(button);
-    app.ask("context-choose Message Gemini · Antigravity…");
-    until(|| app.scene().contains("composer model "));
-    app.click("composer model");
-    let scene = app.scene();
-    assert!(scene.contains("option there ") && !scene.contains("option here "), "{scene}");
-    app.click("option there");
-    app.click("composer effort");
-    app.click("option high");
-    assert!(app.scene().contains("agy there-high@high"));
-    assert_eq!(pair.run(&["--on", "studio", "read", id.trim()]), pair.there.ok(&["read", id.trim()]));
-}
-
-#[test]
 fn the_agents_button_uses_the_selected_computers_programs() {
     use std::os::unix::fs::PermissionsExt;
     let pair = Pair::new();
@@ -1067,6 +1015,52 @@ impl App {
         self.ask(&format!("mouse down 1 {x} {y}"));
         self.ask(&format!("mouse up 1 {x} {y}"));
     }
+    /// The items of the menu that is open, from its top.
+    fn menu(&mut self) -> Vec<String> {
+        let scene = self.scene();
+        let items = scene.lines().filter_map(|line| line.trim_start_matches("ok ").strip_prefix("context "));
+        items.map(|item| item.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+    }
+    /// The menu a right click on something shows.
+    fn menu_of(&mut self, what: &str) -> Vec<String> {
+        self.right_click(what);
+        self.menu()
+    }
+    fn choose(&mut self, item: &str) {
+        self.ask(&format!("context-choose {item}"));
+    }
+    /// Opens a tab with what the "+" of the strip offers.
+    fn add_tab(&mut self, item: &str) {
+        self.click("button new-tab");
+        self.choose(item);
+    }
+    /// Shows the panel's files, and waits until one of them is there.
+    #[track_caller]
+    fn show_files(&mut self, wanted: &str) {
+        see(self, "\nbutton files ");
+        self.click("button files");
+        see(self, &format!("\nexplorer-{wanted} "));
+    }
+    /// A workspace in the list, by its computer and its name.
+    fn row(&mut self, name: &str) -> Option<Row> {
+        let scene = self.scene();
+        let line = scene.lines().find_map(|line| line.strip_prefix("workspace ")?.strip_prefix(name)?.strip_prefix(' '))?;
+        let (place, says) = line.split_once(" |").unwrap();
+        let words: Vec<_> = place.split(' ').collect();
+        Some(Row {
+            state: words[4].to_owned(),
+            front: words[5] == "front",
+            terminal: words[6].to_owned(),
+            aside: words.get(7).copied().unwrap_or_default().to_owned(),
+            says: says.trim().to_owned(),
+        })
+    }
+    /// What the map of computers shows, without the list behind it: both
+    /// name the computers.
+    fn map(&mut self) -> String {
+        let scene = self.scene();
+        scene.find("map card ").map(|at| scene[at..].to_owned()).unwrap_or_else(|| panic!("no map: {scene}"))
+    }
     fn center_of(&mut self, what: &str) -> (i32, i32) {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
@@ -1077,6 +1071,17 @@ impl App {
     }
 }
 
+/// What a workspace's row says: its state, whether it is the one in front,
+/// the Terminal a press shows or 0, what stands beside its name, and its
+/// second line.
+#[derive(Debug, PartialEq)]
+struct Row {
+    state: String,
+    front: bool,
+    terminal: String,
+    aside: String,
+    says: String,
+}
 
 #[test]
 fn change_review_compares_commits_and_branches_without_staging_historical_lines(){

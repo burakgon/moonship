@@ -334,21 +334,27 @@ impl Viewer {
     }
 
     fn take_offer(&mut self, view: View, offer: Offer) {
+        let page = |id: u32| self.bar.as_ref().and_then(|bar| bar.browsers.anchor(id));
+        // What it opens or leads to comes in front of a file or a review, as
+        // what a command of the menu bar opens does.
+        let opens = match &offer {
+            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..) => true,
+            Offer::Detach(id) => page(*id).is_some(),
+            _ => false,
+        };
+        if opens {
+            self.set_aside();
+        }
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         let page = |id: u32| self.bar.as_ref().and_then(|bar| bar.browsers.anchor(id));
         match offer {
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::List(action) => self.list_action(view, action),
-            Offer::Shell(workspace) => {
-                self.set_aside();
-                self.open_workspace_tab(view, workspace);
-            }
-            Offer::Agent(agent) => {
-                self.set_aside();
-                self.open_agent(view, agent);
-            }
+            Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
+            Offer::Agent(agent) => self.open_agent(view, agent),
             Offer::Tab(Tab::Panes(ids)) => {
-                if let Some(id) = ids.into_iter().find(there) {
+                let ids: Vec<_> = ids.into_iter().filter(there).collect();
+                if !ids.is_empty() && let Some(id) = self.bar.as_ref().map(|bar| bar.tab_choice(&ids)) {
                     self.look_at(view, id);
                 }
             }
@@ -384,10 +390,7 @@ impl Viewer {
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, id),
-            Offer::Beside(id, side) if there(&id) => {
-                self.set_aside();
-                self.open_beside(view, id, side);
-            }
+            Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::Detach(id) if there(&id) => {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
             }
