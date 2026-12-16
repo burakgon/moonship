@@ -494,3 +494,57 @@ fn a_chat_named_as_the_agent_starts_with_its_first_words_once_and_one_not_offere
     assert!(here.fails(&["--on", "studio", "open", "--", "chat:codex"]).contains("Codex cannot start as a chat"));
     assert_eq!(there.ok(&["projects", "list"]), before);
 }
+
+#[test]
+fn each_agent_is_told_the_model_and_effort_chosen_by_its_own_flags_on_its_computer() {
+    let (here, there) = (Host::new(), Host::new());
+    let repo = there.repo();
+    let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    for name in ["claude", "codex", "opencode", "pi", "agy"] {
+        there.install(&format!("bin/{name}"), RECORD);
+    }
+    here.bridge_to(&there);
+    let list = here.ok(&["--on", "studio", "projects", "list"]);
+    assert!(list.contains(r#""agentModels":true"#), "{list}");
+    // As each agent's own command line takes them, before the first words.
+    let told = [
+        ("claude", "claude-haiku-5-5", "high", "--model\0claude-haiku-5-5\0--effort\0high\0"),
+        ("codex", "gpt-6", "low", "--model\0gpt-6\0-c\0model_reasoning_effort=\"low\"\0"),
+        ("pi", "anthropic/claude-haiku-5-5", "minimal", "--model\0anthropic/claude-haiku-5-5\0--thinking\0minimal\0"),
+        ("opencode", "anthropic/claude-haiku-5-5", "", "--model\0anthropic/claude-haiku-5-5\0"),
+        ("agy", "gemini-4-neon-xhigh", "xhigh", "--model\0gemini-4-neon-xhigh\0--effort\0xhigh\0"),
+    ];
+    for (i, (agent, model, effort, flags)) in told.into_iter().enumerate() {
+        let command = if i % 2 == 0 { "create" } else { "share" };
+        let mut args = vec!["--on", "studio", "projects", command, id, agent, "--agent", agent, "--model", model, "--task", "Fix it"];
+        if !effort.is_empty() {
+            args.extend(["--effort", effort]);
+        }
+        let n = integer(&here.ok(&args), "terminal");
+        let task = match agent {
+            "opencode" => "--prompt=Fix it\0",
+            "agy" => "--prompt-interactive=Fix it\0",
+            _ => "--\0Fix it\0",
+        };
+        assert_eq!(recorded(&there, n), format!("{flags}{task}"), "{agent}");
+    }
+    // Without first words too.
+    let plain = here.ok(&["--on", "studio", "projects", "share", id, "Plain", "--agent", "claude", "--model", "claude-haiku-5-5"]);
+    assert_eq!(recorded(&there, integer(&plain, "terminal")), "--model\0claude-haiku-5-5\0");
+    // A model is a name from its list: never a flag, nor words, nor an
+    // effort without a model or one that is no level.
+    let layout = there.ok(&["layout"]);
+    for bad in [
+        &["--agent", "claude", "--model", "--dangerously-skip-permissions"][..],
+        &["--agent", "claude", "--model", "two words"],
+        &["--agent", "claude", "--effort", "high"],
+        &["--agent", "claude", "--model", "claude-haiku-5-5", "--effort", "loud"],
+        &["--model", "claude-haiku-5-5"],
+    ] {
+        let mut args = vec!["--on", "studio", "projects", "share", id, "Refused"];
+        args.extend(bad);
+        assert!(here.fails(&args).contains("--model MODEL"), "{bad:?}");
+    }
+    assert_eq!(there.ok(&["layout"]), layout);
+}

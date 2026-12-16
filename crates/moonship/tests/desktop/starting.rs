@@ -57,8 +57,9 @@ impl Gate {
     }
 }
 
-/// An agent that says what it was told and where, and goes on.
-const AGENT: &str = "#!/bin/sh\npwd > \"$HOME/told\"\nfor word in \"$@\"; do printf 'told %s\\n' \"$word\"; done\nexec cat\n";
+/// An agent that says what it was told and where, and goes on. Asked for
+/// its models, as a card asks when it opens, it knows none.
+const AGENT: &str = "#!/bin/sh\ncase \"$1\" in -p|app-server) exit 0;; esac\npwd > \"$HOME/told\"\nfor word in \"$@\"; do printf 'told %s\\n' \"$word\"; done\nexec cat\n";
 
 /// A repository with one commit, and Claude Code and Codex installed.
 fn orbit(host: &Client) -> App {
@@ -105,7 +106,7 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
     assert!(app.scene().contains("What should Claude Code do?"), "{}", app.scene());
-    until(|| chip(&mut app, "place") == "From main");
+    until(|| chip(&mut app, "place") == "New branch from main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
     app.ask(RETURN);
@@ -213,12 +214,12 @@ fn what_was_written_stays_until_it_is_started() {
     new_card(&mut app);
     assert_eq!(words(&mut app), "Write it down⏎and again");
     // Another project takes it along. A folder without Git has no branches.
-    until(|| chip(&mut app, "place") == "From main");
+    until(|| chip(&mut app, "place") == "New branch from main");
     app.click("chip project");
     assert!(app.scene().lines().any(|line| line.starts_with("context-holds ") && line.ends_with(" Orbit")), "{}", app.scene());
     app.choose("Notes");
     assert_eq!(chip(&mut app, "project"), "Notes");
-    assert_eq!(chip(&mut app, "place"), "Project folder");
+    assert_eq!(chip(&mut app, "place"), "In the project folder");
     app.click("chip place");
     assert!(app.menu().is_empty());
     assert_eq!(words(&mut app), "Write it down⏎and again");
@@ -277,7 +278,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     git(&host, &["checkout", "-q", "main"]);
     new_card(&mut app);
     app.ask("commit Finish scrolling");
-    until(|| chip(&mut app, "place") == "From main");
+    until(|| chip(&mut app, "place") == "New branch from main");
     pick(&mut app, "place", "Other Branch…");
     see(&mut app, "picker card ");
     app.ask("commit scr");
@@ -291,7 +292,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     pick(&mut app, "place", "Other Branch…");
     app.ask("commit scr");
     app.ask(RETURN);
-    assert_eq!(chip(&mut app, "place"), "From fix/scroll");
+    assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
     app.ask(RETURN);
     until(|| app.row("local.Finish_scrolling").is_some_and(|row| row.front));
     assert_eq!(git(&host, &["rev-parse", "ms/finish-scrolling"]), tip);
@@ -300,10 +301,10 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     app.menu_of("workspace local.Finish_scrolling");
     app.choose("New Workspace from Here…");
     see(&mut app, "new-workspace card ");
-    assert_eq!(chip(&mut app, "place"), "New branch from ms/finish-scrolling");
+    assert_eq!(chip(&mut app, "place"), "From ms/finish-scrolling");
     until(|| !app.scene().contains(" reading\n"));
     pick(&mut app, "place", "Work in the Project Folder");
-    assert_eq!(chip(&mut app, "place"), "Project folder");
+    assert_eq!(chip(&mut app, "place"), "In the project folder");
 }
 
 #[test]
@@ -641,7 +642,7 @@ fn a_project_with_nothing_to_propose_gets_its_setup_command_from_its_menu() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "From main");
+    until(|| chip(&mut app, "place") == "New branch from main");
     assert_eq!(setup_line(&mut app), None);
     app.ask(ESCAPE);
     let menu = app.menu_of("workspace local.Orbit");
@@ -685,4 +686,78 @@ fn the_row_says_what_the_setup_does_and_that_it_failed() {
     let terminal = app.row("local.Install_it").unwrap().terminal;
     until(|| host.ok(&["read", &terminal]).contains("Setup ended with 1. Press Return to start Claude Code anyway, R to run it again."));
     maybe_save_frame(&mut app, &host.0, "setup-failed");
+}
+
+/// What the stand-in Claude Code was started with, last.
+fn started(host: &Client) -> String {
+    let log = std::fs::read_to_string(host.0.join("claude.log")).unwrap_or_default();
+    log.lines().rev().filter_map(|line| line.strip_prefix("argv ")).find(|argv| !argv.contains("--no-session-persistence")).unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_as_a_chat() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    install_in(&host, ".local/bin/codex", AGENT);
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    let holds = |app: &mut App| -> Vec<String> {
+        let scene = app.scene();
+        scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+    };
+    // The list of models comes a moment after the card opened, and stays.
+    until(|| {
+        app.click("chip agent");
+        app.menu().iter().any(|item| item == "Haiku 5.5")
+    });
+    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal only", "As a Chat", "In a Terminal", "As Set in Claude Code", "Haiku 5.5"]);
+    assert!(app.scene().contains(" 0 0 0 0 Model\n"), "{}", app.scene());
+    assert_eq!(holds(&mut app), ["Claude Code", "In a Terminal", "As Set in Claude Code"]);
+    app.choose("Haiku 5.5");
+    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5");
+    // Its levels of effort, once it is chosen.
+    app.click("chip agent");
+    assert_eq!(app.menu()[5..], ["As Set in Claude Code", "Haiku 5.5", "As Set", "Low", "High"]);
+    app.choose("High");
+    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask("commit In a Terminal");
+    app.ask(RETURN);
+    until(|| started(&host).ends_with("--model claude-haiku-5-5 --effort high -- In a Terminal"));
+    // Kept for the next one, on this computer, and as a chat the chip says
+    // no more.
+    new_card(&mut app);
+    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    pick(&mut app, "agent", "As a Chat");
+    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    pick(&mut app, "agent", "Codex");
+    assert_eq!(chip(&mut app, "agent"), "Codex");
+    app.click("chip agent");
+    assert!(!app.menu().iter().any(|item| item == "As Set in Claude Code"), "{:?}", app.menu());
+    app.choose("Claude Code");
+    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask("commit As a chat");
+    app.ask(RETURN);
+    until(|| started(&host).contains("-p ") && started(&host).contains("--model claude-haiku-5-5 --effort high "));
+    // The "+" beside the tabs starts it the same way.
+    until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 1);
+    let before = started(&host);
+    // Once the window shows the new one.
+    until(|| {
+        app.click("button new-tab");
+        app.menu().iter().any(|item| item == "Claude Code")
+    });
+    app.choose("Claude Code");
+    until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 2);
+    let chats: Vec<String> = host.ok(&["layout"]).lines().filter_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).collect();
+    host.ok(&["chat", "send", &chats[1], "Hello"]);
+    until(|| started(&host) != before);
+    assert!(started(&host).contains("--model claude-haiku-5-5 --effort high "), "{}", started(&host));
 }

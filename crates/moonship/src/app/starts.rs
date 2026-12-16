@@ -186,6 +186,12 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         if !order.agent.is_empty() {
             args.extend(["--agent", &order.agent]);
         }
+        if !order.choice.model.is_empty() {
+            args.extend(["--model", &order.choice.model]);
+            if !order.choice.effort.is_empty() {
+                args.extend(["--effort", &order.choice.effort]);
+            }
+        }
         if order.task {
             args.extend(["--task", &order.words]);
         }

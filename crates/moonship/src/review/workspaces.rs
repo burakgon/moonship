@@ -126,8 +126,12 @@ pub(crate) fn home() -> Option<PathBuf> {
 }
 
 /// The host resolves the program by name. Never interpret a branch, a
-/// title or a user-supplied executable path as a command.
-pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, Vec<String>)> {
+/// title or a user-supplied executable path as a command. The model and
+/// effort chosen go before the first words, as the agent's own flags.
+pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<(Vec<String>, Vec<String>)> {
+    if !choice.model.is_empty() && (agent.is_empty() || !crate::models::told(&choice.model, &choice.effort)) {
+        return Err(Issue::Invalid);
+    }
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
     env.retain(|s| !s.starts_with("SSH_"));
     // A chat: its name is its program, which the Core that opens the
@@ -137,6 +141,7 @@ pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, V
             return Err(Issue::Unavailable);
         }
         argv = vec![agent.to_owned()];
+        argv.extend(crate::chat::told(choice));
         if let Some(text) = task {
             if !valid_task(agent, text) {
                 return Err(Issue::Unavailable);
@@ -153,6 +158,9 @@ pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, V
             .filter(|p| p.is_absolute())
             .ok_or(Issue::Unavailable)?;
         argv = vec![path.to_str().ok_or(Issue::Unavailable)?.into()];
+        if !choice.model.is_empty() {
+            argv.extend(crate::models::flags(agent, &choice.model, &choice.effort));
+        }
     }
     if let Some(text) = task {
         if !valid_task(agent, text) {

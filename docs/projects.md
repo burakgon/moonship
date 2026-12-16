@@ -32,6 +32,11 @@ in the list. The **+** beside a computer does the same there.
   Choose **Terminal only** for a shell. Then the field is the name. Where
   the agent can also be a chat, its menu has **As a Chat** and **In a
   Terminal**, and the chip says which, such as “Claude Code as a Chat”.
+  Under **Model** are the models the agent lists on that computer, and under
+  **Effort** the levels of the one you chose; the chip then says them, such
+  as “Opus 5.5 · High”. They are kept for each agent and computer while the
+  window is open, and **+** beside the tabs starts the agent the same way.
+  **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
   project’s main branch on your Git server. If the server doesn’t answer
   within three seconds, it starts from the copy on this computer. Choose
@@ -175,7 +180,7 @@ same computer for the whole job.
 moonship projects list
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
-moonship projects create WORKSPACE "" --agent claude --task - < task.txt
+moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
 moonship projects rename WORKSPACE "New name"
@@ -197,6 +202,10 @@ moonship projects setup FOLDER --clear
   bytes. The agent gets it in its command line, so keep secrets out of it.
   Moonship never sends it twice. With `""` as the name, the computer makes one
   from the first line.
+- `--model` and `--effort` start the agent with a model of its own list and
+  a level of effort that model has, with the agent's own flags, or as a chat
+  with `chat:` before its name. They change none of the agent's settings.
+  `list` says `"agentModels":true` where the computer takes them.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm.

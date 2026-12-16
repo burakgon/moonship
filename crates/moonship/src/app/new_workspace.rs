@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     agents::Agent,
+    models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
 };
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -97,6 +98,8 @@ pub struct Order {
     pub task: bool,
     /// Whether it opens as a chat, where the agent can be one.
     pub chat: bool,
+    /// The model and effort the agent is told at its start.
+    pub choice: Choice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,12 +127,18 @@ pub enum Change {
     Branches,
     /// As a chat, or in a Terminal, for an agent that can be both.
     Form(bool),
+    /// A model of the agent's list, or its own where empty; and a level of
+    /// the model's effort.
+    Model(String),
+    Effort(String),
 }
 
 /// A line of one of its menus: what it says, whether it holds now, and what
 /// it does.
 pub enum Line {
     Choice(String, bool, Change),
+    /// What the lines under it have in common.
+    Heading(String),
     Rule,
 }
 
@@ -174,6 +183,8 @@ pub struct NewWorkspace {
     hover: Option<Part>,
     held: Option<Part>,
     focus: Part,
+    /// Whether the computer tells an agent a model at its start.
+    models: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
@@ -263,6 +274,7 @@ impl NewWorkspace {
             held: None,
             focus: Part::Words,
             setups: bar.projects.setups,
+            models: bar.projects.agent_models,
             known_setups,
             told: setup.clone(),
             setup,
@@ -274,6 +286,11 @@ impl NewWorkspace {
         };
         card.read(view);
         card.read_setup();
+        // Asked for as the card opens, once in the window's life: the menu
+        // has them once they are there, and nothing waits for them.
+        if card.models {
+            card.connection.ask_models(&card.agents, &view.waker());
+        }
         card
     }
 
@@ -309,7 +326,19 @@ impl NewWorkspace {
             place: if self.branching() { self.place.clone() } else { Place::Folder },
             task: self.takes_task() && !self.words.field.value.trim().is_empty(),
             chat: self.chat && self.can_chat(),
+            choice: if self.models && !self.agent.is_empty() { self.connection.told(&self.agent) } else { Choice::default() },
         }
+    }
+
+    /// The model chosen for the agent, with its effort, as its chip says
+    /// it: none where it is as set in the agent.
+    fn model_says(&self) -> Option<String> {
+        if !self.models || self.agent.is_empty() {
+            return None;
+        }
+        let chosen = self.connection.chosen(&self.agent);
+        let model = self.connection.models(&self.agent)?.iter().find(|m| m.id == chosen.model)?.label.clone();
+        Some(if chosen.effort.is_empty() { model } else { format!("{model} · {}", effort_label(&chosen.effort)) })
     }
 
     fn takes_task(&self) -> bool {
@@ -617,6 +646,19 @@ impl NewWorkspace {
                     let chat = self.chat;
                     lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
                 }
+                // Its models, once known; the levels of effort of the one
+                // chosen.
+                let models = self.connection.models(&self.agent).filter(|models| self.models && !self.agent.is_empty() && !models.is_empty());
+                if let Some(models) = models {
+                    let chosen = self.connection.chosen(&self.agent);
+                    let set = format!("As Set in {}", title(&self.agent));
+                    lines.extend([Line::Rule, Line::Heading("Model".into()), Line::Choice(set, chosen.model.is_empty(), Change::Model(String::new()))]);
+                    lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
+                    if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
+                        lines.extend([Line::Rule, Line::Heading("Effort".into()), Line::Choice("As Set".into(), chosen.effort.is_empty(), Change::Effort(String::new()))]);
+                        lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
+                    }
+                }
                 lines
             }
             Part::Place if self.branching() => {
@@ -677,6 +719,16 @@ impl NewWorkspace {
             }
             Change::Folder => {}
             Change::Form(chat) => self.chat = chat,
+            // Kept for the agent on this computer, beside the agent last
+            // chosen: a level the next model has too stays.
+            Change::Model(model) => {
+                let effort = self.connection.chosen(&self.agent).effort;
+                self.connection.choose(&self.agent, Choice { model, effort });
+            }
+            Change::Effort(effort) => {
+                let model = self.connection.chosen(&self.agent).model;
+                self.connection.choose(&self.agent, Choice { model, effort });
+            }
         }
     }
 
@@ -810,8 +862,13 @@ impl NewWorkspace {
     fn label(&self, part: Part) -> String {
         match part {
             Part::Project => visible(&self.source.project),
-            Part::Agent if self.order().chat => format!("{} as a Chat", title(&self.agent)),
-            Part::Agent => title(&self.agent).into(),
+            // The model chosen says enough: the form is in its menu and
+            // its tip.
+            Part::Agent => match self.model_says() {
+                Some(model) => model,
+                None if self.order().chat => format!("{} as a Chat", title(&self.agent)),
+                None => title(&self.agent).into(),
+            },
             Part::Place => visible(&self.where_to()),
             Part::Words | Part::Start | Part::Setup | Part::Edit => String::new(),
         }
@@ -1184,7 +1241,11 @@ impl NewWorkspace {
         let (part, _) = form.chips.iter().find(|(_, rect)| rect.contains(x, y))?;
         Some(match part {
             Part::Project => self.source.folder.clone(),
-            Part::Agent => return None,
+            Part::Agent => {
+                let model = self.model_says()?;
+                let form = if self.order().chat { " as a chat" } else if self.can_chat() { " in a Terminal" } else { "" };
+                format!("{}{form}, with {model}", title(&self.agent))
+            }
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
@@ -1294,6 +1355,7 @@ mod tests {
             held: None,
             focus: Part::Words,
             setups: true,
+            models: false,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1317,6 +1379,7 @@ mod tests {
                 .map(|line| match line {
                     Line::Choice(title, holds, Change::Form(chat)) => format!("{}{title} ({})", if holds { "✓ " } else { "" }, if chat { "chat" } else { "terminal" }),
                     Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
+                    Line::Heading(title) => format!("# {title}"),
                     Line::Rule => "—".into(),
                 })
                 .collect()
@@ -1337,6 +1400,66 @@ mod tests {
         assert!(!card.order().chat);
         assert_eq!(card.label(Part::Agent), "Terminal");
         assert_eq!(says(&card), ["Claude Code", "Codex", "✓ Terminal only"]);
+    }
+
+    #[test]
+    fn the_agents_menu_has_its_models_once_known_and_the_chip_says_the_one_chosen() {
+        use crate::models::{Choice, Model};
+        let mut card = card(true, true);
+        card.agents = vec!["claude".into(), "codex".into(), "agy".into()];
+        card.chat_agents = vec!["claude".into()];
+        card.agent = "claude".into();
+        card.models = true;
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let says = |card: &NewWorkspace| -> Vec<String> {
+            let lines = card.menu(Part::Agent, &bar).into_iter();
+            lines
+                .map(|line| match line {
+                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
+                    Line::Heading(title) => format!("# {title}"),
+                    Line::Rule => "—".into(),
+                })
+                .collect()
+        };
+        let model = |id: &str, label: &str, efforts: &[&str]| Model { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| (*e).to_owned()).collect(), default: String::new() };
+        // Nothing waits for the list: until it is there, the part isn't.
+        assert_eq!(says(&card).len(), 7);
+        let haiku = model("claude-haiku-5-5", "Haiku 5.5", &["low", "high"]);
+        let opus = model("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]);
+        card.connection.listed("claude", vec![haiku.clone(), opus.clone()]);
+        card.connection.listed("codex", vec![]);
+        assert_eq!(says(&card)[7..], ["—", "# Model", "✓ As Set in Claude Code", "Haiku 5.5", "Opus 5.5"]);
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new() });
+        assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ As Set", "Low", "High"]);
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5");
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into() });
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
+        // As a chat it says no more; the tip tells the form.
+        card.chat = true;
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
+        let form = card.form((1280, 800), 2.);
+        let chip = form.chips.iter().find(|(part, _)| *part == Part::Agent).unwrap().1;
+        let at = (f64::from(chip.x + chip.width / 2), f64::from(chip.y + chip.height / 2));
+        assert_eq!(card.tip(at.0, at.1, (1280, 800), 2.).as_deref(), Some("Claude Code as a chat, with Haiku 5.5 · High"));
+        assert_eq!((card.order().choice.model, card.order().choice.effort), ("claude-haiku-5-5".to_owned(), "high".to_owned()));
+        // Each agent has its own, and one without a list has no part.
+        card.agent = "codex".into();
+        assert_eq!((card.label(Part::Agent), says(&card).len(), card.order().choice.model), ("Codex".to_owned(), 4, String::new()));
+        // A model gone from the list is as set again.
+        card.agent = "claude".into();
+        card.connection.listed("claude", vec![opus]);
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Claude Code as a Chat".to_owned(), String::new()));
+        // Antigravity names a model with its level, as it lists them.
+        card.agent = "agy".into();
+        card.connection.listed("agy", vec![Model { default: "low".into(), ..model("gemini-4-neon", "Gemini 4 Neon", &["low", "xhigh"]) }]);
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: String::new() });
+        assert_eq!((card.order().choice.model, card.order().choice.effort), ("gemini-4-neon-low".to_owned(), "low".to_owned()));
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: "xhigh".into() });
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Gemini 4 Neon · XHigh".to_owned(), "gemini-4-neon-xhigh".to_owned()));
+        // A computer before 0.19 is told none.
+        card.models = false;
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Antigravity".to_owned(), String::new()));
     }
 
     #[test]

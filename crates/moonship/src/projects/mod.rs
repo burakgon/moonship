@@ -10,7 +10,7 @@ pub(crate) mod setup;
 mod shipping;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
-pub(crate) use creation::{First, creation_slot, open_created};
+pub(crate) use creation::{First, creation_slot, first_after, open_created};
 pub(crate) use deletion::Facts;
 pub(crate) use shipping::{CHANGED, TEXT, UNSURE};
 pub(crate) use names::first_line;

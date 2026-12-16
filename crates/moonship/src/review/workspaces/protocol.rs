@@ -369,6 +369,8 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
 #[derive(Default)]
 pub(crate) struct Creation<'a> {
     pub task: Option<&'a str>,
+    /// The model and effort the agent is told.
+    pub choice: crate::models::Choice,
     pub latest: bool,
     pub head: String,
     pub status: &'static str,
@@ -429,15 +431,16 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
         }
         return Ok(Answer::Project(project));
     };
-    let (argv, env) = program(&plan.agent, task)?;
+    let (argv, env) = program(&plan.agent, task, &creation.choice)?;
     match plan.target {
         Target::Existing(key) => {
             let c = checked(&root, &project, key)?;
             launch(&mut core, &c.path, argv, env).map(Answer::Opened)
         }
         Target::New { base, name } => {
+            let choice = creation.choice.clone();
             let first = crate::projects::First {
-                agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task,
+                agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task, choice: &choice,
             };
             if let Some(saved) = &call.saved {
                 let destination = format!("{}/{}", project.destination, name);

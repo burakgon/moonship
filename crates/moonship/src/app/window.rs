@@ -2684,11 +2684,19 @@ impl Viewer {
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
         let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
+        // The model and effort chosen on the card for this agent here.
+        let choice = if bar.projects.agent_models { self.connection.told(agent.name()) } else { Default::default() };
         if program.starts_with("chat:") {
             // The computer makes its own chat program of the one word.
             argv = vec![program];
-        } else if self.connection.remote() {
-            argv.push(agent.name().to_owned());
+            argv.extend(crate::chat::told(&choice));
+        } else {
+            if self.connection.remote() {
+                argv.push(agent.name().to_owned());
+            }
+            if !choice.model.is_empty() {
+                argv.extend(crate::models::flags(agent.name(), &choice.model, &choice.effort));
+            }
         }
         let request = match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },

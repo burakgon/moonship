@@ -212,6 +212,7 @@ impl Viewer {
         for line in card.menu(part, bar) {
             match line {
                 Line::Choice(title, holds, change) => menu.choose(title, holds, Offer::Card(change)),
+                Line::Heading(title) => menu.items.push(MenuItem::Heading(title)),
                 Line::Rule => menu.rule(),
             }
         }

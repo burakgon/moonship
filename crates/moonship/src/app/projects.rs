@@ -101,6 +101,7 @@ struct Directory {
     task_agents: Vec<String>,
     chat_agents: Vec<String>,
     setups: bool,
+    agent_models: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -257,6 +258,8 @@ fn decode(body: &str) -> Option<Directory> {
         chat_agents: names("chatAgents").unwrap_or_default(),
         // Since 0.19: a new workspace can run what the project needs.
         setups: says("setups"),
+        // Since 0.19: an agent is told the model and effort chosen.
+        agent_models: says("agentModels"),
         agents,
     })
 }
@@ -306,6 +309,9 @@ pub struct Projects {
     pub chat_agents: Vec<String>,
     /// The computer runs a project's setup in a new workspace: since 0.19.
     pub setups: bool,
+    /// The computer tells an agent the model and effort chosen at its
+    /// start: since 0.19.
+    pub agent_models: bool,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -488,6 +494,7 @@ impl Projects {
                         self.task_agents = rows.task_agents;
                         self.chat_agents = rows.chat_agents;
                         self.setups = rows.setups;
+                        self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;

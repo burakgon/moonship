@@ -120,6 +120,32 @@ fn a_conversation_keeps_its_model_effort_and_mode_in_its_other_form() {
 }
 
 #[test]
+fn a_chat_started_with_a_model_and_effort_keeps_them_in_its_other_form() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let source = ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let project = field(&source, "id").unwrap();
+    // As the New Workspace card starts it.
+    let made = ms.ok(&["projects", "share", &project, "", "--agent", "chat:claude", "--model", "claude-haiku-5-5", "--effort", "high", "--task", "Fix it"]);
+    let id = number(&made, "terminal").unwrap().to_string();
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    // Its composer says the same.
+    let mut seen = first.join("\n");
+    for wanted in ["You said: Fix it", r#""shown":"Haiku 5.5""#, r#""value":"high","shown":"High""#] {
+        if !seen.contains(wanted) {
+            seen += &client.until(|l| l.contains(wanted)).join("\n");
+        }
+    }
+    let chat = argvs(&ms).pop().unwrap();
+    assert!(chat.contains("-p ") && chat.contains("--model claude-haiku-5-5 --effort high "), "{chat}");
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let terminal = argvs(&ms).pop().unwrap();
+    assert!(!terminal.contains("-p ") && terminal.contains("--model haiku --effort high"), "{terminal}");
+}
+
+#[test]
 fn an_agent_at_work_or_asking_in_a_terminal_is_never_cut_off_to_go_on_as_a_chat() {
     let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
