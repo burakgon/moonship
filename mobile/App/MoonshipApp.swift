@@ -189,7 +189,7 @@ struct WindowRoot: View {
         .environment(preferences)
         .environment(\.theme, theme)
         .preferredColorScheme(preferences.choice == "System" ? nil : theme.isDark ? .dark : .light)
-        .tint(theme.interfaceTint)
+        .tint(Color.primary)
         .task {
             if phase != .background && UIApplication.shared.isProtectedDataAvailable { fleet.start() }
             // Avoid building and immediately discarding an empty split view
@@ -277,7 +277,7 @@ private struct WorkspaceSheet: View {
             }
         }
         .presentationBackground(fleet.panel?.isCard == true ? Ink.card : theme.sheet)
-        .tint(theme.interfaceTint)
+        .tint(Color.primary)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()

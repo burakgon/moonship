@@ -82,7 +82,8 @@ struct MainArea: View {
         .task(id: ShipWatch(host: host)) {
             guard let item = host.projects.row(for: host.selected)?.workspace else { return }
             try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { host.projects.ship(item, on: host) }
+            // While the person looks at it, GitHub is asked too (contract).
+            if !Task.isCancelled { host.projects.ship(item, on: host, refresh: true) }
         }
     }
 }
@@ -159,7 +160,7 @@ struct ChangesPill: View {
     var body: some View {
         let item = host.projects.row(for: terminal.id)?.workspace
         let ship = item.flatMap { host.projects.ships[$0.id.key] }
-        if let ship, ship.files > 0 || ship.next != .none {
+        if let ship, ship.files > 0 || ship.ahead > 0 || ship.pr != nil || ship.next != .none {
             Button {
                 fleet.panel = .changes(host.id, terminal.id)
             } label: {
@@ -169,8 +170,10 @@ struct ChangesPill: View {
                         Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed)
                     } else if ship.files > 0 {
                         Text("\(ship.files) files")
+                    } else if let pr = ship.pr {
+                        Text(verbatim: "#\(pr.number)").foregroundStyle(.primary)
                     } else {
-                        Image(systemName: "arrow.triangle.branch")
+                        Image(systemName: "arrow.triangle.branch").foregroundStyle(.primary)
                     }
                 }
                 .font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 4)

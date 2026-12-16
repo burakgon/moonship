@@ -43,7 +43,7 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .compose, .live: true
+        case .compose, .live, .changes: true
         default: false
         }
     }

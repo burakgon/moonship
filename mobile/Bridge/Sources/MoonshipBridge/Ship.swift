@@ -63,9 +63,10 @@ public struct ShipStatus: ProjectResponse, Equatable {
 }
 
 /// The reviewed push: one branch, its tip, its destination.
-public struct PushPreview: ProjectResponse, Equatable {
+public struct PushPreview: ProjectResponse, Equatable, Identifiable {
     let version: Int
     let key: String
+    public var id: String { key }
     public let branch, head, remote, target, destination: String
     public let setUpstream, hooks, signed: Bool
 
@@ -73,9 +74,10 @@ public struct PushPreview: ProjectResponse, Equatable {
 }
 
 /// The pull request form as the computer proposes it.
-public struct PullRequestPreview: ProjectResponse, Equatable {
+public struct PullRequestPreview: ProjectResponse, Equatable, Identifiable {
     let version: Int
     let key: String?
+    public var id: String { key ?? head }
     public let repo, branch, head, target, base: String
     public let title, body: String
     public let draft: Bool
@@ -118,9 +120,10 @@ public struct PullRequestResult: ProjectResponse, Equatable {
 
 /// What a commit would take: what is staged, what is not, and a message the
 /// computer proposes ("Choosing the files of a commit").
-public struct CommitPreview: ProjectResponse, Equatable {
+public struct CommitPreview: ProjectResponse, Equatable, Identifiable {
     let version: Int
     let key: String
+    public var id: String { key }
     public let branch, head: String
     public let paths: [String]
     /// Every path with changes that are not staged, new files included.
