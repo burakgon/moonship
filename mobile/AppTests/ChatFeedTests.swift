@@ -41,7 +41,9 @@ import Testing
             return
         }
         #expect(folded.map(\.id) == ["s0", "s1"] && shown.map(\.id) == ["s2", "s3", "s4"])
-        #expect(ChatTime.summary(folded) == "Read 2 files")
+        // In the simulator's own language, as the other tests read words.
+        let read = String(localized: "read \(2) files")
+        #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
         let open = ChatFeed.rows(items, state: nil, opened: ["fold-s0"])
         guard case .steps(_, let none, let all) = open.last else { return }
         #expect(none.isEmpty && all.count == 5)
@@ -84,7 +86,7 @@ import Testing
         #expect(ChatTime.duration(72000) == "1 m 12 s")
         // No time under a second.
         #expect(ChatTime.duration(400) == nil)
-        #expect(ChatTime.worked(444_000, end: "stopped") == "Stopped after 7 m 24 s")
+        #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \("7 m 24 s")"))
     }
 
     @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
@@ -130,17 +132,17 @@ import Testing
         }
         #expect(
             ChatAsk.line(allow("allow", by: "MacBook"), said: nil, me: "Ada's iPhone", device: "iPhone")
-                == "Allowed cargo check · MacBook")
+                == String(localized: "Allowed") + " cargo check · MacBook")
         #expect(
             ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
-                == "Don’t Allow: cargo check · you, on the iPhone")
+                == "Don’t Allow: cargo check · " + String(localized: "you, on the \("iPhone")"))
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
                 == "Always allow cargo · MacBook")
         // This device's answer came second: the line says whose counted.
         #expect(
             ChatAsk.line(allow("allow", by: "MacBook"), said: "MacBook answered it already.", me: "x", device: "iPhone")
-                == "Allowed cargo check · MacBook answered it already.")
+                == String(localized: "Allowed") + " cargo check · MacBook answered it already.")
         let question = item([
             "id": "q", "kind": "ask", "of": "choose", "state": "answered",
             "questions": [["id": "a", "title": "?", "choices": [["id": "keep", "name": "Keep its last frame"]]]],
@@ -148,9 +150,11 @@ import Testing
         ])
         #expect(
             ChatAsk.line(question, said: nil, me: "x", device: "iPad")
-                == "Keep its last frame, “own words” · you, on the iPad")
+                == "Keep its last frame, “own words” · " + String(localized: "you, on the \("iPad")"))
         let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
-        #expect(ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? (withdrawn)")
+        #expect(
+            ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? "
+                + String(localized: "(withdrawn)"))
     }
 
     @Test func languagesOverCodeAreNamed() {
