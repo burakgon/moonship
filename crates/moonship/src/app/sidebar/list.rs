@@ -297,7 +297,12 @@ impl Bar {
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {
-            return message.to_owned();
+            // What an agent asks is a sentence, however it writes it.
+            let mut rest = message.chars();
+            return match rest.next() {
+                Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
+                _ => message.to_owned(),
+            };
         }
         match (facts.attention_status(), facts.attention_kind()) {
             // A bell says no more than that.
@@ -880,12 +885,20 @@ impl Bar {
         })
     }
 
-    /// Whether something in the list turns.
+    /// Whether an arc turns in the list. One that nobody sees, scrolled away
+    /// or on a computer that is folded, is not worth a frame.
     pub(super) fn list_turns(&self) -> bool {
-        let rows = self.list.groups.iter().flat_map(|group| &group.rows);
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
+        let mut works = seen.filter_map(|place| {
+            let (_, entry) = self.list.entry(place.kind)?;
+            match place.kind {
+                Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
+                _ => Some(entry.state),
+            }
+        });
         self.listed()
-            && (rows.into_iter().any(|row| row.state == State::Working || row.helpers.iter().any(|h| h.state == State::Working))
-                || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
+            && (works.any(|state| state == State::Working) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
     }
 
     pub(super) fn describe_list(&self, out: &mut String) {

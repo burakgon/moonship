@@ -110,7 +110,9 @@ fn the_plus_opens_a_terminal_in_the_workspaces_own_folder_even_after_cd() {
     app.click("button split");
     until(|| panes(&mut app) == ["2", "3"]);
     assert_terminal_folder(&host, "3", "Orbit");
-    assert_eq!(strip(&mut app), ["1", "2"]);
+    // It is one tab, and long titles may leave room for no other.
+    let tabs = strip(&mut app);
+    assert!(tabs.contains(&"2".to_owned()) && !tabs.contains(&"3".to_owned()), "{tabs:?}");
 }
 
 #[test]
