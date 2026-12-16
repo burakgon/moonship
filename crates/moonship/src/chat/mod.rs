@@ -470,15 +470,39 @@ fn read(id: &str, as_json: bool) -> Result<(), String> {
         items = older;
     }
     items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+    use std::io::IsTerminal;
+    let plain = !std::io::stdout().is_terminal();
     let mut out = std::io::stdout().lock();
     for item in &items {
         if as_json {
             let _ = writeln!(out, "{}", item.text());
         } else if let Some(text) = show::render(item) {
+            // Into a file or a pipe, without the marks of a terminal.
+            let text = if plain { strip(&text) } else { text };
             let _ = writeln!(out, "{text}");
         }
     }
     Ok(())
+}
+
+/// Text without its terminal escapes.
+fn strip(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn send(id: &str, text: &str) -> Result<u8, String> {

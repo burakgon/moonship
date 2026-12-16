@@ -7,6 +7,7 @@ mod acp;
 mod care;
 mod claude;
 mod codex;
+mod earlier;
 mod forms;
 mod pi;
 
