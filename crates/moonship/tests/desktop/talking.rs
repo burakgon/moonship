@@ -406,6 +406,29 @@ fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
 }
 
 #[test]
+fn what_is_written_while_trust_is_asked_waits_for_the_agent_and_answers_nothing() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","title":"Do you trust this folder?","what":"/Users/ada/orbit","why":"Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","text":"Here."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card choice-trust ");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.ask("commit Then run the tests");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("Then run the tests"));
+    assert!(answer_of(&host, &id, "trust-1").is_none(), "words are no answer about trust");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "trust-1").is_some_and(|a| a.contains(r#""choice":"trust""#) && !a.contains("tests")));
+    see(&mut app, " Trusted orbit · you, here");
+}
+
+#[test]
 fn words_written_while_an_approval_waits_go_with_its_no() {
     let host = Client::new();
     let id = play(&host, &approval(0));

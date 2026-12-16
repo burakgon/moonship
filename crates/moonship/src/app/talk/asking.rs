@@ -309,8 +309,9 @@ impl Talk {
 
     /// Answers an approval with one of its choices; words go along.
     pub fn allow(&mut self, choice: &str) {
-        let Some(ask) = self.open_ask().map(|a| a.id.clone()) else { return };
-        let words = self.composer.text().trim().to_owned();
+        let Some((ask, before)) = self.open_ask().map(|a| (a.id.clone(), beforehand(a))) else { return };
+        // What is written for the agent itself is no part of such an answer.
+        let words = if before { String::new() } else { self.composer.text().trim().to_owned() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !words.is_empty() {
             request.set("words", words);
@@ -468,7 +469,7 @@ impl Talk {
                 }
                 return true;
             }
-            if enter && held & modifiers::SHIFT == 0 {
+            if enter && held & modifiers::SHIFT == 0 && !beforehand(&ask) {
                 if !self.held_back() && !key.repeat {
                     self.instead();
                 }
@@ -666,7 +667,7 @@ impl Talk {
                     let mut x = row.x;
                     for &n in ns {
                         let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
-                        let (name, key) = if is_no { (format!("{}…", name.trim_end_matches('…')), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
+                        let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
                         let w = px(button_width(&name, key, main));
                         let b = if is_no && !wrapped { Rect { x: row.x + row.width - w, width: w, ..row } } else { Rect { x, width: w, ..row } };
                         button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
@@ -841,6 +842,18 @@ impl Talk {
     }
 }
 
+/// Whether it is asked before anything began, as trust in a folder is. No
+/// words go with such an answer: what is written waits for its turn.
+pub fn beforehand(ask: &super::model::Item) -> bool {
+    ask.turn.is_none()
+}
+
+/// A no that can have words with it says so by its ellipsis.
+fn no_name(ask: &super::model::Item, name: &str) -> String {
+    let name = name.trim_end_matches('…');
+    if beforehand(ask) { name.to_owned() } else { format!("{name}…") }
+}
+
 /// How high a card is for a column `width` points wide, with room for
 /// at most `room` rows of an approval's command.
 fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, room: Option<usize>) -> f64 {
@@ -861,7 +874,7 @@ fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
         let c = &choices[n];
         let name = c.str("name").unwrap_or_default();
         if c.flag("no") {
-            button_width(&format!("{}…", name.trim_end_matches('…')), "", false)
+            button_width(&no_name(ask, name), "", false)
         } else {
             button_width(name, if c.flag("main") { ALLOW_KEY } else { "" }, c.flag("main"))
         }

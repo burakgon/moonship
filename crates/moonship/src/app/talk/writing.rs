@@ -116,7 +116,7 @@ impl Talk {
         let files_ready = self.composer.files.iter().all(File::ready);
         let queued = self.queued();
         let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !self.queued().is_empty());
-        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow");
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::beforehand(a));
         let placeholder = if fresh {
             "What should it do?"
         } else if approval {
