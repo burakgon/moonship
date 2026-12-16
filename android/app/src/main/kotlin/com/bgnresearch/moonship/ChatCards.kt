@@ -380,6 +380,6 @@ internal fun FormQuestion(form: String, stops: String, problem: String?, stoppin
                 Text(t(if (form == "terminal") R.string.chat_as_terminal else R.string.chat_as_chat), color = ink.danger)
             }
         },
-        dismissButton = { androidx.compose.material3.TextButton(cancel) { Text(t(R.string.cancel), color = ink.text) } },
+        dismissButton = { androidx.compose.material3.TextButton(cancel, Modifier.testTag("form-cancel")) { Text(t(R.string.cancel), color = ink.text) } },
     )
 }
