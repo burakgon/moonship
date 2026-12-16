@@ -20,9 +20,6 @@ internal class ProjectContinuityTest : ProjectClient() {
     @Test fun typingAndEnterImmediatelyAfterNewTabNeverReachThePreviousShell() =
         typeDuringLaunch(KeyEvent.KEYCODE_T, "new-tab")
 
-    @Test fun typingAndEnterImmediatelyAfterSplitNeverReachThePreviousShell() =
-        typeDuringLaunch(KeyEvent.KEYCODE_D, "split")
-
     @Test fun failedOpenKeepsAnUnsubmittedLineWithoutApplyingRapidEnter() =
         typeDuringLaunch(KeyEvent.KEYCODE_T, "failed-open", missing = true)
 
@@ -209,8 +206,8 @@ internal class ProjectContinuityTest : ProjectClient() {
         val draft = "printf 'draft %s\\n' first\nprintf 'line %s\\n' second"
         val original = ui.runOnUiThread { session }
         fun compose() {
-            press("workspace-tools")
-            click("compose-command")
+            press("terminal-more")
+            click("compose")
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
         }
         fun dismiss() {

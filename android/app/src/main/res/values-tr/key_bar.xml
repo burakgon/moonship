@@ -20,7 +20,7 @@
     <string name="bar_functions">İşlev tuşları</string>
     <string name="bar_tools">Araçlar</string>
     <string name="bar_reset">Tuş düzenini sıfırla</string>
-    <string name="bar_reset_body">İki taraftaki tuşlar ilk düzene dönsün mü? Tekrar hızları ve diğer tercihleriniz korunur.</string>
+    <string name="bar_reset_body">İki taraftaki tuşlar ilk düzene dönsün mü?</string>
     <string name="bar_shift">Üst karakter</string>
     <string name="bar_alt">Alt</string>
     <string name="bar_super">Süper</string>

@@ -90,7 +90,7 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
         Group {
             Detail(t(R.string.release_title), Modifier.testTag("settings-release"),
                 subtitle = installedRelease, icon = G.Info, end = {
-                    if (p.unreadRelease) Box(Modifier.size(8.dp).background(ink.tint, androidx.compose.foundation.shape.CircleShape))
+                    if (p.unreadRelease) Box(Modifier.size(8.dp).background(ink.tint, androidx.compose.foundation.shape.CircleShape).testTag("release-unread"))
                 }, onClick = openNotes)
             Rule()
             Detail(t(R.string.licenses), icon = G.BookOpen) { fleet.open(Panel.Terms) }

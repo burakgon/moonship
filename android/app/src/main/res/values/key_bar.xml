@@ -20,7 +20,7 @@
     <string name="bar_functions">Function keys</string>
     <string name="bar_tools">Tools</string>
     <string name="bar_reset">Reset key layout</string>
-    <string name="bar_reset_body">Restore the original keys on both sides? Your repeat speeds and other preferences stay the same.</string>
+    <string name="bar_reset_body">Restore the original keys on both sides?</string>
     <string name="bar_shift">Shift</string>
     <string name="bar_alt">Alt</string>
     <string name="bar_super">Super</string>

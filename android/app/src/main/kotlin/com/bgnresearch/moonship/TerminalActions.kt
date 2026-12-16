@@ -75,9 +75,10 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (target.selected && valid) host.perform(Request.rename(target.id, name))
+                    // A tab's own menu renames it without choosing it first.
+                    if (target.valid && valid) host.perform(Request.rename(target.id, name))
                     cancel()
-                }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.selected && valid) {
+                }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.valid && valid) {
                     Text(t(R.string.save))
                 }
             },

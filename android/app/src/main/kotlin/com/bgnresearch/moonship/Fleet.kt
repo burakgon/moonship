@@ -281,7 +281,12 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             signIn(host)
             return
         }
-        if (host.profile.isBridge) home() else show(host)
+        when {
+            // The computer on screen stays there: its workspace is what the person was looking at.
+            selected === host -> { moves++; reset() }
+            host.profile.isBridge -> home()
+            else -> show(host)
+        }
         if (!host.online && !host.connecting) host.start()
     }
 
@@ -317,7 +322,12 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             known.adopt(profile)
         }
         app.update(profile, adding = true)
-        if (profile.isBridge) home() else show(host)
+        when {
+            // Signing in again to the computer on screen keeps its workspace there.
+            known != null && selected === known -> { moves++; reset() }
+            profile.isBridge -> home()
+            else -> show(host)
+        }
         host.start(credential, prepared)
     }
 

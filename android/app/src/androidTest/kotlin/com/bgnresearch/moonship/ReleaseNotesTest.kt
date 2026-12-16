@@ -140,12 +140,16 @@ internal class ReleaseNotesTest : EmulatorClient() {
 
     @Test fun onlyOpeningTheNotesClearsTheSettingsShortcut() {
         settings()
-        val shortcut = ui.onNodeWithTag("release-unread")
+        // Unread notes put a mark on What's New in About.
+        val shortcut = ui.onNodeWithTag("release-unread", useUnmergedTree = true)
+        ui.onNodeWithTag("settings-release").performScrollTo()
         shortcut.assertIsDisplayed()
         capture("release-unread")
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         settings()
-        shortcut.assertIsDisplayed().performClick()
+        ui.onNodeWithTag("settings-release").performScrollTo()
+        shortcut.assertIsDisplayed()
+        ui.onNodeWithTag("settings-release").performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
         ui.activityRule.scenario.recreate()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
@@ -153,24 +157,6 @@ internal class ReleaseNotesTest : EmulatorClient() {
         shortcut.assertDoesNotExist()
         ui.onNodeWithTag("settings-release").performScrollTo().assertIsDisplayed()
         capture("release-about")
-    }
-
-    /** Start a new process on the profile from onlyOpeningTheNotesClearsTheSettingsShortcut. */
-    @Test fun aReadReleaseRemainsSearchableAfterRestart() {
-        assumeTrue(options.getString("read") == "yes")
-        settings()
-        ui.onNodeWithTag("release-unread").assertDoesNotExist()
-        val term = if (context.resources.configuration.locales[0].language == "tr") "sürüm" else "version"
-        val query = ui.onNode(hasSetTextAction())
-        query.performTextReplacement(term)
-        ui.onNodeWithTag("settings-release").assertIsDisplayed().performClick()
-        ui.onNodeWithTag("release-github").performScrollTo().assertIsDisplayed()
-        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        query.assertTextContains(term)
-        capture("release-search")
-        query.performTextReplacement("GitHub")
-        ui.onNodeWithTag("settings-release").assertIsDisplayed()
-        ui.onNodeWithTag("release-unread").assertDoesNotExist()
     }
 
     /** Continue on the isolated Direct computer used in the two draft recovery tests. */

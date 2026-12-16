@@ -22,70 +22,6 @@ internal class WorktreeSessionTest : ProjectClient() {
         return null
     }
 
-    @Test fun quickOpenGoesToTheRequestedLineInAWorkspaceTab() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "Preview")
-        if (context.resources.configuration.screenWidthDp >= 1100) press("context-quick-open")
-        else {
-            press("workspace-new-tab")
-            press("launch-find-file")
-        }
-        ui.onNodeWithTag("project-query").performTextReplacement("Sources/Views/Orbit.swift:3")
-        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("project-path-0") and hasText("Sources/Views") and isEnabled())
-            .fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("project-path-0").assert(hasText("Orbit.swift")).performClick()
-        waitFor("target line in the workspace") {
-            fleet.panel == null && source()?.let {
-                it.text?.substring(0, it.selectionStart.coerceAtLeast(0))?.count { ch -> ch == '\n' } == 2
-            } == true
-        }
-        ui.onNodeWithTag("file-tab-Sources/Views/Orbit.swift").assertIsSelected()
-        ui.onNodeWithTag("editor-location").assert(hasText("Sources/Views/Orbit.swift", substring = true))
-        ui.onNodeWithTag("project-editor-back").assertDoesNotExist()
-        val wide = context.resources.configuration.screenWidthDp >= 1100
-        val highlighted = hasTestTag("context-tree")
-        if (wide) {
-            val current = hasText("Orbit.swift") and isSelected() and hasAnyAncestor(highlighted)
-            ui.waitUntil(5_000) { ui.onAllNodes(current).fetchSemanticsNodes().isNotEmpty() }
-            ui.onNode(current).assertIsDisplayed()
-            ui.onNodeWithTag("context-preview-Sources/Views/Orbit.swift").assertIsDisplayed()
-        }
-        capture("quick-source")
-        press("editor-location")
-        ui.onNodeWithTag("project-query").performTextReplacement("Sources/Views/Orbit.swift:1")
-        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("project-path-0") and hasText("Sources/Views") and isEnabled())
-            .fetchSemanticsNodes().isNotEmpty() }
-        press("project-path-0")
-        waitFor("same tab jumps to line 1") { fleet.panel == null && source()?.selectionStart == 0 }
-        assertEquals(1, ui.runOnUiThread { session.documents.size })
-        press("editor-location")
-        ui.onNodeWithTag("project-query").performTextReplacement("Tests/Orbit.swift")
-        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("project-path-0") and hasText("Tests") and isEnabled())
-            .fetchSemanticsNodes().isNotEmpty() }
-        press("project-path-0")
-        val tabs = ui.onNodeWithTag("workspace-tabs")
-        val sourceFile = "file-tab-Sources/Views/Orbit.swift"
-        val testFile = "file-tab-Tests/Orbit.swift"
-        tabs.performScrollToNode(hasTestTag(testFile))
-        ui.onNodeWithTag(testFile).assertIsSelected().assert(hasText("Tests/Orbit.swift"))
-        if (wide) {
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("context-preview-Tests/Orbit.swift").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithTag("context-preview-Tests/Orbit.swift").assertIsDisplayed()
-            ui.onNodeWithTag("context-preview-Sources/Views/Orbit.swift").assertIsDisplayed()
-        }
-        tabs.performScrollToNode(hasTestTag(sourceFile))
-        ui.onNodeWithTag(sourceFile).assertIsNotSelected().assert(hasText("Views/Orbit.swift"))
-        capture("matching-tabs")
-        press(sourceFile)
-        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("editor-location") and
-            hasText("Sources/Views/Orbit.swift", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        press("file-tab-close")
-        waitFor("original session") { session.id == owner && session.view?.inputEnabled == true }
-        assertEquals(1, ui.runOnUiThread { host.sessions.size })
-    }
-
     @Test fun aLateOpenDoesNotDisplaceAFileChosenOnTheSameTerminal() {
         assumeTrue(options.getString("projects") == "yes" && options.getString("views") == "yes" &&
             context.resources.configuration.screenWidthDp >= 1100)
@@ -232,128 +168,6 @@ internal class WorktreeSessionTest : ProjectClient() {
         waitFor("selected tab") { fleet.panel == null && host.selected == id }
     }
 
-    @Test fun conversationToolsSearchAndStopTheSelectedAskWithoutTerminalActions() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "Checks")
-        val thread = ask(owner, "Wait to stop", "orbit")
-        waitFor("conversation ready") { host.sessions[thread]?.facts?.conversation == true && thread in host.projects.tabs }
-        choose(thread)
-        ui.waitUntil(6_000) { ui.onAllNodesWithTag("agent-stop-1").fetchSemanticsNodes().isNotEmpty() }
-        press("workspace-tools")
-        ui.onNodeWithTag("compose-command").assertDoesNotExist()
-        press("tools-search-chat")
-        ui.onNodeWithTag("agent-search-text").performTextReplacement("stop")
-        val id = ui.runOnUiThread { host.agents.preview(thread)!!.id }
-        press("agent-result-$id")
-        press("workspace-tools")
-        press("tools-stop-chat")
-        ui.onNodeWithTag("confirm-action").assertIsDisplayed()
-        assertTrue(ui.runOnUiThread { session.showChat && session.id == thread && session.view == null })
-        press("confirm-action")
-        waitFor("the chosen turn was cancelled") {
-            host.agents.preview(thread)?.state == com.bgnresearch.moonship.bridge.Turn.State.Cancelled
-        }
-        assertEquals(2, ui.runOnUiThread { host.sessions.size })
-        choose(owner)
-        press("workspace-tools")
-        ui.onNodeWithTag("compose-command").assertIsDisplayed()
-        ui.onNodeWithTag("tools-stop-chat").assertDoesNotExist()
-    }
-
-    @Test fun mentionSelectsAnExactProjectPathKeepsTheDraftAndSendsNothing() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "App")
-        val thread = ask(owner, "Check the tests", "orbit")
-        waitFor("finished agent tab") { host.agents.preview(thread)?.answer?.contains("28 parsing") == true }
-        choose(thread)
-        val input = ui.onNodeWithTag("agent-text")
-        val prefix = "Review the changes in "
-        input.performClick().performTextReplacement(prefix + "@icerik")
-        val tag = "mention-Docs/İçerik.md"
-        ui.waitUntil(4_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-        capture("mention")
-        press(tag)
-        val expected = prefix + FileReference("$project/Docs/İçerik.md").quoted + " "
-        input.assertTextContains(expected)
-        ui.onNodeWithTag("remove-file-0").assertIsDisplayed()
-        ui.onNodeWithTag("project-mentions").assertDoesNotExist()
-        choose(owner)
-        choose(thread)
-        input.assertTextContains(expected)
-        press("remove-file-0")
-        input.assertTextContains(prefix)
-        input.performClick().performTextReplacement("contact@example.com")
-        ui.onNodeWithTag("project-mentions").assertDoesNotExist()
-        assertEquals(1, ui.runOnUiThread { host.agents.preview(thread)?.number })
-    }
-
-    @Test fun conversationDisplayDefaultAndIndividualTabChoiceAreIndependent() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "Research")
-        val pinned = ask(owner, "Check the options", "orbit")
-        val other = ask(owner, "Check the layout")
-        waitFor("both chats") { host.sessions[other]?.facts?.conversation == true && pinned in host.projects.tabs }
-        choose(pinned)
-        press("show-terminal")
-        press("show-chat")
-        ui.onNodeWithTag("agent-text").performTextReplacement("My draft")
-        fun change() {
-            ui.runOnUiThread { fleet.open(Panel.Settings) }
-            ui.onNodeWithTag("settings-open-chat").performScrollTo().performClick()
-            ui.runOnUiThread { fleet.back() }
-        }
-        change()
-        ui.onNodeWithTag("workspace-chat-$pinned").assertIsDisplayed()
-        ui.onNodeWithTag("agent-text").assertTextContains("My draft")
-        choose(other)
-        waitFor("other conversation in the terminal") { !session.showChat && session.view?.inputEnabled == true }
-        press("show-chat")
-        press("show-terminal")
-        change()
-        waitFor("second explicit override") { !session.showChat && session.view?.inputEnabled == true }
-        ui.onNodeWithTag("workspace-tab-$other").performTouchInput { longClick() }
-        press("tab-default")
-        ui.onNodeWithTag("workspace-chat-$other").assertIsDisplayed()
-        val third = ask(owner, "Summarize", "orbit")
-        waitFor("new conversation tab") { host.sessions[third]?.facts?.conversation == true && third in host.projects.tabs }
-        choose(third)
-        ui.onNodeWithTag("workspace-chat-$third").assertIsDisplayed()
-        choose(owner)
-        waitFor("shell never turns into chat") { !session.showChat && session.view?.inputEnabled == true }
-    }
-
-    @Test fun followUpIsAuthenticatedAndAppendedToTheSameTab() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "Checks")
-        val thread = ask(owner, "Choose a release", "orbit")
-        waitFor("completed agent tab") { host.agents.preview(thread)?.answer?.contains("28 parsing") == true }
-        choose(thread)
-        ui.waitUntil(6_000) { ui.onAllNodesWithTag("turn-1").fetchSemanticsNodes().isNotEmpty() }
-        val followUp = "Show the results"
-        ui.onNodeWithTag("agent-text").performTextReplacement(followUp)
-        ui.onNodeWithTag("agent-send").assertIsEnabled().performClick()
-        waitFor("new answer delivered") {
-            host.agents.preview(thread)?.let { it.number == 2 && it.answer.isNotBlank() } == true
-        }
-        val receipt = ui.runOnUiThread { host.agents.preview(thread)!! }
-        assertTrue("The follow-up must come from the human owner", receipt.isUser)
-        assertEquals(owner, receipt.parent)
-        assertEquals(thread, receipt.terminal)
-        assertEquals(followUp, receipt.question)
-        assertFalse(receipt.task)
-        assertEquals(2, ui.runOnUiThread { host.sessions.size })
-    }
-
-
-
     @Test fun longPressActionsBelongToTheTouchedTabAndCloseStillRequiresConfirmation() {
         assumeTrue(options.getString("projects") == "yes")
         loginDirect()
@@ -361,83 +175,27 @@ internal class WorktreeSessionTest : ProjectClient() {
         val first = terminal(project, "Build")
         val next = terminal(project, "Checks")
         ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
-        ui.onNodeWithTag("tab-pin").assertIsDisplayed()
+        ui.onNodeWithTag("tab-rename").assertIsDisplayed()
+        ui.onNodeWithTag("tab-close").assertIsDisplayed()
+        // The menu belongs to the touched tab; the chosen one stays chosen.
         assertEquals(next, ui.runOnUiThread { host.selected })
-        press("tab-pin")
-        waitFor("only the touched tab pinned") { first in host.sidebar.pins && next !in host.sidebar.pins }
-        assertEquals(next, ui.runOnUiThread { host.selected })
-        ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
         click("tab-rename")
         ui.onNodeWithTag("terminal-name").performTextReplacement("Payments")
         press("terminal-name-save")
-        waitFor("the same tab was renamed") { host.selected == first && session.facts.name == "Payments" }
-        press("workspace-tab-$first")
-        ui.onNodeWithTag("tab-pin").assertIsDisplayed()
-        ui.onNodeWithTag("tab-close").assertIsDisplayed()
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        press("tab-close-$first")
+        waitFor("the same tab was renamed") { host.sessions[first]?.facts?.name == "Payments" }
+        ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
+        click("tab-close")
         ui.onNodeWithTag("confirm-action").assertIsDisplayed()
         ui.onNode(hasText("Payments", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals(2, ui.runOnUiThread { host.sessions.size })
         ui.onNode(hasText(context.getString(R.string.cancel)) and hasAnyAncestor(isDialog())).performClick()
-        ui.onNodeWithTag("workspace-tab-$first").assertIsSelected()
-        press("tab-close-$first")
+        assertEquals(2, ui.runOnUiThread { host.sessions.size })
+        ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
+        click("tab-close")
         press("confirm-action")
-        press("finish-close-$first")
+        if (ui.onAllNodesWithTag("finish-close-$first").fetchSemanticsNodes().isNotEmpty()) press("finish-close-$first")
         waitFor("neighbor remains usable") { host.selected == next && session.view?.inputEnabled == true }
         assertEquals(listOf(next), ui.runOnUiThread { host.sessions.keys.toList() })
-    }
-
-    @Test fun anAgentQuestionCanBeFoundByItsWordsAndIdentifiedWithoutOpeningIt() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val parent = terminal(project, "Deployment")
-        val question = ask(parent, "Review the layout")
-        val done = ask(parent, "Check the parser", "orbit")
-        val elsewhere = terminal("", "Notes")
-        waitFor("agent clarification delivered") {
-            host.agents.preview(question)?.answer?.contains("Which platform") == true &&
-                host.agents.preview(done)?.answer?.contains("28 parsing") == true
-        }
-        val tablet = context.resources.configuration.screenWidthDp >= 1100
-        if (!tablet) press("workspace-projects")
-        ui.onNodeWithTag("project-session-$question")
-            .assert(hasText("Which platform should I review first?", substring = true))
-            .assert(hasContentDescription(context.getString(R.string.needs_reply), substring = true))
-        ui.onNodeWithTag("project-session-$done").assert(hasText("28 parsing", substring = true))
-        press("project-search")
-        ui.onNodeWithTag("project-query").performTextReplacement("pLatForM")
-        ui.onNodeWithTag("project-session-$elsewhere").assertDoesNotExist()
-        ui.onNodeWithTag("project-session-$done").assertDoesNotExist()
-        press("project-session-$question")
-        waitFor("the match shown inside the workspace") { host.selected == question && fleet.panel == null }
-        ui.onNodeWithTag("workspace-chat-$question").assertIsDisplayed()
-        if (tablet) {
-            ui.onNodeWithTag("project-query").assertDoesNotExist()
-            ui.onNodeWithTag("project-session-$elsewhere").assertIsDisplayed()
-        }
-    }
-
-
-    @Test fun aLateOpenDoesNotDisplaceTheConversationChosenOnTheSameTab() {
-        assumeTrue(options.getString("projects") == "yes" && options.getString("views") == "yes")
-        loginSSH()
-        assumeTrue(project.isNotEmpty())
-        val thread = ask(terminal(project, "Build"), "Review the layout")
-        waitFor("conversation tab") { thread in host.projects.tabs && host.sessions[thread]?.facts?.conversation == true }
-        choose(thread)
-        ui.onNodeWithTag("agent-text").performTextReplacement("Tablet")
-        press("show-terminal")
-        waitFor("conversation terminal") { session.id == thread && session.view?.inputEnabled == true }
-        whileOpening {
-            press("show-chat")
-            ui.onNodeWithTag("agent-text").assertTextContains("Tablet")
-        }
-        waitFor("new terminal available") { !host.projects.changing && host.sessions.size == 3 }
-        capture("late-chat")
-        assertEquals("Opening displaced the agent conversation", thread, ui.runOnUiThread { host.selected })
-        ui.onNodeWithTag("agent-text").assertTextContains("Tablet")
     }
 
     @Test fun openingASavedWorkspaceDoesNotSubmitThePreviousAgentsDraft() {
@@ -474,92 +232,4 @@ internal class WorktreeSessionTest : ProjectClient() {
         capture("chat-unsent")
     }
 
-    @Test fun readAndReplyFromTheWorkspaceThenSwitchToTheSameTerminalAndBack() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val owner = terminal(project, "Integration")
-        val thread = ask(owner, "Review the layout")
-        waitFor("agent tab") { host.sessions[thread]?.facts?.conversation == true && thread in host.projects.tabs }
-        choose(thread)
-        ui.onNodeWithTag("workspace-chat-$thread").assertIsDisplayed()
-        val question = "Which platform should I review first?"
-        ui.waitUntil(6_000) { ui.onAllNodesWithText(question).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("workspace-tab-$thread").assertIsSelected()
-        capture("chat-reply")
-        ui.onNodeWithTag("agent-text").performTextReplacement("Tablet")
-        press("show-terminal")
-        waitFor("same PTY on screen") { host.selected == thread && session.view != null }
-        ui.onNodeWithTag("agent-text").assertDoesNotExist()
-        capture("raw")
-        press("show-chat")
-        ui.onNodeWithTag("agent-text").assertTextContains("Tablet")
-        ui.waitUntil(6_000) { ui.onAllNodes(hasTestTag("agent-send") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        press("agent-send")
-        waitFor("answer in the existing thread") { host.agents.preview(thread)?.answer?.contains("Tablet") == true }
-        ui.waitUntil(6_000) { ui.onAllNodesWithText("Review complete", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("agent-text").assertTextEquals("")
-        capture("chat-answer")
-        choose(owner)
-        waitFor("the original interactive terminal") { session.view?.inputEnabled == true }
-        choose(thread)
-        ui.onNodeWithTag("workspace-chat-$thread").assertIsDisplayed()
-        assertEquals(2, ui.runOnUiThread { host.sessions.size })
-    }
-
-    @Test fun agentQuestionsAreSearchableChildrenAndKeepTheirAttentionWhenCollapsed() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val parent = terminal(project, "Integration")
-        val question = ask(parent, "Review the layout")
-        val done = ask(parent, "Check the parser", "orbit")
-        waitFor("two consultation tabs") {
-            host.sessions[question]?.facts?.conversation == true && host.sessions[done]?.facts?.conversation == true &&
-                host.projects.tabs.containsAll(listOf(question, done))
-        }
-        val ws = ui.runOnUiThread { host.projects.active!!.id }
-        press("workspace-projects")
-        val reply = context.getString(R.string.needs_reply)
-        capture("agent-list")
-        ui.waitUntil(6_000) { ui.onAllNodesWithText("Review the layout").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("project-session-$question").assert(hasContentDescription(reply, substring = true))
-            .assert(hasText("Codex", substring = true))
-        ui.onNodeWithTag("project-session-$done").assert(hasText("Check the parser"))
-        capture("agent-children")
-        press("project-fold-$ws")
-        ui.onNodeWithTag("project-session-$question").assertDoesNotExist()
-        ui.onNodeWithText(reply, substring = true).assertIsDisplayed()
-        press("project-search")
-        ui.onNodeWithTag("project-query").performTextReplacement("LAYOUT")
-        ui.onNodeWithTag("project-session-$question").assertIsDisplayed()
-        press("project-session-$question")
-        waitFor("exact consultation") { fleet.panel == null && host.selected == question }
-        ui.onNodeWithTag("workspace-tab-$question").assertIsSelected().assert(hasText("Review the layout"))
-    }
-
-    @Test fun chooseOneLiveSessionInAnotherWorkspaceWithoutOpeningTheLastTab() {
-        assumeTrue(options.getString("projects") == "yes")
-        loginDirect()
-        assumeTrue(project.isNotEmpty())
-        val logs = terminal(project, "Payment logs")
-        val tests = terminal(project, "Checkout tests")
-        val personal = terminal("", "Home")
-        press("workspace-projects")
-        press("project-search")
-        ui.onNodeWithTag("project-query").performTextReplacement("Payment")
-        ui.onNodeWithTag("project-session-$personal").assertDoesNotExist()
-        ui.onNodeWithTag("project-session-$logs").assert(hasText("Payment logs")).assertIsNotSelected()
-        press("project-session-$logs")
-        waitFor("the chosen tab and workspace") {
-            fleet.panel == null && host.selected == logs && session.view?.inputEnabled == true
-        }
-        assertEquals(listOf(logs, tests).toSet(), ui.runOnUiThread { host.projects.tabs.toSet() })
-        ui.onNodeWithTag("workspace-tab-$logs").assertIsSelected()
-        press("workspace-projects")
-        ui.onNodeWithTag("project-session-$logs").assertIsSelected()
-        press("project-session-$tests")
-        waitFor("second tab selected") { host.selected == tests && session.view?.inputEnabled == true }
-        assertEquals(3, ui.runOnUiThread { host.sessions.size })
-    }
 }

@@ -212,12 +212,15 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                 Box {
                     ShelfButton(S.Plus, t(R.string.key_more), Modifier.testTag("terminal-more"), enabled = target.enabled) { more = true }
                     DropdownMenu(more, { more = false }) {
-                        Choice(G.SquarePen, R.string.key_compose, "compose") { more = false; if (target.enabled) state.composing = Target(session) }
-                        Choice(G.Image, R.string.key_photo, "attach-photo") { more = false; if (target.enabled) state.attaching = Attaching(Target(session), true) }
-                        Choice(G.File, R.string.key_file, "attach-file") { more = false; if (target.enabled) state.attaching = Attaching(Target(session), false) }
+                        // The open menu holds the window's focus, so the keys' own check would refuse every choice:
+                        // the terminal only has to be the same one, still there.
+                        val here = Target(session)
+                        Choice(G.SquarePen, R.string.key_compose, "compose") { more = false; if (here.valid) state.composing = here }
+                        Choice(G.Image, R.string.key_photo, "attach-photo") { more = false; if (here.valid) state.attaching = Attaching(here, true) }
+                        Choice(G.File, R.string.key_file, "attach-file") { more = false; if (here.valid) state.attaching = Attaching(here, false) }
                         Choice(G.ClipboardPaste, R.string.paste, "terminal-paste") {
                             more = false
-                            session.view?.let { view -> if (target.enabled) state.paste(session, view.context.pasted()) }
+                            session.view?.let { view -> if (here.valid) state.paste(session, view.context.pasted()) }
                         }
                     }
                 }
