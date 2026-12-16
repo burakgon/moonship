@@ -159,7 +159,7 @@ impl Viewer {
                     folder: f.folder.clone(),
                     connection: f.connection.clone(),
                 });
-                prompt.type_in(&text);
+                prompt.type_in(&text, false);
                 let waker = view.waker();
                 prompt
                     .message

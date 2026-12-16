@@ -1475,7 +1475,7 @@ impl Viewer {
             Outcome::Draft(provider, text) => {
                 let mut prompt = Prompt::provider(changes.id, provider, &changes.folder);
                 prompt.review = Some(changes.origin());
-                prompt.type_in(&text);
+                prompt.type_in(&text, false);
                 let waker = view.waker();
                 prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
                 self.set_aside();
@@ -2135,9 +2135,13 @@ impl Viewer {
                 switcher.set_text(text);
                 view.request_frame();
             }
-            // Nor past the card that names a Terminal: it takes the first line.
-            Event::Text(text) | Event::Paste(text) if let Some(renaming) = &mut self.renaming => {
-                renaming.type_in(&text);
+            // Nor past the card that names a Terminal: it takes one line.
+            Event::Text(text) if let Some(renaming) = &mut self.renaming => {
+                renaming.type_in(&text, false);
+                view.request_frame();
+            }
+            Event::Paste(text) if let Some(renaming) = &mut self.renaming => {
+                renaming.type_in(&text, true);
                 view.request_frame();
             }
             Event::Text(text) | Event::Paste(text) if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
@@ -2191,8 +2195,14 @@ impl Viewer {
                 }
             }
             Event::Mouse(mouse) if let Some(card) = self.rename_card() => {
-                if mouse.kind == MouseKind::Down && !card.inside(mouse.x, mouse.y) {
+                if mouse.kind == MouseKind::Moved {
+                    native::set_pointer(if card.field().contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
+                } else if mouse.kind == MouseKind::Down && !card.inside(mouse.x, mouse.y) {
                     self.renaming = None;
+                    view.request_frame();
+                } else if let Some(renaming) = &mut self.renaming
+                    && renaming.edit(|name| name.mouse(&mut self.glyphs, card.text(), card.field(), &mouse))
+                {
                     view.request_frame();
                 }
             }
@@ -4172,11 +4182,8 @@ impl Viewer {
 
     /// A key pressed while the card that names a Terminal shows: return
     /// names it as the field says, unless nothing was changed; escape puts
-    /// the card away; delete and the arrows edit as in the find bar; what
-    /// keys type goes in the field.
+    /// the card away; every other key is the field's.
     fn rename_key(&mut self, view: View, key: &native::Key) {
-        const LEFT: u16 = 0x7b;
-        const RIGHT: u16 = 0x7c;
         if key.kind != Some(KeyKind::Down) {
             return;
         }
@@ -4184,7 +4191,7 @@ impl Viewer {
         if renaming.message.as_ref().is_some_and(|m| m.waiting.is_some()) { return; }
         let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         if key.composing {
-            renaming.type_in(&typed);
+            renaming.type_in(&typed, false);
             view.request_frame();
             return;
         }
@@ -4210,17 +4217,16 @@ impl Viewer {
                 if key.modifiers & modifiers::SHIFT != 0 { message.act(Compose::Separate); }
                 else { message.task = !message.task; }
             }
-            RETURN | ENTER if renaming.message.is_some() && key.modifiers & modifiers::SHIFT != 0 => renaming.type_in("\n"),
+            RETURN | ENTER if renaming.message.is_some() && key.modifiers & modifiers::SHIFT != 0 => renaming.type_in("\n", false),
             RETURN | ENTER if renaming.message.is_some() => {if !key.repeat {self.send_message()}},
             RETURN | ENTER => {
-                if let Some((id, name)) = self.renaming.take().and_then(|field| field.name()) {
+                if let Some((id, name)) = self.renaming.take().and_then(|field| field.given()) {
                     let _ = self.requests.send((Request::Rename { id, name }, None));
                 }
             }
-            DELETE => renaming.delete(key.modifiers & modifiers::OPTION != 0, key.modifiers & modifiers::COMMAND != 0),
-            LEFT | RIGHT => renaming.deselect(),
-            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => renaming.type_in(&typed),
-            _ => return,
+            _ => {
+                renaming.edit(|name| name.edit_key(view, key));
+            }
         }
         view.request_frame();
     }
@@ -4608,19 +4614,16 @@ impl Viewer {
             );
         }
         if let (Some(card), Some(renaming), Some(bar)) = (self.rename_card(), &self.renaming, &self.bar) {
-            let mut text = renaming.text.clone();
-            text.insert_str(renaming.cursor, &self.marked.0);
-            let selected = renaming.selected && self.marked.0.is_empty();
             let caret = if let Some(message) = &renaming.message {
                 let composer = composer::Card::new(self.size, self.glyphs.scale, message);
                 over.push(super::card::filled(super::sidebar::Rect { x:0, y:0, width:self.size.0 as i32, height:self.size.1 as i32 },
                     0., self.glyphs.scale, [0, 0, 0, if self.theme.is_dark() { 96 } else { 42 }]));
                 composer.draw(message, &renaming.draft, &self.theme, &mut self.glyphs, &mut over)
             } else {
-                let (_, room) = card.text_room();
-                let (text,width) = self.glyphs.tail(&text, Style::Heading, room.max(0) as usize);
-                card.marks(&self.theme, std::borrow::Cow::Owned(text), width, selected, bar.untitled(renaming.id), &mut over);
-                card.caret(width)
+                let name = renaming.name.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
+                let caret = card.cursor(&name);
+                card.marks(&self.theme, name, bar.untitled(renaming.id), &mut over);
+                caret
             };
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }

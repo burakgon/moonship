@@ -2794,6 +2794,7 @@ fn key(app: &mut AppWindow, kind: &str, code: u16, flags: usize, [characters, ba
 /// What keys that type nothing type, as AppKit has it.
 const UP: [&str; 3] = ["\u{f700}"; 3];
 const LEFT: [&str; 3] = ["\u{f702}"; 3];
+const RIGHT: [&str; 3] = ["\u{f703}"; 3];
 const ESCAPE: [&str; 3] = ["\x1b"; 3];
 const RETURN: [&str; 3] = ["\r"; 3];
 const NOTHING: [&str; 3] = [""; 3];
@@ -5345,7 +5346,7 @@ fn the_card_that_names_a_terminal_selects_and_copies_what_it_says_and_nothing_be
     assert_eq!(app.ask("copy"), "ok first");
     // With nothing selected, nothing is copied: neither what the card says
     // nor what is selected in the Terminal behind it.
-    key(&mut app, "down", 0x7b, 0, LEFT);
+    key(&mut app, "down", 0x7c, 0, RIGHT);
     assert_eq!(app.ask("commit  api"), "ok");
     rename_card_until(&mut app, Some(&says("first api")));
     assert_eq!(app.ask("copy"), "ok first");
@@ -5369,7 +5370,7 @@ fn the_card_that_names_a_terminal_selects_and_copies_what_it_says_and_nothing_be
     rename_card_until(&mut app, Some(&says("api selected")));
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
     assert_eq!(app.ask("select-all"), "ok");
-    rename_card_until(&mut app, Some(&says(" selected")));
+    rename_card_until(&mut app, Some(&says("")));
     assert_eq!(app.ask("copy"), "ok first api");
     // The card put away, Copy is the Terminal's again, and what was
     // selected there still is: the word, not all of it.

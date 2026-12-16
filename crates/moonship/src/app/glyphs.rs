@@ -390,6 +390,13 @@ impl Glyphs {
         self.whole(text, style).unwrap_or(0.0)
     }
 
+    /// How wide text that is being edited is, in pixels. It is measured
+    /// anew, as each key makes it another.
+    pub fn measured(&mut self, text: &str, style: Style) -> i32 {
+        let width = self.ui_font(style).and_then(|font| Some(font.line(text)?.bounds().0));
+        (width.unwrap_or(0.0) * self.scale).ceil() as i32
+    }
+
     /// The end of `text` that fits `room` pixels in one of the App's
     /// styles, after an ellipsis in place of the start that does not, and
     /// how wide that is, in pixels: what a field shows of text too long for

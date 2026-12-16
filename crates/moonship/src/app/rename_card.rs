@@ -11,6 +11,7 @@ use super::card;
 use super::glyphs::Style;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
+use super::text_field::{Place, Shown, TextField};
 use super::theme::Theme;
 
 /// Sizes, in points: the switcher's field, under a line that says what
@@ -26,8 +27,6 @@ mod size {
     pub const FIELD_BASE: f64 = 30.0;
     pub const PAD: f64 = 18.0;
     pub const CARET: (f64, f64) = (1.5, 19.0);
-    /// How far the selection reaches past the text on each side.
-    pub const SELECTION_PAD: f64 = 2.0;
 }
 
 /// What the line at the top says.
@@ -36,109 +35,80 @@ const CAPTION: &str = "Rename Terminal";
 use super::composer::FirstMessage;
 
 /// The text shared by rename and the first message. A Terminal name
-/// is single-line. Messages preserve newlines and have an insertion point.
+/// is single-line. Messages preserve newlines.
 #[derive(Debug)]
 pub struct Prompt {
     pub id: u32,
-    pub text: String,
-    pub selected: bool,
+    pub name: TextField,
     pub message: Option<FirstMessage>,
     pub draft: super::multiline::Editor,
     pub review: Option<super::changes::Origin>,
     pub source: Option<super::changes::Origin>,
-    pub cursor: usize,
     edited: bool,
 }
 
 impl Prompt {
     pub fn new(id: u32, name: String) -> Prompt {
-        Prompt { id, cursor: name.len(), text: name, selected: true, edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None, source: None }
+        Prompt { id, name: TextField::new(name, true), edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None, source: None }
     }
 
     pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
         let message = FirstMessage::new(provider, folder);
-        Self { message: Some(message), selected: false, ..Self::new(id, String::new()) }
+        Self { message: Some(message), ..Self::new(id, String::new()) }
     }
 
-    pub fn type_in(&mut self, typed: &str) {
-        if let Some(message) = &mut self.message {
-            if message.waiting.is_some() || message.filter(typed) { return; }
-            message.error.clear();
-            if !self.draft.insert(typed) {
-                message.error = "This text exceeds the 16 KB draft limit.".into();
-            }
+    pub fn type_in(&mut self, typed: &str, pasted: bool) {
+        let Some(message) = &mut self.message else {
+            self.edit(|name| name.insert(typed, pasted));
             return;
-        }
-        let line: String = typed.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
-        if line.is_empty() {
-            return;
-        }
-        self.edited = true;
-        if std::mem::take(&mut self.selected) {
-            self.text.clear();
-            self.cursor = 0;
-        }
-        self.text.insert_str(self.cursor, &line);
-        self.cursor += line.len();
-    }
-
-    /// Delete: what is selected, else the last character; with Option, the
-    /// last word; with Command, everything, as the find bar takes back.
-    pub fn delete(&mut self, option: bool, command: bool) {
-        self.edited = true;
-        if std::mem::take(&mut self.selected) {
-            self.text.clear();
-            self.cursor = 0;
-        } else {
-            let start = self.before(option, command);
-            self.text.drain(start..self.cursor);
-            self.cursor = start;
+        };
+        if message.waiting.is_some() || message.filter(typed) { return; }
+        message.error.clear();
+        if !self.draft.insert(typed) {
+            message.error = "This text exceeds the 16 KB draft limit.".into();
         }
     }
 
-    fn before(&self, word: bool, start: bool) -> usize {
-        let left = &self.text[..self.cursor];
-        if start { 0 }
-        else if word { left.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric).len() }
-        else { left.char_indices().next_back().map_or(0, |(i, _)| i) }
-    }
-
-    /// An arrow: nothing is selected any more, and the caret is at the end.
-    pub fn deselect(&mut self) {
-        self.selected = false;
-        self.edited = true;
+    /// Changes the name, or moves in it. Either is something done to it.
+    pub fn edit<T>(&mut self, change: impl FnOnce(&mut TextField) -> T) -> T {
+        let says = |name: &TextField| (name.value.clone(), name.cursor, name.anchor);
+        let before = says(&self.name);
+        let done = change(&mut self.name);
+        self.edited |= says(&self.name) != before;
+        done
     }
 
     /// Select All: all the field says is selected again.
     pub fn select_all(&mut self) {
         if self.message.is_some() {
             self.draft.select_all();
-            return;
+        } else {
+            self.name.select_all();
         }
-        self.selected = true;
     }
 
-    /// What Copy copies: all the field says, while all of it is selected.
+    /// What Copy copies: what is selected.
     pub fn copied(&self) -> Option<&str> {
-        if self.message.is_some() {return self.draft.field.selected_text();}
-        (self.selected && !self.text.is_empty()).then_some(self.text.as_str())
+        if self.message.is_some() { self.draft.field.selected_text() } else { self.name.selected_text() }
     }
 
     /// The name return gives, and the Terminal it is given to: what the
     /// field says, unless nothing was done to what the card opened with.
     /// That changes nothing, so that a title stays its program's to change.
-    pub fn name(&self) -> Option<(u32, String)> {
-        self.edited.then(|| (self.id, self.text.clone()))
+    pub fn given(&self) -> Option<(u32, String)> {
+        self.edited.then(|| (self.id, self.name.value.clone()))
     }
 
     pub fn describe(&self, panel: Rect) -> String {
-        let selected = if self.selected || self.draft.field.selection().is_some() { " selected" } else { "" };
-        let text = if self.message.is_some() { &self.draft.field.value } else { &self.text };
+        let name = self.message.is_none();
+        let field = if name { &self.name } else { &self.draft.field };
+        let selected = if if name { field.all_selected() } else { field.selection().is_some() } { " selected" } else { "" };
+        let place = if name && selected.is_empty() { field.describe() } else { String::new() };
         let (action, reason) = match &self.message {
             None => ("rename", String::new()),
             Some(m) => (if m.task { "assign" } else { "ask" }, format!(" {}", m.error)),
         };
-        format!("{action} card {panel} terminal {} text {}{selected}{reason}\n", self.id, text.replace('\n', "↵"))
+        format!("{action} card {panel} terminal {}{place} text {}{selected}{reason}\n", self.id, field.value.replace('\n', "↵"))
     }
 }
 
@@ -168,17 +138,26 @@ impl Card {
         self.card.contains(x, y)
     }
 
-    /// Where the field's text starts, and the room it has.
-    pub fn text_room(&self) -> (i32, i32) {
-        let pad = self.px(size::PAD);
-        (self.field.x + pad, (self.field.width - 2 * pad).max(0))
+    /// The field, to be clicked in.
+    pub fn field(&self) -> Rect {
+        self.field
     }
 
-    /// The caret, after text `width` pixels wide.
-    pub fn caret(&self, width: i32) -> Rect {
-        let (x, room) = self.text_room();
-        let (caret_width, height) = (self.px(size::CARET.0).max(1), self.px(size::CARET.1));
-        Rect { x: x + width.min(room), y: self.field.y + (self.field.height - height) / 2, width: caret_width, height }
+    /// Where the field's text is.
+    pub fn text(&self) -> Place {
+        let pad = self.px(size::PAD);
+        Place { x: self.field.x + pad, room: (self.field.width - 2 * pad).max(0), style: Style::Heading }
+    }
+
+    /// The caret at the start of the text.
+    fn caret(&self) -> Rect {
+        let (width, height) = (self.px(size::CARET.0).max(1), self.px(size::CARET.1));
+        Rect { x: self.text().x, y: self.field.y + (self.field.height - height) / 2, width, height }
+    }
+
+    /// Where input methods put their candidates: by the caret.
+    pub fn cursor(&self, name: &Shown) -> Rect {
+        Rect { x: self.caret().x + name.caret, ..self.caret() }
     }
 
     /// The card, a line: where it is, the Terminal it names, what the field
@@ -187,36 +166,24 @@ impl Card {
         renaming.describe(self.card)
     }
 
-    /// What the card draws: what it is for; the field, with `text` `width`
-    /// pixels wide, behind it the selection while it is all selected, else
-    /// the caret after it; with nothing in the field, `title`, the name an
-    /// empty one gives back, faint.
-    pub fn marks<'a>(&self, theme: &Theme, text: Cow<'a, str>, width: i32, selected: bool, title: Cow<'a, str>, marks: &mut Vec<Mark<'a>>) {
+    /// What the card draws: what it is for; the field, with what it shows
+    /// of the `name`, behind it what is selected, else the caret; with
+    /// nothing in the field, `title`, the name an empty one gives back,
+    /// faint.
+    pub fn marks<'a>(&self, theme: &Theme, name: Shown, title: Cow<'a, str>, marks: &mut Vec<Mark<'a>>) {
         let chrome = &theme.chrome;
         card::frame(self.card, self.scale, theme, marks);
-        let (x, room) = self.text_room();
+        let Place { x, room, style } = self.text();
+        let width = room.max(0) as u16;
         let caption_base = self.card.y + self.px(size::CAPTION_BASE);
-        marks.push(Mark::Label { text: Cow::Borrowed(CAPTION), style: Style::Note, x, y: caption_base, width: room.max(0) as u16, align: Align::Start, color: chrome.secondary });
+        marks.push(Mark::Label { text: Cow::Borrowed(CAPTION), style: Style::Note, x, y: caption_base, width, align: Align::Start, color: chrome.secondary });
         let rule = self.px(0.5).max(1);
         marks.push(card::filled(Rect { x: self.card.x, y: self.field.y, width: self.card.width, height: rule }, 0.0, self.scale, chrome.rule));
         let base = self.field.y + self.px(size::FIELD_BASE);
-        let label = |text, color| Mark::Label { text, style: Style::Heading, x, y: base, width: room.max(0) as u16, align: Align::Start, color };
-        let (caret, empty) = (self.caret(width), text.is_empty());
-        if empty {
-            marks.push(label(title, chrome.secondary));
-        } else {
-            if selected {
-                let pad = self.px(size::SELECTION_PAD);
-                let [r, g, b] = theme.selection;
-                let behind = Rect { x: x - pad, y: caret.y, width: width.min(room) + 2 * pad, height: caret.height };
-                marks.push(card::filled(behind, 3.0, self.scale, [r, g, b, 0xff]));
-            }
-            marks.push(label(text, chrome.label));
-        }
-        if !selected || empty {
-            let [r, g, b] = theme.cursor;
-            marks.push(card::filled(caret, 0.0, self.scale, [r, g, b, 0xff]));
-        }
+        name.behind(self.caret(), self.scale, theme, marks);
+        let (text, color) = if name.text.is_empty() { (title, chrome.secondary) } else { (Cow::Owned(name.text.clone()), chrome.label) };
+        marks.push(Mark::Label { text, style, x, y: base, width, align: Align::Start, color });
+        name.caret(self.caret(), self.scale, theme, marks);
     }
 }
 
@@ -227,56 +194,24 @@ mod tests {
     #[test]
     fn an_agent_message_keeps_all_the_lines_of_a_paste() {
         let mut field = Prompt::provider(1, crate::directory::Provider { agent: "codex".into(), model: String::new() }, "/project");
-        field.type_in("Change these files\r\nLeave this one alone.");
+        field.type_in("Change these files\r\nLeave this one alone.", true);
         assert_eq!(field.draft.field.value, "Change these files\nLeave this one alone.");
     }
 
     #[test]
-    fn what_is_typed_first_replaces_the_name_and_then_goes_at_the_end() {
+    fn what_is_typed_first_replaces_the_name_and_then_goes_at_the_cursor() {
         let mut renaming = Prompt::new(3, "zsh".into());
-        renaming.type_in("ap");
-        renaming.type_in("i\nsecond line");
-        assert_eq!((renaming.text.as_str(), renaming.selected), ("api", false));
+        renaming.type_in("ai", false);
+        renaming.edit(|name| name.move_left(false, false, false));
+        renaming.type_in("p\nsecond line", false);
+        assert_eq!((renaming.name.value.as_str(), renaming.copied()), ("api", None));
     }
 
     #[test]
-    fn delete_takes_the_selection_else_a_character_a_word_or_everything() {
-        let mut renaming = Prompt::new(3, "web server".into());
-        renaming.delete(false, false);
-        assert_eq!(renaming.text, "");
-        renaming.type_in("web server");
-        renaming.delete(false, false);
-        assert_eq!(renaming.text, "web serve");
-        renaming.delete(true, false);
-        assert_eq!(renaming.text, "web ");
-        renaming.delete(false, true);
-        assert_eq!(renaming.text, "");
-    }
-
-    #[test]
-    fn an_arrow_keeps_the_name_and_types_after_it() {
-        let mut renaming = Prompt::new(3, "api".into());
-        renaming.deselect();
-        renaming.type_in(" logs");
-        assert_eq!(renaming.text, "api logs");
-    }
-
-    #[test]
-    fn select_all_selects_what_the_field_says_again_and_copy_copies_it_only_then() {
+    fn a_pasted_name_is_its_first_line_that_says_anything() {
         let mut renaming = Prompt::new(3, "zsh".into());
-        assert_eq!(renaming.copied(), Some("zsh"));
-        renaming.deselect();
-        assert_eq!(renaming.copied(), None);
-        renaming.type_in(" logs");
-        renaming.select_all();
-        assert_eq!((renaming.selected, renaming.copied()), (true, Some("zsh logs")));
-        // What is typed replaces it, as when the card opened.
-        renaming.type_in("api");
-        assert_eq!((renaming.text.as_str(), renaming.selected, renaming.copied()), ("api", false, None));
-        // All of nothing is nothing to copy.
-        renaming.delete(false, true);
-        renaming.select_all();
-        assert_eq!((renaming.selected, renaming.copied()), (true, None));
+        renaming.type_in("\n  web\tserver  \nlogs", true);
+        assert_eq!(renaming.name.value, "web server");
     }
 
     #[test]
@@ -284,35 +219,28 @@ mod tests {
         let opened = || Prompt::new(3, "zsh".into());
         // Nothing done, nothing to change; and Select All does nothing to
         // what is all selected already.
-        assert_eq!(opened().name(), None);
+        assert_eq!(opened().given(), None);
         let mut renaming = opened();
         renaming.select_all();
-        assert_eq!(renaming.name(), None);
+        assert_eq!((renaming.copied(), renaming.given()), (Some("zsh"), None));
         // Typed, taken back or kept by an arrow, it is the name, selected
         // again or not.
         let mut renaming = opened();
-        renaming.type_in("api");
-        assert_eq!(renaming.name(), Some((3, "api".to_owned())));
+        renaming.type_in("api", false);
+        assert_eq!(renaming.given(), Some((3, "api".to_owned())));
         renaming.select_all();
-        assert_eq!(renaming.name(), Some((3, "api".to_owned())));
+        assert_eq!(renaming.given(), Some((3, "api".to_owned())));
         let mut renaming = opened();
-        renaming.delete(false, false);
+        renaming.edit(|name| name.backspace(false, false));
         renaming.select_all();
-        assert_eq!(renaming.name(), Some((3, String::new())));
+        assert_eq!((renaming.copied(), renaming.given()), (None, Some((3, String::new()))));
         let mut renaming = opened();
-        renaming.deselect();
+        renaming.edit(|name| name.move_right(false, false, false));
         renaming.select_all();
-        assert_eq!(renaming.name(), Some((3, "zsh".to_owned())));
+        assert_eq!(renaming.given(), Some((3, "zsh".to_owned())));
         // Nothing typed is nothing done.
         let mut renaming = opened();
-        renaming.type_in("\u{1b}");
-        assert_eq!(renaming.name(), None);
-    }
-
-    #[test]
-    fn control_characters_are_never_typed() {
-        let mut renaming = Prompt::new(3, String::new());
-        renaming.type_in("a\tb\u{1b}c");
-        assert_eq!(renaming.text, "abc");
+        renaming.type_in("\u{1b}", false);
+        assert_eq!(renaming.given(), None);
     }
 }

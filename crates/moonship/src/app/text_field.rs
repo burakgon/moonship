@@ -95,7 +95,7 @@ impl TextField {
         } else if word {
             prev_word_boundary(&self.value, self.cursor)
         } else {
-            prev_char_boundary(&self.value, self.cursor)
+            prev_cluster(&self.value, self.cursor)
         };
         self.value.replace_range(target..self.cursor, "");
         self.cursor = target;
@@ -115,7 +115,7 @@ impl TextField {
         } else if word {
             next_word_boundary(&self.value, self.cursor)
         } else {
-            next_char_boundary(&self.value, self.cursor)
+            next_cluster(&self.value, self.cursor)
         };
         self.value.replace_range(self.cursor..target, "");
         self.anchor = self.cursor;
@@ -137,7 +137,7 @@ impl TextField {
         } else if word {
             prev_word_boundary(&self.value, self.cursor)
         } else {
-            prev_char_boundary(&self.value, self.cursor)
+            prev_cluster(&self.value, self.cursor)
         };
         self.set_cursor(next, extend);
     }
@@ -157,7 +157,7 @@ impl TextField {
         } else if word {
             next_word_boundary(&self.value, self.cursor)
         } else {
-            next_char_boundary(&self.value, self.cursor)
+            next_cluster(&self.value, self.cursor)
         };
         self.set_cursor(next, extend);
     }
@@ -246,6 +246,16 @@ fn next_char_boundary(s: &str, idx: usize) -> usize {
     idx + s[idx..].chars().next().map_or(0, char::len_utf8)
 }
 
+/// Where what a person calls the character before `idx` starts: an emoji
+/// joined of several is one.
+fn prev_cluster(s: &str, idx: usize) -> usize {
+    vt::graphemes(&s[..idx]).last().map_or(0, |cluster| idx - cluster.len())
+}
+
+fn next_cluster(s: &str, idx: usize) -> usize {
+    idx + vt::graphemes(&s[idx..]).next().map_or(0, str::len)
+}
+
 fn prev_word_boundary(s: &str, idx: usize) -> usize {
     let mut pos = clamp_char_boundary(s, idx);
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
@@ -287,8 +297,8 @@ fn next_word_boundary(s: &str, idx: usize) -> usize {
 }
 
 use super::{
-    card::{Paint, tint},
-    glyphs::Style,
+    card::{Paint, filled, tint},
+    glyphs::{Glyphs, Style},
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -490,5 +500,262 @@ impl TextField {
             2 => self.select_word_at(i),
             _ => self.set_cursor(i, extend),
         }
+    }
+}
+
+/// How far what is selected reaches past the two ends of a text, in points.
+const SELECTION_PAD: f64 = 2.0;
+
+/// What a field shows of its text while it is typed in: the part around the
+/// cursor that fits, and where in it the caret and what is selected are, in
+/// pixels from its start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shown {
+    pub text: String,
+    pub caret: i32,
+    pub selected: Option<(i32, i32)>,
+}
+
+impl Shown {
+    /// Draws what is selected, to be behind the text, in a field whose
+    /// `caret` is this at the start of its text.
+    pub(super) fn behind(&self, caret: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let Some((start, end)) = self.selected else { return };
+        let [r, g, b] = theme.selection;
+        let behind = Rect { x: caret.x + start, width: end - start, ..caret };
+        marks.push(filled(behind, 3.0, scale, [r, g, b, 0xff]));
+    }
+
+    /// Draws the caret, while nothing is selected.
+    pub(super) fn caret(&self, caret: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        if self.selected.is_none() {
+            let [r, g, b] = theme.cursor;
+            marks.push(filled(Rect { x: caret.x + self.caret, ..caret }, 0.0, scale, [r, g, b, 0xff]));
+        }
+    }
+}
+
+/// Where a field's text is in the window: from `x` on, in `room` pixels, in
+/// one of the App's styles.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    pub x: i32,
+    pub room: i32,
+    pub style: Style,
+}
+
+impl TextField {
+    /// What it shows at `place`, with what an input method composes at the
+    /// cursor, and how many characters of that are before its own cursor.
+    pub(super) fn shown(&self, glyphs: &mut Glyphs, place: Place, (composing, before): (&str, usize)) -> Shown {
+        let mut text = self.value.clone();
+        text.insert_str(self.cursor, composing);
+        let cursor = self.cursor + composing.chars().take(before).map(char::len_utf8).sum::<usize>();
+        let start = first_shown(glyphs, place, &text, cursor);
+        let to = |end: usize| part(&text, start, end.max(start));
+        let (pad, half) = ((SELECTION_PAD * glyphs.scale).round() as i32, (0.5 * glyphs.scale).round() as i32);
+        let mut x = |end: usize| glyphs.measured(&to(end), place.style).min(place.room);
+        let selected = self.selection().filter(|_| composing.is_empty());
+        Shown {
+            // Between two letters, not on the one after it.
+            caret: x(cursor) - if (1..text.len()).contains(&cursor) { half } else { 0 },
+            selected: selected.map(|(a, b)| {
+                let from = if a <= start { 0 } else { x(a) };
+                (from - if a == 0 { pad } else { 0 }, x(b) + if b == text.len() { pad } else { 0 })
+            }),
+            text: to(text.len()),
+        }
+    }
+
+    /// Takes the mouse at `place` in a `field` of the window. Whether the
+    /// field changed.
+    pub(super) fn mouse(&mut self, glyphs: &mut Glyphs, place: Place, field: Rect, mouse: &desktop::window::Mouse) -> bool {
+        use desktop::window::{MouseKind, modifiers::SHIFT};
+        let extend = match mouse.kind {
+            MouseKind::Down if mouse.button == 0 && field.contains(mouse.x, mouse.y) => {
+                self.dragging = true;
+                mouse.modifiers & SHIFT != 0
+            }
+            MouseKind::Dragged if self.dragging => true,
+            MouseKind::Up => {
+                self.dragging = false;
+                return false;
+            }
+            _ => return false,
+        };
+        let start = first_shown(glyphs, place, &self.value, self.cursor);
+        let mut edges = vec![start];
+        for cluster in vt::graphemes(&self.value[start..]) {
+            edges.push(edges.last().unwrap() + cluster.len());
+        }
+        let mut x = |edge: usize| f64::from(glyphs.measured(&part(&self.value, start, edge), place.style));
+        let at = mouse.x - f64::from(place.x);
+        let right = edges.partition_point(|&edge| x(edge) < at).min(edges.len() - 1);
+        let left = right.saturating_sub(1);
+        let nearest = if x(edges[right]) - at < at - x(edges[left]) { right } else { left };
+        match mouse.clicks {
+            _ if mouse.kind == MouseKind::Dragged => self.set_cursor(edges[nearest], true),
+            3.. => self.select_all(),
+            2 => self.select_word_at(edges[nearest]),
+            _ => self.set_cursor(edges[nearest], extend),
+        }
+        true
+    }
+
+    /// How tests read the cursor and the selection, where the cursor is not
+    /// simply after the text.
+    pub(super) fn describe(&self) -> String {
+        match self.selection() {
+            Some((start, end)) => format!(" selected@{start}-{end}"),
+            None if self.cursor < self.value.len() => format!(" caret@{}", self.cursor),
+            None => String::new(),
+        }
+    }
+
+    pub(super) fn all_selected(&self) -> bool {
+        self.selection() == Some((0, self.value.len()))
+    }
+}
+
+/// `text` from `start`, where an ellipsis stands for what is before it, to
+/// `end`.
+fn part(text: &str, start: usize, end: usize) -> String {
+    let before = if start > 0 { "\u{2026}" } else { "" };
+    format!("{before}{}", &text[start..end])
+}
+
+/// Where a field begins to show `text`: at its start, or as far on as keeps
+/// the cursor in the room, before the ellipsis that cuts what follows.
+fn first_shown(glyphs: &mut Glyphs, place: Place, text: &str, cursor: usize) -> usize {
+    let Place { room, style, .. } = place;
+    let ellipsis = glyphs.measured("\u{2026}", style);
+    let mut fits = |start: usize| {
+        glyphs.measured(&part(text, start, text.len()), style) <= room
+            || glyphs.measured(&part(text, start, cursor), style) <= room - ellipsis
+    };
+    if fits(0) {
+        return 0;
+    }
+    let mut starts = vec![0];
+    for cluster in vt::graphemes(&text[..cursor]) {
+        starts.push(starts.last().unwrap() + cluster.len());
+    }
+    let at = starts[1..].partition_point(|&start| !fits(start));
+    starts.get(at + 1).copied().unwrap_or(cursor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop::window::{Mouse, MouseKind};
+
+    fn glyphs() -> Glyphs {
+        Glyphs::new(desktop::font::Font::monospaced(13.).unwrap(), 2.)
+    }
+
+    const LONG: &str = "/opt/homebrew/bin/çalıştır new-session 👩🏽‍💻 -A -s main --folder ~/Developer";
+
+    fn place(room: i32) -> Place {
+        Place { x: 40, room, style: Style::Heading }
+    }
+
+    #[test]
+    fn a_field_shows_the_part_of_its_text_around_the_cursor() {
+        let mut glyphs = glyphs();
+        let whole = glyphs.measured(LONG, Style::Heading);
+        let ellipsis = glyphs.measured("…", Style::Heading);
+        let mut field = TextField::new(LONG.into(), false);
+        // All of it where it fits, and its end, as a label cut at its
+        // start, where the cursor is after it.
+        let all = field.shown(&mut glyphs, place(whole), ("", 0));
+        assert_eq!((all.text.as_str(), all.caret, all.selected), (LONG, whole, None));
+        for room in [whole - 1, whole / 2, whole / 5] {
+            let end = field.shown(&mut glyphs, place(room), ("", 0));
+            assert_eq!((end.text, end.caret), glyphs.tail(LONG, Style::Heading, room as usize));
+        }
+        // Wherever the cursor goes, what is before it shows, and it is never
+        // under the ellipsis that cuts what follows.
+        let room = whole / 4;
+        let mut at = 0;
+        for cluster in vt::graphemes(LONG) {
+            at += cluster.len();
+            field.set_cursor(at, false);
+            let shown = field.shown(&mut glyphs, place(room), ("", 0));
+            let cut = glyphs.measured(&shown.text, Style::Heading) > room;
+            assert!(shown.caret > 0 && shown.caret <= room - if cut { ellipsis } else { 0 }, "{at}: {shown:?}");
+            assert!(shown.text.contains(cluster), "{at}: {shown:?}");
+        }
+        // What is selected reaches from edge to edge of what shows.
+        field.set_cursor(0, false);
+        field.set_cursor(LONG.len(), true);
+        let shown = field.shown(&mut glyphs, place(room), ("", 0));
+        assert_eq!(shown.selected, Some((-4, shown.caret + 4)));
+        field.set_cursor(LONG.len(), false);
+        field.set_cursor(0, true);
+        let shown = field.shown(&mut glyphs, place(room), ("", 0));
+        assert_eq!((shown.text.as_str(), shown.selected), (LONG, Some((-4, room + 4))));
+        // Inside the text it ends where the next letter begins.
+        field.set_cursor("/opt".len(), false);
+        field.set_cursor("/opt/home".len(), true);
+        let shown = field.shown(&mut glyphs, place(whole), ("", 0));
+        assert_eq!(shown.selected, Some((glyphs.measured("/opt", Style::Heading), glyphs.measured("/opt/home", Style::Heading))));
+    }
+
+    #[test]
+    fn a_joined_emoji_is_one_character_to_move_over_and_to_delete() {
+        let text = "a👩🏽‍💻e\u{301}b";
+        let mut field = TextField::new(text.into(), false);
+        for at in ["a👩🏽‍💻e\u{301}".len(), "a👩🏽‍💻".len(), 1, 0] {
+            field.move_left(false, false, false);
+            assert_eq!(field.cursor, at);
+        }
+        for at in [1, "a👩🏽‍💻".len()] {
+            field.move_right(false, false, false);
+            assert_eq!(field.cursor, at);
+        }
+        field.delete_forward(false, false);
+        assert_eq!(field.value, "a👩🏽‍💻b");
+        field.backspace(false, false);
+        assert_eq!((field.value.as_str(), field.cursor), ("ab", 1));
+    }
+
+    #[test]
+    fn what_an_input_method_composes_is_at_the_cursor() {
+        let mut glyphs = glyphs();
+        let mut field = TextField::new("web server".into(), false);
+        field.set_cursor(3, false);
+        let shown = field.shown(&mut glyphs, place(2000), ("にほ", 1));
+        assert_eq!((shown.text.as_str(), shown.selected), ("webにほ server", None));
+        assert_eq!(shown.caret, glyphs.measured("webに", Style::Heading) - 1);
+    }
+
+    #[test]
+    fn the_mouse_puts_the_cursor_where_the_text_shows_it() {
+        let mut glyphs = glyphs();
+        let field_at = Rect { x: 30, y: 10, width: 500, height: 60 };
+        let mouse = |kind, x: i32, clicks| Mouse { kind, button: 0, x: f64::from(x), y: 30., modifiers: 0, clicks };
+        let text = "web 👩🏽‍💻 server";
+        let mut field = TextField::new(text.into(), true);
+        let mut at = 0;
+        for cluster in std::iter::once("").chain(vt::graphemes(text)) {
+            at += cluster.len();
+            let x = 40 + glyphs.measured(&text[..at], Style::Heading);
+            assert!(field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Down, x, 1)));
+            assert_eq!((field.cursor, field.selection()), (at, None));
+        }
+        // Two clicks take a word, three all of it, and a drag what it goes
+        // over, also outside the field.
+        assert!(field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Down, 60, 2)));
+        assert_eq!(field.selected_text(), Some("web"));
+        assert!(field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Down, 60, 3)));
+        assert_eq!(field.selected_text(), Some(text));
+        assert!(field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Down, 41, 1)));
+        assert!(field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Dragged, 900, 1)));
+        assert_eq!(field.selected_text(), Some(text));
+        assert!(!field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Up, 900, 1)));
+        // Let go of, or pressed elsewhere, it follows the pointer no more.
+        assert!(!field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Dragged, 41, 1)));
+        assert!(!field.mouse(&mut glyphs, place(400), field_at, &mouse(MouseKind::Down, 4, 1)));
+        assert_eq!(field.selected_text(), Some(text));
     }
 }

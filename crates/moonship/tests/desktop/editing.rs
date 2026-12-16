@@ -42,6 +42,26 @@ fn copied(app: &mut App) -> String {
     said.strip_prefix("ok ").unwrap_or("").trim_end_matches('\n').to_string()
 }
 
+/// What a field of a card says, with the cursor as | or what is selected in
+/// [], from the card's line in the scene.
+fn said_in(scene: &str, card: &str) -> String {
+    let line = scene.lines().find(|line| line.starts_with(card)).unwrap();
+    let (place, text) = line.split_once(" text ").unwrap();
+    let mut text = text.to_string();
+    if let Some((_, span)) = place.split_once(" selected@") {
+        let (start, end) = span.split_once('-').unwrap();
+        text.insert(end.parse().unwrap(), ']');
+        text.insert(start.parse().unwrap(), '[');
+    } else if let Some((_, at)) = place.split_once(" caret@") {
+        text.insert(at.parse().unwrap(), '|');
+    } else if let Some(all) = text.strip_suffix(" selected") {
+        text = format!("[{all}]");
+    } else {
+        text.push('|');
+    }
+    text
+}
+
 /// Writes `lines`, then puts the cursor `at` characters into the last but
 /// one of them, or into the only one, with the plainest keys there are.
 fn write(app: &mut App, lines: &[&str], at: usize) {
@@ -223,6 +243,25 @@ fn a_field_answers_the_keys_text_has_everywhere() {
     let mut app = start(&host);
     app.ask("command 8");
     check(&mut app, "finding in a file", &["alpha beta gamma"], "alpha be".len(), FIELD);
+}
+
+/// A window with nothing in front of its Terminal.
+fn start_bare(host: &Client) -> App {
+    let mut app = start(host);
+    app.ask("command 7");
+    until(|| !app.scene().contains("files-lines "));
+    app
+}
+
+const LINE_OF_TEXT: [&str; 1] = ["alpha beta gamma"];
+
+#[test]
+fn a_terminals_new_name_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 44");
+    until(|| app.scene().contains("rename card "));
+    check(&mut app, "renaming", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
 /// Selects to the start of a line of text, with a key that only text has:
@@ -513,4 +552,41 @@ fn three_clicks_select_a_paragraph_of_a_message() {
         app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
     }
     assert_eq!(copied(&mut app), TEXT[0]);
+}
+
+/// Clicks in the field of a card whose line in the scene starts with `card`,
+/// `at` pixels right of its left edge and `down` from its top.
+fn click_in(app: &mut App, card: &str, (at, down): (i32, i32), clicks: usize) {
+    let [x, y, ..] = rect_of(&app.scene(), card);
+    for click in 1..=clicks {
+        for kind in ["down", "up"] {
+            app.ask(&format!("mouse {kind} 0 {} {} {click}", x + at, y + down));
+        }
+    }
+}
+
+#[test]
+fn a_name_is_clicked_and_dragged_in() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 44");
+    until(|| app.scene().contains("rename card "));
+    app.ask("select-all");
+    app.ask("commit alpha beta gamma");
+    // Far right of the text is its end, and its first letters its start.
+    let field = 120;
+    click_in(&mut app, "rename card ", (36, field), 1);
+    assert_eq!(said_in(&app.scene(), "rename card "), "|alpha beta gamma");
+    click_in(&mut app, "rename card ", (900, field), 1);
+    assert_eq!(said_in(&app.scene(), "rename card "), "alpha beta gamma|");
+    click_in(&mut app, "rename card ", (60, field), 2);
+    assert_eq!(said_in(&app.scene(), "rename card "), "[alpha] beta gamma");
+    let [x, y, ..] = rect_of(&app.scene(), "rename card ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 36, y + field));
+    app.ask(&format!("mouse drag 0 {} {} 1", x + 900, y + 400));
+    app.ask(&format!("mouse up 0 {} {} 1", x + 900, y + 400));
+    assert_eq!(said_in(&app.scene(), "rename card "), "[alpha beta gamma]");
+    // A click beside the card puts it away; the drag that ended there did not.
+    app.ask("click 4 600");
+    until(|| !app.scene().contains("rename card "));
 }
