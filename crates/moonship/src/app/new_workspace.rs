@@ -239,7 +239,7 @@ impl NewWorkspace {
     /// Whether the agent chosen can be a chat here: only then is its form
     /// a chip.
     fn can_chat(&self) -> bool {
-        !self.agent.is_empty() && self.chat_agents.iter().any(|a| *a == self.agent)
+        !self.agent.is_empty() && self.chat_agents.contains(&self.agent)
     }
 
     /// The chips, in their order.
