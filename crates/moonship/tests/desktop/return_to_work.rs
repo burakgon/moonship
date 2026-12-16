@@ -523,10 +523,11 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     until(|| app.scene().contains("file-line 300 ") && !app.scene().contains("file-line 1 "));
     app.ask("command 15"); // Scroll to Top
     until(|| app.scene().contains("file-line 1 ") && !app.scene().contains("file-line 300 "));
-    // Shift and the key for a word, with the arrow to the right. An arrow
-    // is a function key with a character of its own on a Mac.
-    let word = if cfg!(target_os = "linux") { 1 << 18 } else { 1 << 19 };
-    app.ask(&format!("key down 7c {:x} ef9c83 ef9c83 ef9c83", word | 1 << 17 | 1 << 21 | 1 << 23));
+    // Shift and the arrow to the right, a function key with a character of
+    // its own on a Mac.
+    for _ in 0.."line1".len() {
+        app.ask(&format!("key down 7c {:x} ef9c83 ef9c83 ef9c83", 1 << 17 | 1 << 21 | 1 << 23));
+    }
     assert_eq!(app.ask("copy").trim(), "ok line1");
     app.ask("command 43"); // Use Selection for Find
     app.ask("command 21"); // Select All, in the field now
