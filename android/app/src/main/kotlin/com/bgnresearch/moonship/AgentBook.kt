@@ -151,8 +151,6 @@ internal class AgentBook(private val host: Computer) {
     private val lock = Mutex()
     private val drafts = mutableMapOf<Int, AgentDraft>()
     val models = mutableMapOf<String, ModelPick>()
-    val replies = mutableStateMapOf<MailKey, MailDraft>()
-    val changing = mutableStateSetOf<MailKey>()
     var previews by mutableStateOf<List<Turn>>(emptyList())
         private set
     private var connection by mutableLongStateOf(-1L)
@@ -205,8 +203,6 @@ internal class AgentBook(private val host: Computer) {
 
     fun clear() {
         drafts.clear()
-        replies.clear()
-        changing.clear()
         models.clear()
         previews = emptyList()
         latest.clear()

@@ -74,6 +74,11 @@ print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":
 '
     ;;
   "") mode="${MOONSHIP_MODE:-ask}" ;;
+  --|--prompt=*|--prompt-interactive=*)
+    # A workspace started with a task: say so without echoing the task, then wait like an agent.
+    printf 'Working on the task\n'
+    exec /bin/sh -i
+    ;;
   *) exit 76 ;;
 esac
 input=$(cat)

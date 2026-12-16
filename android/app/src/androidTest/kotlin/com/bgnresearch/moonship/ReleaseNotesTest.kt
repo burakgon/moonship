@@ -32,21 +32,18 @@ internal class ReleaseNotesTest : EmulatorClient() {
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
-        ui.onNodeWithTag("release-return").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("release-preview").performScrollTo().assertIsDisplayed()
+        for (name in listOf("list", "start", "ship", "preview", "host")) {
+            ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
+        }
         ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
             .assertTextContains("0.15.8-dev (6)", substring = true)
         ui.onNodeWithTag("release-paste").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("0.15.6-dev (5)", substring = true).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("0.15.5-dev (4)", substring = true).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("release-since").performScrollTo().assertTextContains("0.14.0", substring = true)
-        for (name in listOf("projects", "tasks", "bots", "host")) {
-            ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
-        }
-        capture("release-projects")
         ui.onNodeWithTag("earlier-release").performScrollTo().assertIsDisplayed()
             .assertTextContains("0.15.2-dev (3)", substring = true)
-        ui.onNodeWithTag("release-workspace").performScrollTo().assertIsDisplayed()
+        // Nothing names what left in 0.17.
+        for (gone in listOf("Board", "Bots", "Tasks")) ui.onNodeWithText(gone, substring = true).assertDoesNotExist()
         capture("previous-release")
     }
 
@@ -143,12 +140,16 @@ internal class ReleaseNotesTest : EmulatorClient() {
 
     @Test fun onlyOpeningTheNotesClearsTheSettingsShortcut() {
         settings()
-        val shortcut = ui.onNodeWithTag("release-unread")
+        // Unread notes put a mark on What's New in About.
+        val shortcut = ui.onNodeWithTag("release-unread", useUnmergedTree = true)
+        ui.onNodeWithTag("settings-release").performScrollTo()
         shortcut.assertIsDisplayed()
         capture("release-unread")
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         settings()
-        shortcut.assertIsDisplayed().performClick()
+        ui.onNodeWithTag("settings-release").performScrollTo()
+        shortcut.assertIsDisplayed()
+        ui.onNodeWithTag("settings-release").performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
         ui.activityRule.scenario.recreate()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
@@ -156,24 +157,6 @@ internal class ReleaseNotesTest : EmulatorClient() {
         shortcut.assertDoesNotExist()
         ui.onNodeWithTag("settings-release").performScrollTo().assertIsDisplayed()
         capture("release-about")
-    }
-
-    /** Start a new process on the profile from onlyOpeningTheNotesClearsTheSettingsShortcut. */
-    @Test fun aReadReleaseRemainsSearchableAfterRestart() {
-        assumeTrue(options.getString("read") == "yes")
-        settings()
-        ui.onNodeWithTag("release-unread").assertDoesNotExist()
-        val term = if (context.resources.configuration.locales[0].language == "tr") "sürüm" else "version"
-        val query = ui.onNode(hasSetTextAction())
-        query.performTextReplacement(term)
-        ui.onNodeWithTag("settings-release").assertIsDisplayed().performClick()
-        ui.onNodeWithTag("release-github").performScrollTo().assertIsDisplayed()
-        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        query.assertTextContains(term)
-        capture("release-search")
-        query.performTextReplacement("GitHub")
-        ui.onNodeWithTag("settings-release").assertIsDisplayed()
-        ui.onNodeWithTag("release-unread").assertDoesNotExist()
     }
 
     /** Continue on the isolated Direct computer used in the two draft recovery tests. */
@@ -187,8 +170,8 @@ internal class ReleaseNotesTest : EmulatorClient() {
                 host.profile.directOnly && host.selected == original && host.selectedSession?.view?.inputEnabled == true
         }
         val terminal = ui.runOnUiThread { session.also { it.draft = "check the release" } }
-        computerTools()
-        ui.onNodeWithText(context.getString(R.string.settings)).performScrollTo().performClick()
+        ui.runOnUiThread { fleet.home() }
+        ui.onNodeWithTag("settings").performClick()
         ui.onNodeWithTag("release-unread").assertIsDisplayed().performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
         capture("updated-release")

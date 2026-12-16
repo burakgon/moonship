@@ -145,7 +145,7 @@ static NSString *shortText(NSString *s) {
   self.picking = NO;
   [self inspection:@"Overlay.setInspectMode" params:@{@"mode" : @"none"}];
   [self inspection:@"Overlay.disable" params:@{}];
-  refreshTabs(self.anchor);
+  refreshTabs(self);
 }
 - (void)pickElement {
   if (self.picking) {
@@ -166,7 +166,7 @@ static NSString *shortText(NSString *s) {
                 @"borderColor" : @{@"r" : @51, @"g" : @132, @"b" : @255, @"a" : @0.9}
               }
             }];
-  refreshTabs(self.anchor);
+  refreshTabs(self);
 }
 
 - (void)finish:(NSData *)data error:(NSString *)reason {

@@ -48,9 +48,6 @@ internal fun AddProjectScreen(fleet: Fleet, page: AddProject) {
             when {
                 projects.legacy -> {
                     item { CopyText(t(R.string.project_old)) }
-                    host.selectedSession?.let { terminal ->
-                        item { Detail(t(R.string.workspaces), icon = G.GitBranch) { fleet.open(WorkspacePage(terminal)) } }
-                    }
                     return@LazyColumn
                 }
                 !page.current -> {

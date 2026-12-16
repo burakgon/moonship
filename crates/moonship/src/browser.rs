@@ -16,9 +16,9 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
-moonship browser open --background <url>  keep the pane and focus as they are
-moonship browser list                      all tabs in every browser pane
-moonship browser show <page>               bring the page back into view
+moonship browser open --background <url>  a tab behind; the keys stay where they are
+moonship browser list                      every open page
+moonship browser show <page>               bring the page in front
 moonship browser close <page>
 moonship browser navigate <page> <url>
 moonship browser back|forward|reload|stop <page>
@@ -39,7 +39,7 @@ moonship browser screenshot <page> <path>  save a new PNG, or - for stdout
 moonship browser fullpage <page> <path>    save a full-page PNG without scrolling
 moonship browser feedback <page>           latest shared note and attachment id
 moonship browser attachment <page> <id> <path>  save the shared PNG or MP4
-moonship browser record <page> start       visible page only, silent, up to 60s
+moonship browser record <page> start       shown page only, silent, up to 60s
 moonship browser record <page> stop <path> save your recording as MP4
 moonship browser console|network <page>    recent messages or responses
 moonship browser viewport <page> <width> <height>
@@ -47,12 +47,14 @@ moonship browser viewport <page> reset
 moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
 
-All Moonship agents can access all tabs, including signed-in pages.
-Each row in list includes the original terminal, selected and visible flags.
-Use the numeric page id for a stable target. The current alias selects this
-Terminal’s selected tab or, if none, the only visible tab. The current flag
-marks that row. The visible fallback is read-only. Use a numeric id to act
-across terminals. Chromium and extension screens are user-managed.
+All Moonship agents can access all pages, including signed-in ones.
+open puts the page beside your Terminal where there is room, else a tab
+behind; it never takes the keys. Each row in list has the Terminal that
+opened the page and whether it is shown. Use the numeric page id for a
+stable target. The current alias is the page this Terminal opened and saw
+last or, if none, the only page shown, which it may only read. The current
+flag marks that row. Use a numeric id to act on a page another Terminal
+opened. Chromium and extension screens are user-managed.
 Opening a page uses the shared Chromium profile.
 Check the live page after navigation or another person's input. Commands
 must run in a Moonship Terminal. Open Moonship.app before using them."#;

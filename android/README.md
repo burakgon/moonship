@@ -1,44 +1,79 @@
 # Moonship for Android
 
-This source preview connects to a Moonship computer over Direct or SSH. You can pair a computer, use its terminals, start an interactive agent, follow questions in the Inbox, preview a web app and record a short, silent clip of the page. The [comparison with iPhone](PARITY.md) lists which flows have been exercised, which need a physical device and which are still missing. It links each task to its code and tests.
+Moonship for Android shows the workspaces of your computers in one list. Open one to use its terminals, answer an agent that waits for you, start new work, and review and ship what an agent changed. The Mac and the iPhone do the same.
 
-Use a development device or emulator and a test account. Connecting a real computer gives this client terminal access. A debug build is for testing. No signing key, store build or production APK is included.
+<p>
+<img src="images/list.png" width="250" alt="The list of workspaces">
+<img src="images/workspace.png" width="250" alt="A workspace with its terminal">
+<img src="images/changes.png" width="250" alt="Changes with the next step">
+</p>
 
-## Projects and workspaces
+## Connect a computer
 
-Tap the project name on a phone or use the Projects sidebar on a tablet. **Add project** saves a folder on the selected computer. A plain folder works. Git worktrees appear under their shared project. A workspace stays in Projects after you close its last terminal. Changing directories in a shell leaves its workspace in place. New tabs and splits start in the workspace folder.
+On the Mac, choose **Computers → Connect phone**. On Android, tap **Add a computer**, then scan the code or paste the invitation. Check that the computer's name and the six-digit code are the same on both screens before you approve on the Mac. The phone then connects with Moonship Direct, over QUIC.
 
-Switch tabs by touch, Ctrl+Tab or Alt+number. **All terminals** also shows terminals in other workspaces. On a wide tablet, the side panels can stay open alongside a split. Tap a pane title to select it. The tab strip appears when another tab is outside the split. The right panel has files, Git changes, development servers and forwarded ports. With an older computer, Moonship groups live terminals by their first known folders. Update Moonship on that computer for saved workspaces, the board, GitHub tasks and bots.
+You can also connect with SSH: enter the address, the account and, if needed, a port. Moonship shows the computer's key before it signs in. Sign in with a password or a key; a password is kept only when you ask. A jump host or a proxy goes under **Advanced**.
 
-While a new terminal opens, Moonship pauses input and ignores key presses, including Enter. Wait for the selected tab or pane to become ready before typing. If you switch to another tab, file or conversation during the pause, the new terminal opens in the background.
+Each computer has a page under **Computers**. The first row says whether it is connected and how; tap it for the details. Change its name there, or under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove this computer…** forgets it on this phone.
 
-**Write a command** lets you review text before sending it. If a program treats line breaks as Return, Moonship shows the computer, terminal and text before a multiline paste. Choose **Cancel** to keep editing, or **Paste anyway** only if every line can run now. **Send anyway** also presses Return at the end. Programs using bracketed paste receive the lines together.
+## The list
 
-Switching tabs preserves your reading position in each live session. A terminal can return to the same row while it remains in history and the column count stays the same. A conversation returns to the earlier answer while it remains available. Choose **Back to live** or **Jump to latest message** to resume following new output. Reading positions stay in memory and expire with the session.
+Every workspace of every connected computer is in one list, under the computer's name. A workspace is a folder with its terminals, often a branch of its own. The workspaces of one project stay together, each project with its own colour and two letters. The project's own folder comes first and shows its branch; the others show the project.
 
-**Board** tracks each workspace on this computer. Long-press and drag a card to a stage or choose a stage from its menu. With a keyboard, use Tab to focus the card, Shift+F10 to access its menu and Enter to select a stage or open the workspace.
+At the right of a row, a mark shows what its agent does: a turning ring while it works, an amber question mark while it waits for you, a red mark when it failed and a check when it is done. Under the name is the agent's last line or its question.
 
-**Tasks** uses GitHub CLI on the selected computer to load issues and pull requests from a workspace’s GitHub origin. Wide tablets show a GitHub board with Open, Drafts, Closed and Merged columns. Switch to **List** to filter by status, or use the status filter directly on a phone. Both views share the same results. Select a card by touch or use Tab and Enter. Only confirming **Close issue** or **Reopen issue** changes GitHub. Pull requests are read-only.
+Search is at the bottom; **+** starts a new workspace. Touch and hold a row for **New tab**, **New workspace from here…**, **Rename…**, **Pin** and **Delete…**. A workspace that is not a worktree of its own is removed from the list instead; its folder stays. Before a delete, Moonship says what would be lost: changes that are not committed, commits that are not pushed, a working agent.
 
-Linking an item saves a local reference on the selected computer. Use the workspace’s menu in Projects or on the workspace board to unlink it, even if GitHub is unavailable or the item is outside the latest results.
+A computer's name has its own menu: **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. An offline computer says so, with **Connect** at the right.
 
-**Bots** run in Ask mode with standing instructions for one workspace. They start in manual mode and keep their history on the computer. Unsent messages stay in memory on Android, separate for each bot and computer profile. If another client changes the bot or answers a question while you type, review the updated conversation before sending. Switching agents clears the unsent draft. If history fails to load, refresh it before sending or enabling a schedule. You can still pause an existing schedule.
+## A workspace
 
-A schedule starts after one full interval. The selected computer must be awake with Moonship’s Core running. The schedule can continue after you disconnect. After sleep or a restart, each bot may start at most one overdue run. A bot already working or waiting for your reply skips that interval. Editing a bot pauses its schedule. Choose only trusted programs. Custom agents run with your account’s permissions.
+A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below: tap **+** for a terminal, an agent or the browser; touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
 
-## Release notes
+The key bar above the keyboard has Escape, Tab, Control, the arrows and more; it scrolls sideways. Its **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 
-Open **Settings → About → What’s New** to check the installed Android version and build code, or search Settings for **version**. The notes are available offline. The shortcut at the top of Settings disappears when you open the notes for that build. A new version code brings it back.
+With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size.
 
-Before updating, tap **Preview release notes** to compare your version with the latest public GitHub release and read the changes in Moonship. The external link opens the [official GitHub release](https://github.com/burakgon/moonship/releases/latest) in your browser. Downloads there are for Mac and Linux. The release includes the mobile source code.
+## Answer an agent
 
-Preview and **Try again** fetch public notes anonymously, following only the project’s HTTPS redirects. Moonship checks the version against the tag, limits the response to 32 KiB and 12 seconds, and displays plain text. It sends no profile or account details and keeps no downloaded copy. Leaving the preview cancels a pending request. Android never installs an update from this screen.
+When an agent waits, its row shows an amber question mark and its question. Inside a workspace, the back button shows how many others wait. Tap the row and answer in its terminal. Turn on **Alerts** in Settings to hear a sound when an agent starts waiting while the app is open.
+
+## Start something
+
+Tap **+** under the list, or **New workspace…** in a menu. Say what an agent should do, or, for a terminal alone, give the workspace a name. Below the text, choose the project, the agent and where it works: a new branch from main, from another branch, or in the project's own folder. **Start** closes the sheet at once. The new workspace shows **Starting…** in the list and opens when it is ready, unless you went elsewhere meanwhile. If it fails, its row says why; tap it to try again, or swipe it away.
+
+A computer with Moonship before 0.17 starts the workspace without a task: the text becomes its name.
+
+## Review and ship
+
+**Changes** shows the branch and where it started from, its pull request with its checks, the next step as one button, the changed files and the commits since the base. Tap a file for its diff, or a commit for its files. Pull down to read again.
+
+- **Commit 3 files…** opens a sheet with a proposed message and the files to choose. Moonship commits exactly the chosen files as they are on disk.
+- **Push 2 commits** pushes at once. Moonship asks first only when the push runs hooks.
+- **Open pull request…** opens a sheet with its title, text, the branch it goes into and a switch for a draft.
+- **View #12** opens the pull request. Once it is merged, **Delete workspace…** is next.
+
+The arrow beside the button lists the other steps. Where there is nothing to do, a line says why and **…** at the top has the steps.
+
+A computer with Moonship before 0.17 shows the changes as before, without the button: stage files in their diff and choose **Commit staged**.
+
+## Browser and screens
+
+The browser opens the computer's pages through the connection. Its empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New tab, Tabs, Find on page, Share, Desktop site, Mark up and send, and Full screen.
+
+**Screens** lists what a computer paired with Moonship Direct can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
+
+## Wide screens
+
+From 840 dp, on a tablet or an open foldable, the list stays at the left and the workspace sits beside it. On a wide tablet, Changes and Files open in a panel at the right. On a foldable held like a book, the list and the workspace each take one half.
+
+## Settings
+
+Appearance (System, Light, Dark or OLED black), text size, the key bar, alerts, and a lock that asks for your screen lock or biometrics when you come back to the app. About has What's New and the licences. Settings saved by earlier versions stay.
 
 ## Build
 
-Use JDK 21 and the checked-in Gradle 9.9.4 wrapper. Install Android SDK platforms 37 and 37.2, Build Tools 37.0.0, NDK 30.0.16248370, Go 1.27.5 and Rust 1.100.1. Point `ANDROID_HOME` or an untracked `local.properties` at the SDK. The native modules build for 64-bit ARM and x86-64. The minimum Android API level is 26.
-
-From the repository root, run
+Use JDK 21 and the checked-in Gradle wrapper. Install Android SDK platforms 37 and 37.2, Build Tools 37.0.0, NDK 30.0.16248370, Go 1.27.5 and Rust 1.100.1. Point `ANDROID_HOME` or an untracked `local.properties` at the SDK. The native modules build for 64-bit ARM and x86-64. Android 8.0 (API 26) or later.
 
 ```sh
 rustup target add --toolchain 1.100.1 aarch64-linux-android x86_64-linux-android
@@ -47,34 +82,16 @@ export RUSTUP_TOOLCHAIN=1.100.1
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :bridge:testDebugUnitTest :terminal:testDebugUnitTest :app:lintDebug
 ```
 
-For local development, `./gradlew :app:installDebug` installs the app on an attached test device. Open **Computers → Connect phone** on a Mac, then scan or paste the invitation on Android. Check the computer name and matching code on both screens before approving. SSH is also available. A Tailscale account is optional.
+The version name comes from the workspace's `../Cargo.toml`; raise `versionCode` in `app/build.gradle.kts` for each build you hand out, and write its notes in [English](app/src/main/res/values/releases.xml) and [Turkish](app/src/main/res/values-tr/releases.xml).
 
-For a private APK handoff, increment `versionCode` in `app/build.gradle.kts` and check the workspace version in `../Cargo.toml`. Update the [English](app/src/main/res/values/releases.xml) and [Turkish](app/src/main/res/values-tr/releases.xml) notes and the [previous release label](app/src/main/kotlin/com/bgnresearch/moonship/ReleaseNotes.kt). Build from fresh module outputs and exercise **All terminals → Close** on the exact signed APK. An incremental Compose build once omitted a generated field used by this screen. The [Direct-to-SSH test](app/src/androidTest/kotlin/com/bgnresearch/moonship/ProjectNavigationTest.kt) closes a terminal, reconnects and reopens its workspace.
+## Install
 
-```sh
-./gradlew --no-build-cache -Pkotlin.incremental=false :app:clean :bridge:clean :terminal:clean
-./gradlew --no-build-cache -Pkotlin.incremental=false :app:assembleDebug :app:assembleDebugAndroidTest
-```
+`./gradlew :app:installDebug` installs the debug build on an attached test device or emulator. No signing key, store build or production APK is included. Connecting a real computer gives the app terminal access to it; use a test account.
 
-Use `app/build/outputs/apk/debug/app-debug.apk` for both the device check and the handoff. Check its package ID, signature and version before updating an existing installation.
+## What was tested
 
-## Review a commit
+- Unit tests of the app, the bridge and the terminal: the list's order and colours, names of new workspaces, branches, the ship answer, chosen files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
+- UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a workspace, New workspace, Changes with commit, push and pull request, the browser, wide screens and Settings, in light and OLED.
+- Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
 
-With Moonship 0.15.0 or later on the computer, open **Changes** and
-choose **Commit staged**. Review the computer, branch and staged
-paths. Enter the message, then confirm on the review screen. If the
-index changes, refresh before trying again. If the connection drops,
-check **History** first. A commit stays on the selected computer.
-See [Review and commit](../docs/projects.md#review-and-commit).
-
-## Verify changes
-
-- Run `python3 -I tools/check-parity.py` here to check that the comparison covers the Swift sources and links to existing evidence. The counts describe user tasks. A passing inventory check alone does not run the scenarios.
-- Run [ReleaseNotesTest](app/src/androidTest/kotlin/com/bgnresearch/moonship/ReleaseNotesTest.kt) on a fresh private emulator with `-e fresh yes`. Its browser monitor captures the requested address without leaving Android. For the cold restart check, run `onlyOpeningTheNotesClearsTheSettingsShortcut`, then run `aReadReleaseRemainsSearchableAfterRestart` in a new process with `-e read yes` and the same data. After the Direct draft upgrade checks, run `theUpdatedAppReturnsToTheOriginalTerminalBeforeAndAfterReadingNotes` with `-e upgrade yes` while the same test host remains active.
-- Release checks work offline by default. To verify the live GitHub feed, run `previewThePublishedReleaseThenReturnToInstalledNotes` with `-e fresh yes -e publicRelease X.Y.Z`. Use the current public version without the `v` prefix. To check a specific section as well, pass its exact heading with `-e heading "Section title"`.
-- For tests that start an isolated Core, set `MOONSHIP_TEST_BIN` to an absolute path to a matching, freshly built desktop executable before running the Gradle tests.
-- For [project navigation tests](app/src/androidTest/kotlin/com/bgnresearch/moonship/ProjectNavigationTest.kt), start [the disposable Linux emulator host](tools/emulator-host.sh) with `MOONSHIP_TEST_PROJECTS=1`. It creates a temporary repository, an offline GitHub CLI and local test agents. Use a clean test emulator and a fresh fixture per scenario. Copy the private invitation from `control/ready` into `cache/test-access` using `run-as com.bgnresearch.moonship.debug` on that emulator. Pass `-e fixture yes -e projects yes` to the instrumentation runner. For the compatibility check with a pre-Projects host, use `-e projects legacy`.
-- The [continuity tests](app/src/androidTest/kotlin/com/bgnresearch/moonship/ProjectContinuityTest.kt) use that project setup. For the Keeper rejection check, add `MOONSHIP_TEST_ENROLL=1` and `-e enroll yes`. The two-computer scenario uses separate disposable hosts with distinct SSH keys and same-named checkouts at different absolute paths. Place the second host’s private invitation in `cache/test-second` and add `-e second yes`. Keep these temporary credentials out of logs and screenshots.
-- To delay a new terminal while switching tabs or protecting an [agent draft](app/src/androidTest/kotlin/com/bgnresearch/moonship/WorktreeSessionTest.kt), enable both `MOONSHIP_TEST_PROJECTS=1` and `MOONSHIP_TEST_VIEWS=1` and pass `-e fixture yes -e projects yes -e views yes`. The agent draft case needs a tablet at least 1100 dp wide.
-- For the [finger scrolling](app/src/androidTest/kotlin/com/bgnresearch/moonship/WorkspaceGestureTest.kt) and [keyboard](app/src/androidTest/kotlin/com/bgnresearch/moonship/KeyBarHostTest.kt) checks, use the same disposable setup with `MOONSHIP_TEST_VIEWS=1` and `-e fixture yes -e views yes`. Enable the on-screen keyboard on the test emulator. The [offline terminal fixture](tools/terminal-fixture.py) counts input at a rating prompt and can continue printing while you read earlier output.
-- Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or Rust terminal integration. Cross-device behavior follows [the product walkthrough](../docs/cross-platform.md) and the [mobile guide](../mobile/README.md).
+Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or the Rust terminal. [The cross-platform checklist](../docs/cross-platform.md) lists what every client does.

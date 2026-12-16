@@ -51,7 +51,6 @@ data class Profile(
     val preferDirect: Boolean = true,
     val login: Credential? = null,
     val receipts: Map<Int, String> = emptyMap(),
-    val web: List<SavedTabs> = emptyList(),
 ) {
     val isBridge get() = mode == Mode.Moonship
     val simpleRoute get() = proxy == null && jump == null
@@ -84,7 +83,6 @@ data class Profile(
             .put("installation", installation).put("keeper", keeper).put("selected", selected)
             .put("direct", direct?.storage()).put("route", route.name).put("preferDirect", preferDirect)
             .put("login", login?.storage()).put("receipts", JSONObject(receipts.mapKeys { it.key.toString() }))
-            .put("web", JSONArray(web.map { it.storage() }))
         proxy?.let {
             saved.put(
                 "proxy",
@@ -128,7 +126,6 @@ data class Profile(
                 preferDirect = item.optBoolean("preferDirect", true),
                 login = field("login")?.let(Credential::restored),
                 receipts = pending.keys().asSequence().associate { it.toInt() to pending.getString(it) },
-                web = SavedTabs.restored(item.optJSONArray("web")),
             ).also {
                 require(it.valid && (it.keeper == null || it.keeper.fromBase64().size == 12))
                 require(it.installation == null || it.installation.fromBase64().size == 16)

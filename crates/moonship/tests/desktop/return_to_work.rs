@@ -62,7 +62,7 @@ fn adding_a_tab_to_a_parked_project_keeps_both_drafts_and_targets_the_new_shell(
     until(|| app.scene().contains("pane 2 "));
     app.ask("commit atlas-draft");
     app.ask("resize 820 620");
-    app.right_click("workspace local.Orbit");
+    app.menu_of("workspace local.Orbit");
     app.choose("New Tab");
     app.ask("commit new-draft");
     until(|| app.scene().contains("pane 3 ") && app.scene().contains("tab 1 "));

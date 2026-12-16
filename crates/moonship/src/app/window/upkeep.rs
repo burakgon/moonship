@@ -129,6 +129,7 @@ fn asked<T: Send + 'static>(view: View, connection: &Connection, args: Vec<Strin
     let _ = std::thread::Builder::new().name("workspace".into()).spawn(move || {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let answer = projects::request(&route, &args)
+            .map_err(|reason| if reason == crate::projects::UNKNOWN { projects::older(&route) } else { reason })
             .and_then(|body| read(&body).ok_or_else(|| "Could not confirm what happened. Look at the list before trying again.".to_owned()));
         if tx.send(answer).is_ok() {
             waker.wake();

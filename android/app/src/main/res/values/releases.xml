@@ -1,14 +1,9 @@
 <resources>
     <string name="release_title">What’s New</string>
-    <string name="release_version">Version</string>
     <string name="release_installed">Installed</string>
     <string name="release_previous">Earlier test build · %1$s</string>
     <string name="release_offline_hint">You can read this history offline.</string>
-    <string name="release_since">Since %1$s</string>
-    <string name="release_projects_hint">Add a folder with or without Git. Switch between its terminals and agent conversations.</string>
-    <string name="release_tasks_hint">Start a workspace from a GitHub issue or pull request. Move its card on the Board without changing GitHub.</string>
-    <string name="release_bots_hint">Give a bot standing instructions for a workspace. Run it manually or set a schedule on the computer.</string>
-    <string name="release_computer">If these tools are missing, update Moonship on the computer. For Tasks, sign in with GitHub CLI there.</string>
+    <string name="release_computer">Update Moonship on the computer to 0.17 for new workspaces with a task and for the next step in Changes.</string>
     <string name="release_github">GitHub release notes</string>
     <string name="release_github_hint">Compare with the latest GitHub release before updating.</string>
     <string name="release_preview">Preview release notes</string>
@@ -19,8 +14,6 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
-    <string name="release_return">Keep the terminal you were using</string>
-    <string name="release_return_hint">Open New workspace from a project’s menu, then go back. Your terminal stays selected until a new workspace opens.</string>
     <string name="release_paste">Review commands before pasting</string>
     <string name="release_paste_hint">If a program could run each line immediately, check the terminal and text before pasting. Cancel keeps your draft.</string>
     <string name="release_comparison">Compare release notes</string>
@@ -31,6 +24,10 @@
     <string name="release_input_hint">Input pauses while a terminal opens. Pressing Enter early leaves your previous command or agent reply unsent.</string>
     <string name="release_focus">Keep the tab you chose</string>
     <string name="release_focus_hint">Switch to a file or conversation while you wait. The new terminal opens in the background.</string>
-    <string name="release_close">Reopen a workspace</string>
-    <string name="release_close_hint">Closing the last terminal in All terminals no longer crashes the app. Choose the workspace in Projects to return to its folder.</string>
+    <string name="release_list">One list of workspaces</string>
+    <string name="release_list_hint">Every workspace of every computer in one list. A mark shows the agent that works, waits for you or failed.</string>
+    <string name="release_start">Start something</string>
+    <string name="release_start_hint">Say what an agent should do. It starts in a new workspace on a branch of its own, and you can go on meanwhile.</string>
+    <string name="release_ship">Changes and the next step</string>
+    <string name="release_ship_hint">See what changed, then commit, push and open a pull request from one button.</string>
 </resources>

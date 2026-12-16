@@ -120,12 +120,6 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
                         Detail(live?.host?.profile?.name ?: t(R.string.discover_imported),
                             Modifier.testTag("discover-change"), subtitle = t(R.string.discover_change), icon = G.RefreshCw,
                         ) { page.hide() }
-                        if (live != null) {
-                            Rule()
-                            Detail(t(R.string.discover_servers), Modifier.testTag("discover-servers"), icon = G.Server) {
-                                if (page.authorized) fleet.open(ServicesPage(live.host))
-                            }
-                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Field(page.query, t(R.string.search), Modifier.testTag("discover-filter"),

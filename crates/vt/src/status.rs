@@ -1,6 +1,6 @@
 //! The Program Status Protocol (OSC 7501, revision 0.4): what a program
 //! reports about its work, kept per terminal as records. Every rule and
-//! limit below is the protocol's; see docs/research/agent-status-protocols.md.
+//! limit below is the protocol's.
 
 /// The most records a terminal keeps: the least the protocol allows. A
 /// new record beyond it forgets the one updated longest ago.

@@ -44,22 +44,9 @@ internal sealed interface Panel {
     data object Settings : Panel
     data object KeyBar : Panel
     data object Terms : Panel
-    data object Tools : Panel
-    data object Activity : Panel
-    class Projects(val host: Computer, board: Boolean = false) : Panel {
-        var board by mutableStateOf(board)
-        var query by mutableStateOf<String?>(null)
-        val expanded = mutableStateMapOf<Computer, Boolean>()
-    }
     class Manage(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
-    class Terminals(val host: Computer) : Panel {
-        var query by mutableStateOf("")
-        val collapsed = mutableStateSetOf<Computer>()
-        val folded = mutableStateSetOf<Session>()
-        val scroll = LazyListState()
-        var positioned = false
-    }
+
 }
 
 internal sealed class TaskPanel : Panel, Closeable {
@@ -107,7 +94,20 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     val saved = mutableStateListOf<Computer>()
     private val pages = mutableStateListOf<Panel>()
     val panel get() = pages.lastOrNull()
-    var touches: WorkspaceTouch? = null
+    var search by mutableStateOf("")
+    /** What was typed for a new workspace and not started yet. */
+    val startWords = androidx.compose.foundation.text.input.TextFieldState()
+    /** Workspaces on their way, shown in the list from the first moment. */
+    val starts = mutableStateListOf<Starting>()
+    /** Counts what the user did, so a start only takes them along if nothing else happened. */
+    var moves = 0L
+        private set
+    /** A wide screen's panel: open or put away, and which of Changes | Files it shows. */
+    var panelOpen by mutableStateOf(true)
+    var panelFiles by mutableStateOf(false)
+    /** The page under a sheet. */
+    val below get() = pages.lastOrNull { it !is Overlay }
+    var searchFocus by mutableStateOf(false)
     var selected by mutableStateOf<Computer?>(null)
         private set
     var loaded by mutableStateOf(false)
@@ -166,8 +166,25 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private var lastAlert = 0L
+
+    /** A short sound, never speech, when an agent waits or is done while the app is in front. */
+    private fun alert() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!settings.alerts || !visible || locked || now - lastAlert < 2_000) return
+        lastAlert = now
+        try {
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60)
+                .apply { startTone(android.media.ToneGenerator.TONE_PROP_ACK, 160) }
+                .also { tone -> viewModelScope.launch { kotlinx.coroutines.delay(400); tone.release() } }
+        } catch (_: RuntimeException) {
+            // No audio on this device right now.
+        }
+    }
+
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
+        value.onAttention = { alert() }
         saved.add(value)
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
@@ -179,10 +196,6 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     private fun automatic() {
         if (!loaded || !visible || locked || !allowAutomatic) return
         allowAutomatic = false
-        val last = settings.file.getString("last", null)
-        val preferred = saved.firstOrNull { it.id == last && it.profile.automatic }
-            ?: saved.firstOrNull { it.profile.automatic && !it.needsLogin }
-        if (preferred != null && panel == null) show(preferred)
         saved.filter { it.profile.automatic && !it.needsLogin }.forEach { it.start() }
     }
 
@@ -208,6 +221,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun open(value: Panel) {
         if (panel == value) return
+        if (value !is Overlay) moves++
         selected?.leaveOpening()
         cancelPendingClose()
         val previous = panel
@@ -219,6 +233,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun back() {
+        if (panel !is Overlay) moves++
         selected?.leaveOpening()
         cancelPendingClose()
         if (pages.isNotEmpty()) {
@@ -227,7 +242,6 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         }
         val host = selected ?: return
         when {
-            host.overview -> host.overview(false)
             host.fullScreen -> host.full()
             host.zoomed -> host.zoom()
             else -> home()
@@ -242,6 +256,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun home() {
+        moves++
         reset()
         selected?.showWorkspace(false)
         selected = null
@@ -249,6 +264,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun show(host: Computer, terminal: Int? = null) {
         if (host !in saved) return
+        moves++
         reset()
         if (selected !== host) {
             selected?.showWorkspace(false)
@@ -265,7 +281,12 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             signIn(host)
             return
         }
-        show(host)
+        when {
+            // The computer on screen stays there: its workspace is what the person was looking at.
+            selected === host -> { moves++; reset() }
+            host.profile.isBridge -> home()
+            else -> show(host)
+        }
         if (!host.online && !host.connecting) host.start()
     }
 
@@ -301,7 +322,12 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             known.adopt(profile)
         }
         app.update(profile, adding = true)
-        show(host)
+        when {
+            // Signing in again to the computer on screen keeps its workspace there.
+            known != null && selected === known -> { moves++; reset() }
+            profile.isBridge -> home()
+            else -> show(host)
+        }
         host.start(credential, prepared)
     }
 

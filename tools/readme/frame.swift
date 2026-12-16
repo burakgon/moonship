@@ -50,11 +50,11 @@ canvas.setStrokeColor(CGColor(gray: dark ? 1 : 0, alpha: dark ? 0.16 : 0.14))
 canvas.setLineWidth(1 * pt)
 canvas.strokePath()
 
-// The traffic lights, on the line of the Sidebar's head.
+// The traffic lights, on the line of the tabs.
 let colors: [(Double, Double, Double)] = [(1.0, 0.373, 0.341), (0.996, 0.737, 0.180), (0.157, 0.784, 0.251)]
 for (i, (r, g, b)) in colors.enumerated() {
-    let center = CGPoint(x: pad + (20 + 20 * Double(i)) * pt, y: pad + h - 16 * pt)
-    let d = 13 * pt
+    let center = CGPoint(x: pad + (26 + 23 * Double(i)) * pt, y: pad + h - 26 * pt)
+    let d = 14 * pt
     let dot = CGRect(x: center.x - d / 2, y: center.y - d / 2, width: d, height: d)
     canvas.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
     canvas.fillEllipse(in: dot)

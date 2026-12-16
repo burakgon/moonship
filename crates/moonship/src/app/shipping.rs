@@ -8,7 +8,7 @@ mod scene;
 mod state;
 #[cfg(test)]
 mod tests;
-use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::{older, request}, sidebar::Rect, theme::Theme};
+use super::{changes::{Shown, Told}, connection::Connection, pull_request::{Draft, Way}, menus::Command, multiline::Editor, projects::request, sidebar::Rect, theme::Theme};
 use crate::{projects, review};
 pub use clock::Pulse;
 use clock::{Clock, Look, Sight};
@@ -249,11 +249,10 @@ impl Work {
         // The id of an older computer's workspace is this window's own.
         let before = self.older || !projects::valid_id(&id);
         let reading = std::thread::Builder::new().name("shipping".into()).spawn(move || {
-            let unknown = older(&connection);
-            let told = if before { Err(unknown.clone()) } else { ask(&connection, &id, look) };
+            let told = if before { Err(projects::UNKNOWN.into()) } else { ask(&connection, &id, look) };
             let answer = match told {
                 Ok(state) => Ok(Answer { state, older: false }),
-                Err(reason) if reason == unknown => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                Err(reason) if reason == projects::UNKNOWN => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
                 Err(reason) => Err(reason),
             };
             if tx.send(answer).is_ok() {

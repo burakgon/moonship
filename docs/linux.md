@@ -12,15 +12,16 @@ ATK, libdrm, GBM and the X11 libraries) and permission to create
 unprivileged user namespaces. The browser checks this before startup.
 Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
 and GTK's media backend for preview. The extension manager opens a
-separate Chromium window in the same profile. Only web tabs in a
-Moonship pane can receive agent input. Ctrl+L focuses the address bar,
-Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
+separate Chromium window in the same profile: its menu is at the end of
+a page's address row. Only web pages can receive agent input. Ctrl+L
+focuses the address, Ctrl+T in a page opens another and **View ▸
+Browser** goes back to the terminal. See [the browser](browser.md).
 
 Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
 and type `localhost`. Install `lsof` to list supported tools running
 under your account on the selected computer. Filter by name or port
 and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
-refresh. For a [remote preview](bridges.md#preview-a-remote-server),
+refresh. For a [remote preview](bridges.md#open-its-development-servers),
 choose a browser or copy the local URL. **Browser → Forwarded Ports…**
 lists the previews in this window. Both commands work in the Linux
 client without Chromium using the default browser or clipboard.

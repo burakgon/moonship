@@ -55,7 +55,7 @@ internal class ProjectFilesTest : EmulatorClient() {
         assumeTrue(options.getString("views") == "yes" && options.getString("documents") == "yes")
         if (direct) loginDirect() else loginSSH()
         assumeTrue(project.startsWith("/home/guest/Orbit-"))
-        ui.runOnUiThread { host.newTerminal(project) }
+        ui.runOnUiThread { fleet.show(host); host.newTerminal(project) }
         waitFor("isolated project terminal") {
             host.selectedSession?.facts?.folder == project && session.ready && session.view?.inputEnabled == true
         }
@@ -63,8 +63,8 @@ internal class ProjectFilesTest : EmulatorClient() {
     }
 
     private fun picker(): ProjectFilesPage {
-        projectTools()
-        click("open-project-file")
+        ui.onNodeWithTag("workspace-tools").performClick()
+        click("workspace-files")
         waitFor("project picker") { fleet.panel is ProjectFilesPage }
         return ui.runOnUiThread { fleet.panel as ProjectFilesPage }
     }
@@ -117,75 +117,6 @@ internal class ProjectFilesTest : EmulatorClient() {
         }
     }
 
-    @Test fun directSearchLinesAndUnsentQuestion() {
-        val owner = terminal(true)
-        val path = "Sources/Views/Orbit.swift"
-        val initial = read(path)
-        ui.runOnUiThread {
-            owner.agent.change("Existing draft")
-            owner.agent.task = true
-        }
-        marker("wait", owner)
-        val page = picker()
-        val term = ui.onNodeWithTag("project-query")
-        term.performTextReplacement("orbi")
-        term.performTextReplacement("Sources/Views/Orbit:3")
-        waitFor("catalog held while typing") { page.operation == DocumentJob.Catalog }
-        term.performImeAction()
-        marker("release", owner)
-        val editor = waitForSource(page, path)
-        ui.runOnUiThread {
-            assertEquals(3..3, editor.draft.span)
-            assertEquals(initial, source().text.toString())
-            assertEquals(2, page.catalog!!.paths.count { it.endsWith("/Orbit.swift") })
-            assertFalse(".env" in page.catalog!!)
-        }
-        capture("project-source")
-        type("// local 🪐 ", initial.indexOf("let title"))
-        waitFor("unsaved local change") { page.canSave && editor.draft.body.contains("local 🪐") }
-        val draft = ui.runOnUiThread { editor.draft.body }
-        press("project-undo")
-        waitFor("undo to original bytes") { editor.draft.body == initial && !page.canSave }
-        press("project-redo")
-        waitFor("redo without saving") { editor.draft.body == draft }
-        press("project-lines")
-        ui.onNodeWithTag("project-first").performTextReplacement("2")
-        ui.onNodeWithTag("project-last").performTextReplacement("3")
-        click("project-select")
-        waitFor("two logical lines") { editor.current.span == 2..3 }
-        capture("project-quote")
-        press("project-ask")
-        capture("project-ask-preview")
-        assertEquals("Existing draft", ui.runOnUiThread { owner.agent.text })
-        click("project-confirm-ask")
-        waitFor("agent preview, no delivery") { fleet.panel is AgentPage }
-        ui.runOnUiThread {
-            val message = owner.agent.text
-            assertTrue("Existing draft" in message && "$path:2-3" in message)
-            assertTrue("struct Orbit" in message && "local 🪐" in message)
-            assertFalse("var count" in message || owner.agent.task || owner.agent.sending)
-            assertTrue(owner.draft.isEmpty() && owner.agent.attempt == null)
-            assertFalse(owner.screen?.text?.contains("local") == true)
-            fleet.back()
-        }
-        waitForSource(page, path)
-        assertEquals(2..3, ui.runOnUiThread { editor.current.span })
-        press("project-editor-back")
-        click("project-keep")
-        waitFor("retained in-memory draft") { page.editor == null && page.retained.singleOrNull() === editor }
-        press("project-clear")
-        waitFor("recent path in the same checkout") {
-            page.hits?.recentCount == 1 && page.hits?.paths?.firstOrNull() == path
-        }
-        capture("project-picker")
-        press("project-draft-0")
-        waitForSource(page, path)
-        assertEquals(draft, ui.runOnUiThread { source().text.toString() })
-        assertEquals(initial, read(path))
-        assertEquals("Tests only\n", read("Tests/Orbit.swift"))
-        assertFalse("save" in events(owner))
-        live(owner)
-    }
 
     @Test fun sshConflictCompareKeepAndRestorePreviousDraft() {
         val owner = terminal(false)
@@ -303,39 +234,6 @@ internal class ProjectFilesTest : EmulatorClient() {
         live(owner)
     }
 
-    @Test fun reviewOpensWorkingContentAndWorkspacePickerUsesTheSameTarget() {
-        val owner = terminal(true)
-        projectTools()
-        click("quick-changes")
-        waitFor("checkout changes") { (fleet.panel as? ReviewPage)?.repo?.changes?.size == 2 }
-        val review = ui.runOnUiThread { fleet.panel as ReviewPage }
-        press("change-false-orbit.kt")
-        waitFor("initial patch") { review.detail?.patch?.firstChange != null && !review.busy }
-        press("review-apply")
-        press("confirm-action")
-        waitFor("staged patch ready") { !review.busy && review.repo?.changes?.any { it.staged } == true }
-        press("change-true-orbit.kt")
-        waitFor("staged snapshot") { review.detail?.file?.staged == true && !review.busy }
-        val fresh = "const val MIN = 8\n"
-        remoteFiles { it.replace(it.revision("$project/orbit.kt"), fresh.encodeToByteArray()) }
-        press("open-project-file")
-        waitFor("working source") { (fleet.panel as? ProjectFilesPage)?.editor?.draft?.body == fresh }
-        waitForSource(ui.runOnUiThread { fleet.panel as ProjectFilesPage }, "orbit.kt")
-        assertEquals(fresh, ui.runOnUiThread { source().text.toString() })
-        capture("project-from-diff")
-        ui.runOnUiThread { fleet.show(host, owner.id) }
-        waitFor("return to live terminal") { owner.view?.inputEnabled == true }
-        projectTools()
-        click("quick-workspaces")
-        waitFor("workspace selected") { (fleet.panel as? WorkspacePage)?.project?.workspaces?.size == 1 }
-        press("open-project-file")
-        waitFor("workspace project") { (fleet.panel as? ProjectFilesPage)?.validListing == true }
-        val page = ui.runOnUiThread { fleet.panel as ProjectFilesPage }
-        val editor = open(page, "icerik", "Docs/İçerik.md")
-        assertEquals(project, editor.source.root)
-        assertEquals("# İçerik\nTürkçe açıklama 🪐\n", editor.draft.body)
-        live(owner)
-    }
 
     @Test fun staleFolderSelectionAndReconnectNeedFreshVerification() {
         val owner = terminal(true)
@@ -347,7 +245,7 @@ internal class ProjectFilesTest : EmulatorClient() {
         val edit = ui.runOnUiThread { editor.draft.body }
         val snapshot = ui.runOnUiThread { FileSave(Target(owner), editor) }
         val quote = ui.runOnUiThread { page.question("Unsaved draft")!! }
-        ui.runOnUiThread { host.newTerminal("/home/guest") }
+        ui.runOnUiThread { fleet.show(host); host.newTerminal("/home/guest") }
         waitFor("a different terminal") { host.selectedSession !== owner && !page.canRequest }
         ui.runOnUiThread {
             page.save(snapshot)

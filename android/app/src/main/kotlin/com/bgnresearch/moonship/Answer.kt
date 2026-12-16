@@ -187,30 +187,3 @@ internal fun answerInline(text: String): List<InlineText> {
     if (start < text.length) out += InlineText(text.substring(start), InlineStyle.Plain)
     return out
 }
-
-internal fun answerQuote(source: String, comment: String, existing: String): String? {
-    val maximum = AgentMessage.MAX_BYTES
-    if (source.length > maximum || comment.length > maximum || existing.length > maximum || source.isBlank()) return null
-    val lines = source.trim().lines().joinToString("\n") { "> $it" }
-    val draft = (if (existing.isEmpty()) "" else existing + "\n\n") + lines + "\n\n" + comment.trim()
-    return draft.takeIf { it.toByteArray().size <= maximum }
-}
-
-internal data class ConversationItem(val id: String, val prompt: String, val answer: String)
-internal data class ConversationMatch(val item: ConversationItem, val excerpt: String, val index: Int, val count: Int)
-
-internal fun searchConversation(items: List<ConversationItem>, term: String): List<ConversationMatch> {
-    val query = term.trim()
-    return items.asReversed().mapNotNull { item ->
-        val inAnswer = item.answer.indexOf(query, ignoreCase = true)
-        val text = if (inAnswer >= 0) item.answer else item.prompt
-        val found = if (inAnswer >= 0) inAnswer else item.prompt.indexOf(query, ignoreCase = true)
-        if (found < 0) return@mapNotNull null
-        var from = (found - 54).coerceAtLeast(0)
-        if (from > 0 && text.getOrNull(from)?.isLowSurrogate() == true) from--
-        var to = (found + query.length + 104).coerceAtMost(text.length)
-        if (text.getOrNull(to)?.isLowSurrogate() == true) to++
-        val excerpt = text.substring(from, to).replace('\n', ' ')
-        ConversationMatch(item, excerpt, found - from, query.length)
-    }
-}

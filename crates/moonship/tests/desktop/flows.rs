@@ -11,6 +11,8 @@ mod computers_card;
 mod conversations;
 #[path = "starting.rs"]
 mod starting;
+#[path = "earlier.rs"]
+mod earlier;
 #[path = "editing.rs"]
 mod editing;
 #[path = "handing.rs"]
@@ -21,6 +23,8 @@ mod list;
 mod menus;
 #[path = "opening.rs"]
 mod opening;
+#[path = "pages.rs"]
+mod pages;
 #[path = "reading.rs"]
 mod reading;
 #[path = "return_to_work.rs"]

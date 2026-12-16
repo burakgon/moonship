@@ -1,28 +1,16 @@
 <resources>
     <string name="appearance">Görünüm</string>
-    <string name="theme">Tema</string>
     <string name="theme_system">Sistem</string>
     <string name="theme_dark">Koyu</string>
     <string name="theme_light">Açık</string>
     <string name="theme_oled">OLED siyah</string>
     <string name="text_size">Yazı boyutu</string>
-    <string name="spacing">Satır yüksekliği</string>
-    <string name="cursor">İmleç</string>
-    <string name="cursor_block">Blok</string>
-    <string name="cursor_line">Alt çizgi</string>
-    <string name="cursor_bar">Çubuk</string>
-    <string name="bright">Parlak kalın yazı</string>
-    <string name="contrast">Kontrastı artır</string>
-    <string name="blink">Yanıp sönen imleç</string>
-    <string name="reduce_motion">Hareketi azalt</string>
     <string name="keep_keyboard">Bölme geçişlerinde klavyeyi koru</string>
     <string name="haptics">Dokunma geri bildirimi</string>
-    <string name="accessibility">Erişilebilirlik</string>
-    <string name="privacy">Gizlilik</string>
     <string name="app_lock">Moonship’i kilitle</string>
     <string name="app_lock_hint">Uygulamaya döndüğünüzde biyometri veya ekran kilidinizle açın.</string>
     <string name="about">Hakkında</string>
     <string name="licenses">Açık kaynak lisansları</string>
-    <string name="language">Dil</string>
-    <string name="language_hint">Android ayarlarından Türkçe veya İngilizce seçin.</string>
+    <string name="alerts">Uyarılar</string>
+    <string name="alerts_hint">Bir ajan seni beklediğinde ya da işi bittiğinde kısa bir ses</string>
 </resources>

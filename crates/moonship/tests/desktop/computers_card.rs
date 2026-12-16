@@ -221,7 +221,7 @@ fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.scene().contains("\ncomputer build "));
     // From a computer's heading, with its row marked.
-    app.right_click("computer build");
+    app.menu_of("computer build");
     app.choose("Computer Settings…");
     says(&mut app, "computers-row build", " marked ");
     app.click("computers-more build");
@@ -384,7 +384,7 @@ fn a_phone_gets_the_code_of_the_network_chosen_and_nothing_is_dialed() {
         if sample == "missing" {
             says(&mut app, "computers card", " phone-help");
             assert!(!app.scene().contains("computers-code "));
-            assert!(line(&mut app, "computers-says").contains("then try again"));
+            assert!(line(&mut app, "computers-says").to_lowercase().contains("then try again"));
             send_key(&mut app, 0x35, 0);
             says(&mut app, "computers card", " list");
             continue;

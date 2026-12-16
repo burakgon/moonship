@@ -1,6 +1,5 @@
 <resources>
     <string name="markup_capture">Görüntü al ve işaretle</string>
-    <string name="markup_resume">İşaretlemeye devam et</string>
     <string name="markup_image">Sayfa görüntüsü</string>
     <string name="markup_pen">Kalem</string>
     <string name="markup_box">Çerçeve</string>

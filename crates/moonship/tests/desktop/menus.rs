@@ -6,7 +6,7 @@ use super::*;
 fn a_tab_is_renamed_from_its_menu_with_a_file_or_a_review_in_front() {
     let host = Client::new();
     let mut app = with_a_draft(&host);
-    app.right_click("tab 2");
+    app.menu_of("tab 2");
     app.choose("Rename…");
     see(&mut app, "rename card ");
     app.ask("select-all");
@@ -17,7 +17,7 @@ fn a_tab_is_renamed_from_its_menu_with_a_file_or_a_review_in_front() {
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
     see(&mut app, "\nchanges ");
-    app.right_click("tab 2");
+    app.menu_of("tab 2");
     app.choose("Rename…");
     see(&mut app, "rename card ");
     app.ask("commit Not this");
@@ -38,7 +38,7 @@ fn a_tab_is_closed_from_its_menu_or_its_cross_with_a_file_in_front() {
         if cross {
             app.click(&format!("button {id}.close"));
         } else {
-            app.right_click(&format!("tab {id}"));
+            app.menu_of(&format!("tab {id}"));
             app.choose("Close");
         }
         see(&mut app, "close card ");
@@ -64,7 +64,7 @@ fn what_a_panes_menu_does_is_done_to_that_pane_and_not_to_the_file_beside_it() {
     app.ask("select-all"); // The file has the keys.
     host.ok(&["write", "1", "in the terminal"]);
     until(|| host.ok(&["read", "1"]).contains("in the terminal"));
-    app.right_click("pane 1");
+    app.menu_of("pane 1");
     app.choose("Select All");
     assert_eq!(app.ask("copy").trim(), "ok in the terminal");
     app.right_click("pane 1");
@@ -113,13 +113,13 @@ fn what_a_menu_of_the_list_opens_has_the_keys_and_the_file_comes_back_after_it()
     let host = &pair.here;
     let mut app = with_a_draft(host);
     until(|| app.scene().contains("\ncomputer studio "));
-    app.right_click("computer studio");
+    app.menu_of("computer studio");
     app.choose("Computer Settings…");
     see(&mut app, "computers card ");
     assert!(!app.scene().contains("files-lines "), "the file still has the keys: {}", app.scene());
     send_key(&mut app, 0x35, 0);
     see(&mut app, "files-lines 1 1 2 true");
-    app.right_click("workspace local.Orbit");
+    app.menu_of("workspace local.Orbit");
     app.choose("New Workspace from Here…");
     see(&mut app, "new-workspace card ");
     assert!(!app.scene().contains("files-lines "), "the file still has the keys: {}", app.scene());
@@ -160,23 +160,23 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     assert_eq!(app.menu_of("file-tab-close notes.txt"), items);
     app.choose("Copy Relative Path");
     assert_eq!(app.ask("pasteboard").trim(), "ok notes.txt");
-    app.right_click("file-tab notes.txt");
+    app.menu_of("file-tab notes.txt");
     app.choose("Copy Path");
     assert_eq!(app.ask("pasteboard").trim(), format!("ok {}", file.display()));
-    app.right_click("file-tab notes.txt");
+    app.menu_of("file-tab notes.txt");
     app.choose(FOLDER_WINDOW);
     assert_eq!(app.ask("opened").trim(), format!("ok {}", file.display()));
     // From another tab too, it goes beside the Terminal and back.
     app.click("tab 1");
     see(&mut app, "\npane 1 ");
-    app.right_click("file-tab notes.txt");
+    app.menu_of("file-tab notes.txt");
     app.choose("Move Beside Terminal");
     see(&mut app, "file-divider right ");
     assert_eq!(app.menu_of("file-tab notes.txt")[0], "Move to Its Own Tab");
     app.choose("Move to Its Own Tab");
     assert!(!app.scene().contains("file-divider right ") && app.scene().contains("files-lines "), "{}", app.scene());
     // A draft is asked about before its tab goes.
-    app.right_click("file-tab notes.txt");
+    app.menu_of("file-tab notes.txt");
     app.choose("Close");
     see(&mut app, "file savethen ");
     app.click("file cancel");
@@ -200,14 +200,14 @@ fn close_on_the_tab_of_a_split_closes_all_its_panes_and_asks_once() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, &format!("\npane {right} "));
-    app.right_click("tab 1");
+    app.menu_of("tab 1");
     app.choose("Close");
     see(&mut app, "close card ");
     app.click("close cancel");
     assert!(!app.scene().contains("close card "));
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(host.ok(&["layout"]).contains(&format!("split row(1:1,{right}:1)")), "{}", host.ok(&["layout"]));
-    app.right_click("tab 1");
+    app.menu_of("tab 1");
     app.choose("Close");
     see(&mut app, "close card ");
     send_key(&mut app, 0x24, 0);
@@ -217,7 +217,7 @@ fn close_on_the_tab_of_a_split_closes_all_its_panes_and_asks_once() {
     let beside = another(&host, "Beside");
     host.ok(&["join", &beside, &alone, "down"]);
     see(&mut app, &format!("\nheader {beside} "));
-    app.right_click(&format!("header {beside}"));
+    app.menu_of(&format!("header {beside}"));
     app.choose("Close");
     see(&mut app, "close card ");
     send_key(&mut app, 0x24, 0);

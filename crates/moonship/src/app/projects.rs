@@ -234,15 +234,19 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
+/// What a computer answers, in its own words. That an earlier Moonship does
+/// not know a command comes as [`crate::projects::UNKNOWN`]: whoever asked may
+/// have another way, as the panel has for its changes.
 pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     if computer.stale() || computer.retired() {
         return Err("Reconnect to this computer.".into());
     }
     let stream = computer.stream(false).map_err(|_| "Cannot reach this computer.")?;
-    crate::projects::run(stream, computer.remote(), args).map_err(|reason| if reason == crate::projects::UNKNOWN { older(computer) } else { reason })
+    crate::projects::run(stream, computer.remote(), args)
 }
 
-/// What is said of a command that an earlier Moonship does not have.
+/// What is said of a command that an earlier Moonship does not know, where
+/// nothing else can be done instead.
 pub fn older(computer: &Connection) -> String {
     match computer.name() {
         "local" => "Update Moonship on this computer to do this.".into(),

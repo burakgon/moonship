@@ -105,7 +105,7 @@ fn a_question_on_a_folded_computer_is_answered_before_a_result_on_this_one() {
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.row("studio.Orbit").is_some());
     app.click("computer studio");
-    assert!(app.row("studio.Orbit").is_none());
+    until(|| app.row("studio.Orbit").is_none());
     pair.here.ok(&["write", "2", "\r"]);
     pair.there.ok(&["write", "1", "\r"]);
     until(|| app.ask("badge").trim() == "ok 2");

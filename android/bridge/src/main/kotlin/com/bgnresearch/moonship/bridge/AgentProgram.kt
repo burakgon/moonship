@@ -1,0 +1,36 @@
+package com.bgnresearch.moonship.bridge
+
+enum class AgentProgram(val command: String, val label: String) {
+    Claude("claude", "Claude Code"), Codex("codex", "Codex"), OpenCode("opencode", "OpenCode"), Pi("pi", "Pi"),
+    Antigravity("agy", "Antigravity");
+
+    val hook get() = this == Claude || this == Codex
+    /** Opens as an agent tab of its own: Antigravity only starts a workspace with a task. */
+    val tab get() = this != Antigravity
+    internal fun accepts(id: String) = when (this) {
+        OpenCode -> OPEN_CODE.matches(id)
+        Antigravity -> false
+        else -> UUID.matches(id)
+    }
+    internal fun resume(id: String): List<String> {
+        verify(accepts(id))
+        val argument = when (this) {
+            Claude -> "--resume"
+            Codex -> "resume"
+            OpenCode, Pi, Antigravity -> "--session"
+        }
+        return listOf(command, argument, id)
+    }
+
+    companion object {
+        fun named(command: String) = entries.firstOrNull { it.command == command }
+        private val OPEN_CODE = Regex("ses_[0-9a-f]{12}[a-zA-Z0-9]{14}")
+        private val UUID = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+    }
+}
+
+internal fun ByteArray.utf8Strict(): String = try {
+    decodeToString(throwOnInvalidSequence = true)
+} catch (_: java.nio.charset.CharacterCodingException) {
+    throw LinkException(Failure.Invalid)
+}

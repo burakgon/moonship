@@ -10,36 +10,19 @@
 typedef void (^Response)(NSData *data, NSString *error);
 typedef void (^Completion)(NSDictionary *result, NSString *error);
 
-// Kept in sync with app/browser_pane.rs. The App decides the final
-// rectangle in backing pixels. Chromium never resizes a Terminal.
-typedef NS_ENUM(unsigned, PaneAction) {
-  PaneShow = 1,
-  PaneHide,
-  PaneClosed,
-  PaneZoom,
-  PaneLeft,
-  PaneRight,
-  PaneAbove,
-  PaneBelow,
-  PaneReset,
-  PaneFocus,
-  PaneRegister,
-  PaneTitle,
-  PaneReturn,
-  PaneTab,
-  FocusLeft,
-  FocusRight,
-  FocusAbove,
-  FocusBelow,
-  PaneReveal,
-  PaneAgent,
-  PaneActivity,
-  PaneReconcile
+// What the browser tells the window of a page, by its number. Kept in
+// sync with app/window/pages.rs. The window decides where each page goes
+// and gives its rectangle in points. Chromium never resizes a Terminal.
+typedef NS_ENUM(unsigned, PageNews) {
+  PageOpened = 1,
+  PageTitle,
+  PageClosed,
+  PagePressed,
+  PageActivity,
+  PageShow,
+  PageNew,
+  PageReconcile
 };
-@class Page;
-@interface TabStrip : NSView
-@property(nonatomic, weak) Page *page;
-@end
 
 @class Capture;
 @interface Page : NSObject {
@@ -54,11 +37,11 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @property(nonatomic) int number;
 @property(nonatomic, copy) NSString *title, *address;
 @property(nonatomic, weak) NSWindow *nativeWindow;
-@property(nonatomic) unsigned anchor, operatorID, lastAgent;
-@property(nonatomic) BOOL focusWhenShown, zoomed, forgotten, markWhenShown, standalone;
-@property(nonatomic) CGFloat stripHeight;
-@property(nonatomic) unsigned side;
-@property(nonatomic, strong) NSView *strip;
+// The Terminal it was opened from, how it came, and when it was last shown.
+@property(nonatomic) unsigned opener, operatorID, lastAgent;
+@property(nonatomic, copy) NSString *origin, *size;
+@property(nonatomic) NSUInteger shown;
+@property(nonatomic) BOOL focusWhenShown, markWhenShown, reportedRecording;
 @property(nonatomic, copy) NSString *objectGroup;
 @property(nonatomic, strong) NSNumber *picked;
 @property(nonatomic) BOOL picking;
@@ -70,17 +53,15 @@ typedef NS_ENUM(unsigned, PaneAction) {
 @property(nonatomic, strong) Capture *capture;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
-- (void)newTab:(id)sender;
-- (void)activate:(BOOL)focus;
+- (void)focus;
 - (void)reveal;
-- (void)visitAgent:(unsigned)agent;
 - (void)requestClose;
 - (void)inspect;
 - (BOOL)focusLocation;
 @end
 
-@interface Page (Strip)
-- (void)drawTabs:(NSArray<Page *> *)tabs;
+// --control only: presses, keys and Chromium's own menus, sent through AppKit.
+@interface Page (Test)
 - (BOOL)testClick:(NSString *)identifier;
 @end
 
@@ -99,24 +80,14 @@ BOOL webURL(NSString *url);
 BOOL webDocument(NSString *url);
 NSWindow *browserSheetParent(void);
 NSData *jsonData(id value);
-@interface BrowserActivity : NSObject
-@property(nonatomic) unsigned terminal;
-@property(nonatomic, copy) NSString *name, *detail;
-@end
-NSArray<BrowserActivity *> *agentActivity(unsigned anchor, int page);
-NSString *lastAgent(Page *page);
 BOOL browserFirstMouse(NSTimeInterval timestamp);
 NSColor *browserBackground(void);
 
-void refreshTabs(unsigned anchor);
-void updateBrowserActivity(unsigned anchor);
+// A page's capture or selection changed: the window hears of a recording.
+void refreshTabs(Page *page);
+void updateBrowserActivity(Page *page);
 void assistCapture(void);
 
 BOOL browserTesting(void);
 NSData *opaqueScreenshot(NSString *encoded);
-BOOL hasClosedTab(unsigned anchor);
-void rememberTab(Page *page);
-void forgetTabs(unsigned anchor);
 void browserNotice(Page *page, NSString *message);
-void manageTabs(unsigned anchor, Page *page, NSString *action, NSArray<Page *> *tabs);
-Page *openTab(unsigned anchor, NSString *address);

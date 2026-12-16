@@ -1,9 +1,7 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -74,33 +72,35 @@ private fun BarKey.glyph(symbols: Boolean): G? = when (tool) {
     }
 }
 
-private fun BarKey.label(symbols: Boolean): String = when (code) {
-    TerminalKey.ESCAPE -> if (symbols) "⎋" else "Esc"
-    TerminalKey.TAB -> if (symbols) "⇥" else "Tab"
-    TerminalKey.HOME -> if (symbols) "↖" else "Home"
-    TerminalKey.END -> if (symbols) "↘" else "End"
-    TerminalKey.INSERT -> "Ins"
-    TerminalKey.DELETE -> "Del"
-    TerminalKey.PAGE_UP -> "PgUp"
-    TerminalKey.PAGE_DOWN -> "PgDn"
+private fun BarKey.label(): String = when (code) {
+    TerminalKey.ESCAPE -> "esc"
+    TerminalKey.TAB -> "tab"
+    TerminalKey.HOME -> "home"
+    TerminalKey.END -> "end"
+    TerminalKey.INSERT -> "ins"
+    TerminalKey.DELETE -> "del"
+    TerminalKey.PAGE_UP -> "pgup"
+    TerminalKey.PAGE_DOWN -> "pgdn"
     in 21..55 -> "F${code - 20}"
     else -> when (modifier) {
-        TerminalKey.CTRL -> if (switch) "Ctrl" else "^" + text.uppercase()
-        TerminalKey.ALT -> if (symbols) "⌥" else "Alt"
-        TerminalKey.SHIFT -> "Shift"
-        TerminalKey.SUPER -> "Super"
+        TerminalKey.CTRL -> if (switch) "ctrl" else "^" + text.uppercase()
+        TerminalKey.ALT -> "alt"
+        TerminalKey.SHIFT -> "shift"
+        TerminalKey.SUPER -> "super"
         else -> if (text == " ") "␣" else text
     }
 }
 
 @Composable
 internal fun KeyLegend(item: BarKey?, color: Color) {
-    val symbols = prefs.keyLayout.symbols
-    val icon = if (item == null) G.ChevronLeft else item.glyph(symbols)
-    if (icon != null) Glyph(icon, tint = color, size = 20.dp)
-    else if (item != null) Text(
-        item.label(symbols), Modifier.clearAndSetSemantics {}, color = color,
-        maxLines = 1, softWrap = false, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium,
-        autoSize = remember { TextAutoSize.StepBased(10.sp, 15.sp, 1.sp) },
-    )
+    val icon = if (item == null) G.ChevronLeft else item.glyph(false)
+    if (icon != null) Glyph(icon, tint = color, size = 18.dp)
+    else if (item != null) {
+        val label = item.label()
+        Text(
+            label, Modifier.clearAndSetSemantics {}, color = color, maxLines = 1, softWrap = false,
+            fontFamily = if (label.length == 1) FontFamily.Monospace else FontFamily.Default,
+            fontWeight = FontWeight.Medium, fontSize = 14.sp,
+        )
+    }
 }

@@ -607,13 +607,13 @@ impl Bar {
         if group.name != self.list.active {
             return false;
         }
-        let Some(focus) = self.focus() else { return false };
+        // A page of the workspace stands for it too.
+        let Some(focus) = self.selection() else { return false };
         match kind {
             Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| helper.terminal == focus),
             _ => {
                 // A Helper that has a row of its own stands for itself.
-                !entry.helpers.iter().any(|helper| helper.terminal == focus)
-                    && self.projects.workspace(self.sidebar.helpers.root(focus)).is_some_and(|ws| ws.id == entry.workspace)
+                !entry.helpers.iter().any(|helper| helper.terminal == focus) && self.workspace_id(focus) == Some(entry.workspace.as_str())
             }
         }
     }

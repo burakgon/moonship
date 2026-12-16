@@ -162,7 +162,7 @@ The first build downloads the pinned Chromium Embedded Framework archive and ver
 python3 -I tools/test-chromium.py target/Moonship.app
 ```
 
-How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr); what is built and measured, in [docs/roadmap.md](docs/roadmap.md).
+How Moonship works, and why, is in [GLOSSARY.md](GLOSSARY.md) and [docs/adr](docs/adr). What was measured is in [docs/benchmarks](docs/benchmarks/README.md), and what comes next in [docs/roadmap.md](docs/roadmap.md).
 
 <a id="measured"></a><sup>1</sup> On an Apple M5 Max with macOS 27: Moonship 0.1.5, opened as a first launch, and Ghostty 1.4.0 in turn, three rounds each, each with its window in front, on 12 December 2026; Terminal.app 2.15 on 10 December, against a Moonship that measured the same to within 3%. The figures are the medians; every reading is in [docs/benchmarks](docs/benchmarks), with the harness that took them. Output is a `cat` of a 98.75 MB file in each app's own window, with twenty terminals open, timed by the shell. Processor time and memory, the physical footprint Activity Monitor shows, are summed over all of each app's processes, memory at rest; processor at rest is read over ten seconds. Ghostty blinks its cursor by default, so while its window is in front it keeps drawing: that is its processor time at rest, and the memory the graphics driver holds for it is counted as its own; Moonship's cursor does not blink, and at rest it draws nothing. Size is the bytes of each app's bundle, Moonship's as 0.1.5 ships it. A key's echo is timed inside Moonship, by `cargo test --release --test e2e benchmark -- --ignored --nocapture`.
 
