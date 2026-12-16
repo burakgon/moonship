@@ -9,6 +9,7 @@ struct ChatView: View {
     let feed: ChatFeed
     @Environment(\.theme) private var theme
     @State private var atEnd = true
+    @State private var nearTop = false
     @State private var position = ScrollPosition(edge: .bottom)
     @FocusState private var composing: Bool
     /// The chat's height: a card leaves the feed at least 120 points.
@@ -17,6 +18,9 @@ struct ChatView: View {
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var above: CGFloat = 0
     @State private var composer: CGFloat = 120
+    #if DEBUG
+        @State private var measure = ChatMeasure()
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,6 +33,8 @@ struct ChatView: View {
                         ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
                     }
                 }
+                // The rows are targets: what is in view stays where it is when older items come above.
+                .scrollTargetLayout()
                 .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
@@ -38,12 +44,39 @@ struct ChatView: View {
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { composing = false })
             .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY < 48
             } action: { _, end in
                 atEnd = end
             }
+            // Older items load before the top is reached: within one and a half screens of it.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y < geometry.containerSize.height * 1.5
+            } action: { _, near in
+                nearTop = near
+                if near { feed.loadOlder() }
+            }
+            .onChange(of: feed.paging) { _, paging in if !paging && nearTop { feed.loadOlder() } }
+            .onScrollGeometryChange(for: CGSize.self) {
+                CGSize(width: $0.contentOffset.y, height: $0.contentSize.height)
+            } action: { old, new in
+                if let at = feed.prepended, Date().timeIntervalSince(at) < 1.5, !atEnd {
+                    // Older items came above: down by what grew there, so what was in view stays where it is.
+                    if new.height != old.height { position.scrollTo(y: old.width + (new.height - old.height)) }
+                } else if atEnd && new.height > old.height && !feed.paging {
+                    // At the end, the end is followed as it grows.
+                    position.scrollTo(edge: .bottom)
+                }
+            }
+            #if DEBUG
+                .onScrollGeometryChange(for: CGSize.self) {
+                    CGSize(width: $0.contentOffset.y, height: $0.contentSize.height)
+                } action: {
+                    _, now in
+                    measure.geometry = now
+                }
+                .task { if ChatMeasure.on { await measure.run(feed: feed, position: $position) } }
+            #endif
             .overlay(alignment: .bottom) {
                 if !atEnd {
                     Button {
