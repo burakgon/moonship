@@ -35,6 +35,7 @@ impl Core {
             return Reply::Failed { reason };
         }
         let result = match args {
+            ["ship-name", id] => self.projects.workspace_title(id).map(|text| Reply::Text { text }),
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.

@@ -6,6 +6,7 @@ use crate::review::ship;
 use crate::wire::Writer;
 use std::os::unix::net::UnixStream;
 
+mod form;
 mod remote;
 mod status;
 
@@ -33,6 +34,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     let [action, id, rest @ ..] = args else { return Err(super::UNKNOWN.into()) };
     let folder = super::saved_folder(&mut core, id)?;
     match (*action, rest) {
+        ("pr", [] | [_, "ready" | "draft", _, _]) => form::run(&mut core, id, &folder, rest),
         ("ship", [] | ["--refresh"]) => status::report(&mut core, id, &folder, !rest.is_empty()),
         ("commit", [] | [_, _]) => {
             let p = ship::commit_preview(&folder)?;

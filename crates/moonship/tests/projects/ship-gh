@@ -11,6 +11,11 @@ fi
 case " $* " in *" --input - "*) ;; *) exit 1 ;; esac
 input=$(cat)
 case "$input" in
+    *'createPullRequest('*)
+        printf '%s\n' "$input" >> "$HOME/writes"
+        cp "$HOME/after" "$HOME/reply"
+        [ ! -f "$HOME/lost" ] || exit 1
+        cat "$HOME/created" ;;
     *'repository(owner:'*)
         printf '%s\n' "$input" > "$HOME/read"
         while [ -f "$HOME/wait" ]; do sleep 0.05; done

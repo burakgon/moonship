@@ -63,6 +63,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   ship ID [--refresh]                   show the next step, optionally checking GitHub
   commit ID [KEY MESSAGE]               preview staged paths or commit with the key
   push ID [KEY]                         preview a push or confirm with its key
+  pr ID                                 preview a pull request or show one already there
+  pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
   forget ID                             forget a closed workspace and keep files
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
@@ -71,7 +73,7 @@ Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
 Use --task with an interactive agent for a first message up to 16 KB.
 With a task, use "" for NAME to name the workspace from its first line.
-Use - for --task or MESSAGE to read from standard input.
+Use - for --task, MESSAGE or BODY to read from standard input.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
@@ -82,7 +84,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit", _, _, text] | ["pr", _, _, _, _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -125,12 +127,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if matches!(args.first().copied(), Some("ship" | "push" | "commit")) {
+    if matches!(args.first().copied(), Some("ship" | "push" | "commit" | "pr")) {
         if !remote {
             return shipping::run(stream, args);
         }
@@ -189,11 +191,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit", _]);
+    let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["ship" | "bases" | "delete", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

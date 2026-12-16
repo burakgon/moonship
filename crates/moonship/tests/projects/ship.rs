@@ -283,3 +283,75 @@ fn a_slow_lookup_leaves_the_bridge_free_and_cannot_hide_new_edits() {
     assert_eq!(field(&full, "state"), "merged");
     assert!(full.contains(r#""checked":true"#));
 }
+
+#[test]
+fn the_form_offers_the_workspace_name_commits_and_template_and_confirms_a_draft_once() {
+    let t = Topic::new();
+    let here = Host::new();
+    here.bridge_to(&t.host);
+    t.host.ok(&["projects", "share", &t.id, "Search in files"]);
+    let list = t.host.ok(&["projects", "list"]);
+    let id = &list.split(r#"{"id":""#).find(|row| row.contains("Search in files")).unwrap()[..32];
+    let empty = t.reply("");
+    let template = empty.replace(r#""pullRequestTemplates":[]"#,
+        r###""pullRequestTemplates":[{"filename":"pull_request_template.md","body":"## Tests\n- [ ] Tried it"}]"###);
+    t.save(&template);
+    let preview = || here.ok(&["--on", "studio", "projects", "pr", id]);
+    let first = preview();
+    assert_eq!(field(&first, "title"), "Search in files");
+    assert!(first.contains("## Tests") && first.contains("Fix the search bar"));
+    assert_eq!(field(&first, "base"), "main");
+    let key = field(&first, "key");
+    let body = "One\n\n$HOME $(touch unsafe) \"quote\"";
+    let mut confirm = ["--on", "studio", "projects", "pr", id, key, "draft", "New title", body];
+    for (i, bad) in [(5, ""), (6, "true"), (7, "\n"), (7, "x\ny"), (8, &"x".repeat(24577))] {
+        let mut invalid = confirm;
+        invalid[i] = bad;
+        here.fails(&invalid);
+    }
+    t.save(&empty);
+    here.fails(&confirm);
+    t.save(&template.replace(&t.tip, &t.base));
+    here.fails(&confirm);
+    assert!(!t.host.0.join("writes").exists());
+    let draft = t.pr("OPEN", "PENDING").replace("Search", "New title").replace(r#""isDraft":false"#, r#""isDraft":true"#);
+    let after = t.reply(&draft);
+    std::fs::write(t.host.0.join("after"), after).unwrap();
+    std::fs::write(t.host.0.join("created"), format!(r#"{{"data":{{"createPullRequest":{{"pullRequest":{draft}}}}}}}"#)).unwrap();
+    t.save(&template);
+    let result = here.ok(&confirm);
+    assert!(result.contains(r#""created":true"#), "{result}");
+    assert_eq!(field(&result, "state"), "draft");
+    assert_eq!(field(&result, "title"), "New title");
+    assert!(preview().contains(r#""created":false"#));
+    assert!(here.ok(&confirm).contains(r#""created":false"#));
+    confirm[4] = &t.id;
+    assert!(here.ok(&confirm).contains(r#""created":false"#));
+    let writes = std::fs::read_to_string(t.host.0.join("writes")).unwrap();
+    assert_eq!(writes.lines().count(), 1);
+    for part in [r#""headRefName":"topic""#, r#""baseRefName":"main""#, r#""draft":true"#, r#""title":"New title""#,
+        r#""repositoryId":"R_123""#, r#"One\u000a\u000a$HOME $(touch unsafe) \"quote\""#] {
+        assert!(writes.contains(part), "{writes}");
+    }
+    assert!(!t.folder.join("unsafe").exists());
+}
+
+#[test]
+fn a_lost_reply_never_repeats_the_write_even_if_the_read_is_stale() {
+    let t = Topic::new();
+    let empty = t.reply("");
+    let preview = t.host.ok(&["projects", "pr", &t.id]);
+    assert_eq!(field(&preview, "title"), "Fix the search bar");
+    std::fs::write(t.host.0.join("after"), empty).unwrap();
+    std::fs::write(t.host.0.join("lost"), "").unwrap();
+    let args = ["projects", "pr", &t.id, field(&preview, "key"), "ready", "Reviewed", ""];
+    t.host.fails(&args);
+    t.host.fails(&args);
+    t.reply(&t.pr("OPEN", "PENDING"));
+    let existing = t.host.ok(&args);
+    assert!(existing.contains(r#""created":false"#));
+    assert_eq!(integer(&existing, "number"), 12);
+    let writes = std::fs::read_to_string(t.host.0.join("writes")).unwrap();
+    assert_eq!(writes.lines().count(), 1);
+    assert!(writes.contains(r#""draft":false"#));
+}

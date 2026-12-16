@@ -7,9 +7,10 @@ use crate::review::ship::Progress;
 const FAILED: &str = "Check the GitHub connection and repository access on this computer, then refresh.";
 const INVALID: &str = "Check the repository and refresh to verify the pull request.";
 
-const QUERY: &str = r#"query($owner:String!, $name:String!, $branch:String!, $head:String!, $base:String!) {
+const QUERY: &str = r#"query($owner:String!, $name:String!, $branch:String!, $head:String!, $base:String!, $compose:Boolean!) {
   repository(owner:$owner, name:$name) {
-    nameWithOwner viewerPermission
+    id nameWithOwner viewerPermission
+    pullRequestTemplates @include(if:$compose) { filename body }
     defaultBranchRef { name target { oid } }
     base: ref(qualifiedName:$base) { name target { oid } }
     head: ref(qualifiedName:$head) { name target { oid } }
@@ -31,6 +32,8 @@ pub(super) struct Pull {
 }
 
 pub(super) struct Snapshot {
+    pub repository: String,
+    pub template: String,
     pub write: bool,
     pub base: String,
     pub start: String,
@@ -41,11 +44,15 @@ pub(super) struct Snapshot {
 pub(super) fn lookup(repo: &str, p: &Progress) -> Result<Snapshot, String> {
     let _permit = github::Permit::acquire()?;
     let gh = Github::connect(repo.into())?;
+    inspect(&gh, p, false)
+}
+
+pub(super) fn inspect(gh: &Github, p: &Progress, compose: bool) -> Result<Snapshot, String> {
     let repo = &gh.repo;
     let (owner, name) = repo.split_once('/').ok_or(INVALID)?;
     let branch = &p.push.as_ref().ok_or(INVALID)?.target;
     let vars = format!(
-        r#"{{"owner":{},"name":{},"branch":{},"head":{},"base":{}}}"#,
+        r#"{{"owner":{},"name":{},"branch":{},"head":{},"base":{},"compose":{compose}}}"#,
         quoted(owner), quoted(name), quoted(branch),
         quoted(&format!("refs/heads/{branch}")), quoted(&format!("refs/heads/{}", p.base))
     );
@@ -73,6 +80,16 @@ fn snapshot(text: &str, repo: &str, branch: &str, p: &Progress) -> Option<Snapsh
     if root.get("errors").is_some() || !r.get("nameWithOwner")?.as_str()?.eq_ignore_ascii_case(repo) {
         return None;
     }
+    let repository = label(r.get("id")?)?.to_owned();
+    let template = match r.get("pullRequestTemplates") {
+        Some(Value { kind: Kind::Array(items), .. }) => {
+            let default = items.iter().find(|t| t.get("filename").and_then(Value::as_str)
+                .is_some_and(|f| f.eq_ignore_ascii_case("pull_request_template.md")));
+            default.or(items.first()).and_then(|t| t.get("body")?.as_str()).unwrap_or("").to_owned()
+        }
+        None | Some(Value { kind: Kind::Null, .. }) => String::new(),
+        _ => return None,
+    };
     let write = matches!(r.get("viewerPermission")?.as_str(), Some("ADMIN" | "MAINTAIN" | "WRITE"));
     let base = if p.chosen { r.get("base")? } else { r.get("defaultBranchRef")? };
     let (base, start) = if matches!(base.kind, Kind::Null) {
@@ -112,7 +129,7 @@ fn snapshot(text: &str, repo: &str, branch: &str, p: &Progress) -> Option<Snapsh
     if pull.is_none() && flag(text, pulls.get("pageInfo")?.get("hasNextPage")?)? {
         return None;
     }
-    Some(Snapshot { write, base, start, head, pull })
+    Some(Snapshot { repository, template, write, base, start, head, pull })
 }
 
 fn parse_pull(text: &str, row: &Value, repo: &str) -> Option<Pull> {
@@ -146,4 +163,41 @@ fn parse_pull(text: &str, row: &Value, repo: &str) -> Option<Pull> {
         r#"{{"number":{number},"title":{title},"url":"{url}","state":"{state}","checks":"{checks}"}}"#
     );
     Some(Pull { state, base, head, json })
+}
+
+const CREATE: &str = r#"mutation($input:CreatePullRequestInput!) {
+  createPullRequest(input:$input) {
+    pullRequest {
+      number title url state isDraft isCrossRepository headRefName headRefOid baseRefName
+      commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+    }
+  }
+}"#;
+const UNKNOWN: &str = "Refresh this branch on GitHub to check whether the pull request opened.";
+
+// Use the repository ID and two existing refs. No command here can push,
+// create a fork, interpret the text as flags, or read it from another file.
+impl Snapshot {
+    pub(super) fn create(
+        &self, gh: &Github, p: &Progress, draft: bool, title: &str, body: &str,
+    ) -> Result<Pull, String> {
+        let branch = &p.push.as_ref().ok_or(INVALID)?.target;
+        let input = format!(
+            r#"{{"repositoryId":{},"headRefName":{},"baseRefName":{},"draft":{draft},"title":{},"body":{}}}"#,
+            quoted(&self.repository), quoted(branch), quoted(&self.base), quoted(title), quoted(body),
+        );
+        let request = format!(r#"{{"query":{},"variables":{{"input":{input}}}}}"#, quoted(CREATE));
+        let text = gh.graphql(&request, UNKNOWN)?;
+        let root = json::parse(&text).ok_or(UNKNOWN)?;
+        let row = root.get("data").and_then(|data| data.get("createPullRequest"))
+            .and_then(|result| result.get("pullRequest")).ok_or(UNKNOWN)?;
+        let pr = parse_pull(&text, row, &gh.repo).ok_or(UNKNOWN)?;
+        if root.get("errors").is_some() || flag(&text, row.get("isCrossRepository").ok_or(UNKNOWN)?) != Some(false)
+            || row.get("headRefName").and_then(Value::as_str) != Some(branch)
+            || pr.base != self.base || pr.head != p.head
+        {
+            return Err(UNKNOWN.into());
+        }
+        Ok(pr)
+    }
 }

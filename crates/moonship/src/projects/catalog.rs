@@ -715,6 +715,11 @@ impl Catalog {
         if self.leaving.iter().any(|(leaving, _)| leaving == id) { Err(LEAVING.into()) } else { Ok(()) }
     }
 
+    pub fn workspace_title(&self, id: &str) -> Result<String, String> {
+        self.stands(id)?;
+        self.data.workspaces.iter().find(|w| w.id == id).map(|w| w.title.clone()).ok_or(STALE.into())
+    }
+
     pub fn folder(&self, id: &str) -> Result<String, String> {
         let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
         self.stands(id)?;

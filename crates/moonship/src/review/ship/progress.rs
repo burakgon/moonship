@@ -97,6 +97,18 @@ impl Progress {
         Ok(())
     }
 
+    /// Summarize only the commits in this proposal. If GitHub knows a
+    /// newer base than this clone, offer just the tip instead of including
+    /// unrelated history or fetching objects for a preview.
+    pub(crate) fn subjects(&self, root: &str, start: &str) -> Result<Vec<String>> {
+        let range = format!("{start}..{}", self.head);
+        let log = |limit, revision: &str| read(root, &[
+            "log", "--no-show-signature", "-z", "--format=%s", limit, revision, "--",
+        ]);
+        let text = log("-50", &range).or_else(|_| log("-1", &self.head))?;
+        Ok(text.split_terminator('\0').filter(|s| safe(s)).map(str::to_owned).collect())
+    }
+
     fn changes(&mut self, root: &str) -> Result<()> {
         let rows = read(root, &[
             "status", "--porcelain=v1", "-bz", "--untracked-files=all", "--renames", "--ignore-submodules=all",
