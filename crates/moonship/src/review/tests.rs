@@ -69,7 +69,12 @@ fn a_command_that_takes_too_long_cleans_up_and_one_that_will_not_stop_is_ended()
     assert!(!repo.0.join("lock").exists());
     run("trap '' TERM; echo $$ > stubborn; while :; do sleep 0.05; done");
     let pid = fs::read_to_string(repo.0.join("stubborn")).unwrap().trim().parse().unwrap();
-    assert!(sys::signal_group(pid, 0).is_err());
+    // What it had started is ended with it, and collected by the system.
+    let until = Instant::now() + Duration::from_secs(5);
+    while sys::signal_group(pid, 0).is_ok() {
+        assert!(Instant::now() < until, "something of the group still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
