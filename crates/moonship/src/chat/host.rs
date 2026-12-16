@@ -562,3 +562,39 @@ impl Drop for Host {
         let _ = std::fs::remove_file(&self.path);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moonship_whose_file_an_update_replaced_is_still_moonship() {
+        let dir = std::env::temp_dir().join(format!("ms-host-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("moonship");
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        let mut child = std::process::Command::new(&program).arg("30").spawn().unwrap();
+        let pid = child.id() as sys::Pid;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !moonship(pid) {
+            assert!(Instant::now() < deadline, "{:?}", sys::program_path(pid));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A new file renamed over the old path, as an update puts it.
+        std::fs::copy("/bin/sleep", dir.join("moonship.new")).unwrap();
+        std::fs::rename(dir.join("moonship.new"), &program).unwrap();
+        let after = sys::program_path(pid);
+        let still = moonship(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        let other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let stranger = moonship(other.id() as sys::Pid);
+        let mut other = other;
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(!stranger);
+        assert!(still, "{after:?}");
+    }
+}
