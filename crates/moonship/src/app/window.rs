@@ -3655,6 +3655,9 @@ impl Viewer {
                 match Theme::named(&name) {
                     Some(theme) => {
                         self.theme = theme;
+                        if self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
+                            self.paint_pages(view);
+                        }
                         view.request_frame();
                         reply(Ok(()));
                     }
