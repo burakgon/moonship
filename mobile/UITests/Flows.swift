@@ -3744,6 +3744,11 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
         capture("Goes on as a chat", fold: false)
+        // The other flows find the strip of tabs as it was.
+        button("workspace-menu").tap()
+        button("Close tab").tap()
+        button("confirm-close").tap()
+        XCTAssertTrue(element("chat-field").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// "What you write without a connection waits on the phone and is sent

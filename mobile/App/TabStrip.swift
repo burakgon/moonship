@@ -42,7 +42,7 @@ extension Computer {
 }
 
 /// The strip of tabs under the title, as the desktop's: an icon that says
-/// what goes on there, the name, and "+" at its end.
+/// what goes on there, and the name. "+" stays at its end while it scrolls.
 struct TabStrip: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
@@ -94,7 +94,6 @@ struct TabStrip: View {
                     HStack(spacing: 4) {
                         ForEach(tabs) { tab($0).id($0.id) }
                         ForEach(files) { fileTab($0).id($0.id) }
-                        if host.online { newTab }
                     }
                     .padding(.horizontal, 10)
                 }
@@ -105,6 +104,8 @@ struct TabStrip: View {
                     if let id, let tab = tabs.first(where: { $0.target == id }) { reader.scrollTo(tab.id) }
                 }
             }
+            // Always in sight, however many tabs there are.
+            if host.online { newTab.padding(.trailing, 4) }
         }
         .frame(height: 44)
     }
