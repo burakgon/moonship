@@ -221,6 +221,7 @@ private fun Words(item: ChatItem, link: (String) -> Unit, copy: (String) -> Unit
     SelectionContainer {
         ChatMarkdownView(blocks, link, copy, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
     }
+    if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, fontSize = 13.5.sp)
 }
 
 private val read = object : android.util.LruCache<Pair<String, Boolean>, List<MdBlock>>(400) {}
@@ -301,14 +302,14 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
 @Composable
 private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem, depth: Int) {
     val json = item.json
-    val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || json.optInt("cut") > 0
+    val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true
     val open = room.opened[item.id] == true
     val openLabel = t(R.string.chat_opened)
     val foldedLabel = t(R.string.chat_folded)
     Column(Modifier.fillMaxWidth().padding(start = (depth * 16).dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
             .then(if (opens) Modifier.clickable(role = Role.Button) {
-                if (!open && json.optInt("cut") > 0) room.whole(item.id)
+                if (!open && (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true) room.whole(item.id)
                 room.opened[item.id] = !open
             }.semantics { stateDescription = if (open) openLabel else foldedLabel } else Modifier.semantics(mergeDescendants = true) {})
             .testTag("step-${item.id}"),
@@ -325,6 +326,8 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
         }
         if (open) StepBody(room, session, state, item)
+        if (open && json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(start = 28.dp, bottom = 6.dp),
+            color = ink.muted, fontSize = 13.5.sp)
         // An agent that told only part of it says so, in its words.
         if (open) json.optString("partial").takeIf { it.isNotEmpty() }?.let {
             Text(it, Modifier.padding(start = 28.dp, bottom = 6.dp), color = ink.warning, fontSize = 13.5.sp, lineHeight = 19.sp)
@@ -368,7 +371,7 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
             }
         }
         item.out.isNotEmpty() -> {
-            val cut = json.optInt("cut", 0)
+            val cut = json.opt("cut").let { it as? Number }?.toInt() ?: 0
             SelectionContainer {
                 Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().heightIn(max = 240.dp)
                     .clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .05f)).verticalScroll(rememberScrollState(Int.MAX_VALUE))

@@ -293,8 +293,9 @@ class Request private constructor(
         fun pin(id: Int, on: Boolean) = command(16, id) { flag(on) }
         fun focus(id: Int) = command(18, id)
         fun sidebar() = command(19)
-        /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59). */
-        internal fun chat(terminal: Int) = command(59, terminal)
+        /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59, the id, and 0: a phone is no
+         * program inside a Terminal). */
+        internal fun chat(terminal: Int) = command(59, terminal, 0)
         /** A program in a workspace's folder, as a tab of that workspace (tag 58); the host gives its environment. */
         fun workspaceProgram(workspace: String, args: List<String>, folder: String) = command(58) {
             string(workspace)

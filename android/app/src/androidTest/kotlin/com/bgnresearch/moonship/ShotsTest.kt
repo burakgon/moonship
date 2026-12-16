@@ -605,6 +605,48 @@ internal class ShotsTest : ProjectClient() {
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-pad").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** The repaired engine's cards: an edit shows its diff and its step stays out of the feed until it is answered; a
+     * tool's input is readable JSON under "server › tool"; a card still open after its turn is done is answered like any. */
+    @Test fun chatCardAfterTurn() {
+        home()
+        val room = chat("Release with cards")
+        fun state(id: String) = ui.runOnUiThread { room.items.firstOrNull { it.id == id }?.state }
+        fun allow(id: String) {
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-$id").fetchSemanticsNodes().isNotEmpty() }
+            repeat(3) { if (state(id) == "open") { click("allow-main-$id"); Thread.sleep(900) } }
+            waitFor("$id allowed", 15_000) { state(id) == "answered" }
+        }
+        waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().isNotEmpty() }
+        val diff = ui.onNodeWithTag("allow-code-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(diff, "+# 0.18.0" in diff && "+- The direction key" in diff)
+        // The step the approval is for is not in the feed yet.
+        ui.onNodeWithTag("step-s1").assertDoesNotExist()
+        Thread.sleep(800)
+        capture("chat-card-diff-$theme")
+        allow("a1")
+        waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
+        val tool = ui.onNodeWithTag("allow-code-a2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(tool, "\"title\": \"Release 0.18.0\"" in tool)
+        ui.onNodeWithText("Allow github › create_pull_request?").assertExists()
+        ui.onNodeWithText("Runs outside the sandbox.").assertExists()
+        Thread.sleep(800)
+        capture("chat-card-tool-$theme")
+        allow("a2")
+        // The turn is done; its last card stays and is answered.
+        waitFor("done with a card", 20_000) {
+            room.items.firstOrNull { it.id == "t1" }?.json?.optString("end") == "done" && state("a3") == "open"
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a3").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("chat-card-after-turn-$theme")
+        allow("a3")
+        assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a3" }.json.getJSONObject("answer").optString("choice") })
+    }
+
     /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */
     @Test fun chatTable() {
         home()

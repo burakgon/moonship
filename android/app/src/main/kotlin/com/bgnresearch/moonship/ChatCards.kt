@@ -102,7 +102,8 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
         room.showAskEnd = { scope.launch { codeEnd.bringIntoView() } }
         onDispose { room.showAskEnd = null; room.hiddenLines = 0 }
     }
-    val cut = card.json.optBoolean("cut")
+    // Past 64 KB the card comes cut: fetched whole before Allow counts. Past 4 MB even that is cut, and says so.
+    val cut = card.json.optBoolean("cut") && room.fetched[card.id] != true
     LaunchedEffect(card.id, cut) { if (cut) room.whole(card.id) }
     fun allow(id: String) = when {
         cut -> room.whole(card.id)
@@ -116,9 +117,20 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             Text(visible(it, breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
         }
         // The box keeps to part of the room over the composer, so that what it says of its hidden lines stays near it.
-        card.json.optString("code").takeIf { it.isNotEmpty() }?.let { code ->
-            AskedCode(room, card, code, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
+        // An edit's change as a diff (a new file all its lines), else the command or a tool's input as it is given.
+        val diff = card.json.optString("diff")
+        val code = card.json.optString("code")
+        if (diff.isNotEmpty() || code.isNotEmpty()) {
+            val added = ink.good
+            val removed = ink.danger
+            val quiet = ink.quiet
+            // A diff's lines are a file's lines: its breaks are plain; a command's show as ␊.
+            val text = remember(diff, code, added) { if (diff.isNotEmpty()) diffText(visible(diff, breaks = false), added, removed, quiet)
+                else androidx.compose.ui.text.AnnotatedString(visible(code, breaks = true)) }
+            AskedCode(room, card, text, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
         }
+        if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
+            color = ink.muted, fontSize = 13.5.sp)
         card.json.optString("why").takeIf { it.isNotEmpty() }?.let {
             Text(visible(it, breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
         }
@@ -150,10 +162,9 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
  * out of sight below. */
 @Composable
 private fun AskedCode(
-    room: ChatRoom, card: ChatItem, code: String, end: androidx.compose.foundation.relocation.BringIntoViewRequester,
-    most: androidx.compose.ui.unit.Dp, seen: () -> Unit,
+    room: ChatRoom, card: ChatItem, text: androidx.compose.ui.text.AnnotatedString,
+    end: androidx.compose.foundation.relocation.BringIntoViewRequester, most: androidx.compose.ui.unit.Dp, seen: () -> Unit,
 ) {
-    val text = remember(code) { visible(code, breaks = true) }
     var laid by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Box(Modifier.padding(top = 12.dp).onGloballyPositioned { box ->
         // Whether the room over the composer cuts the box itself: then the line goes over the room's foot.
@@ -189,6 +200,20 @@ internal fun HiddenLines(room: ChatRoom, card: ChatItem, modifier: Modifier) {
         .testTag("allow-more-${card.id}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(pluralStringResource(R.plurals.chat_more_lines, below, below), color = ink.text, fontSize = 13.5.sp)
         Glyph(G.ChevronDown, tint = ink.muted, size = 14.dp)
+    }
+}
+
+/** A diff with its added lines green, removed red and its hunks quiet. */
+private fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = androidx.compose.ui.text.buildAnnotatedString {
+    for ((index, line) in diff.split('\n').withIndex()) {
+        if (index > 0) append('\n')
+        val color = when {
+            line.startsWith("@@") || line.startsWith("+++") || line.startsWith("---") -> quiet
+            line.startsWith("+") -> added
+            line.startsWith("-") -> removed
+            else -> null
+        }
+        if (color == null) append(line) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = color)); append(line); pop() }
     }
 }
 

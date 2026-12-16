@@ -395,10 +395,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
         }
     }
 
-    /** The item whole: a long output or diff. */
+    /** Items asked for whole and given: what is still `cut` then was cut at 4 MB. */
+    val fetched = mutableStateMapOf<String, Boolean>()
+
+    /** The item whole: a long output or diff, or an approval past 64 KB. */
     fun whole(id: String) {
         host.scope.launch {
-            try { line.whole(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+            try { line.whole(id); fetched[id] = true } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
         }
     }
 
@@ -432,7 +435,12 @@ internal sealed interface ChatRow {
  * its last words, unless [opened]; a running one folds the steps in a row
  * beyond the last three. Open cards, waiting messages and the plan are not
  * rows: they stand over the composer. */
-internal fun chatRows(items: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean): List<ChatRow> {
+internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean): List<ChatRow> {
+    // The step an open approval is for stays out of the feed until it is answered.
+    val asked = all.mapNotNullTo(HashSet()) { item ->
+        item.json.optString("step").takeIf { item.kind == "ask" && item.state == "open" && it.isNotEmpty() }
+    }
+    val items = if (asked.isEmpty()) all else all.filterNot { it.kind == "step" && it.id in asked }
     val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
     val members = items.filter { it.turn != null && it.kind != "user" }.groupBy { it.turn!! }
     val agents = items.filter { it.within != null }.groupBy { it.within!! }

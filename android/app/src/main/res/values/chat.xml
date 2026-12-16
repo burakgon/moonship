@@ -111,4 +111,5 @@
     <string name="chat_form_chat">As a Chat</string>
     <string name="chat_form_terminal">In a Terminal</string>
     <string name="chat_hint_next">Ask for the next step</string>
+    <string name="chat_cut_whole">Only the first 4 MB are shown.</string>
 </resources>
