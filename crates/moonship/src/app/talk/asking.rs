@@ -309,9 +309,9 @@ impl Talk {
 
     /// Answers an approval with one of its choices; words go along.
     pub fn allow(&mut self, choice: &str) {
-        let Some((ask, before)) = self.open_ask().map(|a| (a.id.clone(), beforehand(a))) else { return };
+        let Some((ask, trust)) = self.open_ask().map(|a| (a.id.clone(), of_trust(a))) else { return };
         // What is written for the agent itself is no part of such an answer.
-        let words = if before { String::new() } else { self.composer.text().trim().to_owned() };
+        let words = if trust { String::new() } else { self.composer.text().trim().to_owned() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !words.is_empty() {
             request.set("words", words);
@@ -469,7 +469,7 @@ impl Talk {
                 }
                 return true;
             }
-            if enter && held & modifiers::SHIFT == 0 && !beforehand(&ask) {
+            if enter && held & modifiers::SHIFT == 0 && !of_trust(&ask) {
                 if !self.held_back() && !key.repeat {
                     self.instead();
                 }
@@ -842,16 +842,16 @@ impl Talk {
     }
 }
 
-/// Whether it is asked before anything began, as trust in a folder is. No
-/// words go with such an answer: what is written waits for its turn.
-pub fn beforehand(ask: &super::model::Item) -> bool {
-    ask.turn.is_none()
+/// Whether it asks for trust in the folder, before the agent begins. No
+/// words go with that answer: what is written waits for the agent.
+pub fn of_trust(ask: &super::model::Item) -> bool {
+    ask.j.flag("trust")
 }
 
 /// A no that can have words with it says so by its ellipsis.
 fn no_name(ask: &super::model::Item, name: &str) -> String {
     let name = name.trim_end_matches('…');
-    if beforehand(ask) { name.to_owned() } else { format!("{name}…") }
+    if of_trust(ask) { name.to_owned() } else { format!("{name}…") }
 }
 
 /// How high a card is for a column `width` points wide, with room for

@@ -7,6 +7,7 @@
 - Claude Code and Antigravity now work as a chat as well as in a terminal. Press Terminal beside the agent on the New workspace card to change it to Chat, or choose it behind +.
 - You read the agent’s answers as text and what it does as short lines. Press a line for the change or the output. A finished answer folds its steps away.
 - When the agent asks, a card shows the whole command or change. Allow it, don’t, or write what it should do instead. Nothing is hidden from a card.
+- The first chat in a folder asks whether you trust it, because settings kept in a project can run commands.
 - Write on while it works: Return adds to what it is doing, ⌘Return waits its turn, Esc stops it. Drop pictures and files on the field, type @ for a file and / for a command.
 - The chat goes on when you close the window, update Moonship or lose the connection. It is there on your other computers and on your phone.
 - Right-click a tab and choose Continue as Chat or Continue as Terminal. The conversation stays the same.

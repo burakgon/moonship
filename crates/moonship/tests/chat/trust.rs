@@ -43,7 +43,8 @@ fn a_folder_nobody_trusted_is_asked_about_and_claude_does_not_start() {
     assert!(card.contains(&format!(r#""what":"{}""#, folder.display())), "{card}");
     assert!(card.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{card}");
     assert!(card.contains(r#"{"id":"trust","name":"Trust and Go On","main":true}"#) && card.contains(r#"{"id":"deny","name":"Don’t Trust","no":true}"#), "{card}");
-    assert!(!card.contains(r#""turn""#), "{card}");
+    // It says itself what it is, whatever else it lacks.
+    assert!(card.contains(r#""trust":true"#) && !card.contains(r#""turn""#), "{card}");
     let state = match first.iter().find(|l| l.contains(r#""phase":"asking""#)) {
         Some(state) => state.clone(),
         None => client.until(|l| l.contains(r#""phase":"asking""#)).pop().unwrap(),
@@ -185,6 +186,39 @@ fn antigravity_asks_the_same_where_its_own_record_does_not_trust_the_folder() {
         turn += &client.until(|l| l.contains("You said: second words")).join("\n");
     }
     assert!(!turn.contains("Do you trust"), "{turn}");
+}
+
+#[test]
+fn a_yes_given_here_is_for_the_repository_and_every_agent_in_its_worktrees() {
+    let ms = untrusted();
+    write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
+    let main = ms.dir.join("folder").canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(&main).output().unwrap();
+        assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let trees: Vec<_> = ["one", "two", "three"].iter().map(|name| ms.dir.join(format!("trees/{name}"))).collect();
+    for tree in &trees {
+        git(&["worktree", "add", "-q", tree.to_str().unwrap()]);
+    }
+    let exe = ms.dir.join("moonship");
+    let chat = |agent: &str, tree: &std::path::Path, first: &str| ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent {agent} --first '{first}'", tree.display(), exe.display())]);
+    let hello = r#"{"hello":1,"app":"test","last":40}"#;
+    let (mut client, first) = Client::hello(&ms, &chat("antigravity", &trees[0], "first words"), hello);
+    let asked = card(&mut client, &first);
+    assert!(asked.contains(&format!(r#""what":"{}""#, main.display())), "the repository is named: {asked}");
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, field(&asked, "id").unwrap()));
+    client.until(|l| l.contains("You said: first words"));
+    for (agent, tree) in [("antigravity", &trees[1]), ("claude", &trees[2])] {
+        let (mut client, first) = Client::hello(&ms, &chat(agent, tree, "more words"), hello);
+        let mut turn = first.join("\n");
+        if !turn.contains("You said: more words") {
+            turn += &client.until(|l| l.contains("You said: more words")).join("\n");
+        }
+        assert!(!turn.contains("Do you trust"), "{agent}: {turn}");
+    }
 }
 
 #[test]

@@ -36,6 +36,8 @@ Choose the form beside the agent on the **New workspace** card, or under the age
 | See what a step did | Press it: a change shows its diff, a command its output |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
 
+The first chat in a folder asks whether you trust it, as Claude Code’s own program does: an agent can run files there, and settings kept in the folder can run commands without asking. Your yes counts for the whole repository, and a folder you already trust in Claude Code isn’t asked about again.
+
 A card asks before an edit or a command, as your agent’s mode wants it. It shows everything that would happen, and **Allow** counts only once you have seen its end. Return alone never allows anything: use **⌘Return**. You can also write what it should do instead. An answer counts once, whether you give it here or on your phone. Another agent can read a chat, write to it and stop it, but it can’t allow anything.
 
 The conversation belongs to its tab, not to the window. It goes on while Moonship is closed, through an update, and over a lost connection, and it is there again after a restart. Moonship keeps it on that computer, for your account alone, until 30 days after its tab is closed.
