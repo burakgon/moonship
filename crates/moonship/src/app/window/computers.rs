@@ -23,6 +23,8 @@ pub(super) struct Fleet {
     stopped: HashSet<String>,
     /// How the jobs ended since the window last looked.
     done: Vec<(String, Doing, Result<(), String>)>,
+    /// What was asked for a computer while a job went on, done after it.
+    then: HashMap<String, Doing>,
     after: Option<(String, Then, Instant)>,
 }
 
@@ -179,7 +181,16 @@ impl Fleet {
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
-        if self.jobs.contains_key(&name) {
+        if let Some(job) = self.jobs.get(&name) {
+            // A computer connecting is stopped for what is asked now, which
+            // comes once that is over; to disconnect it, stopping is enough.
+            let connecting = matches!(job.doing, Doing::Connect | Doing::Add(_) | Doing::Set(_, true));
+            if connecting && doing != Doing::Connect {
+                self.stop(view, name.clone());
+            }
+            if doing != Doing::Disconnect || !connecting {
+                self.then.insert(name, doing);
+            }
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -302,7 +313,10 @@ impl Fleet {
                     self.errors.insert(name.clone(), reason.clone());
                 }
             }
-            self.done.push((name, doing, result));
+            self.done.push((name.clone(), doing, result));
+            if let Some(next) = self.then.remove(&name) {
+                self.run(view, name, next);
+            }
         }
         let mut dirty = false;
         if let Some(job) = &self.scan {
@@ -562,6 +576,8 @@ impl Viewer {
                 }
             }
             (Doing::Disconnect, Err(reason)) => self.opening_failed(view, &format!("{name} did not disconnect: {reason}")),
+            // One that was never saved, as an add stopped for it, is gone.
+            (Doing::Remove, Err(reason)) if reason.contains("missing or invalid bridge") => {}
             (Doing::Remove, Err(reason)) => self.opening_failed(view, &format!("{name} was not removed: {reason}")),
             _ => {}
         }
