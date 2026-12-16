@@ -467,19 +467,12 @@ fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> 
     let path = target.to_str().ok_or(Issue::NoAccess)?;
     let branch = format!("ms/{label}");
     let dir = Path::new(root);
+    // A branch such as ms/logs/research occupies ms/logs as well.
+    // Check for both before reserving a directory or refreshing a base.
+    let reference = format!("refs/heads/{branch}");
+    let refs = ["for-each-ref", "--count=1", "--format=%(refname)", "--ignore-case", &reference];
     if target.symlink_metadata().is_ok()
-        || git(
-            dir,
-            &[
-                "show-ref",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-            None,
-            super::FAILED,
-        )
-        .is_ok()
+        || !git(dir, &refs, None, super::FAILED).map_err(|_| Issue::Broken)?.is_empty()
     {
         return Err(Issue::Conflict);
     }

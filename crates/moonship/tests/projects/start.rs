@@ -127,3 +127,80 @@ fn an_invalid_first_message_or_program_never_leaves_a_workspace() {
     assert_eq!(host.ok(&["layout"]), "");
     assert!(!host.0.join("Moonship Workspaces").exists());
 }
+
+#[test]
+fn the_host_names_a_task_once_across_shared_and_separate_folders() {
+    let (here, there) = (Host::new(), Host::new());
+    there.install("bin/pi", RECORD);
+    let repo = there.repo();
+    git(&repo, &["branch", "ms/review-the-sidebar"]);
+    git(&repo, &["branch", "ms/logs/research"]);
+    let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    here.bridge_to(&there);
+    let task = "\n\tReview  the\tSidebar\u{202e}\nPrivate details";
+    let run = |command: &str, task: &str| {
+        let answer = here.ok(&["--on", "studio", "projects", command, id, "", "--agent", "pi", "--task", task]);
+        assert_eq!(recorded(&there, integer(&answer, "terminal")), format!("--\0{task}\0"));
+        field(&answer, "name").to_owned()
+    };
+    assert_eq!(run("create", task), "Review the Sidebar 2");
+    assert_eq!(run("share", task), "Review the Sidebar");
+    assert_eq!(run("share", task), "Review the Sidebar 3");
+    assert_eq!(run("create", task), "Review the Sidebar 4");
+    assert_eq!(run("create", "Logs"), "Logs 2");
+    let choices = there.ok(&["projects", "bases", id]);
+    assert!(!PathBuf::from(field(&choices, "destination")).join("logs").exists());
+    assert_eq!(run("create", "🛰️"), "Task");
+    assert_eq!(run("share", "Review the branch before publishing tomorrow morning"), "Review the branch before publishing");
+    let long = "東京".repeat(100);
+    let first = run("create", &long);
+    let second = run("create", &long);
+    assert!(long.starts_with(&first) && first.len() <= 58);
+    assert_eq!(second, format!("{first} 2"));
+    let saved = there.ok(&["projects", "list"]);
+    assert!(saved.contains(r#""branch":"ms/review-the-sidebar-4""#));
+    assert!(!saved.contains("Private details"));
+    there.ok(&["handoff"]);
+    assert_eq!(there.ok(&["projects", "list"]), saved);
+}
+
+#[test]
+fn explicit_shares_can_still_reuse_a_title_in_another_folder_of_the_project() {
+    let host = Host::new();
+    host.install("bin/pi", RECORD);
+    let repo = host.repo();
+    let main = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&main, "id");
+    host.ok(&["projects", "create", id, "Separate"]);
+    let list = host.ok(&["projects", "list"]);
+    let linked = field(list.split_once(id).unwrap().1, "id");
+    for folder in [id, linked] {
+        host.ok(&["projects", "share", folder, "Notes"]);
+        host.fails(&["projects", "share", folder, "notes"]);
+    }
+    let automatic = host.ok(&["projects", "share", id, "", "--task", "Notes", "--agent", "pi"]);
+    assert_eq!(field(&automatic, "name"), "Notes 2");
+}
+
+#[test]
+fn simultaneous_workers_choose_different_names_before_starting_their_agents() {
+    let host = Host::new();
+    host.install("bin/codex", RECORD);
+    let repo = host.repo();
+    let source = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    let mut children = Vec::new();
+    for command in ["create", "share", "create", "share"] {
+        children.push(host.command(&["projects", command, id, "", "--agent", "codex", "--task", "Improve search"])
+            .stdout(Stdio::piped()).spawn().unwrap());
+    }
+    let mut names = Vec::new();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        names.push(field(&String::from_utf8(out.stdout).unwrap(), "name").to_owned());
+    }
+    names.sort();
+    assert_eq!(names, ["Improve search", "Improve search 2", "Improve search 3", "Improve search 4"]);
+}

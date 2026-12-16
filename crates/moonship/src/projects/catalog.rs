@@ -363,11 +363,18 @@ pub(super) fn path_ok(folder: &str) -> bool {
     folder.starts_with('/') && super::valid_label(folder, 4096)
 }
 
+struct Names {
+    root: String,
+    taken: BTreeSet<String>,
+}
+
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
     data: Data,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
+    /// A worker choosing a task name can still be busy creating its checkout.
+    starting: BTreeMap<RawFd, (String, String)>,
     heads: super::checkout::Heads,
     revision: u64,
     unpublished: bool,
@@ -454,6 +461,7 @@ impl Catalog {
             path,
             data: data.unwrap_or_default(),
             leaving: Vec::new(),
+            starting: BTreeMap::new(),
             heads: Default::default(),
             revision,
             unpublished: false,
@@ -532,8 +540,10 @@ impl Catalog {
 
     /// A forgotten worktree and a missing folder are different. Block Git
     /// creation while another card still owns the chosen location.
-    pub fn creation_slot(&self, source: &str, folder: &str, title: &str) -> Result<bool, String> {
-        self.folder(source)?;
+    pub fn creation_slot(
+        &mut self, source: &str, folder: &str, title: &str, task: Option<RawFd>,
+    ) -> Result<bool, String> {
+        let origin = self.folder(source)?;
         if !path_ok(folder) || !title.is_empty() && !super::valid_title(title) {
             return Err(DIRECTORY.into());
         }
@@ -549,6 +559,14 @@ impl Catalog {
             || self.data.encode_names().len() + name > MAX_BYTES
         {
             return Err(FULL.into());
+        }
+        if let Some(client) = task {
+            self.starting.remove(&client);
+            let names = self.names_in(&origin, None);
+            if names.taken.contains(&title.to_lowercase()) {
+                return Ok(false);
+            }
+            self.starting.insert(client, (names.root, title.to_lowercase()));
         }
         Ok(true)
     }
@@ -581,22 +599,55 @@ impl Catalog {
         self.add(folder, "", false)
     }
 
+    /// Compare names in one project, including the branch or folder
+    /// displayed for a workspace that hasn't been given its own name.
+    fn names_in(&self, folder: &str, except: Option<&str>) -> Names {
+        let checkout = |path: &str| super::checkout::describe(path).unwrap_or_else(|| (path.into(), String::new()));
+        let (root, _) = checkout(folder);
+        let mut taken = BTreeSet::new();
+        let mut folders = BTreeMap::new();
+        for w in &self.data.workspaces {
+            if Some(w.id.as_str()) == except {
+                continue;
+            }
+            let (project, branch) = folders.entry(&w.folder).or_insert_with(|| checkout(&w.folder));
+            if project == &root {
+                let name = if !w.title.is_empty() { &w.title } else if branch.is_empty() { w.basename() } else { branch };
+                taken.insert(name.to_lowercase());
+            }
+        }
+        for (project, name) in self.starting.values() {
+            if project == &root {
+                taken.insert(name.clone());
+            }
+        }
+        Names { root, taken }
+    }
+
     /// Sharing is always an explicit request. Ordinary shell opens and
     /// unlinked splits must never steal another group's terminals.
-    pub fn share(&mut self, source: &str, title: &str) -> Result<String, String> {
+    pub fn share(&mut self, source: &str, title: &str, task: Option<&str>) -> Result<(String, String), String> {
         let folder = self.folder(source)?;
-        if !super::valid_title(title) {
-            return Err("Enter a workspace name on one line, up to 512 bytes.".into());
-        }
-        let key = title.to_lowercase();
+        let mut taken = if task.is_some() {
+            self.names_in(&folder, None).taken
+        } else {
+            // Existing clients may use the same title in another checkout.
+            self.data.workspaces.iter().filter(|w| w.folder == folder).map(|w| w.title.to_lowercase()).collect()
+        };
         let base = Path::new(&folder).file_name().and_then(|s| s.to_str()).unwrap_or("/");
-        if base.to_lowercase() == key
-            || self.data.workspaces.iter().any(|w| w.folder == folder && w.title.to_lowercase() == key)
-            || super::checkout::describe(&folder).is_some_and(|(_, branch)| branch.to_lowercase() == key)
-        {
-            return Err(super::NAME_USED.into());
+        taken.insert(base.to_lowercase());
+        if let Some((_, branch)) = super::checkout::describe(&folder) {
+            taken.insert(branch.to_lowercase());
         }
-        self.add(&folder, title, true)
+        for title in super::names::choices(title, task) {
+            if !super::valid_title(&title) {
+                return Err("Enter a workspace name on one line, up to 512 bytes.".into());
+            }
+            if !taken.contains(&title.to_lowercase()) {
+                return self.add(&folder, &title, true).map(|id| (id, title));
+            }
+        }
+        Err(super::NAME_USED.into())
     }
 
     fn add(&mut self, folder: &str, title: &str, additional: bool) -> Result<String, String> {
@@ -628,6 +679,7 @@ impl Catalog {
     }
 
     pub fn client_gone(&mut self, client: RawFd) {
+        self.starting.remove(&client);
         self.leaving.retain(|(_, by)| *by != client);
     }
 

@@ -4,6 +4,7 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
+mod names;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
@@ -62,6 +63,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --task with an interactive agent for a first message up to 16 KB.
+With a task, use "" for NAME to name the workspace from its first line.
 Use --task - to read from standard input.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;

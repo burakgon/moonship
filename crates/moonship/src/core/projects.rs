@@ -41,7 +41,9 @@ impl Core {
                 [] | [_] => Ok(()),
                 [_, agent, executable] => startup(agent, executable, None).map(drop),
                 _ => Err("Invalid launch.".into()),
-            }.and_then(|()| self.projects.creation_slot(source, folder, args.first().copied().unwrap_or("")))
+            }.and_then(|()| self.projects.creation_slot(
+                source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client),
+            ))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
@@ -88,7 +90,7 @@ impl Core {
     /// for an agent that this computer cannot start.
     fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>) -> Result<Reply, String> {
         let program = startup(agent, executable, task)?;
-        let id = self.projects.share(source, title.trim())?;
+        let (id, title) = self.projects.share(source, title, task)?;
         let terminal = self
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;

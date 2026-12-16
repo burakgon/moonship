@@ -131,6 +131,12 @@ program from `taskAgents` and pass its first message with `--task`. Use
 secrets out of tasks. The agent receives the message in its command line.
 Moonship never resends it on Restore or after a lost reply.
 
+With a task, pass `""` for the workspace name to let that computer choose
+one. It uses the first nonblank line, shortened to fit the Sidebar, or
+`Task` if there are no letters or numbers. It adds a number when the name
+is taken. The reply includes the chosen `name`. Anyone who can see the
+workspace can read that part of the task.
+
 Moonship creates a branch such as `ms/improve-search` and a separate worktree
 under `~/Moonship Workspaces` on the selected computer. Your uncommitted edits
 stay in the original checkout. Moonship keeps existing branches, folders and

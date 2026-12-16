@@ -64,8 +64,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
 
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
     let options = options(args, true)?;
-    let name = slug(title);
-    if name.is_empty() || !super::valid_label(title, 512) {
+    if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
     let folder = super::saved_folder(&mut core, id)?;
@@ -86,12 +85,21 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         };
         project.bases.first().ok_or(Issue::NoHistory.message())?.key
     };
-    let launch = Launch { target: Target::New { base, name }, agent: options.agent.into() };
-    match workspaces::start(core, call.named(title).launch(launch), options.task).map_err(|e| e.message())? {
-        Answer::Opened(terminal) => Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}}}"#, quoted(title.trim()))),
-        Answer::Created(_) => Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
-        _ => Err(super::CHECK.into()),
+    for title in super::names::choices(title, options.task) {
+        let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
+        let stream = core.try_clone().map_err(|_| super::UPDATE)?;
+        // Only a known collision before Git starts may try another name.
+        match workspaces::start(stream, call.clone().named(&title).launch(launch), options.task) {
+            Err(Issue::Conflict) => continue,
+            Err(e) => return Err(e.message().into()),
+            Ok(Answer::Opened(terminal)) => {
+                return Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}}}"#, quoted(&title)));
+            }
+            Ok(Answer::Created(_)) => return Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
+            _ => return Err(super::CHECK.into()),
+        }
     }
+    Err(Issue::Conflict.message().into())
 }
 
 /// The computer that has the folder finds the agent, as for a checkout.
