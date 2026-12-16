@@ -170,13 +170,17 @@ const FIELD: &[(&str, usize, Press, &str)] = &[
     ("Ctrl+U", CONTROL, (0x20, "u"), "|ta gamma"),
 ];
 
-/// A window with a file open in front of its Terminal, another to commit,
-/// and an agent.
 fn start(host: &Client) -> App {
+    start_with(host, "Original")
+}
+
+/// A window with a file that says `text` open in front of its Terminal,
+/// another to commit, and an agent.
+fn start_with(host: &Client, text: &str) -> App {
     use std::os::unix::fs::PermissionsExt;
     github_fixture(host);
     let orbit = host.0.join("Orbit");
-    std::fs::write(orbit.join("notes.txt"), "Original").unwrap();
+    std::fs::write(orbit.join("notes.txt"), text).unwrap();
     for args in [&["add", "-A"][..], &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Start"]] {
         let done = Command::new("git").args(args).current_dir(&orbit).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
         assert!(done.status.success(), "{done:?}");
@@ -333,4 +337,146 @@ fn a_list_that_text_filters_is_gone_through_from_its_field() {
     press(&mut app, CONTROL, (0x2d, "n"));
     press(&mut app, 0, RETURN);
     until(|| app.scene().contains("file-tab plan.txt "));
+}
+
+/// Command on a Mac, Control on Linux.
+const PRIMARY: usize = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
+const UNDO: Press = (0x06, "z");
+
+/// Types each letter on its own, as a person does.
+fn type_letters(app: &mut App, text: &str) {
+    for letter in text.chars() {
+        let letter = letter.to_string();
+        let hex = format!("{:02x}", letter.as_bytes()[0]);
+        app.ask(&format!("key down {} 0 {hex} {hex} {hex}", if letter == " " { 31 } else { 2 }));
+    }
+}
+
+/// What a text says, with the cursor as |. Two of them at once are no
+/// letter typed, which an Undo would take back with those before it.
+fn said(app: &mut App) -> String {
+    app.ask("commit ||");
+    app.ask("select-all");
+    let text = copied(app).replace("||", "|");
+    press(app, PRIMARY, UNDO);
+    text
+}
+
+fn a_word_is_one_undo(app: &mut App) {
+    app.ask("select-all");
+    app.ask("commit alpha");
+    type_letters(app, " beta gamma");
+    assert_eq!(said(app), "alpha beta gamma|");
+    press(app, PRIMARY, UNDO);
+    assert_eq!(said(app), "alpha beta|");
+    press(app, PRIMARY, UNDO);
+    assert_eq!(said(app), "alpha|");
+    press(app, PRIMARY, UNDO);
+    type_letters(app, "one two");
+    press(app, PRIMARY, UNDO);
+    press(app, PRIMARY | SHIFT, UNDO);
+    for _ in 0..5 {
+        press(app, 0, BACKSPACE);
+    }
+    assert_eq!(said(app), "on|");
+    press(app, PRIMARY, UNDO);
+    assert_eq!(said(app), "one two|");
+}
+
+#[test]
+fn an_undo_takes_back_a_word_or_all_that_delete_took() {
+    let host = Client::new();
+    let mut app = start(&host);
+    a_word_is_one_undo(&mut app);
+    press(&mut app, PRIMARY, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    a_word_is_one_undo(&mut app);
+}
+
+#[test]
+fn home_in_a_file_goes_to_the_first_word_and_then_before_the_indentation() {
+    let host = Client::new();
+    let mut app = start_with(&host, "fn main() {\n    let moon = 1;\n}\n");
+    press(&mut app, 0, DOWN);
+    for want in ["    |let", "|    let", "    |let"] {
+        press(&mut app, 0, HOME);
+        let text = said(&mut app);
+        assert!(text.contains(&format!("{{\n{want} moon = 1;\n}}")), "{text}");
+    }
+}
+
+#[test]
+fn deleting_from_the_edge_of_a_line_joins_it_to_the_next() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let (to_start, to_end) = if cfg!(target_os = "macos") {
+        ((COMMAND, BACKSPACE), (CONTROL, (0x28, "k")))
+    } else {
+        ((CONTROL, (0x20, "u")), (CONTROL, (0x28, "k")))
+    };
+    let joins = |app: &mut App, place| {
+        check(app, place, &TEXT, 0, &[("to the start", to_start.0, to_start.1, "alpha beta gamma|delta epsilon zeta/eta theta iota")]);
+        check(app, place, &TEXT, "delta epsilon zeta".len(), &[("to the end", to_end.0, to_end.1, "alpha beta gamma/delta epsilon zeta|eta theta iota")]);
+    };
+    // A file on Linux has no key for it.
+    if cfg!(target_os = "macos") {
+        joins(&mut app, "in a file");
+    }
+    press(&mut app, PRIMARY, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    joins(&mut app, "in a message");
+}
+
+#[test]
+fn a_long_message_is_gone_through_by_the_rows_it_shows() {
+    let host = Client::new();
+    let mut app = start(&host);
+    press(&mut app, PRIMARY, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    let words = "orbit ".repeat(60);
+    app.ask("select-all");
+    app.ask(&format!("commit {words}end"));
+    let edge = if cfg!(target_os = "macos") { (COMMAND, LEFT) } else { (0, HOME) };
+    let cursor = |app: &mut App| said(app).find('|').unwrap();
+    press(&mut app, edge.0, edge.1);
+    let last = cursor(&mut app);
+    assert!(last > 0 && last < words.len() && last % 6 == 0, "{last}");
+    press(&mut app, edge.0, edge.1);
+    assert_eq!(cursor(&mut app), 0);
+    // Its end is before the space the next row begins after.
+    let end = if cfg!(target_os = "macos") { (COMMAND, RIGHT) } else { (0, END) };
+    press(&mut app, end.0, end.1);
+    let first = cursor(&mut app);
+    assert!(first > 0 && first < last && first % 6 == 5, "{first}");
+    press(&mut app, end.0, end.1);
+    assert_eq!(cursor(&mut app), words.len() + "end".len());
+    // ⌃A and ⌃E go by the line, however many rows it takes.
+    #[cfg(target_os = "macos")]
+    {
+        press(&mut app, CONTROL, (0x00, "a"));
+        assert_eq!(cursor(&mut app), 0);
+        press(&mut app, CONTROL, (0x0e, "e"));
+        assert_eq!(cursor(&mut app), words.len() + "end".len());
+    }
+}
+
+#[test]
+fn three_clicks_select_a_paragraph_of_a_message() {
+    let host = Client::new();
+    let mut app = start(&host);
+    press(&mut app, PRIMARY, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    write(&mut app, &TEXT, 0);
+    // On its first line, at two pixels to a point.
+    let [x, y, ..] = rect_of(&app.scene(), "composer field ");
+    let (x, y) = (x + 60, y + 40);
+    for clicks in 1..=3 {
+        app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
+        app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
+    }
+    assert_eq!(copied(&mut app), TEXT[0]);
 }

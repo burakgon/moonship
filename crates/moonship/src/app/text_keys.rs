@@ -14,10 +14,11 @@ const RIGHT: u16 = 0x7c;
 const DOWN: u16 = 0x7d;
 const UP: u16 = 0x7e;
 
-/// The key that does the same without Control, if there is one. On a Mac,
-/// Control and a letter move through text and delete it in every program.
-/// In a `prompt`, text written to be sent or looked for, they also take back
-/// a word or the line as at a shell's prompt, on Linux as well.
+/// The key that does the same, if there is one. On a Mac, Control and a
+/// letter move through text and delete it in every program. In a `prompt`,
+/// text written to be sent or looked for, they also take back a word or the
+/// line as at a shell's prompt, on Linux as well. Those that go by the line
+/// keep Control: they mean all of it, however many rows it takes.
 pub(super) fn plain(key: &Key, prompt: bool) -> Cow<'_, Key> {
     if key.modifiers & (CONTROL | OPTION | COMMAND) != CONTROL {
         return Cow::Borrowed(key);
@@ -26,14 +27,14 @@ pub(super) fn plain(key: &Key, prompt: bool) -> Cow<'_, Key> {
     // By the control character the two type, as a keyboard with no Latin
     // letters types it too.
     let (code, held) = match key.characters.as_str() {
-        "\u{1}" if mac => (HOME, 0),
-        "\u{5}" if mac => (END, 0),
+        "\u{1}" if mac => (HOME, CONTROL),
+        "\u{5}" if mac => (END, CONTROL),
         "\u{2}" if mac => (LEFT, 0),
         "\u{6}" if mac => (RIGHT, 0),
         "\u{8}" if mac => (BACKSPACE, 0),
         "\u{4}" if mac => (DELETE, 0),
-        "\u{b}" if mac || prompt => (DELETE, COMMAND),
-        "\u{15}" if prompt => (BACKSPACE, COMMAND),
+        "\u{b}" if mac || prompt => (DELETE, COMMAND | CONTROL),
+        "\u{15}" if prompt => (BACKSPACE, COMMAND | CONTROL),
         "\u{17}" if prompt => (BACKSPACE, OPTION),
         _ => return Cow::Borrowed(key),
     };
@@ -84,7 +85,7 @@ mod tests {
         assert_eq!(plain(&typed(COMMAND, "w"), true).code, 0x0d);
         let end = plain(&typed(CONTROL | SHIFT, "\u{5}"), false).into_owned();
         if cfg!(target_os = "macos") {
-            assert_eq!((end.code, end.modifiers), (END, SHIFT));
+            assert_eq!((end.code, end.modifiers), (END, CONTROL | SHIFT));
         } else {
             assert_eq!((end.code, end.modifiers), (0x0d, CONTROL | SHIFT));
         }

@@ -4,6 +4,7 @@ use crate::{
     app::{
         search::{fold, search_line},
         text_field::TextField,
+        undo::Run,
     },
     review::files::{Document, MAX},
 };
@@ -89,6 +90,16 @@ impl Edit {
     fn weight(&self) -> usize {
         self.old.len() + self.new.len()
     }
+    /// Takes in the change after it that goes on with it.
+    fn grow(&mut self, next: Edit) {
+        self.new += &next.new;
+        if next.start < self.start {
+            self.start = next.start;
+            self.old.insert_str(0, &next.old);
+        } else {
+            self.old += &next.old;
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct Find {
@@ -112,6 +123,7 @@ pub(super) struct Editor {
     pub preferred: Option<usize>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    run: Run,
     history_size: usize,
 }
 impl Editor {
@@ -131,6 +143,7 @@ impl Editor {
             find: None,
             undo: vec![],
             redo: vec![],
+            run: Run::default(),
             history_size: 0,
             gutter_drag: None,
         };
@@ -260,6 +273,13 @@ impl Editor {
         self.reindex(false)
     }
     pub fn replace(&mut self, input: &str) -> Result<(), &'static str> {
+        let at = self.field.cursor;
+        let (start, end) = self.field.selection().unwrap_or((at, at));
+        self.change(start..end, input)
+    }
+    /// Puts `input` in the place of a part of the text. An Undo brings back
+    /// the cursor and the selection as they are now.
+    fn change(&mut self, part: Range<usize>, input: &str) -> Result<(), &'static str> {
         if !self.doc.editable {
             return Err("This file is read-only. You can select and copy its text.");
         }
@@ -274,7 +294,7 @@ impl Editor {
             return Err("Paste plain text without control characters.");
         }
         let f = &mut self.field;
-        let (start, end) = f.selection().unwrap_or((f.cursor, f.cursor));
+        let Range { start, end } = part;
         if f.value.len() - (end - start) + normalized.len() > MAX {
             return Err("This edit would exceed 512 KB. Try a smaller selection.");
         }
@@ -291,7 +311,11 @@ impl Editor {
         f.value.replace_range(start..end, &edit.new);
         f.set_cursor(start + edit.new.len(), false);
         self.history_size += edit.weight();
-        self.undo.push(edit);
+        let on = self.run.goes_on(start, &edit.old, &edit.new);
+        match self.undo.last_mut() {
+            Some(last) if on => last.grow(edit),
+            _ => self.undo.push(edit),
+        }
         while self.history_size > 4 << 20 || self.undo.len() > 512 {
             self.history_size -= self.undo.remove(0).weight()
         }
@@ -300,6 +324,7 @@ impl Editor {
         Ok(())
     }
     pub fn history(&mut self, redo: bool) {
+        self.run.end();
         let f = &mut self.field;
         if redo && let Some(e) = self.redo.pop() {
             f.value
@@ -365,15 +390,12 @@ impl Editor {
         }
         let idx = self.row(self.field.cursor);
         let row = self.rows[idx];
+        let from = self.field.cursor;
+        // Deleting to the edge it is at already joins it to the next line.
+        let edge = edge.then(|| self.edge(row.line, left, delete)).filter(|&to| to != from || !delete);
         let f = &mut self.field;
-        let from = f.cursor;
-        let to = if edge {
-            let line = row.line;
-            if left {
-                self.lines[line]
-            } else {
-                self.lines.get(line + 1).map_or(f.value.len(), |&n| n - 1)
-            }
+        let to = if let Some(to) = edge {
+            to
         } else if word {
             if left {
                 f.move_left(true, true, false)
@@ -406,9 +428,25 @@ impl Editor {
         } else {
             from + vt::graphemes(&f.value[from..]).next().map_or(0, str::len)
         };
-        self.move_to(to, extend || delete);
-        if delete { self.replace("") } else { Ok(()) }
+        if delete {
+            return self.change(to.min(from)..to.max(from), "");
+        }
+        self.move_to(to, extend);
+        Ok(())
     }
+    /// Where a line begins or ends, as it is written. Going to its start
+    /// goes to its first word, and from there before its indentation.
+    fn edge(&self, line: usize, left: bool, delete: bool) -> usize {
+        let end = self.lines.get(line + 1).map_or(self.field.value.len(), |&next| next - 1);
+        if !left {
+            return end;
+        }
+        let start = self.lines[line];
+        let text = &self.field.value[start..end];
+        let word = end - text.trim_start_matches([' ', '\t']).len();
+        if delete || self.field.cursor == word || word == end { start } else { word }
+    }
+
     pub fn search(&mut self) {
         let f = self.find.get_or_insert_with(Find::default);
         f.focus = true;

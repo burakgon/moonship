@@ -7,6 +7,7 @@ use super::{
     sidebar::Rect,
     text_field::TextField,
     theme::Theme,
+    undo::Run,
 };
 use desktop::{
     font::Font,
@@ -49,6 +50,7 @@ pub(super) struct Editor {
     layout: RefCell<Layout>,
     undo: Vec<TextField>,
     redo: Vec<TextField>,
+    run: Run,
 }
 
 #[derive(Clone, Copy)]
@@ -212,6 +214,7 @@ impl Editor {
             layout: RefCell::default(),
             undo: vec![],
             redo: vec![],
+            run: Run::default(),
         }
     }
     fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
@@ -261,15 +264,19 @@ impl Editor {
         self.reveal.set(true);
         self.field.clear_composing();
     }
-    fn remember(&mut self, before: TextField) {
+    /// Keeps the text as it was `before` `cut` of it became `new`, for Undo.
+    fn remember(&mut self, before: TextField, cut: Range<usize>, new: &str) {
         if before.value == self.field.value {
             return;
         }
-        if self.undo.len() >= 64 {
+        self.redo.clear();
+        if self.run.goes_on(cut.start, &before.value[cut], new) && !self.undo.is_empty() {
+            return;
+        }
+        if self.undo.len() >= 256 {
             self.undo.remove(0);
         }
         self.undo.push(before);
-        self.redo.clear();
     }
     pub fn insert(&mut self, text: &str) -> bool {
         self.changed();
@@ -282,17 +289,52 @@ impl Editor {
         if s.is_empty() {
             return true;
         }
-        let cut = self.field.selected_text().map_or(0, str::len);
-        if self.field.value.len() - cut + s.len() > crate::consult::QUESTION {
+        let (at, end) = self.field.selection().unwrap_or((self.field.cursor, self.field.cursor));
+        if self.field.value.len() - (end - at) + s.len() > crate::consult::QUESTION {
             return false;
         }
         let before = self.field.clone();
-        self.field.delete_selection();
-        let at = self.field.cursor;
-        self.field.value.insert_str(at, &s);
+        self.field.value.replace_range(at..end, &s);
         self.field.set_cursor(at + s.len(), false);
-        self.remember(before);
+        self.remember(before, at..end, &s);
         true
+    }
+    /// Deletes what is selected, if anything is.
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.field.selection() else { return false };
+        let before = self.field.clone();
+        self.field.delete_selection();
+        self.remember(before, start..end, "");
+        true
+    }
+    /// Where the line the cursor is in begins or ends, as it is written.
+    fn line(&self, at: usize) -> Range<usize> {
+        let text = &self.field.value;
+        let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        start..text[at..].find('\n').map_or(text.len(), |n| at + n)
+    }
+    /// Where a key goes that goes to an edge: to that of the row the cursor
+    /// shows on, and from there to that of its line. `whole` goes there at
+    /// once.
+    fn edge(&self, left: bool, whole: bool, deleting: bool, rect: Rect, scale: f64) -> usize {
+        let at = self.field.cursor;
+        let line = self.line(at);
+        let (l, _) = self.layout(Area::new(rect, scale));
+        let row = l.rows[l.row(at)].clone();
+        let edge = if left {
+            row.start
+        } else if row.end < line.end && !deleting {
+            // The place after its last character, most often a space, is
+            // the next row's.
+            row.end - vt::graphemes(&l.text[row.clone()]).last().map_or(0, str::len)
+        } else {
+            row.end
+        };
+        match (whole || edge == at, left) {
+            (false, _) => edge,
+            (true, true) => line.start,
+            (true, false) => line.end,
+        }
     }
     pub fn select_all(&mut self) {
         self.changed();
@@ -328,7 +370,11 @@ impl Editor {
         self.field.dragging = true;
         match (drag, m.clicks) {
             (false, 2) => self.field.select_word_at(at),
-            (false, 3..) => self.field.select_all(),
+            (false, 3..) => {
+                let line = self.line(at);
+                self.field.set_cursor(line.start, false);
+                self.field.set_cursor(line.end, true);
+            }
             _ => self
                 .field
                 .set_cursor(at, drag || m.modifiers & modifiers::SHIFT != 0),
@@ -385,6 +431,7 @@ impl Editor {
                         to.push(std::mem::replace(&mut self.field, prev));
                         self.field.dragging = false;
                     }
+                    self.run.end();
                     return true;
                 }
                 "v" => {
@@ -397,9 +444,7 @@ impl Editor {
                         && view.set_pasteboard_text(s).is_ok()
                         && base == "x"
                     {
-                        let before = self.field.clone();
-                        self.field.delete_selection();
-                        self.remember(before);
+                        self.delete_selection();
                     }
                     return true;
                 }
@@ -410,26 +455,22 @@ impl Editor {
             key.code,
             0x7b | 0x7c | 0x33 | 0x75 | 0x73 | 0x77 | 0x7e | 0x7d
         ) {
-            let before = self.field.clone();
-            let f = &mut self.field;
             let left = matches!(key.code, 0x7b | 0x33 | 0x73 | 0x7e);
             let deleting = matches!(key.code, 0x33 | 0x75);
-            if deleting && f.delete_selection() {
-                self.remember(before);
+            if deleting && self.delete_selection() {
                 return true;
             }
+            let edge = (cmd || matches!(key.code, 0x73 | 0x77))
+                .then(|| self.edge(left, ctrl, deleting, rect, scale))
+                // From a line's edge, deleting joins it to the next.
+                .filter(|&to| to != self.field.cursor || !deleting);
+            let f = &mut self.field;
             let to = if matches!(key.code, 0x7e | 0x7d)
                 || (primary && matches!(key.code, 0x73 | 0x77))
             {
                 if left { 0 } else { f.value.len() }
-            } else if cmd || matches!(key.code, 0x73 | 0x77) {
-                if left {
-                    f.value[..f.cursor].rfind('\n').map_or(0, |n| n + 1)
-                } else {
-                    f.value[f.cursor..]
-                        .find('\n')
-                        .map_or(f.value.len(), |n| f.cursor + n)
-                }
+            } else if let Some(to) = edge {
+                to
             } else if word {
                 let mut probe = f.clone();
                 if left {
@@ -450,11 +491,15 @@ impl Editor {
                         .next()
                         .map_or(0, str::len)
             };
-            f.set_cursor(to, shift || deleting);
             if deleting {
+                let before = f.clone();
+                let cut = to.min(f.cursor)..to.max(f.cursor);
+                f.set_cursor(to, true);
                 f.delete_selection();
+                self.remember(before, cut, "");
+            } else {
+                f.set_cursor(to, shift);
             }
-            self.remember(before);
             return true;
         }
         if matches!(key.code, 0x24 | 0x4c) && shift {
