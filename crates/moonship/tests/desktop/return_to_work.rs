@@ -788,3 +788,21 @@ fn a_message_taken_back_returns_to_its_review_and_one_sent_goes_to_the_agent() {
     until(|| app.scene().contains("change-line 0 "));
     assert!(!app.scene().contains("change notes "), "{}", app.scene());
 }
+
+#[test]
+fn a_command_found_by_quick_open_does_what_its_shortcut_does_there() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("go-to-terminal");
+    app.ask("commit find");
+    app.click("choice command-8");
+    let scene = app.scene();
+    assert!(scene.contains("file find ") && scene.contains("files-lines "), "{scene}");
+    send_key(&mut app, 0x35, 0);
+    app.ask("go-to-terminal");
+    app.ask("commit board");
+    app.click("choice command-76");
+    until(|| app.scene().contains("board-card "));
+    send_key(&mut app, 0x35, 0);
+    continue_editing(&host, &mut app);
+}

@@ -1042,7 +1042,7 @@ mod tests {
         let results = matching_actions("pane below");
         assert_eq!(results[0], Command::NewPaneBelow as u32);
         assert_eq!(
-            actions().find(|a| a.id == results[0]).unwrap().shortcut(),
+            actions().find(|a| a.command as u32 == results[0]).unwrap().shortcut(),
             if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" }
         );
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));

@@ -243,6 +243,15 @@ impl Viewer {
         }
     }
 
+    /// A Terminal this window asked for is open. Go there. What is typed
+    /// before it shows is for it, and it has the size of this window.
+    pub(in super::super) fn go_to_opened(&mut self, view: View, label: String, id: u32) {
+        let answer = self.begin_opening(view, label, false);
+        if answer.send(Ok(id)).is_ok() {
+            view.waker().wake();
+        }
+    }
+
     pub(in super::super) fn open_workspace_tab(&mut self, view: View, id: String) {
         let route = self.connection.clone();
         let label = self

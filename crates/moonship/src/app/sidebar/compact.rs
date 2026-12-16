@@ -175,6 +175,24 @@ mod tests {
     use crate::{app::sidebar::Shared, layout::Node};
 
     #[test]
+    fn the_button_says_which_project_or_workspace_is_in_front() {
+        let mut bar = Bar::new(Shared::default());
+        bar.lay_out((389, 620), 1.);
+        assert_eq!(bar.place(200), "Quick open");
+        bar.sidebar.rows.push(Node::Terminal(1));
+        bar.projects.preview(std::iter::once((1, 1, "/Code/Orbit".to_owned())));
+        bar.lay_out((389, 620), 1.);
+        assert_eq!(bar.focus(), Some(1));
+        let ws = &mut bar.projects.workspaces[0];
+        (ws.git, ws.name, ws.branch) = (true, "main".into(), "main".into());
+        assert_eq!(bar.place(200), "Orbit");
+        let ws = &mut bar.projects.workspaces[0];
+        (ws.folder, ws.name) = ("/Code/Workspaces/search".into(), "Better search".into());
+        assert_eq!(bar.place(300), "Orbit · Better search");
+        assert_eq!(bar.place(100), "Better search");
+    }
+
+    #[test]
     fn shrinking_reserves_readable_space_and_restores_the_requested_width() {
         let mut bar = Bar::new(Shared::default());
         bar.sidebar.rows.push(Node::Terminal(1));

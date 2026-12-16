@@ -1395,12 +1395,13 @@ impl Viewer {
                 self.look_at(view, id);
             }
             WorkspaceOutcome::Opened(id) => {
+                let label = w.opened();
                 self.workspaces = None;
                 self.pages.close();
                 self.park_editor();
                 self.leave_document();
                 if let Some(bar)=&mut self.bar {bar.projects.refresh();}
-                let _ = self.requests.send((Request::Focus { id }, None));
+                self.go_to_opened(view, label, id);
             }
         }
         native::set_pointer(Pointer::Arrow);

@@ -309,4 +309,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_projects_own_folder_goes_by_its_name_and_the_others_by_theirs() {
+        let mut bar = Bar::new(Default::default());
+        let folders = ["Orbit", "Atlas", "Workspaces/search", "Reading"];
+        bar.projects.preview(folders.iter().zip(1..).map(|(name, id)| (id, id, format!("/Code/{name}"))));
+        bar.projects.ready = true;
+        for ws in &mut bar.projects.workspaces {
+            (ws.git, ws.name, ws.branch, ws.stage) = (true, "main".into(), "main".into(), "doing".into());
+        }
+        let [_, _, branch, shared] = &mut bar.projects.workspaces[..] else { panic!() };
+        (branch.project, branch.root, branch.name) = ("Orbit".into(), "/Code/Orbit".into(), "Better search".into());
+        (shared.project, shared.root, shared.name) = ("Orbit".into(), "/Code/Orbit".into(), "Reading".into());
+        (shared.folder, shared.shared) = ("/Code/Orbit".into(), true);
+        let pages = Pages { active: Some(Tool::Board), ..Default::default() };
+        let area = rect(0, 0, 1000, 500);
+        let mut scene = Scene::new(area, 1.);
+        scene.board(&pages, &bar, &DARK, area);
+        let titles: Vec<_> = scene.marks.iter().filter_map(|mark| match mark {
+            Mark::Label { text, style: Style::Title, .. } => Some(text.as_ref()),
+            _ => None,
+        }).filter(|title| STAGES.iter().all(|stage| stage.1 != *title)).collect();
+        assert_eq!(titles, ["Orbit", "Atlas", "Better search", "Reading"]);
+    }
 }

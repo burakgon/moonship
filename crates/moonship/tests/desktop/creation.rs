@@ -576,17 +576,28 @@ impl Gate {
     }
 
     fn open(self) {
+        self.open_after(|| {})
+    }
+
+    /// What `work` changes is seen by those that come after the first.
+    fn open_after(self, work: impl FnOnce()) {
         use std::os::unix::fs::OpenOptionsExt;
-        // O_NONBLOCK of each system: it opens once there is a reader.
+        // O_NONBLOCK of each system: it opens only for a reader.
         let flag = if cfg!(target_os = "macos") { 0x4 } else { 0o4000 };
-        let mut pipe = None;
+        let writer = |path| std::fs::OpenOptions::new().write(true).custom_flags(flag).open(path).ok();
+        let mut first = None;
         until(|| {
-            pipe = std::fs::OpenOptions::new().write(true).custom_flags(flag).open(&self.0).ok();
-            pipe.is_some()
+            first = writer(&self.0);
+            first.is_some()
         });
+        work();
         // Those that come now find an empty file.
-        std::fs::remove_file(&self.0).unwrap();
+        let old = self.0.with_extension("old");
+        std::fs::rename(&self.0, &old).unwrap();
         std::fs::write(&self.0, "").unwrap();
+        drop(first);
+        // Of several that wait, the first close may let only one go on.
+        until(|| writer(&old).is_none());
     }
 }
 
@@ -738,4 +749,116 @@ fn the_list_of_branches_leads_to_the_same_form_and_back() {
     until(|| app.scene().contains("workspace row 0 "));
     send_key(&mut app, 0x35, 0);
     assert!(!app.scene().contains("\nworkspaces "), "{}", app.scene());
+}
+
+#[test]
+fn a_creation_that_was_put_away_shows_on_the_button_until_it_is_over() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 900 620");
+    until(|| app.scene().contains("project-row Orbit "));
+    let put_away = |app: &mut App, name: &str| {
+        app.click("button nav-new-workspace");
+        until(|| app.scene().contains("workspace-base main\n"));
+        app.ask(&format!("commit {name}"));
+        let gate = Gate::close(&host);
+        send_key(app, 0x24, 0);
+        send_key(app, 0x35, 0);
+        let scene = app.scene();
+        assert!(scene.contains("workspace-away Underway\n") && !scene.contains("workspace title "), "{scene}");
+        gate
+    };
+    let gate = put_away(&mut app, "Slow one");
+    maybe_save_frame(&mut app, &host.0, "creating-out-of-sight");
+    app.ask("commit meanwhile");
+    // The button brings it back, with nothing to send again.
+    app.click("button nav-new-workspace");
+    let scene = app.scene();
+    assert!(scene.contains("workspace-title Slow one\n") && !scene.contains("workspace-away "), "{scene}");
+    send_key(&mut app, 0x24, 0);
+    send_key(&mut app, 0x35, 0);
+    gate.open();
+    until(|| app.scene().contains("workspace-row Slow one ") && !app.scene().contains("workspace-away "));
+    // The user stays where they are by now.
+    assert!(app.scene().contains("pane 1 "), "{}", app.scene());
+    until(|| host.ok(&["read", "1"]).contains("meanwhile"));
+    assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 2);
+
+    let gate = put_away(&mut app, "Lost");
+    let head = host.0.join("Orbit/.git/HEAD");
+    let kept = std::fs::read(&head).unwrap();
+    gate.open_after(|| std::fs::remove_file(&head).unwrap());
+    until(|| app.scene().contains("workspace-away Failed\n"));
+    maybe_save_frame(&mut app, &host.0, "not-created-out-of-sight");
+    app.click("button nav-new-workspace");
+    let scene = app.scene();
+    assert!(scene.contains("workspace-title Lost\n") && scene.contains("workspace-error "), "{scene}");
+    // It can be tried again from there once the repository is back.
+    std::fs::write(&head, kept).unwrap();
+    app.click("workspace create");
+    until(|| app.scene().contains("workspace-row Lost ") && app.scene().contains("pane 3 "));
+}
+
+#[test]
+fn a_narrow_window_names_its_project_and_makes_a_workspace_in_it() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 389 620");
+    let place = |app: &mut App, name: &str| {
+        app.scene().lines().any(|line| line.starts_with("bar-info place ") && line.ends_with(name))
+    };
+    until(|| place(&mut app, " Orbit"));
+    maybe_save_frame(&mut app, &host.0, "narrow-project");
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    app.ask("commit Small screens");
+    maybe_save_frame(&mut app, &host.0, "narrow-new-workspace");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("pane 2 "));
+    until(|| place(&mut app, "Small screens"));
+    maybe_save_frame(&mut app, &host.0, "narrow-workspace");
+    // The way back to the others is the same button.
+    app.click("button terminals");
+    app.click("choice 1");
+    until(|| place(&mut app, " Orbit"));
+}
+
+#[test]
+fn the_terminal_of_a_new_workspace_has_the_window_and_the_first_keys() {
+    let host = Client::new();
+    install_in(
+        &host,
+        ".local/bin/codex",
+        "#!/bin/sh\nnote() { stty size >> \"$HOME/sizes\"; }\nnote\ntrap note WINCH\nwhile :; do sleep 0.05; done\n",
+    );
+    github_fixture(&host);
+    commit(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1180 760");
+    until(|| app.scene().contains("project-row Orbit "));
+    // Nothing was done in this window yet, so no Terminal has its size.
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    app.click("workspace program");
+    app.click("workspace use 1");
+    app.click("workspace create");
+    until(|| app.scene().contains("pane 2 "));
+    let last = || std::fs::read_to_string(host.0.join("sizes")).unwrap_or_default().lines().last().unwrap_or("").to_owned();
+    until(|| last().split(' ').next().is_some_and(|rows| rows.parse::<u16>().is_ok_and(|rows| rows > 30)));
+
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    app.ask("commit Typed ahead");
+    app.click("workspace program");
+    app.click("workspace use 0");
+    app.click("workspace create");
+    until(|| !app.scene().contains("\nworkspaces "));
+    app.ask("commit echo early > \"$HOME/early\"");
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(host.0.join("early")).is_ok_and(|text| text == "early\n"));
+    assert!(host.ok(&["read", "1"]).trim().is_empty());
 }

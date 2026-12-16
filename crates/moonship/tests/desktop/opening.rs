@@ -577,3 +577,35 @@ fn a_late_reply_respects_a_deliberate_return_to_the_same_project() {
         assert!(!pair.there.ok(&["read", id]).contains("DO-NOT-SEND"));
     }
 }
+
+#[test]
+fn quick_open_finds_commands_after_the_places_that_have_the_same_words() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Review notes");
+    terminal_in(&host, "Atlas", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1000 700");
+    until(|| app.scene().contains("project-row Orbit ") && app.scene().contains("project-row Atlas "));
+    let choices = |app: &mut App, typed: &str| -> Vec<String> {
+        app.ask("select-all");
+        app.ask(&format!("commit {typed}"));
+        let scene = app.scene();
+        let rows = scene.lines().filter_map(|line| line.strip_prefix("choice "));
+        rows.map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+    };
+    app.ask("go-to-terminal");
+    assert!(!app.scene().contains("choice command-"), "{}", app.scene());
+    let found = choices(&mut app, "review");
+    assert_eq!(found[0], "1", "{found:?}");
+    assert!(found[1..].contains(&"command-67".to_owned()), "{found:?}");
+    maybe_save_frame(&mut app, &host.0, "quick-open-review");
+    assert_eq!(choices(&mut app, "#1"), ["1"]);
+    // Letters that are only somewhere in a command's words find nothing.
+    let found = choices(&mut app, "ntsk");
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(choices(&mut app, "new work")[0], "command-81");
+    maybe_save_frame(&mut app, &host.0, "quick-open-new-workspace");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("workspace title "));
+    assert!(!app.scene().contains("switcher card "));
+}

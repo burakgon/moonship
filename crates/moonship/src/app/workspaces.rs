@@ -499,6 +499,12 @@ impl Workspaces {
         self.pending.as_ref().is_some_and(|w| w.started)
     }
 
+    /// What the window calls it until its Terminal shows.
+    pub fn opened(&self) -> String {
+        let title = self.title.value.trim();
+        if self.page == Page::Create && !title.is_empty() { title.to_owned() } else { "workspace".into() }
+    }
+
     pub fn making(&self) -> Option<Making> {
         if self.visible {
             None
