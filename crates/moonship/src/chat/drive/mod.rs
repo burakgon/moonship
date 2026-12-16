@@ -7,7 +7,9 @@ pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod process;
+pub mod follow;
 pub mod setup;
+pub mod transcript;
 
 /// A command without the `cd` into the chat's own folder it begins with,
 /// as agents write in front of nearly every command in a worktree:
@@ -283,4 +285,16 @@ pub trait Driver {
     fn control(&mut self, what: &str, request: &J) -> Result<(), String>;
     /// Ends the agent: the program is ending.
     fn end(&mut self) {}
+    /// Whether it follows a conversation that goes on in a Terminal: the
+    /// program then keeps nothing, never keeps the computer awake, and
+    /// gives way to a chat that starts there.
+    fn follows(&self) -> bool {
+        false
+    }
+    /// Whether the program is to end: what it showed is gone.
+    fn over(&self) -> bool {
+        false
+    }
+    /// How many clients the program has now.
+    fn clients(&mut self, _count: usize) {}
 }

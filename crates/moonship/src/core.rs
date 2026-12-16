@@ -426,7 +426,7 @@ impl Core {
             return;
         }
         let top = t.pid;
-        let chats = self.layout.chats();
+        let (chats, talks) = (self.layout.chats(), self.layout.talks());
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
             // told before.
@@ -452,7 +452,7 @@ impl Core {
             self.restore_changed = true;
             // A chat says it is one in its report: the Sidebar tells, and
             // only then.
-            self.layout_changed |= self.layout.chats() != chats;
+            self.layout_changed |= self.layout.chats() != chats || self.layout.talks() != talks;
         }
     }
 
@@ -464,19 +464,7 @@ impl Core {
         if !self.live(id) {
             return Reply::Failed { reason: format!("no terminal {id}") };
         }
-        let found = self
-            .layout
-            .resumes_by(id)
-            .filter(|(_, r)| r.uid == sys::uid())
-            .filter_map(|(pid, r)| match resume::trusted(&r.argv)?.as_slice() {
-                [agent, how, session] if agent == "claude" && how == "--resume" => {
-                    let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
-                    Some((r.depth, pid, session.clone(), folder))
-                }
-                _ => None,
-            })
-            .min_by_key(|found| found.0);
-        let Some((_, pid, session, folder)) = found else {
+        let Some((pid, session, folder)) = self.layout.conversation(id) else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
         // Its program ends for this: never in the middle of its work, nor
@@ -503,6 +491,26 @@ impl Core {
         }
     }
 
+    /// The Claude Code conversation in Terminal `id`, for a follower that
+    /// shows it as a chat: its session, folder and process, and the
+    /// Terminal's Status. Failed once the Terminal, its conversation or
+    /// its program is gone, or a chat holds it: the follower ends.
+    fn talk(&self, id: u32) -> Reply {
+        let Some(terminal) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
+            return Reply::Failed { reason: format!("no terminal {id}") };
+        };
+        if self.layout.chats().iter().any(|(chat, _)| *chat == id) {
+            return Reply::Failed { reason: "This Terminal holds a chat.".into() };
+        }
+        let Some((pid, session, folder)) = self.layout.conversation(id) else {
+            return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation.".into() };
+        };
+        let agent = agent(id, terminal, &self.layout);
+        let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
+        let (status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        Reply::Talk { session, folder, pid, status, kind, message }
+    }
+
     /// Asks to hear when process `pid` ends; false if it has ended.
     fn hear_end(&self, pid: Pid) -> bool {
         self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT).is_ok()
@@ -519,11 +527,11 @@ impl Core {
                 self.keep_layout();
             }
         }
-        let chats = self.layout.chats();
+        let (chats, talks) = (self.layout.chats(), self.layout.talks());
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
-            self.layout_changed |= self.layout.chats() != chats;
+            self.layout_changed |= self.layout.chats() != chats || self.layout.talks() != talks;
         }
     }
 
@@ -986,6 +994,7 @@ impl Core {
             }
             Request::Restore { argv, cwd, env } => self.bring_back(&argv, &cwd, env),
             Request::AsChat { id } => self.as_chat(id),
+            Request::Talk { id } => self.talk(id),
             // Heard as if the Terminal's program had written it there.
             Request::Report { id, body } => {
                 if body.len() <= vt::RESUME_MAX {

@@ -55,16 +55,28 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
-    my $typed = '';
+    my ($typed, $working) = ('', 0);
+    my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
     while (sysread(STDIN, my $key, 1)) {
-        if ($key eq "\e") { print "\e]7501;state=idle:app=claude-code\e\\stopped\n"; $typed = ''; next }
+        if ($key eq "\e") {
+            logged('esc');
+            # As Claude Code's own: what ran is cut off, in its transcript.
+            $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
+            print "\e]7501;state=idle:app=claude-code\e\\stopped\n"; ($typed, $working) = ('', 0); next
+        }
         if ($key !~ /[\r\n]/) { $typed .= $key; next }
         (my $line, $typed) = ($typed, '');
         utf8::decode($line);
         next if $line eq '';
         exit 0 if $line eq '/exit';
         # What its hooks tell Moonship: `status working` and the like.
-        if ($line =~ /^status (\w+)(?: (.+))?$/) { print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\told\n"; next }
+        if ($line =~ /^status (\w+)(?: (.+))?$/) { $working = $1 =~ /^(working|blocked)$/; print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\told\n"; next }
+        # Records the test wrote, as Claude Code writes them while it works.
+        if ($line =~ /^append (\w+)$/) {
+            open my $records, '<', "$ENV{HOME}/records/$1.jsonl" or die "no records $1";
+            $write->(join '', <$records>);
+            print "appended\n"; next
+        }
         $n++;
         open my $t, '>>', $file;
         print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
