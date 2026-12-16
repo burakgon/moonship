@@ -14,7 +14,9 @@ pub(crate) use deletion::Facts;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-pub const REQUEST_LIMIT: usize = 32 << 10;
+const REQUEST_LIMIT: usize = 32 << 10;
+/// A commit of chosen files names each of them.
+pub const FILES_LIMIT: usize = 1 << 20;
 pub(crate) const TASK_LIMIT: usize = 16 << 10;
 pub(crate) use catalog::FULL;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
@@ -61,7 +63,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         create a worktree and open its first tab
   rename ID NAME                        change the workspace name, keeping folder and branch
   ship ID [--refresh]                   show the next step, optionally checking GitHub
-  commit ID [KEY MESSAGE]               preview staged paths or commit with the key
+  commit ID                             preview what is staged, what is not and a message
+  commit ID KEY MESSAGE [-- PATH...]    commit what is staged, or exactly these files
   push ID [KEY]                         preview a push or confirm with its key
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
@@ -84,7 +87,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["pr", _, _, _, _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -188,8 +191,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let remote = route == Route::Remote;
     let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
     let frame = request.encode();
-    if frame.len() > REQUEST_LIMIT + 4 {
-        return Err("Shorten this Projects request to 32 KB.".into());
+    if frame.len() > limit(args.first().copied()) + 4 {
+        return Err(match args {
+            ["commit", ..] => "Choose fewer files for one commit.",
+            _ => "Shorten this Projects request to 32 KB.",
+        }.into());
     }
     let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -236,9 +242,21 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     });
 }
 
+fn limit(command: Option<&str>) -> usize {
+    if command == Some("commit") { FILES_LIMIT } else { REQUEST_LIMIT }
+}
+
 /// Arguments can include the user's names and folders.
 #[derive(PartialEq)]
 pub(crate) struct Call(pub Vec<String>);
+
+impl Call {
+    pub fn read(r: &mut wire::Reader<'_>) -> Option<Self> {
+        let size = r.0.len();
+        let args = r.strs()?;
+        (size < limit(args.first().map(String::as_str))).then_some(Self(args))
+    }
+}
 
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

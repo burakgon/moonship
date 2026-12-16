@@ -56,6 +56,23 @@ impl Drop for Repo {
 }
 
 #[test]
+fn a_command_that_takes_too_long_cleans_up_and_one_that_will_not_stop_is_ended() {
+    let repo = Repo::new();
+    let run = |script: &str| {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.current_dir(&repo.0).args(["-c", script]);
+        let started = Instant::now();
+        assert_eq!(capture(&mut cmd, None, Duration::from_millis(300), 100, false, FAILED), Err(BUSY));
+        assert!(started.elapsed() < Duration::from_secs(8));
+    };
+    run("trap 'rm lock; exit 1' TERM; echo > lock; while :; do sleep 0.05; done");
+    assert!(!repo.0.join("lock").exists());
+    run("trap '' TERM; echo $$ > stubborn; while :; do sleep 0.05; done");
+    let pid = fs::read_to_string(repo.0.join("stubborn")).unwrap().trim().parse().unwrap();
+    assert!(sys::signal_group(pid, 0).is_err());
+}
+
+#[test]
 fn review_distinguishes_index_from_unstaged_and_checks_the_actual_content_again() {
     let repo = Repo::new();
     repo.save("one", "original\n");

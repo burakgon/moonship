@@ -55,6 +55,16 @@ fn base(root: &str, repo: &Checkout) -> Result<(String, String, bool)> {
     Ok((start.unwrap_or(&repo.branch).into(), first.into(), start.is_some()))
 }
 
+/// Whether Moonship made this branch and nothing was committed on it yet.
+pub(super) fn untouched(root: &str, repo: &Checkout) -> Result<bool> {
+    let (base, start, made) = base(root, repo)?;
+    if !made || base == repo.branch || start.is_empty() || repo.state.head.is_empty() {
+        return Ok(false);
+    }
+    let own = format!("{start}..{}", repo.state.head);
+    Ok(read(root, &["rev-list", "--count", "--max-count=1", &own, "--"])?.trim() == "0")
+}
+
 pub(crate) fn progress(root: &str) -> Result<Progress> {
     let repo = inspect(root, publish::HOOKS)?;
     let (base, start, chosen) = base(root, &repo)?;

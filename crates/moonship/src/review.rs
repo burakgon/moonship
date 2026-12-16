@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub mod files;
@@ -182,16 +182,34 @@ pub(crate) fn capture(
     };
     let result = receive();
     if result.is_err() && matches!(child.try_wait(), Ok(None)) {
-        let _ = sys::signal_group(child.id() as i32, sys::SIGKILL);
-        let _ = child.wait();
+        end(&mut child);
     }
     result.map(|_| output)
+}
+
+/// Git takes its lock files along when it is asked to stop. Killed, it
+/// leaves them, and nobody can commit there any more.
+fn end(child: &mut Child) {
+    let group = child.id() as i32;
+    let _ = sys::signal_group(group, sys::SIGTERM);
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = sys::signal_group(group, sys::SIGKILL);
+    let _ = child.wait();
 }
 
 fn valid_path(name: &str) -> bool {
     !name.contains('\0')
         && name.len() <= 4096
         && name.split('/').all(|s| !matches!(s, "" | ".." | "."))
+}
+
+/// Git tells a new folder that is a repository of its own as one entry. Its
+/// files are not this repository's to show or to commit.
+fn other_repository(code: &[u8], path: &[u8]) -> bool {
+    code == b"??" && path.ends_with(b"/")
 }
 
 fn status(root: String, data: &[u8]) -> Result<List> {
@@ -218,6 +236,9 @@ fn status(root: String, data: &[u8]) -> Result<List> {
         let &[x, y, b' ', ref name @ ..] = part else {
             return Err(FAILED);
         };
+        if other_repository(&[x, y], name) {
+            continue;
+        }
         let name = path(name)?;
         let from = if [x, y].iter().any(|v| matches!(v, b'R' | b'C')) {
             Some(path(parts.next().ok_or(FAILED)?)?)

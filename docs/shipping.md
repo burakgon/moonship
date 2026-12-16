@@ -26,17 +26,29 @@ Follow `next` and read `reason` for any action needed on that computer.
 
 ## Commit and push
 
-For `commit`, review the patch in Changes and stage what belongs in the
-commit. For `push`, review the computer, branch, tip and destination. Each
-action has its own preview and key. Replace KEY with the key from the
-preview you reviewed.
+For `commit`, review the changes and choose the files. For `push`, review
+the computer, branch, tip and destination. Each action has its own preview
+and key. Replace KEY with the key from the preview you reviewed.
 
 ```sh
 moonship projects commit WORKSPACE
+moonship projects commit WORKSPACE KEY "Improve search" -- src/search.rs notes.txt
 moonship projects commit WORKSPACE KEY "Improve search"
 moonship projects push WORKSPACE
 moonship projects push WORKSPACE KEY
 ```
+
+The commit preview lists what is staged in `paths` and everything else
+that changed in `unstaged`, new files included. A file staged in part is
+in both. `message` proposes the workspace's name for the first commit of
+a branch Moonship made.
+
+With files after `--` the commit takes exactly those, each as it is on disk
+at that moment. Write names as the preview does, from the top of the
+repository. Whatever else is staged or not stays as it was. An agent can go
+on writing in these files meanwhile, and a file without a change left is
+left out. Without files the commit takes what is staged. Either way the key
+stops working once the branch, its last commit or the index changes.
 
 The push sends exactly the reviewed commit to one branch without force.
 With no upstream it proposes the same branch name on `origin` and sets

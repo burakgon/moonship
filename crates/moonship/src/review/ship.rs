@@ -6,6 +6,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+mod chosen;
+pub(crate) use chosen::{choice, commit_files};
 mod progress;
 pub(crate) use progress::{Progress, progress};
 mod publish;
@@ -354,18 +356,29 @@ fn inspect(root: &str, hooks: &[&str]) -> Result<Checkout> {
     })
 }
 
+const COMMIT_HOOKS: &[&str] = &[
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "reference-transaction",
+    "post-index-change",
+];
+
 pub fn commit_preview(root: &str) -> Result<Commit> {
-    let checkout = checkout(
-        root,
-        &[
-            "pre-commit",
-            "prepare-commit-msg",
-            "commit-msg",
-            "post-commit",
-            "reference-transaction",
-            "post-index-change",
-        ],
-    )?;
+    let commit = staged(root)?;
+    if commit.paths.is_empty() {
+        return Err("Stage at least one change before committing.");
+    }
+    Ok(commit)
+}
+
+/// What the index holds for the next commit, which can be nothing.
+pub(crate) fn staged(root: &str) -> Result<Commit> {
+    index(root, checkout(root, COMMIT_HOOKS)?)
+}
+
+fn index(root: &str, checkout: Checkout) -> Result<Commit> {
     let raw = read(
         root,
         &[
@@ -396,9 +409,6 @@ pub fn commit_preview(root: &str) -> Result<Commit> {
         }
         paths.push(name.into());
     }
-    if paths.is_empty() {
-        return Err("Stage at least one change before committing.");
-    }
     for key in ["user.name", "user.email"] {
         if checkout.config.get(key).is_none_or(|s| s.trim().is_empty()) {
             return Err(IDENTITY);
@@ -417,15 +427,20 @@ pub fn commit_preview(root: &str) -> Result<Commit> {
 }
 
 pub fn commit(preview: Commit, message: &str) -> Result<String> {
-    if message.trim().is_empty() || message.contains('\0') || message.len() > 64 * 1024 {
-        return Err("Enter a commit message of up to 64 KB.");
-    }
-    let root = &preview.state.root;
-    if commit_preview(root).map_err(|_| STALE)? != preview {
+    if commit_preview(&preview.state.root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
-    update(
-        command(root).args([
+    preview.make(message, None)
+}
+
+impl Commit {
+    /// Of the index, or of exactly the files a list names.
+    fn make(self, message: &str, files: Option<&Path>) -> Result<String> {
+        if message.trim().is_empty() || message.contains('\0') || message.len() > 64 * 1024 {
+            return Err("Enter a commit message of up to 64 KB.");
+        }
+        let mut git = command(&self.state.root);
+        git.args([
             "-c",
             "user.useConfigOnly=true",
             "commit",
@@ -433,10 +448,13 @@ pub fn commit(preview: Commit, message: &str) -> Result<String> {
             "--no-status",
             "--cleanup=whitespace",
             "--file=-",
-        ]),
-        Some(message.as_bytes()),
-        60,
-        COMMIT_FAILED,
-    )?;
-    Ok(format!("Committed on {}.", preview.branch))
+        ]);
+        if let Some(list) = files {
+            git.args(["--only", "--pathspec-file-nul"]);
+            git.arg(chosen::listed_in(list));
+        }
+        // A hook can run the project's tests.
+        update(&mut git, Some(message.as_bytes()), 120, COMMIT_FAILED)?;
+        Ok(format!("Committed on {}.", self.branch))
+    }
 }

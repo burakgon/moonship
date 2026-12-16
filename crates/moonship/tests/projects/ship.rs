@@ -102,6 +102,227 @@ fn commit_staged_files_on_a_saved_workspace_without_a_terminal() {
     git(&repo, &["diff", "--cached", "--exit-code"]);
 }
 
+/// A saved repository with three files, whose owner can commit.
+fn with_files() -> (Host, PathBuf, String) {
+    let host = Host::new();
+    let (repo, id) = host.saved_repo();
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.invalid"]);
+    for name in ["kept", "main.rs", "old"] {
+        std::fs::write(repo.join(name), "one\n").unwrap();
+    }
+    std::fs::write(repo.join(".gitignore"), "*.log\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "Files"]);
+    (host, repo, id)
+}
+
+fn told(folder: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new("/usr/bin/git").env_clear().env("HOME", folder).current_dir(folder).args(args).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn a_commit_preview_tells_what_is_not_staged_and_names_the_first_commit_of_a_workspace() {
+    let (host, repo, source) = with_files();
+    let name = "Skip frames nothing changed in";
+    host.ok(&["projects", "create", &source, name]);
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).find(|row| row.contains(name)).unwrap();
+    let (id, folder) = (&row[..32], PathBuf::from(field(row, "folder")));
+    let preview = |id: &str| host.ok(&["projects", "commit", id]);
+    assert!(host.fails(&["projects", "commit", id]).contains("Nothing changed"));
+    std::fs::write(folder.join("main.rs"), "two\n").unwrap();
+    git(&folder, &["add", "main.rs"]);
+    std::fs::write(folder.join("main.rs"), "three\n").unwrap();
+    std::fs::write(folder.join("notes.txt"), "new\n").unwrap();
+    std::fs::write(folder.join("trace.log"), "ignored\n").unwrap();
+    std::fs::remove_file(folder.join("old")).unwrap();
+    let first = preview(id);
+    assert!(first.contains(r#""paths":["main.rs"],"unstaged":["main.rs","old","notes.txt"]"#), "{first}");
+    assert_eq!(field(&first, "message"), name);
+    // With nothing staged there is still something to choose from.
+    git(&folder, &["reset", "-q"]);
+    assert!(preview(id).contains(r#""paths":[],"unstaged":["main.rs","old","notes.txt"]"#));
+    host.fails(&["projects", "commit", id, field(&preview(id), "key"), "Nothing staged"]);
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    assert_eq!(field(&preview(id), "message"), "");
+    // The project's own folder has no branch of its own.
+    std::fs::write(repo.join("kept"), "two\n").unwrap();
+    assert_eq!(field(&preview(&source), "message"), "");
+}
+
+#[test]
+fn chosen_files_are_committed_as_they_are_on_disk_and_everything_else_stays() {
+    let (host, repo, id) = with_files();
+    let here = Host::new();
+    here.bridge_to(&host);
+    for name in ["part", "staged", "loose"] {
+        std::fs::write(repo.join(name), "one\n").unwrap();
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "More"]);
+    for name in ["part", "staged"] {
+        std::fs::write(repo.join(name), "staged\n").unwrap();
+    }
+    git(&repo, &["add", "part", "staged"]);
+    for name in ["part", "staged", "loose", "main.rs", "new", "other"] {
+        std::fs::write(repo.join(name), "on disk\n").unwrap();
+    }
+    std::fs::remove_file(repo.join("old")).unwrap();
+    let plan = here.ok(&["--on", "studio", "projects", "commit", &id]);
+    // An agent goes on writing while the message is typed.
+    std::fs::write(repo.join("main.rs"), "newest\n").unwrap();
+    std::fs::write(repo.join("later"), "not in the preview\n").unwrap();
+    let args = ["--on", "studio", "projects", "commit", &id, field(&plan, "key"), "Chosen", "--", "main.rs", "new", "old", "part"];
+    assert_eq!(field(&here.ok(&args), "message"), "Committed on main.");
+    assert_eq!(told(&repo, &["show", "--format=%s", "--name-status", "HEAD"]), "Chosen\n\nM\tmain.rs\nA\tnew\nD\told\nM\tpart\n");
+    assert_eq!(told(&repo, &["show", "HEAD:main.rs"]), "newest\n");
+    assert_eq!(told(&repo, &["show", "HEAD:part"]), "on disk\n");
+    assert_eq!(told(&repo, &["show", ":staged"]), "staged\n");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), " M loose\nMM staged\n?? later\n?? other\n");
+    // A confirmation is used up: the tip moved.
+    here.fails(&args);
+}
+
+#[test]
+fn chosen_files_need_the_branch_tip_and_index_of_the_preview() {
+    let (host, repo, id) = with_files();
+    std::fs::write(repo.join("main.rs"), "two\n").unwrap();
+    std::fs::write(repo.join("kept"), "two\n").unwrap();
+    let changes: [&[&str]; 3] = [&["add", "kept"], &["commit", "-q", "--allow-empty", "-m", "Another"], &["switch", "-q", "-c", "elsewhere"]];
+    for change in changes {
+        let plan = host.ok(&["projects", "commit", &id]);
+        git(&repo, change);
+        let tip = told(&repo, &["rev-parse", "HEAD"]);
+        let error = host.fails(&["projects", "commit", &id, field(&plan, "key"), "Old", "--", "main.rs"]);
+        assert!(error.contains("changed since the preview"), "{change:?}: {error}");
+        assert_eq!(told(&repo, &["rev-parse", "HEAD"]), tip);
+    }
+}
+
+#[test]
+fn only_changed_files_can_be_chosen_and_names_are_never_patterns() {
+    let (host, repo, id) = with_files();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    for name in ["src/a", "*", "--all", ":(top)main.rs", "İş 1", "trace.log"] {
+        std::fs::write(repo.join(name), "new\n").unwrap();
+    }
+    std::fs::write(repo.join("main.rs"), "two\n").unwrap();
+    std::fs::write(host.0.join("outside"), "private\n").unwrap();
+    let plan = host.ok(&["projects", "commit", &id]);
+    let commit = ["projects", "commit", &id, field(&plan, "key"), "Chosen", "--"];
+    let before = told(&repo, &["status", "--porcelain"]);
+    for wrong in ["src", ".", "", "../outside", "/etc/hosts", "trace.log", "gone", ".git/config"] {
+        host.fails(&[&commit[..], &["main.rs", wrong]].concat());
+    }
+    // No paths at all is not the same as everything that is staged.
+    host.fails(&commit);
+    // A file that has no change left has nothing to commit.
+    host.fails(&[&commit[..], &["kept"]].concat());
+    assert_eq!(told(&repo, &["status", "--porcelain"]), before);
+    host.ok(&[&commit[..], &["kept", "*", "--all", ":(top)main.rs", "İş 1"]].concat());
+    assert_eq!(told(&repo, &["-c", "core.quotePath=false", "show", "--format=", "--name-only", "HEAD"]), "*\n--all\n:(top)main.rs\nİş 1\n");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), " M main.rs\n?? src/\n");
+}
+
+#[test]
+fn a_hook_that_refuses_chosen_files_leaves_the_index_as_it_was() {
+    let (host, repo, id) = with_files();
+    host.install("Orbit/.git/hooks/pre-commit", "#!/bin/sh\ngit diff --cached --name-only > \"$HOME/seen\"\nexit 1\n");
+    std::fs::write(repo.join("kept"), "staged\n").unwrap();
+    git(&repo, &["add", "kept"]);
+    std::fs::write(repo.join("main.rs"), "two\n").unwrap();
+    std::fs::write(repo.join("new"), "new\n").unwrap();
+    let before = told(&repo, &["status", "--porcelain"]);
+    let plan = host.ok(&["projects", "commit", &id]);
+    assert!(plan.contains(r#""hooks":true"#));
+    host.fails(&["projects", "commit", &id, field(&plan, "key"), "Refused", "--", "main.rs", "new"]);
+    assert_eq!(std::fs::read_to_string(host.0.join("seen")).unwrap(), "main.rs\nnew\n");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), before);
+    assert_eq!(told(&repo, &["log", "-1", "--format=%s"]), "Files\n");
+}
+
+#[test]
+fn a_hook_that_formats_a_chosen_file_leaves_nothing_behind() {
+    let (host, repo, id) = with_files();
+    host.install("Orbit/.git/hooks/pre-commit", "#!/bin/sh\necho formatted > main.rs\necho formatted > new\ngit add main.rs new\n");
+    std::fs::write(repo.join("main.rs"), "rough\n").unwrap();
+    std::fs::write(repo.join("new"), "rough\n").unwrap();
+    std::fs::write(repo.join("kept"), "staged\n").unwrap();
+    git(&repo, &["add", "kept"]);
+    let plan = host.ok(&["projects", "commit", &id]);
+    host.ok(&["projects", "commit", &id, field(&plan, "key"), "Formatted", "--", "main.rs", "new"]);
+    assert_eq!(told(&repo, &["show", "HEAD:main.rs"]), "formatted\n");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), "M  kept\n");
+}
+
+#[test]
+fn a_file_that_became_a_folder_and_a_repository_inside_are_left_to_git() {
+    let (host, repo, id) = with_files();
+    std::fs::remove_file(repo.join("main.rs")).unwrap();
+    std::fs::create_dir(repo.join("main.rs")).unwrap();
+    std::fs::write(repo.join("main.rs/part"), "new\n").unwrap();
+    std::fs::write(repo.join("kept"), "two\n").unwrap();
+    git(&repo, &["init", "-q", "inner"]);
+    std::fs::write(repo.join("inner/file"), "its own\n").unwrap();
+    let plan = host.ok(&["projects", "commit", &id]);
+    assert!(plan.contains(r#""paths":[],"unstaged":["kept","main.rs","main.rs/part"]"#), "{plan}");
+    let ship = host.ok(&["projects", "ship", &id]);
+    assert_eq!((integer(&ship, "files"), field(&ship, "next")), (3, "commit"), "{ship}");
+    let before = told(&repo, &["status", "--porcelain"]);
+    let commit = ["projects", "commit", &id, field(&plan, "key"), "Chosen", "--"];
+    let error = host.fails(&[&commit[..], &["kept", "main.rs", "main.rs/part"]].concat());
+    assert!(error.contains("became a folder"), "{error}");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), before);
+    host.ok(&[&commit[..], &["kept"]].concat());
+    assert_eq!(told(&repo, &["show", "--format=", "--name-only", "HEAD"]), "kept\n");
+}
+
+#[test]
+fn renamed_files_and_the_first_commit_of_a_repository_can_be_chosen() {
+    let (host, repo, id) = with_files();
+    git(&repo, &["mv", "main.rs", "start.rs"]);
+    let plan = host.ok(&["projects", "commit", &id]);
+    assert!(plan.contains(r#""paths":["main.rs","start.rs"],"unstaged":[]"#), "{plan}");
+    host.ok(&["projects", "commit", &id, field(&plan, "key"), "Rename", "--", "main.rs", "start.rs"]);
+    assert_eq!(told(&repo, &["show", "--format=", "--name-status", "-M", "HEAD"]), "R100\tmain.rs\tstart.rs\n");
+    assert_eq!(told(&repo, &["status", "--porcelain"]), "");
+    let empty = host.0.join("Empty");
+    git(&host.0, &["init", "-q", "-b", "main", "Empty"]);
+    git(&empty, &["config", "user.name", "Test"]);
+    git(&empty, &["config", "user.email", "test@example.invalid"]);
+    let list = host.ok(&["projects", "add", empty.to_str().unwrap()]);
+    let id = &list.split(r#"{"id":""#).find(|row| row.contains("Empty")).unwrap()[..32];
+    std::fs::write(empty.join("a"), "a\n").unwrap();
+    std::fs::write(empty.join("b"), "b\n").unwrap();
+    let plan = host.ok(&["projects", "commit", id]);
+    assert_eq!(field(&plan, "head"), "");
+    host.ok(&["projects", "commit", id, field(&plan, "key"), "Start", "--", "a"]);
+    assert_eq!(told(&empty, &["show", "--format=%s", "--name-only", "HEAD"]), "Start\n\na\n");
+    assert_eq!(told(&empty, &["status", "--porcelain"]), "?? b\n");
+}
+
+#[test]
+fn many_long_names_can_be_chosen_over_a_bridge() {
+    let (host, repo, id) = with_files();
+    let here = Host::new();
+    here.bridge_to(&host);
+    let folder = repo.join("a folder with a long name/and another inside it");
+    std::fs::create_dir_all(&folder).unwrap();
+    let names: Vec<_> = (0..700).map(|n| format!("a folder with a long name/and another inside it/file number {n:04}.txt")).collect();
+    for name in &names {
+        std::fs::write(repo.join(name), "x\n").unwrap();
+    }
+    let plan = here.ok(&["--on", "studio", "projects", "commit", &id]);
+    let mut args = vec!["--on", "studio", "projects", "commit", &id, field(&plan, "key"), "Many", "--"];
+    args.extend(names.iter().map(String::as_str));
+    here.ok(&args);
+    assert_eq!(told(&repo, &["show", "--format=", "--name-only", "HEAD"]).lines().count(), 700);
+    assert_eq!(told(&repo, &["status", "--porcelain"]), "");
+}
+
 #[test]
 fn local_step_counts_each_path_once_and_remembers_the_chosen_start() {
     let host = Host::new();
