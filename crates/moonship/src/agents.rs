@@ -25,6 +25,12 @@ pub enum Agent {
 /// Every agent Moonship knows, in the order it tells of them.
 pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi];
 
+/// The interactive commands that accept a workspace's first message.
+/// Antigravity has no Moonship setup or Resume adapter.
+pub(crate) fn interactive(name: &str) -> bool {
+    Agent::named(name).is_some() || name == crate::directory::ANTIGRAVITY
+}
+
 /// Resolve a bare interactive agent on the computer where it will run.
 /// Leave explicit paths, other programs and every argument alone.
 pub fn pin(argv: &mut [String]) -> bool {

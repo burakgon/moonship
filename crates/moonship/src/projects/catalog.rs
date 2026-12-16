@@ -179,14 +179,15 @@ impl Snapshot {
     /// For a Bridge, whose other end may be of an earlier version: that
     /// reads the folded list, and a newer one the whole list inside it,
     /// both from this one answer.
-    pub(super) fn json(&self, bridge: bool) -> String {
+    pub(super) fn json(&self, bridge: bool, tasks: bool) -> String {
         // Read each folder once, so that a HEAD that moves meanwhile cannot
         // tell two branches for one folder.
         let mut folders = BTreeMap::new();
         for (w, _) in &self.rows {
             folders.entry(w.folder.as_str()).or_insert_with(|| (super::checkout::describe(&w.folder), 0)).1 += 1;
         }
-        let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+        let available = crate::directory::available();
+        let agents = available.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
         let home = crate::review::workspaces::home();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
@@ -202,7 +203,16 @@ impl Snapshot {
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
         };
-        let whole = list(self) + if self.titles { r#","sharedWorkspaces":true}"# } else { "}" };
+        let mut whole = list(self);
+        if self.titles {
+            whole += r#","sharedWorkspaces":true"#;
+            if tasks {
+                let names = available.iter().filter(|name| crate::agents::interactive(name))
+                    .map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}]"#);
+            }
+        }
+        whole.push('}');
         if !bridge || folders.len() == self.rows.len() {
             return whole;
         }

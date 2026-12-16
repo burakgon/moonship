@@ -222,3 +222,6 @@ mod workspaces;
 
 #[path = "agents/environment.rs"]
 mod environment;
+
+#[path = "projects/start.rs"]
+mod start;

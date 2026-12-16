@@ -6,12 +6,13 @@ mod creation;
 mod deletion;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
-pub(crate) use creation::{creation_slot, open_created};
+pub(crate) use creation::{First, creation_slot, open_created};
 pub(crate) use deletion::Facts;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 pub const REQUEST_LIMIT: usize = 32 << 10;
+pub(crate) const TASK_LIMIT: usize = 16 << 10;
 pub(crate) use catalog::FULL;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
@@ -50,15 +51,18 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   list                                  show saved workspaces and agents
   add PATH                              remember a folder on this computer
   open ID                               start a shell in this workspace
-  share ID NAME [--agent PROGRAM]       start a separate workspace using the same files
+  share ID NAME [--agent PROGRAM] [--task TEXT]
+                                        start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
-  create ID NAME [--base KEY] [--agent PROGRAM]
+  create ID NAME [--base KEY] [--agent PROGRAM] [--task TEXT]
                                         create a worktree and open its first tab
   forget ID                             forget a closed workspace and keep files
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
 
 Commands return JSON. Use workspace IDs from list on the same computer.
+Use --task with an interactive agent for a first message up to 16 KB.
+Use --task - to read from standard input.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
@@ -67,6 +71,16 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
+    let mut args = args.to_vec();
+    let mut input = String::new();
+    if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
+        && let Some(pair) = options.as_chunks_mut::<2>().0.iter_mut().find(|pair| **pair == ["--task", "-"])
+    {
+        use std::io::Read;
+        std::io::stdin().take(TASK_LIMIT as u64 + 1).read_to_string(&mut input).map_err(|e| e.to_string())?;
+        pair[1] = &input;
+    }
+    let args = args.as_slice();
     let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
     let remote = crate::bridge::selected().is_some();
     let text = if !remote
@@ -99,7 +113,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-titles" | "folder" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -134,10 +148,13 @@ fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<Stri
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
     if route != Route::Remote && matches!(args, ["list" | "add" | "forget", ..]) {
-        match send(stream, route, &[&["with-titles"], args].concat()) {
-            // Moonship was replaced and its old Core still runs.
-            Err(reason) if reason == UNKNOWN => {}
-            answer => return answer,
+        // Only an explicit refusal identifies an older Core. Never
+        // repeat a change on a timeout or a lost answer.
+        for version in ["with-tasks", "with-titles"] {
+            match send(stream, route, &[&[version], args].concat()) {
+                Err(reason) if reason == UNKNOWN => {}
+                answer => return answer,
+            }
         }
     }
     send(stream, route, args)
@@ -150,7 +167,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["folder" | "bases" | "delete", _]);
+    let reads = matches!(args, ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create", ..] | ["delete", _, _]) => 150,
@@ -163,7 +180,9 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     wire::send(stream, &frame).map_err(|_| fail)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
-        Some(Reply::ProjectSnapshot(snapshot)) if !remote => Ok(snapshot.json(route == Route::ServingBridge)),
+        Some(Reply::ProjectSnapshot(snapshot)) if !remote => {
+            Ok(snapshot.json(route == Route::ServingBridge, args.first() == Some(&"with-tasks")))
+        }
         Some(Reply::Text { text }) if remote && text.contains(r#""workspaceCatalog":"#) => {
             let value = crate::json::parse(&text).ok_or(fail)?;
             match value.get("workspaceCatalog") {

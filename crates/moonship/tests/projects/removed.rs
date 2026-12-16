@@ -214,11 +214,12 @@ fn the_private_list_is_read_and_written_as_before() {
 
     let core = core_of_before(&host);
     let bots = format!(r#"{{"id":"{SCOUT}","name":"Scout","workspace":"{main}","agent":"local"}}"#);
-    let asked = asked(&core, vec![titles(rows("review", "team/Orbit#5").s(&bots))]);
+    let old = titles(rows("review", "team/Orbit#5").s(&bots));
+    let asked = asked(&core, vec![Frame::new(4).s("Unknown Projects command."), old]);
     let seen = host.ok(&["projects", "list"]);
-    assert_eq!(asked.join().unwrap(), [request(&["with-titles", "list"])]);
+    assert_eq!(asked.join().unwrap(), [request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list);
+    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[]"#, ""));
 }
 
 #[test]
@@ -234,7 +235,9 @@ fn a_core_of_before_gets_an_empty_link_and_no_command_that_left() {
     let folder = repo.to_str().unwrap();
     let answers = [folder, folder, folder, "ready", "7"].map(|text| Frame::new(18).s(text));
     let asked = asked(&core, answers.into());
-    assert_eq!(host.ok(&["projects", "create", &id, "Better search"]), r#"{"version":1,"terminal":7}"#);
+    let result = host.ok(&["projects", "create", &id, "Better search"]);
+    assert_eq!(integer(&result, "version"), 1);
+    assert_eq!(integer(&result, "terminal"), 7);
     let asked = asked.join().unwrap();
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
     let project = std::fs::read_dir(host.0.join("Moonship Workspaces")).unwrap().next().unwrap().unwrap();

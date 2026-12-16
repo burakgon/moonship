@@ -1817,7 +1817,7 @@ impl Core {
         let mut start = Vec::new();
         if let Some(path) = argv.first().map(Path::new)
             && path.is_absolute()
-            && path.file_name().and_then(|n| n.to_str()).and_then(crate::agents::Agent::named).is_some()
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::interactive)
         {
             let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
             start.extend([exe.to_owned(), "exec-agent".into()]);

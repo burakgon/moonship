@@ -16,44 +16,67 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
             quoted(&base.name), quoted(&base.detail), quoted(&base.short)
         )
     }).collect::<Vec<_>>().join(",");
-    let agents = project.agents.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+    // Earlier clients reject unfamiliar names in the binary picker.
+    // The Projects list can also offer Antigravity for interactive work.
+    let agy = crate::directory::ANTIGRAVITY;
+    let extra = crate::directory::program(agy).map(|_| agy);
+    let agents = project.agents.iter().map(String::as_str).chain(extra).map(quoted).collect::<Vec<_>>().join(",");
     Ok(format!(
         r#"{{"version":1,"name":{},"destination":{},"bases":[{bases}],"agents":[{agents}]}}"#,
         quoted(&project.name), quoted(&project.destination),
     ))
 }
 
-const USAGE: &str = "Use projects create ID NAME [--base KEY] [--agent PROGRAM].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY] [--agent PROGRAM] [--task TEXT].";
+const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM] [--task TEXT].";
 
-pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&str]) -> Result<String, String> {
+#[derive(Default)]
+struct Options<'a> {
+    base: Option<&'a str>,
+    agent: &'a str,
+    task: Option<&'a str>,
+}
+
+fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
+    let usage = if create { CREATE } else { SHARE };
+    let mut result = Options::default();
+    let mut pairs = args.chunks_exact(2);
+    for pair in &mut pairs {
+        let (flag, value) = (pair[0], pair[1]);
+        if value.is_empty() {
+            return Err(usage.into());
+        }
+        match flag {
+            "--base" if create && result.base.is_none() => result.base = Some(value),
+            "--agent" if result.agent.is_empty() => result.agent = value,
+            "--task" if result.task.is_none() => result.task = Some(value),
+            _ => return Err(usage.into()),
+        }
+    }
+    if !pairs.remainder().is_empty() {
+        return Err(usage.into());
+    }
+    if result.task.is_some_and(|text| !workspaces::valid_task(result.agent, text)) {
+        return Err("Choose an interactive agent and enter a task of up to 16 KB.".into());
+    }
+    Ok(result)
+}
+
+pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
+    let options = options(args, true)?;
     let name = slug(title);
     if name.is_empty() || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
-    let (mut base, mut agent) = (None, None);
-    while let [flag, value, rest @ ..] = args {
-        let slot = match *flag {
-            "--base" => &mut base,
-            "--agent" => &mut agent,
-            _ => return Err(USAGE.into()),
-        };
-        if value.is_empty() || slot.replace(*value).is_some() {
-            return Err(USAGE.into());
-        }
-        args = rest;
-    }
-    if !args.is_empty() {
-        return Err(USAGE.into());
-    }
     let folder = super::saved_folder(&mut core, id)?;
     let call = Call::saved(id, &folder);
-    let base = if let Some(key) = base {
+    let base = if let Some(key) = options.base {
         if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err("Choose a starting point from projects bases.".into());
         }
         let mut bytes = [0; 32];
         for (i, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(|_| USAGE)?;
+            *byte = u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(|_| CREATE)?;
         }
         bytes
     } else {
@@ -63,9 +86,9 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
         };
         project.bases.first().ok_or(Issue::NoHistory.message())?.key
     };
-    let launch = Launch { target: Target::New { base, name }, agent: agent.unwrap_or("").into() };
-    match workspaces::run(core, false, call.named(title).launch(launch)).map_err(|e| e.message())? {
-        Answer::Opened(terminal) => Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#)),
+    let launch = Launch { target: Target::New { base, name }, agent: options.agent.into() };
+    match workspaces::start(core, call.named(title).launch(launch), options.task).map_err(|e| e.message())? {
+        Answer::Opened(terminal) => Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}}}"#, quoted(title.trim()))),
         Answer::Created(_) => Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
         _ => Err(super::CHECK.into()),
     }
@@ -73,23 +96,36 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
 
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
-    let agent = match options {
-        [] => "",
-        ["--agent", name] if !name.is_empty() => name,
-        _ => return Err("Use projects share ID NAME [--agent PROGRAM].".into()),
-    };
-    let (argv, _) = workspaces::program(agent).map_err(Issue::message)?;
+    let Options { agent, task, .. } = self::options(options, false)?;
+    let (argv, _) = workspaces::program(agent, task).map_err(Issue::message)?;
     let executable = if agent.is_empty() { "" } else { &argv[0] };
-    super::exchange(&mut core, false, &["share", id, title, agent, executable])
+    let mut args = vec!["share", id, title, agent, executable];
+    args.extend(task);
+    super::exchange(&mut core, false, &args)
 }
 
-/// A Core from before 0.17 reads the link to a GitHub issue after the
-/// folder, here and below. It stays empty.
-pub(crate) fn creation_slot(core: &mut UnixStream, source: &str, folder: &str, title: &str) -> Result<(), Issue> {
-    match super::exchange(core, false, &["creation-slot", source, folder, "", title]).as_deref() {
+/// Only the worker and its Core see the resolved executable. The first
+/// message travels with the launch and is never part of the saved card.
+pub(crate) struct First<'a> {
+    pub agent: &'a str,
+    pub executable: &'a str,
+    pub task: Option<&'a str>,
+}
+
+/// A Core from before 0.17 reads a link after the folder, here and
+/// below. That position stays empty.
+pub(crate) fn creation_slot(
+    core: &mut UnixStream, source: &str, folder: &str, title: &str, first: &First<'_>,
+) -> Result<(), Issue> {
+    let mut args = vec!["creation-slot", source, folder, "", title];
+    if first.task.is_some() {
+        args.extend([first.agent, first.executable]);
+    }
+    match super::exchange(core, false, &args).as_deref() {
         Ok("ready") => Ok(()),
         Ok("used") => Err(Issue::Conflict),
         Err(reason) if reason == super::catalog::FULL => Err(Issue::Capacity),
+        Err(reason) if reason == Issue::Unavailable.message() => Err(Issue::Unavailable),
         _ => Err(Issue::Changed),
     }
 }
@@ -100,15 +136,39 @@ pub(crate) fn open_created(
     core: &mut UnixStream,
     source: &str,
     created: Checkout,
-    agent: &str,
-    executable: &str,
+    first: &First<'_>,
     title: &str,
 ) -> Result<Answer, Issue> {
-    let args = ["open-created", source, &created.path, "", agent, executable, title];
+    let mut args = vec!["open-created", source, &created.path, "", first.agent, first.executable, title];
+    args.extend(first.task);
     let result = super::exchange(core, false, &args)
         .map_err(|e| if e == super::CHECK { Issue::Check } else { Issue::Save })?;
     match result.parse().map_err(|_| Issue::Check)? {
         0 => Ok(Answer::Created(created)),
         id => Ok(Answer::Opened(id)),
     }
+}
+
+#[test]
+fn an_older_core_supporting_shared_folders_does_not_advertise_first_messages() {
+    use crate::wire::{self, Reply, Request, Writer};
+    let (worker, mut core) = UnixStream::pair().unwrap();
+    let old = std::thread::spawn(move || {
+        for prefix in ["with-tasks", "with-titles"] {
+            let input = wire::receive(&mut core, super::REQUEST_LIMIT).unwrap();
+            let Some(Request::Projects(call)) = Request::decode(&input) else { panic!() };
+            assert_eq!(call.0, [prefix, "list"]);
+            let reply = if prefix == "with-tasks" {
+                Reply::Failed { reason: super::UNKNOWN.into() }.encode()
+            } else {
+                // Version 0.16 ProjectSnapshot with names and no rows.
+                Writer::default().tag(25).u32(0).str("").u32(1).finish()
+            };
+            wire::send(&mut core, &reply).unwrap();
+        }
+    });
+    let text = super::run(worker, false, &["list"]).unwrap();
+    old.join().unwrap();
+    assert!(text.contains(r#""sharedWorkspaces":true"#));
+    assert!(!text.contains("workspaceTasks") && !text.contains("taskAgents"));
 }

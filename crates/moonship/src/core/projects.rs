@@ -7,8 +7,8 @@ use crate::review::workspaces::Issue;
 type Startup = (Vec<String>, Vec<String>);
 
 /// The worker that asks found this agent as well. Start no other.
-fn startup(agent: &str, executable: &str) -> Result<Startup, String> {
-    let program = crate::review::workspaces::program(agent).map_err(Issue::message)?;
+fn startup(agent: &str, executable: &str, task: Option<&str>) -> Result<Startup, String> {
+    let program = crate::review::workspaces::program(agent, task).map_err(Issue::message)?;
     if !agent.is_empty() && program.0[0] != executable {
         return Err(Issue::Unavailable.message().into());
     }
@@ -28,7 +28,7 @@ impl Core {
         }
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
         let (titles, args) = match args.as_slice() {
-            ["with-titles", rest @ ..] => (true, rest),
+            ["with-titles" | "with-tasks", rest @ ..] => (true, rest),
             args => (false, args),
         };
         if let Err(reason) = crate::projects::check_removed(args) {
@@ -37,22 +37,27 @@ impl Core {
         let result = match args {
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
-            ["creation-slot", source, folder, _, title @ ..] if title.len() <= 1 => self.projects
-                .creation_slot(source, folder, title.first().copied().unwrap_or(""))
+            ["creation-slot", source, folder, _, args @ ..] => match args {
+                [] | [_] => Ok(()),
+                [_, agent, executable] => startup(agent, executable, None).map(drop),
+                _ => Err("Invalid launch.".into()),
+            }.and_then(|()| self.projects.creation_slot(source, folder, args.first().copied().unwrap_or("")))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
             ["deleted", id] => self.projects.deleted(id, client).map(|()| Reply::Text { text: String::new() }),
-            ["open", id] => startup("", "").and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
+            ["open", id] => startup("", "", None).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
-            ["share", source, title, agent, executable] => self.share_folder(source, title, agent, executable),
-            ["open-created", source, folder, _, agent, executable, title @ ..] if title.len() <= 1 => self
+            ["share", source, title, agent, executable, task @ ..] if task.len() <= 1 =>
+                self.share_folder(source, title, agent, executable, task.first().copied()),
+            ["open-created", source, folder, _, agent, executable, title @ ..] if title.len() <= 2 => self
                 .projects
                 .remember_created(source, folder, title.first().copied().unwrap_or(""))
                 .map(|id| {
                     // The card survives a missing or changed startup program.
-                    let terminal = startup(agent, executable).and_then(|program| self.open_workspace(&id, program)).unwrap_or(0);
+                    let terminal = startup(agent, executable, title.get(1).copied())
+                        .and_then(|program| self.open_workspace(&id, program)).unwrap_or(0);
                     Reply::Text { text: terminal.to_string() }
                 }),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
@@ -81,13 +86,14 @@ impl Core {
 
     /// A workspace of its own in a folder another one has. Nothing is saved
     /// for an agent that this computer cannot start.
-    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str) -> Result<Reply, String> {
-        let program = startup(agent, executable)?;
+    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>) -> Result<Reply, String> {
+        let program = startup(agent, executable, task)?;
         let id = self.projects.share(source, title.trim())?;
         let terminal = self
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
-        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
+        let name = task.map(|_| format!(r#","name":{}"#, crate::json::quoted(title.trim()))).unwrap_or_default();
+        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}{name}}}"#) })
     }
 
     fn may_leave(&self, client: RawFd, id: &str) -> Result<crate::projects::Facts, String> {

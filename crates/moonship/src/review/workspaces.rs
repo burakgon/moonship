@@ -12,6 +12,7 @@ mod protocol;
 pub(crate) mod removal;
 pub use folders::{Browse, Folders};
 pub use protocol::{Call, run, serve};
+pub(crate) use protocol::start;
 
 type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Issue>;
@@ -124,17 +125,36 @@ pub(crate) fn home() -> Option<PathBuf> {
 
 /// The host resolves the program by name. Never interpret a branch, a
 /// title or a user-supplied executable path as a command.
-pub(crate) fn program(agent: &str) -> Result<(Vec<String>, Vec<String>)> {
+pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, Vec<String>)> {
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
     env.retain(|s| !s.starts_with("SSH_"));
     if !agent.is_empty() {
-        let path = agents::Agent::named(agent)
-            .and_then(|a| a.program())
+        if !agents::interactive(agent) {
+            return Err(Issue::Unavailable);
+        }
+        let path = crate::directory::program(agent)
             .filter(|p| p.is_absolute())
             .ok_or(Issue::Unavailable)?;
         argv = vec![path.to_str().ok_or(Issue::Unavailable)?.into()];
     }
+    if let Some(text) = task {
+        if !valid_task(agent, text) {
+            return Err(Issue::Unavailable);
+        }
+        // A single literal argument, even for flags or subcommand names.
+        // Pi still reads @file after --. Escape that form with a space.
+        match agent {
+            "opencode" => argv.push(format!("--prompt={text}")),
+            crate::directory::ANTIGRAVITY => argv.push(format!("--prompt-interactive={text}")),
+            "pi" if text.starts_with('@') => argv.extend(["--".into(), format!(" {text}")]),
+            _ => argv.extend(["--".into(), text.into()]),
+        }
+    }
     Ok((argv, env))
+}
+
+pub(crate) fn valid_task(agent: &str, text: &str) -> bool {
+    agents::interactive(agent) && text.len() <= crate::projects::TASK_LIMIT && !text.contains('\0') && !text.trim().is_empty()
 }
 
 /// The preview and git use the same rule. Never pass the raw label to Git.

@@ -364,7 +364,7 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
     Err(Issue::Check)
 }
 
-fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
+pub(crate) fn start(mut core: UnixStream, call: Call, task: Option<&str>) -> Result<Answer> {
     if !call.valid_name() {
         return Err(Issue::Invalid);
     }
@@ -417,25 +417,24 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         }
         return Ok(Answer::Project(project));
     };
-    if !plan.agent.is_empty() && !project.agents.contains(&plan.agent) {
-        return Err(Issue::Unavailable);
-    }
-    let (argv, env) = program(&plan.agent)?;
+    let (argv, env) = program(&plan.agent, task)?;
     match plan.target {
         Target::Existing(key) => {
             let c = checked(&root, &project, key)?;
             launch(&mut core, &c.path, argv, env).map(Answer::Opened)
         }
         Target::New { base, name } => {
+            let first = crate::projects::First {
+                agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task,
+            };
             if let Some(saved) = &call.saved {
                 let destination = format!("{}/{}", project.destination, name);
-                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.title)?;
+                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.title, &first)?;
             }
             let created = create(&root, &project, &home, base, &name)?;
             if let Some(saved) = call.saved {
-                let executable = if plan.agent.is_empty() { "" } else { &argv[0] };
                 return crate::projects::open_created(
-                    &mut core, &saved.id, created, &plan.agent, executable, &saved.title,
+                    &mut core, &saved.id, created, &first, &saved.title,
                 );
             }
             match launch(&mut core, &created.path, argv, env) {
@@ -452,13 +451,13 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
         .name("workspaces".into())
         .spawn(move || {
             let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
-            let _ = wire::send(&mut channel, &encode(local(core, call)));
+            let _ = wire::send(&mut channel, &encode(start(core, call, None)));
         });
 }
 
 pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if !remote {
-        return local(stream, call);
+        return start(stream, call, None);
     }
     let fail = if call.mutating() {
         Issue::Check

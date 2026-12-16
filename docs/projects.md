@@ -109,6 +109,8 @@ it failed. Choose it to see the form again.
 ```sh
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Improve search"
+moonship projects create WORKSPACE "Search tests" --agent codex --task 'Test the new search filters'
+moonship projects share WORKSPACE "Review" --agent claude --task - < review.txt
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship --on studio projects bases WORKSPACE
 moonship --on studio projects create WORKSPACE "Index cleanup" --base KEY --agent codex
@@ -122,6 +124,12 @@ you chose when you refresh. If the branch or program is gone, choose a
 replacement. Without `--base`, `create` uses the selected checkout’s current
 commit. Without `--agent`, both open a shell. Both return the new Terminal
 number in `terminal`.
+
+On computers with `"workspaceTasks":true` in `projects list`, choose a
+program from `taskAgents` and pass its first message with `--task`. Use
+`--task -` to read up to 16,384 UTF-8 bytes from standard input. Keep
+secrets out of tasks. The agent receives the message in its command line.
+Moonship never resends it on Restore or after a lost reply.
 
 Moonship creates a branch such as `ms/improve-search` and a separate worktree
 under `~/Moonship Workspaces` on the selected computer. Your uncommitted edits

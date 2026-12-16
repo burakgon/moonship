@@ -85,16 +85,16 @@ fn parse<'a>(args: &'a [&'a str]) -> Result<(Agent, Options, &'a [&'a str]), Str
 pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     crate::sys::launcher_signals();
     let path = std::path::Path::new(program);
-    let agent = path.file_name().and_then(|n| n.to_str()).and_then(Agent::named).ok_or("Unknown agent")?;
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::interactive(n)).ok_or("Unknown agent")?;
     let path = if path.is_absolute() {
         path.to_owned()
-    } else if program == agent.name() {
+    } else if let Some(agent) = Agent::named(program) {
         agents::resolve(agent).ok_or("Agent unavailable")?
     } else {
         return Err("Unknown agent".into());
     };
     let e = agents::command(&path).args(args).exec();
-    Err(format!("Could not start {}. {e}", agent.title()))
+    Err(format!("Could not start {name}. {e}"))
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {
