@@ -4,12 +4,14 @@ mod bots;
 mod catalog;
 mod checkout;
 mod creation;
+mod deletion;
 mod github;
 mod history;
 use crate::wire::{self, Reply, Request};
 pub(crate) use bots::continue_ask;
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{creation_slot, open_created};
+pub(crate) use deletion::Facts;
 pub(crate) use github::{check_link, github_url};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -51,6 +53,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   create ID NAME [--base KEY] [--agent PROGRAM] [--link OWNER/REPO#N]
                                         create a worktree and open its first tab
   forget ID                             forget a closed workspace and keep files
+  delete ID [KEY]                       show what deleting a workspace takes and
+                                        keeps, then delete it with the key shown
   move ID todo|doing|review|done        move a workspace on the local board
   link ID OWNER/REPO#N                  link an issue or PR, use "" to unlink
   github ID                             load GitHub issues and PRs using gh
@@ -67,6 +71,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
 Commands return JSON. Use workspace and bot IDs from list on the same computer.
 For INSTRUCTIONS or MESSAGE, use - to read text from standard input.
+Deleting closes the workspace's terminals. A folder goes only if Moonship made
+it. Uncommitted files move to Git's stash, and commits stay on their branch.
 Append a bot's revision from list to bot-run, bot-edit, bot-schedule or
 bot-remove to require that the bot and its conversation are unchanged.
 GitHub issue changes write to github.com. Pull requests are read-only.
@@ -123,7 +129,10 @@ enum Route {
 
 fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     let remote = route == Route::Remote;
-    if matches!(args, ["with-titles" | "folder" | "open-created" | "creation-slot", ..]) {
+    if matches!(
+        args,
+        ["with-titles" | "folder" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+    ) {
         return Err(UNKNOWN.into());
     }
     if !remote && let ["bases", id] = args {
@@ -134,6 +143,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["share", id, name, options @ ..] = args {
         return creation::share(stream, id, name, options);
+    }
+    if !remote && let ["delete", id] = args {
+        return deletion::delete(stream, id, None);
+    }
+    if !remote && let ["delete", id, key] = args {
+        return deletion::delete(stream, id, Some(key));
     }
     if !remote && let ["github", id] = args {
         return github::list(|| exchange(&mut stream, false, &["folder", id]));
@@ -184,11 +199,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["github" | "folder" | "bases", _]);
+    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["github" | "folder" | "bases" | "delete", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
-        (true, ["create", ..]) => 150,
-        (true, ["github" | "github-state" | "link" | "bases", ..]) => 75,
+        (true, ["create", ..] | ["delete", _, _]) => 150,
+        (true, ["github" | "github-state" | "link" | "bases" | "delete", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

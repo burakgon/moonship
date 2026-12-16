@@ -55,6 +55,9 @@ impl Core {
             ["creation-slot", source, folder, link, title @ ..] if title.len() <= 1 => self.projects
                 .creation_slot(source, folder, link, title.first().copied().unwrap_or(""))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
+            ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
+            ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
+            ["deleted", id] => self.projects.deleted(id, client).map(|()| Reply::Text { text: String::new() }),
             ["open", id] => startup("", "").and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
@@ -176,6 +179,37 @@ impl Core {
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
+    }
+
+    fn may_leave(&self, client: RawFd, id: &str) -> Result<crate::projects::Facts, String> {
+        let terminals: Vec<u32> = self.layout.workspaces.iter().filter(|(_, w)| *w == id).map(|(&id, _)| id).collect();
+        let asking = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+        if asking.is_some_and(|id| terminals.contains(&id)) {
+            return Err("This shell closes with its workspace. Use another Terminal to delete it.".into());
+        }
+        self.projects.facts(id, &terminals)
+    }
+
+    /// Closes exactly the Terminals that the user has seen, and tells which
+    /// process groups are then on their way out.
+    fn leave(&mut self, client: RawFd, id: &str, folder: bool, terminals: &str) -> Result<Reply, String> {
+        let facts = self.may_leave(client, id)?;
+        if facts.terminals != terminals || folder && !facts.others.is_empty() {
+            return Err(crate::review::workspaces::removal::CHANGED.into());
+        }
+        if !self.keeper_current {
+            return Err("Restart Moonship before deleting a workspace.".into());
+        }
+        self.projects.leave(id, client);
+        let mut groups = Vec::new();
+        for id in terminals.split(',').filter_map(|id| id.parse().ok()) {
+            if let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) {
+                groups.extend([Some(t.pid), sys::process(t.pid).map(|p| p.foreground)].into_iter().flatten());
+            }
+            self.close(id);
+        }
+        self.keep_layout_now();
+        Ok(Reply::Text { text: groups.iter().map(Pid::to_string).collect::<Vec<_>>().join(" ") })
     }
 
     fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {

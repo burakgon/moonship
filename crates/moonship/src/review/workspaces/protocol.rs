@@ -400,11 +400,7 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         super::super::transport::terminal_folder(&mut core, call.terminal, call.folder)
             .map_err(|_| Issue::Changed)?
     };
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .and_then(|p| p.canonicalize().ok())
-        .ok_or(Issue::NoAccess)?;
+    let home = home().ok_or(Issue::NoAccess)?;
     if let Some(browse) = &call.browse {
         let result = browse.resolve(&home, &folder)?;
         if browse.open.is_some() {

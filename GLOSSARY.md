@@ -22,6 +22,14 @@ A folder on one computer. A Git repository groups its main checkout and linked w
 **Workspace**
 A task’s saved place on one computer: its name, the folder it starts in, its Terminals, board position and optional GitHub link. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
+**Forget** (a workspace)
+Take a closed workspace off the list. Its folder, branch and files stay.
+_Avoid_: remove, close, archive
+
+**Delete** (a workspace)
+Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays.
+_Avoid_: remove, discard, clean up
+
 **Workspace board**
 The workspace cards on one computer, arranged by progress. Moving a card changes the local stage for all viewers of that computer.
 

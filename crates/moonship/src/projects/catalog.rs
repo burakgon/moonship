@@ -8,6 +8,7 @@ use crate::restore;
 use crate::wire::{Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
+use std::os::fd::RawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ const UNREADABLE: &str = "Cannot read Projects. Check your Moonship state folder
 const STALE: &str = "This workspace is no longer saved. Refresh Projects.";
 const STAGES: [&str; 4] = ["todo", "doing", "review", "done"];
 const DIRECTORY: &str = "Choose an existing folder on this computer.";
+const LEAVING: &str = "This workspace is being deleted.";
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -68,16 +70,28 @@ impl Workspace {
         ((!self.additional && self.title.is_empty()) || super::valid_title(&self.title)).then_some(())
     }
 
-    fn json(&self, terminals: &[u32], shared: bool, checkout: Option<&(String, String)>) -> String {
-        let basename = |path: &str| Path::new(path).file_name().and_then(|p| p.to_str()).unwrap_or("/").to_owned();
+    /// What a client may delete and not only forget: what shares a folder,
+    /// and a worktree Moonship made.
+    fn deletable(&self, home: Option<&Path>, checkout: Option<&(String, String)>) -> bool {
+        self.additional
+            || checkout.is_some_and(|(root, _)| *root != self.folder)
+                && home.is_some_and(|home| crate::review::workspaces::removal::made(Path::new(&self.folder), home))
+    }
+
+    /// What it is called where it has no name of its own and no branch.
+    fn basename(&self) -> &str {
+        Path::new(&self.folder).file_name().and_then(|p| p.to_str()).unwrap_or("/")
+    }
+
+    fn json(&self, terminals: &[u32], flags: &str, checkout: Option<&(String, String)>) -> String {
         let git = checkout.is_some();
         let (root, branch) = checkout.map(|(path, name)| (path.as_str(), name.as_str()))
             .unwrap_or((&self.folder, ""));
-        let project = quoted(&basename(root));
+        let project = quoted(Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/"));
         let name = if !self.title.is_empty() {
             quoted(&self.title)
         } else if branch.is_empty() {
-            quoted(&basename(&self.folder))
+            quoted(self.basename())
         } else {
             quoted(branch)
         };
@@ -85,9 +99,8 @@ impl Workspace {
         let stage = &self.stage;
         let issue = quoted(&self.issue);
         let terminals = terminals.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let sharing = if shared { r#","shared":true"# } else { "" };
         format!(
-            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{stage}","terminals":[{terminals}],"issue":{issue}{sharing}}}"#
+            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{stage}","terminals":[{terminals}],"issue":{issue}{flags}}}"#
         )
     }
 }
@@ -193,10 +206,18 @@ impl Snapshot {
             folders.entry(w.folder.as_str()).or_insert_with(|| (super::checkout::describe(&w.folder), 0)).1 += 1;
         }
         let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+        let home = crate::review::workspaces::home();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
-                w.json(ids, of.titles && *sharing > 1, checkout.as_ref())
+                let mut flags = String::new();
+                if of.titles && *sharing > 1 {
+                    flags += r#","shared":true"#;
+                }
+                if of.titles && w.deletable(home.as_deref(), checkout.as_ref()) {
+                    flags += r#","deletable":true"#;
+                }
+                w.json(ids, &flags, checkout.as_ref())
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{agents}]"#, rows.join(","), of.bots)
         };
@@ -381,6 +402,8 @@ pub(super) fn path_ok(folder: &str) -> bool {
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
     data: Data,
+    /// Workspaces being deleted, each by the client that asked for it.
+    leaving: Vec<(String, RawFd)>,
     heads: super::checkout::Heads,
     conversations: BTreeMap<String, Transcript>,
     next_run: Option<u64>,
@@ -415,7 +438,7 @@ pub(super) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u
 }
 
 impl Catalog {
-    pub fn head_event(&mut self, kq: &crate::sys::Kqueue, fd: std::os::fd::RawFd) {
+    pub fn head_event(&mut self, kq: &crate::sys::Kqueue, fd: RawFd) {
         if self.heads.changed(kq, fd) {
             self.changed();
         }
@@ -469,6 +492,7 @@ impl Catalog {
             return Self {
                 path: None,
                 data: Data::default(),
+                leaving: Vec::new(),
                 heads: Default::default(),
                 conversations: BTreeMap::new(),
                 next_run: None,
@@ -491,6 +515,7 @@ impl Catalog {
             path: Some(path),
             next_run: data.next_run(),
             data,
+            leaving: Vec::new(),
             heads: Default::default(),
             conversations,
             revision,
@@ -843,6 +868,7 @@ impl Catalog {
 
     fn insert(&mut self, folder: &str, issue: &str) -> Result<String, String> {
         if let Some(workspace) = self.data.workspaces.iter().find(|w| w.folder == folder && !w.additional) {
+            self.stands(&workspace.id)?;
             return Ok(workspace.id.clone());
         }
         self.add(folder, issue, "", false)
@@ -881,8 +907,53 @@ impl Catalog {
         Ok(id)
     }
 
+    /// What goes with a workspace. Its bots have instructions and a history
+    /// of their own, which the user removes one by one.
+    pub fn facts(&self, id: &str, terminals: &[u32]) -> Result<super::Facts, String> {
+        let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
+        self.stands(id)?;
+        if self.data.bots.iter().any(|b| b.workspace == id) {
+            return Err("Remove this workspace’s bots before deleting it.".into());
+        }
+        let others = self.data.workspaces.iter().filter(|w| w.id != id && Path::new(&w.folder).starts_with(&entry.folder));
+        Ok(super::Facts {
+            folder: entry.folder.clone(),
+            title: entry.title.clone(),
+            shared: entry.additional,
+            terminals: terminals.iter().map(u32::to_string).collect::<Vec<_>>().join(","),
+            others: others.map(|w| if w.title.is_empty() { w.basename() } else { &w.title }.to_owned()).collect(),
+        })
+    }
+
+    /// Nothing opens in this workspace from now on, until it is deleted or
+    /// the client that deletes it has gone.
+    pub fn leave(&mut self, id: &str, client: RawFd) {
+        self.leaving.push((id.to_owned(), client));
+    }
+
+    pub fn client_gone(&mut self, client: RawFd) {
+        self.leaving.retain(|(_, by)| *by != client);
+    }
+
+    /// Its Terminals and, if Moonship made it, its folder are gone.
+    pub fn deleted(&mut self, id: &str, client: RawFd) -> Result<(), String> {
+        if !self.leaving.iter().any(|(leaving, by)| leaving == id && *by == client) {
+            return Err(super::UNKNOWN.into());
+        }
+        let mut data = self.data.clone();
+        data.workspaces.retain(|w| w.id != id);
+        self.save(data)?;
+        self.leaving.retain(|(leaving, _)| leaving != id);
+        Ok(())
+    }
+
+    fn stands(&self, id: &str) -> Result<(), String> {
+        if self.leaving.iter().any(|(leaving, _)| leaving == id) { Err(LEAVING.into()) } else { Ok(()) }
+    }
+
     pub fn folder(&self, id: &str) -> Result<String, String> {
         let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
+        self.stands(id)?;
         let folder = Path::new(&entry.folder);
         if !folder.is_dir() || folder.canonicalize().as_deref().ok() != Some(folder) {
             return Err("This workspace folder moved or is unavailable. Check the folder on this computer.".into());

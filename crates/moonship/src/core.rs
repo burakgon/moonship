@@ -1211,6 +1211,7 @@ impl Core {
         self.followers.remove(&fd);
         self.listening.retain(|_, client| *client != fd);
         self.inboxes.remove(&fd);
+        self.projects.client_gone(fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next

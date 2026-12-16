@@ -118,13 +118,18 @@ exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' M
 
     /// As a window on this computer asks its Core.
     fn core(&self, args: &[&str]) -> Vec<u8> {
+        self.worker(args).read()
+    }
+
+    /// The same, for as long as the connection is kept.
+    fn worker(&self, args: &[&str]) -> Client {
         let mut call = vec![56];
         call.extend((args.len() as u32).to_le_bytes());
         for arg in args {
             call.extend((arg.len() as u32).to_le_bytes());
             call.extend(arg.as_bytes());
         }
-        Self::send(&self.0.join("r/core.sock"), &call).read()
+        Self::send(&self.0.join("r/core.sock"), &call)
     }
 
     fn send(socket: &std::path::Path, data: &[u8]) -> Client {
@@ -257,6 +262,9 @@ mod bots;
 
 #[path = "projects/bridge.rs"]
 mod bridge;
+
+#[path = "projects/deletion.rs"]
+mod deletion;
 
 #[path = "projects/github.rs"]
 mod github;

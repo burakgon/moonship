@@ -9,11 +9,14 @@ use std::time::Duration;
 
 mod folders;
 mod protocol;
+pub(crate) mod removal;
 pub use folders::{Browse, Folders};
 pub use protocol::{Call, run, serve};
 
 type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Issue>;
+/// The folder in the home folder that holds every worktree Moonship makes.
+const FOLDER: &str = "Moonship Workspaces";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -114,6 +117,10 @@ pub enum Answer {
 pub struct Launch {
     pub target: Target,
     pub agent: String,
+}
+
+pub(crate) fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).and_then(|p| p.canonicalize().ok())
 }
 
 /// The host resolves the program by name. Never interpret a branch, a task
@@ -260,7 +267,7 @@ fn describe(root: &str, home: &Path) -> Result<Project> {
         tag[3]
     );
     let destination = home
-        .join("Moonship Workspaces")
+        .join(FOLDER)
         .join(folder)
         .to_str()
         .ok_or(Issue::NoAccess)?
@@ -349,7 +356,7 @@ fn mark_default(root: &str, bases: &mut [Base]) {
 fn ensure_parent(project: &Project, home: &Path) -> Result<()> {
     let path = Path::new(&project.destination);
     let parent = path.parent().ok_or(Issue::NoAccess)?;
-    if parent != home.join("Moonship Workspaces") || !home.is_absolute() {
+    if parent != home.join(FOLDER) || !home.is_absolute() {
         return Err(Issue::NoAccess);
     }
     for c in &project.checkouts {
@@ -457,8 +464,8 @@ fn create(root: &str, project: &Project, home: &Path, base: Key, name: &str) -> 
         return Err(Issue::Conflict);
     }
     ensure_parent(project, home)?;
-    // Reserve a private, empty folder atomically. Never force, reset or
-    // delete a previous worktree. Git checks for a branch conflict too.
+    // Reserve a private, empty folder atomically. Never take the place of
+    // a previous worktree. Git checks for a branch conflict too.
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&target)

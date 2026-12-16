@@ -1,0 +1,359 @@
+//! Deletes a worktree that Moonship made, without ever forcing Git. What is
+//! nowhere else is kept: uncommitted files in the stash, commits on their
+//! branch. ADR 0013 has the rules.
+use super::super::{FAILED, MANY, git, git_with_limit};
+use super::{FOLDER, checkouts, repository, sys};
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+type Result<T> = std::result::Result<T, String>;
+
+pub(crate) const CHANGED: &str = "This workspace changed. Look again at what would be deleted.";
+const BUSY: &str = "Files here still changed while it closed. Stop what writes to this folder, then look again.";
+const UNREADABLE: &str = "Git can’t read this workspace. Check the folder in a Terminal.";
+const CROWDED: &str = "There are too many uncommitted files here for Git’s stash. Commit or delete some first.";
+const SUBMODULES: &str =
+    "Git only removes a worktree with submodules by force. Delete it in a Terminal, then forget the workspace.";
+
+/// Reading a large repository whose files aren't in memory takes a while.
+const SLOW: Duration = Duration::from_secs(30);
+/// Git compresses what goes into the stash, and keeps it until it's dropped.
+const STASH: u64 = 256 << 20;
+
+/// What a deletion takes and keeps, shown before it starts.
+#[derive(Default)]
+pub(crate) struct Plan {
+    pub uncommitted: usize,
+    /// The branch Moonship made, if it is still there, and how many of its
+    /// commits no other branch, tag or remote copy has.
+    pub branch: String,
+    pub commits: usize,
+    /// Ignored files that are neither build output nor in the main folder.
+    pub lost: Vec<String>,
+}
+
+/// What was kept in Git: the stash's message and the branch, or nothing.
+#[derive(Default)]
+pub(crate) struct Kept {
+    pub stash: String,
+    pub branch: String,
+}
+
+/// Whether `folder` is where Moonship puts the worktrees it makes.
+pub(crate) fn made(folder: &Path, home: &Path) -> bool {
+    folder.parent().and_then(Path::parent).is_some_and(|place| place == home.join(FOLDER))
+}
+
+/// Where a worktree waits while the work in it is being kept. Git knows it
+/// there, so that nothing is lost if the computer stops now.
+fn aside(folder: &Path) -> Option<PathBuf> {
+    Some(folder.with_file_name(format!(".deleting-{}", folder.file_name()?.to_str()?)))
+}
+
+/// Takes back a worktree whose deletion was interrupted.
+pub(crate) fn recover(folder: &Path) {
+    if let Some(aside) = aside(folder)
+        && aside.is_dir()
+        && folder.symlink_metadata().is_err()
+    {
+        let _ = shift(&aside, &aside, folder);
+    }
+}
+
+/// Git's own move keeps its entry right, and refuses a locked worktree.
+fn shift(dir: &Path, from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = (from.to_str().ok_or(UNREADABLE)?, to.to_str().ok_or(UNREADABLE)?);
+    git_with_limit(dir, &["worktree", "move", "--", from, to], None, FAILED, SLOW).map(drop).map_err(str::to_owned)
+}
+
+pub(crate) fn plan(folder: &str) -> Result<Plan> {
+    let dir = Path::new(folder);
+    if repository(dir).as_deref() != Ok(folder) {
+        return Err(UNREADABLE.into());
+    }
+    let (main, rows) = checkouts(folder).map_err(|_| UNREADABLE)?;
+    let row = rows.iter().find(|c| c.current).ok_or(UNREADABLE)?;
+    if row.main {
+        return Err(UNREADABLE.into());
+    }
+    if row.locked {
+        return Err("This worktree is locked in Git. Unlock it before deleting the workspace.".into());
+    }
+    if let Some(inside) = rows.iter().filter(|c| !c.current).find_map(|c| Path::new(&c.path).strip_prefix(dir).ok()) {
+        return Err(format!("Another worktree is inside this folder, at {}. Remove it first.", visible(inside.as_os_str())));
+    }
+    let private = git(dir, &["rev-parse", "--absolute-git-dir"], None, FAILED).map_err(|_| UNREADABLE)?;
+    let private = Path::new(OsStr::from_bytes(private.strip_suffix(b"\n").ok_or(UNREADABLE)?));
+    let underway =
+        ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"];
+    if underway.iter().any(|name| private.join(name).symlink_metadata().is_ok()) {
+        return Err("Finish or abort the merge or rebase in this workspace first.".into());
+    }
+    if private.join("modules").is_dir() {
+        return Err(SUBMODULES.into());
+    }
+    let changes = changes(dir)?;
+    if let Some(nested) = changes.iter().find(|c| c.path.as_os_str().as_bytes().ends_with(b"/")) {
+        let name = visible(nested.path.components().as_path().as_os_str());
+        return Err(format!("There is another Git repository in {name}. Move it out first."));
+    }
+    let size: u64 = changes.iter().filter_map(|c| dir.join(&c.path).symlink_metadata().ok()).map(|m| m.len()).sum();
+    if size > STASH {
+        let size = size >> 20;
+        return Err(format!("The uncommitted files here take {size} MB, too much for Git’s stash. Commit or move some first."));
+    }
+    if row.branch.is_empty() {
+        match only_on(dir, &row.head, None)? {
+            0 => {}
+            1 => return Err("1 commit here is on no branch. Make a branch for it first.".into()),
+            n => return Err(format!("{n} commits here are on no branch. Make a branch for them first.")),
+        }
+    }
+    let branch = branch(dir, dir).filter(|made| !rows.iter().any(|c| !c.current && c.branch == *made)).unwrap_or_default();
+    let commits = if branch.is_empty() { 0 } else { only_on(dir, &format!("refs/heads/{branch}"), Some(&branch))? };
+    Ok(Plan { uncommitted: changes.len(), branch, commits, lost: lost(dir, Path::new(&main))? })
+}
+
+/// The branch that was made along with `folder`, whatever is checked out
+/// there now.
+fn branch(dir: &Path, folder: &Path) -> Option<String> {
+    let name = format!("ms/{}", folder.file_name()?.to_str()?);
+    let full = format!("refs/heads/{name}");
+    git(dir, &["show-ref", "--verify", "--quiet", &full], None, FAILED).is_ok().then_some(name)
+}
+
+/// How many commits of `revision` are on no other branch, tag or remote
+/// copy. The name after --exclude is without refs/heads, or Git would count
+/// the branch itself and find nothing.
+fn only_on(dir: &Path, revision: &str, branch: Option<&str>) -> Result<usize> {
+    let exclude = branch.map(|name| format!("--exclude={name}"));
+    let mut args = vec!["rev-list", "--count", revision, "--not"];
+    args.extend(exclude.as_deref());
+    args.extend(["--branches", "--remotes", "--tags"]);
+    let count = git_with_limit(dir, &args, None, FAILED, SLOW).map_err(|_| UNREADABLE)?;
+    std::str::from_utf8(&count).ok().and_then(|n| n.trim().parse().ok()).ok_or(UNREADABLE.into())
+}
+
+struct Change {
+    state: [u8; 2],
+    path: PathBuf,
+}
+
+/// What is not committed, files Git doesn't know yet one by one.
+fn changes(dir: &Path) -> Result<Vec<Change>> {
+    let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
+    let data = git_with_limit(dir, &args, None, FAILED, SLOW).map_err(|e| if e == MANY { CROWDED } else { UNREADABLE })?;
+    let mut parts = data.split(|b| *b == 0).filter(|part| !part.is_empty());
+    let mut rows = vec![];
+    while let Some(part) = parts.next() {
+        let &[x, y, b' ', ref path @ ..] = part else { return Err(UNREADABLE.into()) };
+        if [x, y].iter().any(|s| matches!(s, b'R' | b'C')) {
+            parts.next();
+        }
+        rows.push(Change { state: [x, y], path: OsStr::from_bytes(path).into() });
+    }
+    Ok(rows)
+}
+
+/// What Git was told not to track and the main folder has no copy of. And
+/// tracked files whose edits it was told not to see.
+fn lost(dir: &Path, main: &Path) -> Result<Vec<String>> {
+    let list = |args: &[&str]| git_with_limit(dir, args, None, FAILED, SLOW).map_err(|_| UNREADABLE);
+    let ignored = list(&[
+        "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory",
+    ])?;
+    let flagged = list(&["ls-files", "-z", "-v"])?;
+    let mut search = Search { dir, main, entries: 4096, bytes: 64 << 20 };
+    let mut rows: Vec<_> = ignored
+        .split(|b| *b == 0)
+        .map(|path| Path::new(OsStr::from_bytes(path)))
+        .filter(|path| !path.as_os_str().is_empty() && search.only_here(path))
+        .collect();
+    rows.extend(flagged.split(|b| *b == 0).filter_map(|row| {
+        let &[flag, b' ', ref path @ ..] = row else { return None };
+        let path = Path::new(OsStr::from_bytes(path));
+        ((flag == b'S' || flag.is_ascii_lowercase()) && dir.join(path).symlink_metadata().is_ok()).then_some(path)
+    }));
+    rows.sort_unstable();
+    Ok(rows.into_iter().map(|path| visible(path.as_os_str())).collect())
+}
+
+/// Compares ignored files with the main folder, up to a limit. What is not
+/// compared counts as being only here.
+struct Search<'a> {
+    dir: &'a Path,
+    main: &'a Path,
+    entries: usize,
+    bytes: u64,
+}
+
+impl Search<'_> {
+    fn only_here(&mut self, path: &Path) -> bool {
+        let name = |part: &OsStr, names: &[&str]| part.to_str().is_some_and(|part| names.contains(&part));
+        if path.components().any(|part| name(part.as_os_str(), &REBUILT))
+            || path.file_name().is_some_and(|last| name(last, &["bin"])) && self.dir.join(path).with_file_name("obj").is_dir()
+        {
+            return false;
+        }
+        let Ok(meta) = self.dir.join(path).symlink_metadata() else { return false };
+        if meta.is_dir() {
+            let Ok(entries) = fs::read_dir(self.dir.join(path)) else { return true };
+            return entries.flatten().any(|entry| {
+                self.entries = self.entries.saturating_sub(1);
+                self.entries == 0 || self.only_here(&path.join(entry.file_name()))
+            });
+        }
+        // A link is made again in no time, and its target stays.
+        if !meta.is_file() || meta.len() == 0 || leftover(path) {
+            return false;
+        }
+        let copy = self.main.join(path);
+        if !copy.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == meta.len()) || meta.len() > self.bytes {
+            return true;
+        }
+        self.bytes -= meta.len();
+        !matches!((fs::read(self.dir.join(path)), fs::read(copy)), (Ok(here), Ok(there)) if here == there)
+    }
+}
+
+/// Folders that tools make again: dependencies, builds and caches. A name
+/// that could hold anything, such as tmp, is not among them.
+const REBUILT: [&str; 58] = [
+    ".angular", ".astro", ".build", ".bundle", ".cache", ".cxx", ".dart_tool", ".direnv", ".docusaurus", ".eggs", ".expo",
+    ".gradle", ".hypothesis", ".idea", ".ipynb_checkpoints", ".kotlin", ".metals", ".mypy_cache", ".next", ".nox", ".nuxt",
+    ".nyc_output", ".output", ".parcel-cache", ".pnpm-store", ".pytest_cache", ".ruff_cache", ".sass-cache", ".stack-work",
+    ".svelte-kit", ".terraform", ".tox", ".turbo", ".venv", ".vite", ".vs", ".yarn", ".zig-cache", "DerivedData", "Pods",
+    "__pycache__", "_build", "bower_components", "build", "coverage", "dist", "dist-newstyle", "elm-stuff", "htmlcov",
+    "node_modules", "obj", "out", "storybook-static", "target", "vendor", "venv", "xcuserdata", "zig-cache",
+];
+
+/// Files that tools or the system leave behind. The last one holds what
+/// Claude Code was allowed to do in this folder alone.
+fn leftover(path: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
+    matches!(name, ".DS_Store" | "Thumbs.db" | ".eslintcache" | ".stylelintcache")
+        || [".log", ".pid", ".pyc", ".pyo", ".swp", ".tsbuildinfo"].iter().any(|end| name.ends_with(end))
+        || path.ends_with(".claude/settings.local.json")
+}
+
+/// A name on one visible line, without marks that could disguise it.
+fn visible(name: &OsStr) -> String {
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    name.to_string_lossy().chars().map(|c| if hidden(c) { '\u{fffd}' } else { c }).collect()
+}
+
+/// Deletes the worktree after the Terminals in it have closed. `lost` is
+/// what the user saw would go. If anything fails, it is back in its place.
+pub(crate) fn remove(folder: &str, title: &str, lost: &[String]) -> Result<Kept> {
+    const PLACE: &str = "Git couldn’t set this folder aside. Nothing was deleted.";
+    let dir = Path::new(folder);
+    let (main, _) = checkouts(folder).map_err(|_| UNREADABLE)?;
+    let main = Path::new(&main);
+    let waiting = aside(dir).ok_or(UNREADABLE)?;
+    if waiting.symlink_metadata().is_ok() {
+        return Err(format!("An earlier deletion left {}. Check that folder first.", visible(waiting.as_os_str())));
+    }
+    shift(main, dir, &waiting).map_err(|_| PLACE)?;
+    let back = |reason: String| match shift(main, &waiting, dir) {
+        Ok(()) => reason,
+        Err(_) => format!("{reason} The folder is now at {}.", visible(waiting.as_os_str())),
+    };
+    // Nothing finds the folder by its path any more, so that what Git says
+    // of it now is all there is.
+    let stash = keep(&waiting, main, title, lost).map_err(back)?;
+    // A third name, which Git doesn't know, stands for a folder that has
+    // nothing left to keep. Git drops the entry of the missing folder.
+    let gone = crate::consult::receipt()
+        .ok()
+        .map(|id| dir.with_file_name(format!("{GONE}{id}")))
+        .filter(|gone| fs::rename(&waiting, gone).is_ok());
+    let Some(gone) = gone else { return Err(back(unstash(&waiting, &stash, PLACE.into()))) };
+    if git(main, &["worktree", "remove", "--", waiting.to_str().ok_or(UNREADABLE)?], None, FAILED).is_err() {
+        let _ = fs::rename(&gone, &waiting);
+        return Err(back(unstash(&waiting, &stash, PLACE.into())));
+    }
+    Ok(Kept { stash, branch: drop_branch(main, dir) })
+}
+
+/// Moves uncommitted files to the stash, and makes sure that they were all
+/// and that nothing else would be lost with the folder.
+fn keep(dir: &Path, main: &Path, title: &str, lost: &[String]) -> Result<String> {
+    const FULL: &str = "Git couldn’t put the uncommitted files in its stash. Nothing was deleted.";
+    let found = changes(dir)?;
+    let mut stash = String::new();
+    if !found.is_empty() {
+        // The stash refuses a file that was only announced to Git.
+        let announced: Vec<_> = found.iter().filter(|c| c.state == *b" A").filter_map(|c| c.path.to_str()).collect();
+        if !announced.is_empty() {
+            git(dir, &[&["add", "--"], &announced[..]].concat(), None, FAILED).map_err(|_| FULL)?;
+        }
+        stash = format!("Moonship workspace \"{title}\"");
+        self::stash(dir, &["push", "--quiet", "--include-untracked", "--message", &stash]).map_err(|_| FULL)?;
+    }
+    if !changes(dir)?.is_empty() || self::lost(dir, main)? != lost {
+        return Err(unstash(dir, &stash, BUSY.into()));
+    }
+    Ok(stash)
+}
+
+/// With literal paths, which every other call asks for, Git puts new files
+/// in the stash and still leaves them in the folder.
+fn stash(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, &'static str> {
+    git_with_limit(dir, &[&["--no-literal-pathspecs", "stash"], args].concat(), None, FAILED, Duration::from_secs(90))
+}
+
+/// The workspace stays after all, with the files it had.
+fn unstash(dir: &Path, stash: &str, reason: String) -> String {
+    if stash.is_empty() || self::stash(dir, &["pop", "--quiet", "--index"]).is_ok() {
+        reason
+    } else {
+        format!("{reason} Its uncommitted files are in Git’s stash.")
+    }
+}
+
+/// Deletes the branch made along with `folder`, unless it has commits that
+/// are nowhere else or is checked out again. Returns the one that stays.
+fn drop_branch(main: &Path, folder: &Path) -> String {
+    let Some(name) = branch(main, folder) else { return String::new() };
+    let full = format!("refs/heads/{name}");
+    let drop = || -> Option<()> {
+        let head = git(main, &["rev-parse", "--verify", "--quiet", &full], None, FAILED).ok()?;
+        let head = std::str::from_utf8(&head).ok()?.trim();
+        let used = git(main, &["worktree", "list", "--porcelain", "-z"], None, FAILED).ok()?;
+        let line = format!("branch {full}");
+        if only_on(main, head, Some(&name)).ok()? > 0 || used.split(|b| *b == 0).any(|l| l == line.as_bytes()) {
+            return None;
+        }
+        // Only as it was when its commits were counted.
+        git(main, &["update-ref", "-d", &full, head], None, FAILED).ok()?;
+        let _ = git(main, &["config", "--local", "--remove-section", &format!("branch.{name}")], None, FAILED);
+        Some(())
+    };
+    if drop().is_some() { String::new() } else { name }
+}
+
+const GONE: &str = ".deleted-";
+
+/// Removes the files of workspaces that are gone, after the answer and
+/// whether or not this process stays: build output can take minutes.
+pub(crate) fn sweep(folder: &str) {
+    let Some(parent) = Path::new(folder).parent() else { return };
+    let Ok(entries) = fs::read_dir(parent) else { return };
+    let left: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.file_name().as_bytes().starts_with(GONE.as_bytes()) && e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    if left.is_empty() {
+        return;
+    }
+    let mut rm = Command::new("/bin/rm");
+    rm.args(["-rf", "--"]).args(left).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Ok(mut child) = sys::detached(&mut rm) {
+        std::thread::spawn(move || child.wait());
+    }
+}
