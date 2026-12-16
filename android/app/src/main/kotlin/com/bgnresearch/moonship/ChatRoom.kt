@@ -462,6 +462,8 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                         // Folded: its notes and its last words stay, and a failure of the turn itself.
                         own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.let { rows.add(ChatRow.Words(it)) }
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
+                        // What the turn left running in the background is in sight until it ends.
+                        for (member in own) if (member.kind == "step" && member.state == "doing") add(rows, member, 0, agents, opened)
                     }
                     if (item.json.optString("end") in setOf("failed", "unknown")) rows.add(ChatRow.Lost(item))
                     if (item.json.optInt("files") > 0) rows.add(ChatRow.Files(item))
@@ -514,6 +516,9 @@ private fun addAll(
 
 private fun add(rows: ArrayList<ChatRow>, item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>) {
     row(item, depth, agents, opened)?.let(rows::add)
-    // A sub-agent's own steps, under it while it is open.
-    if (item.kind == "step" && opened[item.id] == true) for (inner in agents[item.id].orEmpty()) add(rows, inner, depth + 1, agents, opened)
+    if (item.kind != "step") return
+    val inside = agents[item.id].orEmpty()
+    // A sub-agent's own steps, under it while it is open; the last of them while it works, so that one sees that it does.
+    if (opened[item.id] == true) for (inner in inside) add(rows, inner, depth + 1, agents, opened)
+    else if (item.state == "doing") inside.lastOrNull { it.kind == "step" }?.let { add(rows, it, depth + 1, agents, opened) }
 }
