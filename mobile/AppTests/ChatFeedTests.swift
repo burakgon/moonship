@@ -110,6 +110,17 @@ import Testing
         #expect(ChatAsk.settle(typing: false) == .zero)
     }
 
+    @Test func theEndOfACutCommandIsNotTheEndOfTheWhole() {
+        // The end of the beginning was seen; then the whole arrives: Allow shows its end first.
+        var known = ChatAllowState()
+        known.seenEnd = true
+        #expect(ChatAsk.press(cut: true, whole: known.whole, seenEnd: known.seenEnd) == .fetch)
+        known.failed = true
+        known.fetched()
+        #expect(ChatAsk.press(cut: true, whole: known.whole, seenEnd: known.seenEnd) == .show)
+        #expect(!known.failed)
+    }
+
     @Test func hiddenLinesAreLinesOfTheCommandBelowTheView() {
         // Nothing measured yet: all of it is out of sight.
         #expect(ChatAsk.hidden(lines: 40, shown: []) == 40)
@@ -135,7 +146,7 @@ import Testing
                 == String(localized: "Allowed") + " cargo check · MacBook")
         #expect(
             ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
-                == "Don’t Allow: cargo check · " + String(localized: "you, on the \("iPhone")"))
+                == "Don’t Allow: cargo check · " + String(localized: "you, on the iPhone"))
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
                 == "Always allow cargo · MacBook")
@@ -150,7 +161,7 @@ import Testing
         ])
         #expect(
             ChatAsk.line(question, said: nil, me: "x", device: "iPad")
-                == "Keep its last frame, “own words” · " + String(localized: "you, on the \("iPad")"))
+                == "Keep its last frame, “own words” · " + String(localized: "you, on the iPad"))
         let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
         #expect(
             ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? "

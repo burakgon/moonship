@@ -26,6 +26,21 @@ enum ChatVisible {
 /// What a press on Allow does.
 enum ChatAllowPress: Equatable { case fetch, show, send }
 
+/// What a card knows of what it asks: whether all of it is here, whether
+/// its end has been in view, whether fetching the rest failed.
+struct ChatAllowState: Equatable {
+    var whole = false
+    var seenEnd = false
+    var failed = false
+
+    /// The whole arrived: its end is a new one, not yet seen.
+    mutating func fetched() {
+        whole = true
+        seenEnd = false
+        failed = false
+    }
+}
+
 /// The rules of a card, apart from how it is drawn.
 enum ChatAsk {
     /// Allow counts once the whole of what is asked is here and its end has
@@ -81,7 +96,8 @@ enum ChatAsk {
         }
         if item.state == "gone" { return ChatVisible.text(words) }
         let by = answer?["by"]?.string
-        let who = said ?? by.map { $0 == me ? String(localized: "you, on the \(device)") : $0 }
+        let you = device == "iPad" ? String(localized: "you, on the iPad") : String(localized: "you, on the iPhone")
+        let who = said ?? by.map { $0 == me ? you : $0 }
         return ChatVisible.text(words) + (who.map { " · " + $0 } ?? "")
     }
 }
@@ -99,7 +115,8 @@ struct ChatApprovalCard: View {
     @Environment(\.theme) private var theme
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
-    @State private var seenEnd = false
+    @State private var known = ChatAllowState()
+    @State private var standingHeight: CGFloat = 0
     @State private var ready = false
     @State private var sending = false
     @State private var whole: ChatItem?
@@ -150,15 +167,35 @@ struct ChatApprovalCard: View {
                 case .object(let fields)? = reply["item"], let full = ChatItem(ChatValue.object(fields))
             {
                 whole = full
+                known.fetched()
+            } else {
+                known.failed = true
             }
         }
     }
 
     private func allow(_ choice: String) {
-        switch ChatAsk.press(cut: item["cut"]?.bool == true, whole: whole != nil, seenEnd: seenEnd) {
+        switch ChatAsk.press(cut: item["cut"]?.bool == true, whole: known.whole, seenEnd: known.seenEnd) {
         case .fetch: fetch()
         case .show: withAnimation { position.scrollTo(id: "after-end", anchor: .bottom) }
         case .send: send(choice, words: false)
+        }
+    }
+
+    private var standing: [ChatValue] { choices.filter { $0["standing"]?.bool == true } }
+    /// The standing answers stay in sight under Allow while the room leaves
+    /// what is asked at least 100 points; else they follow its end.
+    private var pinStanding: Bool { room - rowHeight - standingHeight - 10 - 64 >= 100 }
+
+    private var standingButtons: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(standing.enumerated()), id: \.offset) { _, choice in button(choice, main: false) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            standingHeight = $0
         }
     }
 
@@ -236,11 +273,8 @@ struct ChatApprovalCard: View {
                     }
                     // The end of what is asked: once it has been in view, Allow counts.
                     Color.clear.frame(height: 1).id("after-end")
-                    ForEach(Array(choices.enumerated()), id: \.offset) { at, choice in
-                        if choice["standing"]?.bool == true {
-                            button(choice, main: false).padding(.top, 10).id("after-standing-\(at)")
-                        }
-                    }
+                    // Where the room is short, the standing answers follow the end.
+                    if !pinStanding && !standing.isEmpty { standingButtons.padding(.top, 10).id("after-standing") }
                 }
                 .scrollTargetLayout()
             }
@@ -248,9 +282,12 @@ struct ChatApprovalCard: View {
             .scrollBounceBehavior(.basedOnSize)
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
                 shown = Set(ids)
-                if shown.contains("after-end") { seenEnd = true }
+                if shown.contains("after-end") { known.seenEnd = true }
             }
-            .frame(maxHeight: max(44, room - rowHeight - 28 - 8 - (hidden > 0 ? 28 : 0)))
+            .frame(
+                maxHeight: max(
+                    44, room - rowHeight - (pinStanding ? standingHeight + 10 : 0) - 28 - 8 - (hidden > 0 ? 28 : 0))
+            )
             .fixedSize(horizontal: false, vertical: true)
             if hidden > 0 {
                 Button {
@@ -281,6 +318,11 @@ struct ChatApprovalCard: View {
                 $0.size.height
             } action: {
                 rowHeight = $0
+            }
+            if pinStanding && !standing.isEmpty { standingButtons }
+            if known.failed {
+                Text("The rest didn't come. Press again to fetch it.").chatFont(size: 14)
+                    .foregroundStyle(Ink.waitingText).accessibilityIdentifier("ask-fetch-failed")
             }
         }
         .disabled(!ready || sending)

@@ -1018,4 +1018,6 @@
 "searched once" = "bir kez aradı";
 "used %lld tools" = "%lld araç kullandı";
 "used 1 tool" = "1 araç kullandı";
-"you, on the %@" = "sen, bu %@ üzerinden";
+"you, on the iPhone" = "sen, iPhone’da";
+"you, on the iPad" = "sen, iPad’de";
+"The rest didn't come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar bas.";
