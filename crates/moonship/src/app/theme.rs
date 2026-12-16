@@ -52,6 +52,14 @@ pub struct Chrome {
     pub chosen: Rgb,
 }
 
+impl Chrome {
+    /// The chosen row of a list on a card, where the light theme's white
+    /// would not show.
+    pub fn focus_on_card(&self) -> Rgba {
+        self.tab
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub name: &'static str,

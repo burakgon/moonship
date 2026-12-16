@@ -66,15 +66,14 @@ impl Viewer {
         if self.confirmation.is_some() || self.notes.is_some() || self.opening() {
             return false;
         }
-        let choosing = self.workspaces.as_ref().filter(|w| w.visible);
+        if self.starting.in_front() {
+            return true;
+        }
         if !self.blocking_dialog() && self.explorer.searching() {
             return true;
         }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
-        }
-        if let Some(choosing) = choosing {
-            return self.bar.as_ref().is_some_and(|bar| choosing.typing(bar, self.size, scale, &self.theme));
         }
         if let Some(changes) = &self.changes {
             return changes.typing(self.review_surface(), scale, &self.theme);

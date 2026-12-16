@@ -19,7 +19,7 @@ use super::glyphs::{Glyphs, Style};
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
-use super::workspaces::Making;
+use super::starts;
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 pub use list::{Action, Group, Notice, State};
@@ -344,7 +344,10 @@ struct Widths(HashMap<Style, HashMap<String, i32>>);
 /// Terminal keys go to, and where everything is drawn.
 pub struct Bar {
     list: list::List,
-    pub making: Option<Making>,
+    /// What a computer said about the last one it made.
+    pub word: Option<String>,
+    /// Workspaces asked for on this computer that are not made yet.
+    pub starting: Vec<starts::Row>,
     pub panel: Panel,
     pub panel_hidden: bool,
     pub panel_width: f64,
@@ -417,7 +420,8 @@ impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
             list: list::List::default(),
-            making: None,
+            word: None,
+            starting: Vec::new(),
             panel: Panel::default(),
             panel_hidden: false,
             panel_width: panel::WIDTH,

@@ -3,6 +3,7 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::new_workspace::{Change, Line, Part};
 use crate::app::sidebar::{Action, Tab};
 use std::rc::Rc;
 
@@ -32,6 +33,13 @@ enum Offer {
     /// An Agent to give words to: a Terminal's, or a new one.
     Ask(u32, Rc<Words>),
     AskNew(agents::Agent, Rc<Words>),
+    /// Another project, agent or branch on the card for a new workspace.
+    Card(Change),
+    /// A project of another computer, by that computer and the project's
+    /// own workspace.
+    Elsewhere(String, String),
+    /// One that could not be made leaves the list.
+    Dismiss(u64),
 }
 
 #[derive(Default)]
@@ -55,6 +63,13 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// One of several, with a tick where it holds.
+    fn choose(&mut self, title: impl Into<String>, holds: bool, offer: Offer) {
+        let (title, number) = (title.into(), FIRST + self.offers.len() as isize);
+        self.items.push(if holds { MenuItem::Chosen(title, number) } else { MenuItem::Choice(title, number) });
+        self.offers.push(offer);
+    }
+
     /// One the menu bar has too: with its shortcut.
     fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
@@ -72,7 +87,12 @@ const COMMAND: usize = modifiers::COMMAND;
 const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
 
 impl Viewer {
-    fn offer(&mut self, view: View, mut menu: Menu) {
+    fn offer(&mut self, view: View, menu: Menu) {
+        self.offer_at(view, menu, None);
+    }
+
+    /// The menu goes under a button, or where the pointer is.
+    fn offer_at(&mut self, view: View, mut menu: Menu, under: Option<Rect>) {
         while matches!(menu.items.last(), Some(MenuItem::Separator)) {
             menu.items.pop();
         }
@@ -80,10 +100,35 @@ impl Viewer {
             return;
         }
         self.offers = Offers { computer: Some(self.connection.clone()), offers: menu.offers };
-        match self.control {
-            true => self.context = Some(menu.items),
-            false => view.pop_up_menu(menu.items),
+        match under {
+            _ if self.control => self.context = Some(menu.items),
+            Some(r) => view.pop_up_menu_at(menu.items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale),
+            None => view.pop_up_menu(menu.items),
         }
+    }
+
+    /// What a chip of the card for a new workspace offers.
+    pub(super) fn card_menu(&mut self, view: View, part: Part, chip: Rect) {
+        let mut menu = Menu::new();
+        let (Some(card), Some(bar)) = (self.starting.card(), &self.bar) else { return };
+        for line in card.menu(part, bar) {
+            match line {
+                Line::Choice(title, holds, change) => menu.choose(title, holds, Offer::Card(change)),
+                Line::Rule => menu.rule(),
+            }
+        }
+        if part == Part::Project {
+            for (name, bar) in self.fleet.ready_bars() {
+                let projects: Vec<_> = bar.projects.mains().collect();
+                if !projects.is_empty() {
+                    menu.items.push(MenuItem::Heading(if name == "local" { "This Computer".into() } else { name.to_owned() }));
+                }
+                for ws in projects {
+                    menu.add(ws.project.clone(), Offer::Elsewhere(name.to_owned(), ws.id.clone()));
+                }
+            }
+        }
+        self.offer_at(view, menu, Some(chip));
     }
 
     /// What a button opens when it is pressed: what goes in a new tab, or
@@ -241,6 +286,10 @@ impl Viewer {
                     menu.add(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, Offer::Reveal(ws.folder.clone()));
                 }
             }
+            Action::Starting(id) => {
+                menu.add("Try Again…", Offer::List(Action::Starting(id)));
+                menu.add("Dismiss", Offer::Dismiss(id));
+            }
             Action::Helper { computer, terminal } => {
                 menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
                 if computer == self.connection.name() {
@@ -304,7 +353,10 @@ impl Viewer {
                 }
             }
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
-            Offer::From(workspace) => self.new_workspace(view, workspace),
+            Offer::From(workspace) => self.new_workspace(view, &workspace),
+            Offer::Card(change) => self.change_card(view, change),
+            Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
+            Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));

@@ -1,0 +1,420 @@
+//! From "New workspace" to its first Terminal: the card, the folder a new
+//! project is in, and those that are being made while the user goes on.
+use super::*;
+use crate::app::{
+    folders::{self, Folders},
+    new_workspace::{self, Change, NewWorkspace, Source},
+    projects::{self, Workspace},
+    starts::{News, Start},
+};
+
+/// What a folder is chosen for: to work in it, or to start a branch of it
+/// on the card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wanted {
+    Project,
+    Card,
+}
+
+type Added = mpsc::Receiver<Result<Workspace, String>>;
+
+#[derive(Default)]
+pub(super) struct Starting {
+    card: Option<NewWorkspace>,
+    folders: Option<Folders>,
+    /// What was written on the card and not started.
+    draft: String,
+    starts: Vec<Start>,
+    count: u64,
+    /// The card was asked for before the projects were known.
+    early: bool,
+    wanted: Option<(Wanted, Connection)>,
+    adding: Option<(Wanted, Connection, Added)>,
+}
+
+impl Starting {
+    pub(super) fn in_front(&self) -> bool {
+        self.card.is_some() || self.folders.is_some()
+    }
+
+    pub(super) fn card(&self) -> Option<&NewWorkspace> {
+        self.card.as_ref()
+    }
+
+    /// Whether leaving now would cut one off half made.
+    pub(super) fn underway(&self) -> bool {
+        self.starts.iter().any(Start::underway)
+    }
+}
+
+impl Viewer {
+    /// The card for the project in front, or the one used last.
+    pub(super) fn new_selected_workspace(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        if self.starting.card.is_some() {
+            return;
+        }
+        if let Some(source) = bar.creation_source().map(Source::of) {
+            self.compose(view, source, false);
+        } else if bar.projects.ready {
+            self.want_folder(view, Wanted::Card);
+        } else if let Some(reason) = bar.projects.error.clone() {
+            self.opening_failed(view, &reason);
+        } else {
+            self.starting.early = true;
+        }
+    }
+
+    /// From a row: a checkout of its own goes on from its branch. The
+    /// project's own folder starts where the project does.
+    pub(super) fn new_workspace(&mut self, view: View, id: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
+        let here = ws.linked();
+        let source = if here { Some(ws) } else { bar.projects.main(&ws.root) };
+        if let Some(source) = source.map(Source::of) {
+            self.compose(view, source, here);
+        }
+    }
+
+    fn compose(&mut self, view: View, source: Source, here: bool) {
+        let Some(bar) = &self.bar else { return };
+        if self.connection.stale() || self.connection.retired() || !bar.projects.ready {
+            return;
+        }
+        let words = std::mem::take(&mut self.starting.draft);
+        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, words));
+        self.pressed = None;
+        view.request_frame();
+    }
+
+    /// Puts the card away. What is on it is there again the next time.
+    fn put_card_away(&mut self, view: View) {
+        if let Some(card) = self.starting.card.take() {
+            self.starting.draft = card.words.field.value;
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
+        view.request_frame();
+    }
+
+    pub(super) fn want_folder(&mut self, view: View, wanted: Wanted) {
+        self.starting.wanted = Some((wanted, self.connection.clone()));
+        if self.connection.remote() || self.control {
+            self.starting.folders = Some(Folders::open(view, self.connection.clone()));
+        } else if let Err(reason) = view.choose_folder("Choose the folder of a project", "Open") {
+            self.opening_failed(view, &format!("Cannot ask for a folder: {reason}"));
+        }
+        view.request_frame();
+    }
+
+    pub(super) fn folder_chosen(&mut self, view: View, path: Option<String>) {
+        let Some((wanted, connection)) = self.starting.wanted.take() else { return };
+        // Nothing chosen: whatever asked for it is still there.
+        let Some(path) = path else { return };
+        let (tx, rx) = mpsc::channel();
+        let (route, waker) = (connection.clone(), view.waker());
+        let adding = std::thread::Builder::new().name("add-project".into()).spawn(move || {
+            if tx.send(projects::add(&route, &path)).is_ok() {
+                waker.wake();
+            }
+        });
+        if adding.is_ok() {
+            self.starting.adding = Some((wanted, connection, rx));
+        }
+    }
+
+    fn folder_added(&mut self, view: View, wanted: Wanted, connection: &Connection, answer: Result<Workspace, String>) {
+        if !self.connection.same(connection) {
+            return;
+        }
+        match answer {
+            Ok(ws) => {
+                self.starting.folders = None;
+                if let Some(bar) = &mut self.bar {
+                    bar.projects.refresh();
+                }
+                let source = Source::of(&ws);
+                match (&mut self.starting.card, wanted) {
+                    (Some(card), Wanted::Card) => card.change(view, Change::Project(source)),
+                    (None, Wanted::Card) => self.compose(view, source, false),
+                    (_, Wanted::Project) => self.resume_or_open(view, &ws),
+                }
+                view.waker().wake();
+            }
+            Err(reason) => {
+                if let Some(folders) = &mut self.starting.folders {
+                    self.starting.wanted = Some((wanted, connection.clone()));
+                    folders.failed(reason);
+                } else if let Some(card) = &mut self.starting.card {
+                    card.failed(reason);
+                } else {
+                    self.opening_failed(view, &reason);
+                }
+            }
+        }
+        view.request_frame();
+    }
+
+    /// The folder may be a project already, with work going on in it.
+    fn resume_or_open(&mut self, view: View, ws: &Workspace) {
+        let open = self.bar.as_ref().and_then(|bar| {
+            let known = bar.projects.workspaces.iter().find(|known| known.id == ws.id)?;
+            bar.workspace_terminal(known)
+        });
+        match open {
+            Some(id) => self.look_at(view, id),
+            None => self.open_workspace_tab(view, ws.id.clone()),
+        }
+    }
+
+    /// The card, or the folders over it, get every event that is for what
+    /// is in front.
+    pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
+        // Whoever goes on working does not want to be taken elsewhere.
+        let busy = match event {
+            Event::Key(key) => key.kind == Some(KeyKind::Down),
+            Event::Mouse(mouse) => mouse.kind == MouseKind::Down,
+            Event::Paste(_) | Event::Text(_) | Event::Drop { .. } | Event::Command(_) => true,
+            _ => false,
+        };
+        if busy {
+            self.starting.starts.iter_mut().for_each(|start| start.follow = false);
+        }
+        if let Event::Folder(path) = event {
+            self.folder_chosen(view, path.clone());
+            return true;
+        }
+        if !self.starting.in_front() {
+            return false;
+        }
+        if self.connection.retired() {
+            self.starting.folders = None;
+            self.put_card_away(view);
+            return false;
+        }
+        let (size, scale) = (self.size, self.glyphs.scale);
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. } | Event::Marked { .. } | Event::Scroll(_)
+            | Event::Copy | Event::Left => {}
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::NewWorkspace) if self.starting.card.is_some() => self.starting.folders = None,
+                    Some(Command::SelectAll) => match (&mut self.starting.folders, &mut self.starting.card) {
+                        (Some(folders), _) => folders.select_all(),
+                        (None, Some(card)) => card.select_all(),
+                        (None, None) => {}
+                    },
+                    Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
+                    Some(Command::CloseTerminal) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.starting.folders = None;
+                        self.put_card_away(view);
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
+        if let Some(folders) = &mut self.starting.folders {
+            match folders.input(view, event, size, scale) {
+                folders::Outcome::Stay => {}
+                folders::Outcome::Close => {
+                    self.starting.folders = None;
+                    self.starting.wanted = None;
+                }
+                folders::Outcome::Chosen(path) => self.folder_chosen(view, Some(path)),
+            }
+            return true;
+        }
+        let Some(card) = &mut self.starting.card else { return true };
+        let outcome = card.input(view, event, size, scale);
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            view.tool_tip(card.tip(mouse.x, mouse.y, size, scale).as_deref());
+        }
+        match outcome {
+            new_workspace::Outcome::Stay => {}
+            new_workspace::Outcome::Close => self.put_card_away(view),
+            new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
+            new_workspace::Outcome::Start => self.start_card(view),
+        }
+        true
+    }
+
+    fn start_card(&mut self, view: View) {
+        let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
+        self.starting.count += 1;
+        self.starting.starts.push(Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, card.order()));
+        native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
+        self.list_starts(view);
+        view.request_frame();
+    }
+
+    pub(super) fn change_card(&mut self, view: View, change: Change) {
+        if matches!(change, Change::Folder) {
+            return self.want_folder(view, Wanted::Card);
+        }
+        if let Some(card) = &mut self.starting.card {
+            card.change(view, change);
+        }
+    }
+
+    /// The same words for a project of another computer.
+    pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, id: &str) {
+        self.put_card_away(view);
+        if self.go_to(view, computer)
+            && let Some(source) = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id)).map(Source::of)
+        {
+            self.compose(view, source, false);
+        }
+    }
+
+    /// A press on one that is being made, or could not be.
+    pub(super) fn open_start(&mut self, view: View, id: u64) {
+        let starts = &mut self.starting.starts;
+        let Some(at) = starts.iter().position(|start| start.id == id) else { return };
+        if starts[at].failed().is_none() {
+            starts[at].follow = true;
+            return;
+        }
+        let start = starts.remove(at);
+        self.list_starts(view);
+        if !self.connection.same(&start.connection) && !self.go_to(view, start.connection.name()) {
+            return;
+        }
+        self.reopen(view, start);
+    }
+
+    pub(super) fn dismiss_start(&mut self, view: View, id: u64) {
+        self.starting.starts.retain(|start| start.id != id || start.underway());
+        self.list_starts(view);
+    }
+
+    /// The card as it was, with what went wrong. What was begun since stays
+    /// for the next one.
+    fn reopen(&mut self, view: View, start: Start) {
+        let Some(bar) = &self.bar else { return };
+        let says = start.failed().unwrap_or_default().to_owned();
+        self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says));
+        view.request_frame();
+    }
+
+    /// Takes what came in from the workers.
+    pub(super) fn tend_starts(&mut self, view: View) {
+        if std::mem::take(&mut self.starting.early) {
+            self.new_selected_workspace(view);
+        }
+        let changed = self.starting.card.as_mut().is_some_and(NewWorkspace::wake) | self.starting.folders.as_mut().is_some_and(Folders::wake);
+        if changed {
+            view.request_frame();
+        }
+        if let Some((.., answer)) = &self.starting.adding {
+            let answer = match answer.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some(Err("The folder could not be added. Try again.".to_owned())),
+                Ok(answer) => Some(answer),
+            };
+            if let Some(answer) = answer
+                && let Some((wanted, connection, _)) = self.starting.adding.take()
+            {
+                self.folder_added(view, wanted, &connection, answer);
+            }
+        }
+        let news: Vec<_> = self.starting.starts.iter_mut().filter_map(Start::poll).collect();
+        for item in news {
+            match item {
+                News::Made { id, terminal, warning } => self.start_made(view, id, terminal, warning),
+                News::Failed(id) => self.start_failed(view, id),
+            }
+        }
+        self.list_starts(view);
+    }
+
+    fn start_made(&mut self, view: View, id: u64, terminal: u32, warning: Option<String>) {
+        let Some(start) = self.starting.starts.iter().find(|start| start.id == id) else { return };
+        let (route, name, follow) = (start.connection.clone(), start.row().name, start.follow);
+        if let Some(bar) = self.bar_of(&route) {
+            bar.projects.refresh();
+            if warning.is_some() {
+                bar.word = warning;
+            }
+        }
+        if follow && self.connection.same(&route) && !self.tool_in_front() {
+            self.park_editor();
+            self.leave_document();
+            self.go_to_opened(view, name, terminal);
+        }
+        view.waker().wake();
+    }
+
+    fn start_failed(&mut self, view: View, id: u64) {
+        let at = self.starting.starts.iter().position(|start| start.id == id);
+        let Some(at) = at.filter(|&at| self.starting.starts[at].follow) else { return };
+        if self.connection.same(&self.starting.starts[at].connection) && !self.tool_in_front() {
+            let start = self.starting.starts.remove(at);
+            self.reopen(view, start);
+        }
+    }
+
+    /// Tells each computer's list of those on their way to it.
+    pub(super) fn list_starts(&mut self, view: View) {
+        let mut starts = std::mem::take(&mut self.starting.starts);
+        starts.retain(|start| self.bar_of(&start.connection).is_none_or(|bar| !start.settled(&bar.projects)));
+        let mut changed = false;
+        let routes: Vec<_> = std::iter::once(self.connection.clone()).chain(self.fleet.routes()).collect();
+        for route in routes {
+            let Some(bar) = self.bar_of(&route) else { continue };
+            let rows: Vec<_> = starts
+                .iter()
+                .filter(|start| start.connection.same(&route) && !start.listed(&bar.projects))
+                .map(Start::row)
+                .collect();
+            if bar.starting != rows {
+                bar.starting = rows;
+                changed = true;
+            }
+        }
+        self.starting.starts = starts;
+        if changed {
+            self.update_groups(view);
+            if let Some(bar) = &mut self.bar {
+                bar.lay_out(self.size, self.glyphs.scale);
+            }
+            view.request_frame();
+        }
+    }
+
+    fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
+        if self.connection.same(route) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
+    }
+
+    /// Draws what is in front. Where the caret is tells an input method
+    /// where to put its candidates.
+    pub(super) fn draw_starting(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let Some(bar) = &self.bar else { return };
+        let (size, scale) = (self.size, self.glyphs.scale);
+        let caret = match (&self.starting.folders, &self.starting.card) {
+            (Some(folders), _) => Some(folders.draw(size, scale, &self.theme, marks)),
+            (None, Some(card)) => card.draw(bar, size, scale, &self.theme, marks),
+            (None, None) => None,
+        };
+        if let Some(at) = caret {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_starting(&self) -> String {
+        let (size, scale) = (self.size, self.glyphs.scale);
+        match (&self.starting.folders, &self.starting.card) {
+            (Some(folders), _) => folders.describe(size, scale),
+            (None, Some(card)) => card.describe(size, scale),
+            (None, None) => String::new(),
+        }
+    }
+}

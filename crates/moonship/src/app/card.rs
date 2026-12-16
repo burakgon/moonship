@@ -4,9 +4,8 @@ use super::renderer::Mark;
 use super::sidebar::Rect;
 use super::theme::{Rgba, Theme};
 
-/// Its corners, and its shadow's softness, in points.
-pub const RADIUS: f64 = 14.0;
-const SHADOW: f64 = 24.0;
+/// Its corners, in points.
+pub const RADIUS: f64 = 16.0;
 
 /// A rectangle filled with `color`, its corners `radius` points round.
 pub fn filled<'a>(rect: Rect, radius: f64, scale: f64, color: Rgba) -> Mark<'a> {
@@ -17,22 +16,28 @@ pub fn filled<'a>(rect: Rect, radius: f64, scale: f64, color: Rgba) -> Mark<'a> 
 /// The card: its shadow, a hairline ring, and its face.
 pub fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let px = |points: f64| (points * scale).round() as i32;
-    let soft = px(SHADOW) as u16;
-    marks.push(Mark::Shadow {
-        x: card.x,
-        y: card.y + px(4.0),
-        width: card.width as u16,
-        height: card.height as u16,
-        radius: px(RADIUS) as u16,
-        soft,
-        color: [0, 0, 0, 0x40],
-    });
+    // Far and soft, as of something held well above the window, and a close
+    // one that parts its edge from what is right behind it.
+    let dark = theme.is_dark();
+    let far = if dark { [0, 0, 0, 0x90] } else { [0x1a, 0x26, 0x40, 0x2c] };
+    let near = if dark { [0, 0, 0, 0x50] } else { [0x1a, 0x26, 0x40, 0x14] };
+    for (down, soft, color) in [(16.0, 44.0, far), (2.0, 8.0, near)] {
+        marks.push(Mark::Shadow {
+            x: card.x,
+            y: card.y + px(down),
+            width: card.width as u16,
+            height: card.height as u16,
+            radius: px(RADIUS) as u16,
+            soft: px(soft) as u16,
+            color,
+        });
+    }
     let ring = px(0.5).max(1);
     marks.push(filled(
         Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring },
         RADIUS + 0.5,
         scale,
-        theme.chrome.rule,
+        theme.chrome.edge,
     ));
     let [r, g, b] = theme.chrome.card;
     marks.push(filled(card, RADIUS, scale, [r, g, b, 255]));
