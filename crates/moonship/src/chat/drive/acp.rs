@@ -24,6 +24,9 @@ const BOOT: Duration = Duration::from_secs(90);
 
 #[derive(Debug)]
 pub struct Acp {
+    /// Whether the agent may start in its folder, and the card that asks:
+    /// Antigravity asks in its own program, never in ACP.
+    gate: super::Gate,
     agent: String,
     chat: String,
     folder: String,
@@ -55,6 +58,7 @@ pub struct Acp {
 impl Acp {
     pub fn new(agent: &str, chat: &str, folder: &str, session: &str, model: Option<String>, mode: Option<String>) -> Acp {
         Acp {
+            gate: super::Gate::new(crate::chat::trust::Agent::Antigravity, Self::name(agent), folder, None),
             agent: agent.to_owned(),
             chat: chat.to_owned(),
             folder: folder.to_owned(),
@@ -92,6 +96,15 @@ impl Acp {
     pub fn start(&mut self) -> Result<(), String> {
         if self.process.is_some() {
             return Ok(());
+        }
+        // Not in a folder the person has not trusted: it asks first.
+        if !self.gate.open() {
+            if let Some(card) = self.gate.ask() {
+                self.events.push(Event::Set(card));
+            }
+            if !self.gate.open() {
+                return Ok(());
+            }
         }
         let (program, args): (&str, &[&str]) = match self.agent.as_str() {
             "antigravity" => ("agy", &["acp"]),
@@ -548,6 +561,16 @@ fn command_of(input: &J) -> Option<&str> {
 }
 
 impl Driver for Acp {
+    fn blocked(&self) -> bool {
+        super::process::leaving() || !self.gate.open()
+    }
+
+    fn waiting(&mut self) {
+        if let Some(card) = self.gate.ask() {
+            self.events.push(Event::Set(card));
+        }
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.process.as_ref().map(Process::fds).unwrap_or_default()
     }
@@ -606,6 +629,13 @@ impl Driver for Acp {
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
         let key = ask.str("id").unwrap_or_default();
+        if let Some(yes) = self.gate.answer(key, answer.str("choice").unwrap_or_default()) {
+            if !yes {
+                self.events.push(Event::Set(self.gate.refused()));
+                self.events.push(Event::NotStarted);
+            }
+            return Ok(());
+        }
         let (id, _) = self.asks.remove(key).ok_or("It no longer waits for this.")?;
         let choice = answer.str("choice").unwrap_or_default();
         self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "selected").with("optionId", choice)));

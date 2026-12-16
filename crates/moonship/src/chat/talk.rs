@@ -662,6 +662,11 @@ impl Talk {
             Event::Sent(id) => self.user_state(&id, "sent", None),
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
+            Event::NotStarted => {
+                for id in self.queue() {
+                    self.user_state(&id, "failed", Some("It was not sent."));
+                }
+            }
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
@@ -1021,6 +1026,11 @@ impl Talk {
         } else if self.running.is_some() || self.in_terminal() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             self.put(item);
+        } else if driver.blocked() {
+            // It waits for the agent, which may not start yet: it asks.
+            item.set("state", "waiting");
+            self.put(item);
+            driver.waiting();
         } else {
             self.dispatch(item, false, driver);
         }

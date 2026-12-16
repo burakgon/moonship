@@ -409,6 +409,8 @@ fn a_chat_named_as_the_agent_starts_with_its_first_words_once_and_one_not_offere
     there.install("bin/claude", include_str!("../chat/claude.pl"));
     there.install("bin/codex", RECORD);
     let repo = there.repo();
+    // Claude Code's own record trusts the repository, and so its worktrees.
+    std::fs::write(there.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, repo.canonicalize().unwrap().display())).unwrap();
     let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
     let id = field(&source, "id");
     here.bridge_to(&there);
