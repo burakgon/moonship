@@ -446,12 +446,25 @@ impl Talk {
         if ask.str("of") == "allow" {
             // ⌘Return allows; Return alone sends words instead, never
             // allows.
+            // ⌥⌘Return gives the standing answer: "Always allow …".
             if enter && primary {
                 if !self.held_back() && !key.repeat && !self.unseen() {
-                    let main = self.choices().into_iter().find(|c| c.2).or_else(|| self.choices().into_iter().next()).map(|c| c.0);
-                    if let Some(main) = main {
-                        self.allow(&main);
+                    let choices = self.choices();
+                    let pick = if held & modifiers::OPTION != 0 {
+                        choices.iter().find(|c| !c.2 && !c.3)
+                    } else {
+                        choices.iter().find(|c| c.2).or(choices.first())
+                    };
+                    if let Some((id, ..)) = pick.cloned() {
+                        self.allow(&id);
                     }
+                }
+                return true;
+            }
+            // Escape with nothing written is Don't Allow, at once.
+            if key.code == 0x35 && !key.composing && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && self.composer.text().trim().is_empty() {
+                if !self.held_back() && !key.repeat && let Some((no, ..)) = self.choices().into_iter().find(|c| c.3) {
+                    self.allow(&no);
                 }
                 return true;
             }
@@ -467,6 +480,13 @@ impl Talk {
         let Some(q) = ask.j.arr("questions").get(a.question).cloned() else { return false };
         let own = a.own.get(a.question).is_some_and(Option::is_some);
         let count = q.arr("choices").len() + usize::from(q.flag("own"));
+        // Escape skips the question shown.
+        if key.code == 0x35 && !key.composing && !own {
+            if !self.held_back() && !key.repeat {
+                self.card_press(&Pick::Skip);
+            }
+            return true;
+        }
         // While "Something else" is written, the keys write it; Return ends it.
         if own && !enter && !matches!(key.code, 0x7e | 0x7d) {
             return false;

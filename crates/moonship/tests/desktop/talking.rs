@@ -737,3 +737,25 @@ fn an_approval_past_64_kb_is_fetched_whole_before_it_can_be_allowed() {
     // The program sends its beginning, cut; the window asks for it whole.
     until(|| app.scene().lines().any(|l| l.starts_with("talk-code i3 ") && l.ends_with("echo the-very-end") && l.contains(" seen false ")));
 }
+
+#[test]
+fn the_keyboard_alone_answers_every_card() {
+    // Escape with nothing written is Don't Allow.
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#)));
+    // Option-Command-Return is the standing answer.
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    press(&mut app, 0x24, COMMAND | OPTION, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"always""#)));
+}
