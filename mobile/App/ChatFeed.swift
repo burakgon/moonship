@@ -1,0 +1,186 @@
+import MoonshipBridge
+import SwiftUI
+
+/// One chat as the app shows it: the session on the computer's Bridge, kept
+/// connected while the tab exists, and its items laid out in rows.
+@MainActor @Observable
+final class ChatFeed {
+    let terminal: TerminalID
+    private(set) var items: [ChatItem] = []
+    private(set) var state: ChatState?
+    private(set) var hello: ChatHello?
+    private(set) var ready = false
+    private(set) var more = true
+    /// Why the chat can't be read now, in words.
+    private(set) var problem: String?
+    /// Turns a person opened, and folded rows of steps they opened.
+    var opened = Set<String>()
+    /// Messages written here that the chat hasn't taken yet.
+    var outbox: [ChatOutbox.Entry] = []
+    /// Why the last message wasn't taken, in the chat's words.
+    var problemWithSend: String?
+
+    @ObservationIgnored let session: ChatSession
+    @ObservationIgnored private weak var bridge: Bridge?
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var paging = false
+
+    init(terminal: TerminalID) {
+        self.terminal = terminal
+        session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name)
+        session.onChange = { [weak self] in self?.sync() }
+        session.onFailure = { [weak self] error in self?.lost(error) }
+    }
+
+    /// Follows the computer's Bridge: a new one after a reconnection opens
+    /// the chat again, with what was held.
+    func attach(_ bridge: Bridge?) {
+        guard bridge !== self.bridge else { return }
+        self.bridge = bridge
+        retry?.cancel()
+        guard let bridge else {
+            session.disconnect()
+            return
+        }
+        do {
+            try session.connect(bridge)
+            problem = nil
+        } catch { lost(error) }
+    }
+
+    func detach() {
+        retry?.cancel()
+        session.disconnect()
+        bridge = nil
+    }
+
+    /// Older items, once, while some may exist.
+    func loadOlder() {
+        guard more, !paging, ready else { return }
+        paging = true
+        Task {
+            defer { paging = false }
+            try? await session.older()
+            sync()
+        }
+    }
+
+    private func sync() {
+        items = session.items
+        state = session.state
+        hello = session.hello
+        ready = session.ready
+        more = session.more
+    }
+
+    private func lost(_ error: Error) {
+        sync()
+        if let failure = error as? ChatFailure, case .none = failure {
+            problem = failure.localizedDescription
+            return
+        }
+        problem = nil
+        // The stream ended under a live Bridge: open it again after a moment.
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, let bridge = self.bridge else { return }
+            try? self.session.connect(bridge)
+        }
+    }
+
+    // MARK: Rows
+
+    /// What the feed draws, in order.
+    enum Row: Identifiable {
+        case user(ChatItem)
+        /// A turn's head: "Worked for 1 m 12 s ›", open or folded.
+        case turn(ChatItem, open: Bool)
+        case text(ChatItem)
+        case thought(ChatItem)
+        case step(ChatItem)
+        /// Steps folded into one line, "Read 3 files, ran 2 commands ›".
+        case folded(id: String, [ChatItem])
+        case plan(ChatItem)
+        case note(ChatItem)
+        case ask(ChatItem)
+        /// "4 files +42 −7" under a finished turn.
+        case files(ChatItem)
+
+        var id: String {
+            switch self {
+            case .user(let item), .text(let item), .thought(let item), .step(let item), .plan(let item),
+                .note(let item), .ask(let item):
+                item.id
+            case .turn(let item, _): "turn-" + item.id
+            case .folded(let id, _): "fold-" + id
+            case .files(let item): "files-" + item.id
+            }
+        }
+    }
+
+    /// The feed in rows: a finished turn folds to its head and its last
+    /// words; a running one shows what comes, with steps beyond the last
+    /// three of a row folded. Messages waiting in the queue stand above the
+    /// composer, not here.
+    var rows: [Row] {
+        var rows = [Row]()
+        let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var lastWords = [String: String]()
+        for item in items where item.kind == "text" {
+            if let turn = item.turn { lastWords[turn] = item.id }
+        }
+        var steps = [ChatItem]()
+        func flushSteps(open: Bool) {
+            guard !steps.isEmpty else { return }
+            defer { steps = [] }
+            let id = steps[0].id
+            if !open && steps.count > 3 && !opened.contains("fold-" + id) {
+                rows.append(.folded(id: id, Array(steps.dropLast(3))))
+                rows += steps.suffix(3).map(Row.step)
+            } else {
+                rows += steps.map(Row.step)
+            }
+        }
+        for item in items {
+            if item.kind == "user", item.state == "waiting" { continue }
+            let turn = item.turn.flatMap { turns[$0] }
+            let finished = turn?["end"]?.string != nil
+            let folded = finished && !opened.contains(turn?.id ?? "")
+            if item.kind != "step" { flushSteps(open: false) }
+            switch item.kind {
+            case "user": rows.append(.user(item))
+            case "turn":
+                rows.append(.turn(item, open: item["end"] == nil || opened.contains(item.id)))
+            case _ where folded:
+                // Folded: only the turn's last words, its failure and its files.
+                if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
+                if item.kind == "note", turn?["end"]?.string == "failed" { rows.append(.note(item)) }
+            case "text": rows.append(.text(item))
+            case "thought": rows.append(.thought(item))
+            case "step": steps.append(item)
+            case "plan": rows.append(.plan(item))
+            case "note": rows.append(.note(item))
+            case "ask": rows.append(.ask(item))
+            default:
+                if item["title"]?.string != nil { rows.append(.note(item)) }
+            }
+            if let turn, finished, item.id == lastWords[turn.id] ?? "", (turn["files"]?.int ?? 0) > 0 {
+                rows.append(.files(turn))
+            }
+        }
+        flushSteps(open: state?.phase == "working")
+        return rows
+    }
+
+    /// Waiting messages, in the order they will go.
+    var queued: [ChatItem] {
+        let order = state?.queue ?? []
+        return order.compactMap { id in items.first { $0.id == id } }
+    }
+}
+
+extension Terminal {
+    /// The chat this Terminal's program holds, as the computer names it.
+    var chatID: String? { host?.layout.chats[id] }
+}

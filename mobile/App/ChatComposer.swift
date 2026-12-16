@@ -1,0 +1,393 @@
+import MoonshipBridge
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Messages written without a connection: kept on this phone with their
+/// keys until the chat has taken them, and sent once.
+enum ChatOutbox {
+    struct Entry: Codable, Identifiable, Equatable {
+        let key: String
+        let text: String
+        let files: [String]
+        let when: String
+        var id: String { key }
+    }
+
+    private static func name(_ chat: String) -> String { "chat-outbox-" + chat }
+
+    static func entries(_ chat: String) -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: name(chat)) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+
+    static func save(_ entries: [Entry], _ chat: String) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(entries), forKey: name(chat))
+    }
+}
+
+extension ChatFeed {
+    /// Sends with a key kept until the chat answers: after a lost connection
+    /// or a restart of the app it goes again with the same key, so it is
+    /// taken once.
+    func send(_ text: String, files: [String] = [], after: Bool, chat: String) {
+        let entry = ChatOutbox.Entry(key: UUID().uuidString, text: text, files: files, when: after ? "after" : "now")
+        ChatOutbox.save(ChatOutbox.entries(chat) + [entry], chat)
+        outbox = ChatOutbox.entries(chat)
+        deliver(entry, chat: chat)
+    }
+
+    func deliver(_ entry: ChatOutbox.Entry, chat: String) {
+        Task {
+            do {
+                try await session.request(
+                    ["do": "send", "text": entry.text, "files": entry.files, "when": entry.when], key: entry.key)
+            } catch ChatFailure.refused(let words) {
+                problemWithSend = words
+            } catch { return }
+            ChatOutbox.save(ChatOutbox.entries(chat).filter { $0.key != entry.key }, chat)
+            outbox = ChatOutbox.entries(chat)
+        }
+    }
+
+    /// After the app started again: what waited goes, with its keys.
+    func resume(chat: String) {
+        outbox = ChatOutbox.entries(chat)
+        for entry in outbox { deliver(entry, chat: chat) }
+    }
+
+    /// A file for a message: its bytes in parts under 3 MB, then its id.
+    func upload(_ attachment: Attachment) async throws -> String {
+        let type = UTType(filenameExtension: (attachment.name as NSString).pathExtension)?.preferredMIMEType
+        let answer = try await session.request([
+            "do": "file", "name": attachment.name, "type": type ?? "application/octet-stream",
+            "bytes": attachment.bytes.count,
+        ])
+        guard let id = answer["file"]?.string else { throw ChatFailure.malformed }
+        var offset = 0
+        while offset < attachment.bytes.count {
+            let end = min(attachment.bytes.count, offset + (2 << 20))
+            try await session.request([
+                "do": "part", "file": id, "data": attachment.bytes[offset..<end].base64EncodedString(),
+            ])
+            offset = end
+        }
+        return id
+    }
+}
+
+/// The field at the foot of a chat: over the keyboard, a draft that stays
+/// with the tab, "+" for pictures and files, "@" for a file of the
+/// workspace, "/" for the agent's commands, and model and mode in a sheet.
+struct ChatComposer: View {
+    let host: Computer
+    let terminal: Terminal
+    let feed: ChatFeed
+    @Environment(\.theme) private var theme
+    @State private var text = ""
+    @State private var attached: [Attachment] = []
+    @State private var sending = false
+    @State private var options = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var picking = false
+    @State private var importing = false
+    @State private var camera = false
+    @State private var commands: [(name: String, about: String)] = []
+    @State private var paths: [String]?
+    @FocusState private var focused: Bool
+
+    private var chat: String { terminal.chatID ?? "" }
+    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
+
+    private var placeholder: String {
+        if !(feed.state?.asks.isEmpty ?? true) { return String(localized: "Or tell it what to do instead") }
+        if working { return String(localized: "Say something to add") }
+        if feed.items.contains(where: { $0.kind == "turn" }) { return String(localized: "Ask for the next step") }
+        return String(localized: "What should \(feed.hello?.name ?? "the agent") do?")
+    }
+
+    /// "Opus 5.5 High · Ask before edits": what the agent names, nothing more.
+    private var optionsLabel: String {
+        let options = feed.state?["options"]?.array ?? []
+        func shown(_ id: String) -> String? {
+            options.first { $0["id"]?.string == id }.flatMap { $0["shown"]?.string ?? $0["value"]?.string }
+        }
+        return [[shown("model"), shown("effort")].compactMap { $0 }.joined(separator: " "), shown("mode")]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")
+    }
+
+    /// The word being written, when it is a "/" command or an "@" file.
+    private var asking: (mark: Character, query: String)? {
+        let word = text.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        guard let first = word.first, first == "/" || first == "@" else { return nil }
+        if first == "/" && text != word { return nil }
+        return (first, String(word.dropFirst()).lowercased())
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            suggestions
+            if !feed.outbox.isEmpty {
+                ForEach(feed.outbox) { entry in
+                    HStack {
+                        Text(verbatim: entry.text).font(.system(size: 14.5)).lineLimit(2)
+                        Spacer(minLength: 6)
+                        Text(feed.ready ? "Sending…" : "Waits for the connection").font(.system(size: 13))
+                            .foregroundStyle(Ink.secondary)
+                    }
+                    .padding(.horizontal, 14).frame(minHeight: 40)
+                    .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+                }
+                .padding(.horizontal, 12)
+            }
+            if let words = feed.problemWithSend {
+                Text(verbatim: words).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                if !attached.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(attached) { file in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc").font(.system(size: 12))
+                                    Text(verbatim: file.name).font(.system(size: 13)).lineLimit(1)
+                                    Button("Remove", systemImage: "xmark") { attached.removeAll { $0.id == file.id } }
+                                        .labelStyle(.iconOnly).font(.system(size: 11))
+                                }
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
+                            }
+                        }
+                    }
+                }
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .font(.system(size: 16)).lineLimit(1...8).focused($focused)
+                    .accessibilityIdentifier("chat-field")
+                HStack(spacing: 14) {
+                    Menu {
+                        Button("Photo Library", systemImage: "photo.on.rectangle") { picking = true }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button("Camera", systemImage: "camera") { camera = true }
+                        }
+                        Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
+                            .disabled(!UIPasteboard.general.hasImages)
+                        Button("File", systemImage: "doc") { importing = true }
+                    } label: {
+                        Image(systemName: "plus").font(.system(size: 17)).frame(width: 30, height: 30)
+                    }
+                    .accessibilityLabel("Add")
+                    if !optionsLabel.isEmpty {
+                        Button {
+                            options = true
+                        } label: {
+                            Text(verbatim: optionsLabel).font(.system(size: 14.5)).foregroundStyle(Ink.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-options")
+                    }
+                    Spacer(minLength: 4)
+                    action
+                }
+                .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 26))
+            .padding(.horizontal, 10).padding(.bottom, 8)
+        }
+        .frame(maxWidth: 720)
+        .onAppear {
+            text = UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? ""
+            feed.resume(chat: chat)
+        }
+        .onChange(of: text) { UserDefaults.standard.set(text, forKey: "chat-draft-" + chat) }
+        .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)
+        .onChange(of: photos) {
+            let items = photos
+            photos = []
+            Task { for item in items { if let file = try? await Attachment.photo(item) { attached.append(file) } } }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { for url in urls { if let file = try? await Attachment.read(url) { attached.append(file) } } }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            ChatCamera { image in
+                if let data = image.pngData() { attached.append(Attachment(bytes: data, name: "Photo.png")) }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $options) { ChatOptions(feed: feed) }
+    }
+
+    @ViewBuilder private var action: some View {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty
+        if working && empty && (feed.state?.can.contains("stop") ?? true) {
+            Button("Stop", systemImage: "stop.fill") {
+                let hard = feed.state?.can.contains("hard") ?? false
+                Task { try? await feed.session.request(hard ? ["do": "stop", "hard": true] : ["do": "stop"]) }
+            }
+            .labelStyle(.iconOnly).font(.system(size: 14))
+            .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
+            .background(Color.primary, in: .circle)
+            .accessibilityIdentifier("chat-stop")
+        } else {
+            Button("Send", systemImage: "arrow.up") { send(after: false) }
+                .labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold))
+                .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
+                .background(empty ? Ink.tertiary : Color.primary, in: .circle)
+                .disabled(empty || sending)
+                .contextMenu {
+                    if working {
+                        Button("Queue", systemImage: "text.append") { send(after: true) }
+                    }
+                }
+                .accessibilityIdentifier("chat-send")
+        }
+    }
+
+    @ViewBuilder private var suggestions: some View {
+        if let asking {
+            let shown: [(String, String)] =
+                asking.mark == "/"
+                ? commands.filter { asking.query.isEmpty || $0.name.lowercased().contains(asking.query) }
+                    .prefix(6).map { ($0.name, $0.about) }
+                : (paths ?? []).filter { asking.query.isEmpty || $0.lowercased().contains(asking.query) }
+                    .prefix(6).map { ($0, "") }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown, id: \.0) { name, about in
+                    Button {
+                        complete(with: asking.mark == "@" ? "@" + name : name)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: name).font(
+                                .system(size: 14.5, design: asking.mark == "@" ? .monospaced : .default))
+                            if !about.isEmpty {
+                                Text(verbatim: about).font(.system(size: 13)).foregroundStyle(Ink.secondary).lineLimit(
+                                    1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 12)
+            .task(id: asking.mark) { await load(asking.mark) }
+        }
+    }
+
+    private func load(_ mark: Character) async {
+        if mark == "/", commands.isEmpty {
+            let answer = try? await feed.session.request(["do": "commands"])
+            commands = (answer?["commands"]?.array ?? []).compactMap { command in
+                command["name"]?.string.map { ($0, command["about"]?.string ?? "") }
+            }
+        } else if mark == "@", paths == nil, let bridge = host.bridge {
+            paths = (try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? ""))?.paths ?? []
+        }
+    }
+
+    private func complete(with word: String) {
+        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        if !words.isEmpty { words.removeLast() }
+        text = (words + [word]).joined(separator: " ") + " "
+    }
+
+    private func pasteImage() {
+        guard let image = UIPasteboard.general.image, let data = image.pngData() else { return }
+        attached.append(Attachment(bytes: data, name: "Pasted.png"))
+    }
+
+    private func send(after: Bool) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = attached
+        guard !words.isEmpty || !files.isEmpty, let chat = terminal.chatID else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            var ids = [String]()
+            for file in files {
+                guard let id = try? await feed.upload(file) else {
+                    feed.problemWithSend = String(localized: "\(file.name) could not be sent.")
+                    return
+                }
+                ids.append(id)
+            }
+            text = ""
+            attached = []
+            feed.problemWithSend = nil
+            feed.send(words, files: ids, after: after, chat: chat)
+        }
+    }
+}
+
+/// Model, effort and mode: what this agent has, as it names them.
+struct ChatOptions: View {
+    let feed: ChatFeed
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array((feed.state?["options"]?.array ?? []).enumerated()), id: \.offset) { _, option in
+                    Section(option["name"]?.string ?? "") {
+                        ForEach(Array((option["choices"]?.array ?? []).enumerated()), id: \.offset) { _, choice in
+                            Button {
+                                guard let id = option["id"]?.string, let value = choice["id"]?.string else { return }
+                                Task { try? await feed.session.request(["do": "option", "id": id, "value": value]) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: choice["name"]?.string ?? "")
+                                        if let about = choice["about"]?.string {
+                                            Text(verbatim: about).font(.footnote).foregroundStyle(Ink.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if choice["id"]?.string == option["value"]?.string {
+                                        Image(systemName: "checkmark").accessibilityLabel("Chosen")
+                                    }
+                                }
+                            }
+                            .disabled(option["locked"]?.bool == true)
+                        }
+                    }
+                }
+            }
+            .tint(.primary)
+            .sheetTitle("Model and mode")
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The camera, for a picture to send.
+struct ChatCamera: UIViewControllerRepresentable {
+    let taken: (UIImage) -> Void
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let taken: (UIImage) -> Void
+        init(_ taken: @escaping (UIImage) -> Void) { self.taken = taken }
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let image = info[.originalImage] as? UIImage { taken(image) }
+            picker.dismiss(animated: true)
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { picker.dismiss(animated: true) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(taken) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+}

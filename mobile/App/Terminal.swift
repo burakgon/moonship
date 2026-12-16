@@ -149,6 +149,14 @@ final class Terminal: Identifiable {
     var shellIssue: String?
     @ObservationIgnored var shellReader: Task<Void, Never>?
     let agent = AgentDraft()
+    /// The chat this Terminal holds, kept while the tab exists.
+    @ObservationIgnored private var chat: ChatFeed?
+    func chatFeed() -> ChatFeed {
+        if let chat { return chat }
+        let feed = ChatFeed(terminal: id)
+        chat = feed
+        return feed
+    }
     // Interactive programs always keep their real terminal. Chat is an
     // alternate view of a consultation owned by this terminal's Keeper.
     private var prefersTerminal = false
