@@ -32,8 +32,19 @@ impl Viewer {
 
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
+        let workspace = front.as_ref().map(|front| front.id.clone());
         if self.shipping.tend(view, front, Instant::now()) {
             view.request_frame();
+        }
+        // The diff goes along with what the panel reads, and so do the
+        // letters in the tree.
+        let told = self.shipping.told();
+        if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == workspace.as_ref()) {
+            changes.follow(view, &told);
+        }
+        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
+            let folder = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default();
+            self.explorer.follow(view, &self.connection, folder, told.looks);
         }
         let pill = self.shipping.pill();
         if let Some(bar) = &mut self.bar
@@ -121,8 +132,7 @@ impl Viewer {
     fn shipped_press(&mut self, view: View, pressed: Pressed) {
         match pressed {
             Pressed::Stay => {}
-            Pressed::File(path) => self.open_change(view, &path),
-            Pressed::Compare(key, name) => self.open_comparison(view, key, name),
+            Pressed::Show(what, name) => self.open_change(view, what, &name),
             Pressed::Url(url) => self.open(&url),
             Pressed::Open => self.open_pull_request(view),
             Pressed::Delete => {
@@ -157,14 +167,9 @@ impl Viewer {
         }
     }
 
-    pub(super) fn open_change(&mut self, view: View, path: &str) {
+    pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
         self.unveil();
-        self.open_review(view, Shown::File(path.to_owned()), "");
-    }
-
-    fn open_comparison(&mut self, view: View, key: [u8; 32], name: String) {
-        self.unveil();
-        self.open_review(view, Shown::Compared(key), &name);
+        self.open_review(view, Some(what), name);
     }
 
     /// The file itself, as it is on disk.

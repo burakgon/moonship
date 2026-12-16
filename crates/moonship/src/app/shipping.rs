@@ -8,7 +8,7 @@ mod scene;
 mod state;
 #[cfg(test)]
 mod tests;
-use super::{connection::Connection, menus::Command, multiline::Editor, projects::request, sidebar::Rect, theme::Theme};
+use super::{changes::{Shown, Told}, connection::Connection, menus::Command, multiline::Editor, projects::request, sidebar::Rect, theme::Theme};
 use crate::{projects, review};
 pub use clock::Pulse;
 use clock::{Clock, Look, Sight};
@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 /// How many workspaces are kept beside the one in front.
 const KEPT: usize = 32;
 const LOST: &str = "The connection broke off. Refresh to see where this stands.";
+/// How long nothing is said while the first look is taken.
+const PATIENCE: Duration = Duration::from_millis(300);
 
 /// The workspace in front, as the window knows it.
 pub struct Front {
@@ -80,10 +82,16 @@ struct Work {
     /// What went wrong, as long as the branch is where it was then.
     trouble: Option<(String, Place)>,
     older: bool,
+    /// How often the files were read.
+    looks: u64,
     /// Where the branch was when GitHub was asked last.
     asked: Option<Place>,
     /// Its computer could not be reached.
     lost: bool,
+    /// When it came to the front first, and whether the window has said
+    /// that this takes long.
+    since: Instant,
+    slow: bool,
     clock: Clock,
     readings: [Option<Reading>; 2],
     job: Option<Job>,
@@ -105,8 +113,11 @@ impl Work {
             guidance: String::new(),
             trouble: None,
             older: false,
+            looks: 0,
             asked: None,
             lost: false,
+            since: Instant::now(),
+            slow: false,
             clock: Clock::default(),
             readings: [None, None],
             job: None,
@@ -133,6 +144,7 @@ impl Work {
         match (look, answer) {
             (Look::Here, Ok(answer)) => {
                 (self.here, self.older, self.unread) = (Some(answer.state), answer.older, None);
+                self.looks += 1;
             }
             (Look::Here, Err(reason)) => self.unread = Some(reason),
             (Look::There, Ok(Answer { state, .. })) => {
@@ -263,7 +275,18 @@ impl Work {
         });
     }
 
-    /// Takes what came in from the workers: whether anything did.
+    /// What there is to see of it, as far as reading changes that.
+    fn seen(&self, now: Instant) -> (Option<State>, Option<String>, bool, bool) {
+        (self.state.clone(), self.unread.clone(), self.wondering(), self.late(now))
+    }
+
+    /// Whether the first look takes so long that this is worth a word.
+    fn late(&self, now: Instant) -> bool {
+        self.state.is_none() && self.unread.is_none() && now.duration_since(self.since) >= PATIENCE
+    }
+
+    /// Takes what came in from the workers: whether there is something else
+    /// to show.
     fn poll(&mut self, now: Instant) -> bool {
         let mut came = false;
         for look in [Look::Here, Look::There] {
@@ -273,11 +296,12 @@ impl Work {
                 Err(_) => Err(LOST.into()),
                 Ok(answer) => answer,
             };
+            let before = self.seen(now);
             self.readings[look as usize] = None;
-            let before = self.state.clone();
             self.take(look, answer);
-            self.clock.answered(look, now, self.state != before);
-            came = true;
+            let after = self.seen(now);
+            self.clock.answered(look, now, after.0 != before.0);
+            came |= after != before;
         }
         let Some(job) = &self.job else { return came };
         let done = match job.answer.try_recv() {
@@ -405,10 +429,9 @@ fn push(connection: &Connection, id: &str, key: Option<String>) -> Done {
 /// What the window does with a press.
 pub enum Outcome {
     Stay,
-    /// The diff of a changed file.
-    File(String),
-    /// A commit of the branch, or all of them together, by what it is called.
-    Compare([u8; 32], String),
+    /// The diff of a changed file, of a commit or of all of the branch, with
+    /// what that is called.
+    Show(Shown, String),
     Url(String),
     /// The card for a pull request.
     Open,
@@ -477,6 +500,7 @@ impl Shipping {
             self.works.truncate(KEPT);
             (self.front, self.keys, self.hover, self.held) = (true, false, None, None);
             changed = true;
+            view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         }
         let work = &mut self.works[0];
         let sight = Sight {
@@ -499,11 +523,15 @@ impl Shipping {
         if lost || work.doing().is_some() {
             return changed;
         }
+        let slow = work.late(now);
+        changed |= std::mem::replace(&mut work.slow, slow) != slow;
+        let wondered = work.wondering();
         for look in [Look::Here, Look::There] {
             if !work.looking(look) && work.clock.wants(look, now) {
                 work.read(view, look, &front, now);
             }
         }
+        changed |= work.wondering() != wondered;
         if let Some(rest) = work.clock.rest(now, |look| work.looking(look)) {
             let at = now + rest;
             if self.alarm.is_none_or(|alarm| alarm > at) {
@@ -526,6 +554,24 @@ impl Shipping {
 
     pub fn turns(&self) -> bool {
         self.work().is_some_and(Work::turns)
+    }
+
+    /// Whether a commit or a push is on its way anywhere.
+    pub fn busy(&self) -> bool {
+        self.works.iter().any(|work| work.doing().is_some())
+    }
+
+    /// For the diff in the card: whether there is something new to read.
+    pub fn told(&self) -> Told {
+        let work = self.work();
+        let state = work.and_then(|work| work.state.as_ref());
+        let own = state.and_then(|state| state.commits.as_ref());
+        Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
+    }
+
+    /// Whether the computer of the workspace in front is from before 0.17.
+    pub fn older(&self) -> bool {
+        self.work().is_some_and(|work| work.older)
     }
 
     pub fn pill(&self) -> Option<Pill> {
@@ -610,12 +656,12 @@ impl Shipping {
                     form.turn(row);
                 }
             }
-            Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::File(row.path.clone())),
+            Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
             Action::Own | Action::Single(_) => {
                 let Some(own) = &state.commits else { return Outcome::Stay };
                 return match action {
-                    Action::Single(at) => own.list.get(at).map_or(Outcome::Stay, |commit| Outcome::Compare(commit.key, commit.subject.clone())),
-                    _ => Outcome::Compare(own.key, state.branch.clone()),
+                    Action::Single(at) => own.list.get(at).map_or(Outcome::Stay, |commit| Outcome::Show(Shown::Commit(commit.key), commit.subject.clone())),
+                    _ => Outcome::Show(Shown::Branch(own.key), state.since(own)),
                 };
             }
         }

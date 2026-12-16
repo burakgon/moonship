@@ -18,8 +18,9 @@ pub enum Icon {
     /// The panel at the window's left, and the one at its right.
     Sidebar,
     Panel,
-    /// A window divided across.
+    /// A window divided across, and text in two columns.
     PaneRight,
+    Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
     /// An Agent: a star of four points.
@@ -47,7 +48,9 @@ pub enum Icon {
     Copy,
     Trash,
     More,
+    Left,
     Right,
+    Up,
     Down,
 }
 
@@ -221,6 +224,7 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
         Icon::PaneRight => vec![window(), line([(8.0, 3.0), (8.0, 13.0)])],
+        Icon::Columns => [3.0, 9.4].into_iter().flat_map(|x| [4.2, 8.0, 11.8].map(|y| line([(x, y), (x + 3.6, y)]))).collect(),
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
             let tips = [(8.0, 1.8), (14.2, 8.0), (8.0, 14.2), (1.8, 8.0)];
@@ -315,7 +319,9 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(9.2, 7.2), (9.2, 10.4)]),
         ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
+        Icon::Left => vec![line([(9.4, 4.8), (6.2, 8.0), (9.4, 11.2)])],
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
+        Icon::Up => vec![line([(4.8, 9.6), (8.0, 6.4), (11.2, 9.6)])],
         Icon::Down => vec![line([(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)])],
     }
 }
@@ -324,7 +330,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 35] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -333,6 +339,7 @@ mod tests {
         Icon::Sidebar,
         Icon::Panel,
         Icon::PaneRight,
+        Icon::Columns,
         Icon::Prompt,
         Icon::Agent,
         Icon::Spinner(0),
@@ -354,7 +361,9 @@ mod tests {
         Icon::Copy,
         Icon::Trash,
         Icon::More,
+        Icon::Left,
         Icon::Right,
+        Icon::Up,
         Icon::Down,
         Icon::Spinner(9),
     ];

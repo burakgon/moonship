@@ -534,15 +534,6 @@ impl Editor {
         }
         primary || ctrl || self.insert(&key.text)
     }
-    pub fn draw(
-        &self,
-        p: &mut Paint<'_, '_>,
-        rect: Rect,
-        theme: &Theme,
-        placeholder: &str,
-    ) -> Rect {
-        self.draw_focused(p, rect, theme, placeholder, true)
-    }
     pub fn draw_focused(&self, p: &mut Paint<'_, '_>, rect:Rect, theme:&Theme, placeholder:&str, focused:bool) -> Rect {
         let a = self.area(rect, p.scale);
         let (l, pos) = self.layout(a);

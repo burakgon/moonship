@@ -114,7 +114,9 @@ impl Bar {
         let (tabs, done) = self.workspace_tabs();
         let panes = !tabs.is_empty();
         if self.panel_fits() || panes {
-            let width = self.pill_width();
+            // What the panel's button tells never takes the room of a tab.
+            let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + side + px(GAP);
+            let width = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x >= needs).unwrap_or(side);
             end -= width;
             strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
             end -= px(GAP);
@@ -380,7 +382,7 @@ impl Bar {
         self.describe_documents(out);
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
-                let words = if *button == Button::Panel { self.pill_words() } else { String::new() };
+                let words = if *button == Button::Panel && rect.width > self.px(size::TAB) { self.pill_words() } else { String::new() };
                 let _ = writeln!(out, "button {} {rect}{words}", button.name());
             }
         }

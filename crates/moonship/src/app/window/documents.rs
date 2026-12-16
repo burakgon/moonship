@@ -2,7 +2,7 @@
 //! terminal, revision and computer. A matching path on a different route
 //! must never revive that draft or accept its Save.
 use super::*;
-use crate::app::changes::{Origin, Surface};
+use crate::app::changes::Origin;
 use crate::app::files::{Files, Outcome};
 use crate::app::menus::Reach;
 use crate::app::sidebar::documents::{Action, Document};
@@ -39,7 +39,7 @@ impl Editors {
 
     pub fn forget(&mut self, route: &Connection, folder: &str) {
         self.parked.retain(|file| !file.connection.same(route) || file.folder != folder);
-        self.reviews.retain(|review| !review.connection.same(route) || review.folder != folder);
+        self.reviews.retain(|review| !review.connection.same(route) || review.home.folder != folder);
     }
 
     /// Puts another document, or none, behind what is in front. A review
@@ -55,7 +55,7 @@ impl Editors {
 
     /// An Agent has the notes of this review in its prompt.
     pub fn given(&mut self, origin: &Origin) {
-        for review in self.reviews.iter_mut().filter(|c| origin.matches(&c.connection, c.id, &c.folder)) {
+        for review in self.reviews.iter_mut().filter(|review| origin.is(review)) {
             review.give_notes();
         }
     }
@@ -69,11 +69,11 @@ impl Editors {
     }
 
     /// Draws the document that waits behind a tool, without the keyboard.
-    pub fn draw(&mut self, key: u64, view: View, at: Surface, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    pub fn draw(&mut self, key: u64, view: View, at: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         if let Some(file) = self.parked.iter_mut().find(|f| f.tab == key) {
-            file.draw_behind(view, at.main, scale, theme, marks);
+            file.draw_behind(view, at, scale, theme, marks);
         } else if let Some(review) = self.reviews.iter_mut().find(|c| c.tab == key) {
-            review.draw(view, at, scale, theme, marks);
+            review.draw(view, at, scale, theme, false, marks);
         }
     }
 }
@@ -108,19 +108,12 @@ impl Viewer {
             .or_else(|| self.files.as_ref().filter(|f| !f.terminal_focus).map(|f| f.tab))
     }
 
-    pub(super) fn resume_review(&mut self, view: View, folder: &str) -> bool {
-        let Some(bar) = &self.bar else { return false };
-        let Some(i) = self.editors.reviews.iter().position(|c| {
-            c.connection.same(&self.connection)
-                && c.folder == folder
-                && bar.works_in(c.id) == Some(folder)
-                && bar.has_terminal(c.id)
-        }) else {
-            return false;
-        };
+    pub(super) fn resume_review(&mut self, view: View, workspace: &str) -> bool {
+        let here = |review: &Changes| review.connection.same(&self.connection) && review.home.workspace == workspace;
+        let Some(i) = self.editors.reviews.iter().position(here) else { return false };
         let mut review = self.editors.reviews.remove(i).unwrap();
         if review.shelved() {
-            review.revisit(view, bar.projects.branch(review.id));
+            review.renew(view);
         }
         self.park_editor();
         self.changes = Some(review);
@@ -139,7 +132,7 @@ impl Viewer {
             .changes
             .iter()
             .chain(&self.editors.reviews)
-            .find(|c| c.tab == key && c.connection.same(route) && c.folder == folder)
+            .find(|c| c.tab == key && c.connection.same(route) && bar.workspace_of(id).is_some_and(|ws| ws.id == c.home.workspace))
         {
             return Some(review_tab(review, false));
         }
@@ -154,7 +147,7 @@ impl Viewer {
         let Some(bar) = &mut self.bar else { return };
         self.editors
             .reviews
-            .retain(|c| !c.connection.retired() && (!c.connection.same(&self.connection) || bar.has_terminal(c.id)));
+            .retain(|c| !c.connection.retired() && (!c.connection.same(&self.connection) || bar.keeps(&c.home.workspace)));
         let entries = if self.editors.parked.is_empty()
             && self.files.is_none()
             && self.changes.is_none()
@@ -163,6 +156,7 @@ impl Viewer {
             Vec::new()
         } else {
             let folder = bar.focus().and_then(|id| bar.works_in(id));
+            let workspace = bar.workspace_in_front().map(|ws| ws.id.as_str());
             let in_front = self.changes.is_some() || self.files.as_ref().is_some_and(|f| f.path().is_some());
             let behind = self.editors.behind.filter(|_| !in_front).map(|b| b.key);
             let mut entries = self
@@ -177,11 +171,7 @@ impl Viewer {
                 self.editors
                     .reviews
                     .iter()
-                    .filter(|c| {
-                        c.connection.same(&self.connection)
-                            && Some(c.folder.as_str()) == folder
-                            && bar.works_in(c.id) == folder
-                    })
+                    .filter(|c| c.connection.same(&self.connection) && Some(c.home.workspace.as_str()) == workspace)
                     .map(|c| review_tab(c, Some(c.tab) == behind)),
             );
             entries.extend(self.changes.as_ref().map(|c| review_tab(c, true)));
@@ -201,8 +191,11 @@ impl Viewer {
             self.place();
             view.request_frame();
         }
-        if let Some(c) = &mut self.changes {
-            c.tab_close = self.bar.as_ref().and_then(|b| b.close_document(c.tab));
+        let agent = self.agent_here();
+        if let Some(changes) = &mut self.changes
+            && std::mem::replace(&mut changes.agent, agent.clone()) != agent
+        {
+            view.request_frame();
         }
         if let Some(file) = &mut self.files {
             file.tab_close = self.bar.as_ref().and_then(|bar| bar.close_document(file.tab));
@@ -368,15 +361,10 @@ impl Viewer {
         if self.files.as_ref().is_some_and(|f| f.tab == key || !f.can_switch()) {
             return;
         }
-        if let Some(c) = self.editors.reviews.iter().find(|c| c.tab == key) {
-            if c.connection.same(&self.connection)
-                && self
-                    .bar
-                    .as_ref()
-                    .is_some_and(|b| b.focus().and_then(|id| b.works_in(id)) == Some(&c.folder))
-            {
-                let folder = c.folder.clone();
-                self.resume_review(view, &folder);
+        if let Some(review) = self.editors.reviews.iter().find(|review| review.tab == key) {
+            let workspace = review.home.workspace.clone();
+            if self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == workspace) {
+                self.resume_review(view, &workspace);
             }
             return;
         }

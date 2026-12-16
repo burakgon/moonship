@@ -100,8 +100,16 @@ impl Bar {
 
     /// The workspace the panel is about: that of the Terminal keys go to.
     pub fn workspace_in_front(&self) -> Option<&Workspace> {
-        let id = self.focus()?;
+        self.workspace_of(self.focus()?)
+    }
+
+    pub fn workspace_of(&self, id: u32) -> Option<&Workspace> {
         self.projects.workspace(id).or_else(|| self.projects.workspace(self.sidebar.helpers.root(id)))
+    }
+
+    /// Whether a workspace is still there, as far as its computer has told.
+    pub fn keeps(&self, id: &str) -> bool {
+        !self.projects.ready || self.projects.workspaces.iter().any(|ws| ws.id == id)
     }
 
     /// What goes on in a workspace, for the panel to see when that changes.

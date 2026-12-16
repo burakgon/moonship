@@ -34,6 +34,22 @@ const ERRORS: &[&str] = &[
     OFFLINE,
 ];
 
+/// What a window says for a reason. A computer's own words are fixed, since
+/// older windows know them by heart, and some name what a window had before
+/// 0.17.
+pub fn in_words(reason: &'static str) -> &'static str {
+    match reason {
+        STALE => "This file changes faster than it can be read.",
+        CONFLICT => "This file has a merge conflict.",
+        UNSUPPORTED | changed::BINARY => "This file has no lines to show.",
+        LARGE => "This diff is too large to show.",
+        history::MISSING => "This commit is no longer on the branch.",
+        CHANGED | GONE => "This workspace is no longer there.",
+        OFFLINE | OVERLOAD | BUSY => "The computer did not answer in time.",
+        _ => reason,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     Working,
@@ -75,6 +91,8 @@ impl Call {
     fn of(place: Place) -> Self {
         Self { source: Source::Working, place, selected: None, digest: None }
     }
+    /// As windows from before 0.17 ask for the commits and the branches.
+    #[cfg(test)]
     pub fn catalog(self) -> Self {
         Self {
             source: Source::Catalog,
@@ -91,9 +109,6 @@ impl Call {
             ..self
         }
     }
-    pub fn historical(self) -> bool {
-        matches!(self.source, Source::Revision(_))
-    }
     pub fn select(self, list: &List, file: &File) -> Self {
         Self {
             selected: Some(key(list, file)),
@@ -101,6 +116,8 @@ impl Call {
             ..self
         }
     }
+    /// As those windows stage a file, or take it out again.
+    #[cfg(test)]
     pub fn confirm(self, digest: [u8; 32]) -> Self {
         Self {
             digest: Some(digest),

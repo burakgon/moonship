@@ -290,6 +290,15 @@ impl State {
     }
 
     /// Whether the base is another branch, and which.
+    /// What all commits of the branch together are called.
+    pub fn since(&self, own: &Commits) -> String {
+        let count = match own.list.len() {
+            1 => "1 commit".into(),
+            count => format!("{count}{} commits", if own.more { "+" } else { "" }),
+        };
+        self.from().map_or_else(|| count.clone(), |base| format!("{count} since {base}"))
+    }
+
     pub fn from(&self) -> Option<&str> {
         (!self.base.is_empty() && self.base != self.branch).then_some(&self.base)
     }

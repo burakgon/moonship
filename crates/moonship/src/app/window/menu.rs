@@ -3,6 +3,7 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::changes;
 use crate::app::new_workspace::{Change, Line, Part};
 use crate::app::shipping::Step;
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
@@ -52,6 +53,8 @@ enum Offer {
     Dismiss(u64),
     /// Another step of the workspace in front, or a look at it.
     Step(Option<Step>),
+    /// What there is to do with the diff in front.
+    Review(changes::Offer),
     /// Of a changed file: its diff, itself, or its path.
     Diff(String),
     Changed(String),
@@ -173,6 +176,24 @@ impl Viewer {
         }
         menu.rule();
         menu.add("Refresh", Offer::Step(None));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What else there is to do with the diff in front, its notes apart.
+    pub(super) fn review_menu(&mut self, view: View, under: Rect) {
+        let Some(changes) = &self.changes else { return };
+        let mut menu = Menu::new();
+        let mut notes = false;
+        for (title, offer) in changes.offers() {
+            let about = matches!(offer, changes::Offer::Note(_));
+            if about && !notes {
+                menu.items.push(MenuItem::Heading("Notes".into()));
+            } else if !about && (notes || offer == changes::Offer::BringBack) {
+                menu.rule();
+            }
+            notes = about;
+            menu.add(title, Offer::Review(offer));
+        }
         self.offer_at(view, menu, Some(under));
     }
 
@@ -475,7 +496,13 @@ impl Viewer {
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(step) => self.take_step(view, step),
-            Offer::Diff(path) => self.open_change(view, &path),
+            Offer::Review(offer) => {
+                if let Some(changes) = &mut self.changes {
+                    let outcome = changes.take_offer(view, offer);
+                    self.review_outcome(view, outcome);
+                }
+            }
+            Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
             Offer::Changed(path) => self.open_changed_file(view, path),
             Offer::CopyPath(path) => self.copy_changed_path(view, &path),
             Offer::Preview(preview, how) => {

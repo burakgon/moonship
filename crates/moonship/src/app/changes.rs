@@ -1,694 +1,694 @@
-//! Git review stays attached to its opening terminal, including when
-//! another computer has a terminal with the same number.
+//! The diff of a file that changed, in the card: of the workspace in front
+//! against its last commit, or of a commit. The panel lists what there is.
+//! Here one file of it is read, noted and given to an Agent.
 mod diff;
 mod find;
-mod history;
 mod input;
-mod layout;
 mod notes;
-mod publication;
 mod rows;
+mod scene;
 #[cfg(test)]
 mod tests;
-use super::{connection::Connection, search::fold, text_field::TextField};
-use crate::{
-    review::{self, Answer, Call, File, List},
-};
+use super::{connection::Connection, search::fold, sidebar::Rect, text_field::TextField};
+use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
-use diff::{Diff, Kind, Row};
+use diff::{Diff, Kind, Row, visible};
 pub use notes::{Notebooks, Origin};
-use std::sync::{Arc, mpsc};
-
-#[derive(Clone, Copy)]
-pub struct Surface {
-    pub main: super::sidebar::Rect,
-    pub panel: Option<super::sidebar::Rect>,
-}
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    Close,
-    Refresh,
-    Files,
-    OpenFile,
-    Search,
     Find,
-    AllFiles,
     EndFind,
     NextMatch,
     PrevMatch,
-    Clear,
-    History,
+    /// Two columns, or one again.
     Split,
     Unified,
-    InlineNote(usize),
-    Current,
-    Branches,
-    Commits,
-    Revision(usize),
-    HistoryFilter,
-    ClearHistory,
-    File(usize),
-    Line(usize),
-    Extend(usize),
-    Comment,
-    CommentAt(usize),
-    Edit(usize),
-    Remove(usize),
-    Notes,
-    Save,
-    Undo,
-    Body,
-    Scope(Option<bool>),
+    More,
+    /// The file before this one, and the next.
     Previous,
     Next,
-    Copy,
-    Stage,
-    Commit,
-    Push,
-    Message,
-    Proceed,
-    Recheck,
+    /// All notes go to an Agent.
+    Send,
+    Line(usize),
+    Extend(usize),
+    /// A note on a line, on the chosen lines, and one that is there.
+    Add(usize),
+    Comment,
+    Note(usize),
+    Remove(usize),
+    /// The chosen lines go to an Agent as they are.
+    Quote,
+    Body,
+    Save,
     Cancel,
-    Confirm,
-    Ask,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Modal {
-    None,
-    Publish,
-    Confirm,
-    Notes,
-    Edit,
-    History,
+    Delete,
+    /// Leaves the lines alone, or the diff.
+    Back,
+    Copy,
 }
 
-/// What a review shows: a file as it differs from the last commit, or what
-/// a commit or a whole branch changed.
+/// What a review shows: a file as it differs from the last commit, or what a
+/// commit or all those of a branch changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     File(String),
-    Compared([u8; 32]),
+    Commit([u8; 32]),
+    Branch([u8; 32]),
+}
+
+/// What the panel has told since: how often it looked, and the commits of
+/// the branch as they are now.
+pub struct Told {
+    pub looks: u64,
+    pub branch: Option<([u8; 32], String)>,
 }
 
 pub enum Outcome {
     Stay,
     Close,
-    /// Words for an Agent: the notes, or the lines chosen.
-    Ask(String),
+    /// Words for an Agent, and whether they are the notes.
+    Ask(String, bool),
     File(String, usize),
+    /// What else there is to do, under its button.
+    Menu(Rect),
 }
 
-#[derive(Debug)]
-enum Page {
-    List(List),
-    Patch(Diff),
-    Updated,
+/// What the menu offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Copy,
+    CopyPath,
+    Open,
+    Note(usize),
+    DeleteNotes,
+    BringBack,
 }
 
-struct Pending {
-    call: Call,
-    receiver: mpsc::Receiver<Result<Page, &'static str>>,
+/// The workspace a review is of, and how its computer is asked: 0.17 knows
+/// it by its id, an older one by a Terminal in it.
+pub struct Home {
+    pub terminal: u32,
+    pub workspace: String,
+    pub project: String,
+    pub folder: String,
+    pub call: Call,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Source {
+    key: [u8; 32],
+    name: String,
+    /// All commits of the branch together.
+    branch: bool,
+}
+
+/// What a diff is of. A branch has one for all its commits, whichever they
+/// are by now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum From {
+    #[default]
+    Working,
+    Commit([u8; 32]),
+    Branch,
+}
+
+impl From {
+    fn of(source: Option<&Source>) -> Self {
+        match source {
+            None => From::Working,
+            Some(Source { branch: true, .. }) => From::Branch,
+            Some(source) => From::Commit(source.key),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Want {
+    First,
+    /// A file, and which part of it where an older computer tells two.
+    File(String, Option<bool>),
+}
+
+struct Page {
+    list: Arc<List>,
+    shown: Option<(File, Result<Diff, &'static str>)>,
+}
+
+struct Reading {
+    want: Want,
+    since: Instant,
+    answer: mpsc::Receiver<Result<Page, &'static str>>,
+}
+
+/// How long what was in view stays while another file is read, how long a
+/// word about what was done stays, and how often a list that moves is read.
+const PATIENCE: Duration = Duration::from_millis(250);
+const NOTICE: Duration = Duration::from_secs(2);
+const TRIES: usize = 3;
+/// How many lines stay in sight above a note that is gone to.
+const ABOVE: usize = 4;
+/// More of a diff than this is not kept while it is out of sight.
+const KEPT: usize = 256 << 10;
+const LOST: &str = "The computer cannot be reached.";
 
 pub struct Changes {
     pub tab: u64,
-    pub tab_close: Option<super::sidebar::Rect>,
-    resume_at: Option<Bookmark>,
-    pub id: u32,
-    pub folder: String,
+    pub home: Home,
     pub connection: Connection,
-    call: Call,
-    observed_branch: Option<String>,
-    history: history::History,
-    list: Option<List>,
-    filtered: Vec<usize>,
-    filter: TextField,
-    find: find::Find,
-    pending: Option<Pending>,
-    diff: Option<Arc<Diff>>,
+    /// What the one Agent of the workspace is called.
+    pub agent: Option<String>,
+    /// Two columns, where there is room for them.
+    pub split: bool,
+    source: Option<Source>,
+    /// What the diff in view is of: another file may be on its way.
+    seen: Option<Source>,
+    list: Option<Arc<List>>,
+    /// The file in view. Without a diff, why there are no lines.
     file: Option<File>,
-    requested_path:Option<String>,
+    diff: Option<Arc<Diff>>,
+    trouble: String,
+    reading: Option<Reading>,
+    /// Something happened while it was reading, or while another tab was in
+    /// front.
+    again: bool,
+    shelved: bool,
+    looks: u64,
+    /// A newer version. It comes as soon as the user lets go of the lines.
+    newer: Option<Page>,
     selected: Option<usize>,
     anchor: Option<usize>,
     dragging: bool,
-    scope: Option<bool>,
     review: notes::Review,
+    find: find::Find,
     rows: Vec<Row>,
     display: rows::Display,
-    side_by_side: bool,
-    columns: usize,
+    /// The line to have at the top once it is laid out, and the note to
+    /// go to once its file is here.
+    resume: Option<usize>,
+    wanted: Option<usize>,
     scroll: f64,
-    files_scroll: f64,
-    modal: Modal,
-    publication: Option<Box<publication::Publication>>,
-    commit_draft: String,
-    pub changed: bool,
     hovering: Option<Action>,
     pressed: Option<Action>,
-    searching: bool,
-    detail: bool,
-    problem: Option<&'static str>,
-    notice: Option<String>,
-}
-
-struct Bookmark {
-    digest: [u8; 32],
-    line: usize,
-    selected: Option<usize>,
-    anchor: Option<usize>,
+    notice: Option<(&'static str, Instant)>,
 }
 
 impl Changes {
-    pub fn open(view: View, id: u32, folder: String, connection: Connection) -> Self {
-        let mut ui = Self::new(id, folder, connection);
-        ui.refresh(view);
-        ui
-    }
-    fn new(id: u32, folder: String, connection: Connection) -> Self {
+    pub fn new(home: Home, connection: Connection, looks: u64) -> Self {
         Self {
             tab: super::files::next_tab(),
-            tab_close: None,
-            resume_at: None,
-            id,
-            call: Call::list(id, &folder),
-            observed_branch: None,
-            history: history::History::default(),
-            folder,
+            home,
             connection,
+            agent: None,
+            split: false,
+            source: None,
+            seen: None,
             list: None,
-            filtered: vec![],
-            filter: TextField::new(String::new(), false),
-            find: find::Find::default(),
-            pending: None,
-            diff: None,
             file: None,
-            requested_path:None,
+            diff: None,
+            trouble: String::new(),
+            reading: None,
+            again: false,
+            shelved: false,
+            looks,
+            newer: None,
             selected: None,
             anchor: None,
             dragging: false,
-            scope: None,
             review: notes::Review::default(),
+            find: find::Find::default(),
             rows: vec![],
             display: rows::Display::default(),
-            side_by_side: false,
-            columns: 0,
+            resume: None,
+            wanted: None,
             scroll: 0.,
-            files_scroll: 0.,
-            modal: Modal::None,
-            publication: None,
-            commit_draft: String::new(),
-            changed: false,
             hovering: None,
             pressed: None,
-            searching: false,
-            detail: false,
-            problem: None,
             notice: None,
         }
     }
 
-    pub fn focus_path(&mut self, view:View, path:String) {
-        if self.call.historical(){ self.change_source(view,None); }
-        self.resume_at=None;
-        self.scope=None;
-        self.filter=TextField::default();
-        self.requested_path=Some(path);
-    }
-
-    pub fn show(&mut self, view: View, what: Shown, name: &str) {
-        match what {
-            Shown::File(path) => {
-                self.focus_path(view, path);
-                self.refresh(view);
-            }
-            Shown::Compared(key) => self.compare(view, key, name),
+    pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
+        let (source, want) = match what {
+            Some(Shown::File(path)) => (None, Want::File(path, None)),
+            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false }), Want::First),
+            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true }), Want::First),
+            None => (None, Want::First),
+        };
+        if want == Want::First && self.source == source && self.file.is_some() {
+            return;
         }
+        if self.source != source {
+            (self.source, self.list) = (source, None);
+        }
+        self.find.close();
+        self.read(view, want, false);
     }
 
+    /// What is in view, or is about to be.
     pub fn shown(&self) -> Option<Shown> {
-        match &self.history.current {
-            Some(revision) => Some(Shown::Compared(revision.key)),
-            None => self.file.as_ref().map(|file| Shown::File(file.path.clone())),
-        }
-    }
-
-    fn busy(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.call.applying()) || self.writing()
+        Some(match &self.source {
+            Some(source) if source.branch => Shown::Branch(source.key),
+            Some(source) => Shown::Commit(source.key),
+            None => Shown::File(match self.reading.as_ref().map(|reading| &reading.want) {
+                Some(Want::File(path, _)) => path.clone(),
+                _ => self.file.as_ref()?.path.clone(),
+            }),
+        })
     }
 
     pub fn can_switch(&self) -> bool {
-        !self.busy() && self.modal == Modal::None && !self.dragging && self.pressed.is_none()
+        !self.dragging && self.pressed.is_none()
     }
 
-    /// Keep filters, the selected file and notes. Drop the file listing,
-    /// rendered diff, search results and workers when another tab is active.
-    /// Never restore a line selection over a different version of a patch.
+    /// Another tab is in front. What was read stays for the next look,
+    /// unless it is large.
     pub fn shelve(&mut self) {
-        if let Some(d) = &self.diff {
-            self.resume_at = Some(Bookmark {
-                digest: d.patch.digest,
-                line: self.top_line(),
-                selected:self.selected,
-                anchor:self.anchor,
-            });
-        }
-        self.pending = None;
         self.find.close();
-        self.list = None;
-        self.filtered = Vec::new();
-        self.clear_diff();
-        self.rows = Vec::new();
-        self.filter.clear_composing();
-        self.searching = false;
-        self.hovering = None;
-        self.notice = None;
-        self.history.shelve();
-        self.tab_close = None;
+        (self.reading, self.newer, self.again) = (None, None, false);
+        (self.hovering, self.notice) = (None, None);
+        self.shelved = true;
+        if self.diff.as_ref().is_some_and(|diff| diff.patch.text.len() > KEPT) {
+            self.clear();
+        }
     }
 
-    /// Whether it has to read its files again before it shows them.
+    /// Whether what it shows may be from before.
     pub fn shelved(&self) -> bool {
-        self.list.is_none()
+        self.shelved
     }
 
-    pub fn revisit(&mut self,view: View,branch:Option<&str>) {
-        self.observed_branch = branch.map(str::to_owned);
-        self.refresh(view);
+    /// Reads what is in view again: nothing moves if it is the same.
+    pub fn renew(&mut self, view: View) {
+        let want = match (self.reading.take(), &self.file) {
+            (Some(reading), _) => reading.want,
+            (None, Some(file)) => Want::File(file.path.clone(), Some(file.staged)),
+            (None, None) => Want::First,
+        };
+        self.shelved = false;
+        self.read(view, want, true);
     }
 
-    fn request(&mut self, view: View, call: Call) {
-        self.problem = None;
-        self.pressed = None;
-        let connection = self.connection.clone();
-        let wake = view.waker();
-        let (send, receiver) = mpsc::channel();
-        self.pending = Some(Pending { call, receiver });
-        let work = std::thread::Builder::new()
-            .name("changes".into())
-            .spawn(move || {
-                let load = || {
-                    if connection.stale() || connection.retired() {
-                        return Err("Computer disconnected. Reopen Changes when it returns.");
-                    }
-                    let stream = connection
-                        .stream(false)
-                        .map_err(|_| "Computer unavailable. Refresh to try again.")?;
-                    match review::run(stream, connection.remote(), call)? {
-                        Answer::Files(l) => Ok(Page::List(l)),
-                        Answer::Catalog(_) => {
-                            Err("Unexpected history response. Refresh the changes.")
-                        }
-                        Answer::Preview(p) => Diff::read(p).map(Page::Patch),
-                        Answer::Updated => Ok(Page::Updated),
-                    }
-                };
-                if send.send(load()).is_ok() {
-                    wake.wake()
-                }
-            });
-        if work.is_err() {
-            self.pending = None;
-            self.problem = Some("Could not start review. Try again.")
-        }
-        view.request_frame()
-    }
-
-    /// Refresh the working diff when a checkout switches branches. Leave
-    /// historical comparisons and pending notes alone. Close a staging
-    /// confirmation that no longer refers to the visible branch.
-    pub fn follow_branch(&mut self, view: View, branch: Option<&str>) {
-        let Some(branch) = branch else { return };
-        if self.observed_branch.as_deref() == Some(branch) || !matches!(self.modal, Modal::None | Modal::Confirm) {
+    /// The panel looked again, so something happened in the workspace.
+    pub fn follow(&mut self, view: View, told: &Told) {
+        if std::mem::replace(&mut self.looks, told.looks) == told.looks {
             return;
         }
-        if self.observed_branch.replace(branch.into()).is_some() && !self.call.historical() {
-            self.refresh(view);
+        match (&mut self.source, &told.branch) {
+            (Some(source), Some((key, name))) if source.branch && source.key != *key => {
+                (source.key, source.name) = (*key, name.clone());
+            }
+            // A commit stays what it is.
+            (Some(_), _) => return,
+            (None, _) => {}
+        }
+        if self.reading.is_some() {
+            self.again = true;
+        } else {
+            self.renew(view);
         }
     }
 
-    fn refresh(&mut self, view: View) {
-        if self.busy() {
-            return;
-        }
-        self.modal = Modal::None;
-        self.find.close();
-        self.clear_diff();
-        self.list = None;
-        self.filtered.clear();
-        if self.folder.is_empty() {
-            self.problem = Some("Folder unavailable. Open a terminal in a project first.");
-            return;
-        }
-        self.request(view, self.call);
+    fn call(&self) -> Call {
+        self.source.as_ref().map_or(self.home.call, |source| self.home.call.compare(source.key))
     }
 
-    fn clear_diff(&mut self) {
-        self.diff = None;
-        self.selected = None;
-        self.dragging = false;
-        self.anchor = None;
-        self.rows.clear();
-        self.display=rows::Display::default();
-        self.scroll = 0.;
-        self.columns = 0;
+    /// Reads a file that changed: from the list that is here, or from one
+    /// as it is now.
+    fn read(&mut self, view: View, want: Want, fresh: bool) {
+        let (send, answer) = mpsc::channel();
+        let known = self.list.clone().filter(|_| !fresh);
+        let (connection, call) = (self.connection.clone(), self.call());
+        let (wake, wanted) = (view.waker(), want.clone());
+        let work = move || {
+            if send.send(load(&connection, call, known, &wanted)).is_ok() {
+                wake.wake();
+            }
+        };
+        // Until then the last one stays in view.
+        view.waker().wake_after(PATIENCE + Duration::from_millis(2));
+        (self.newer, self.again) = (None, false);
+        match std::thread::Builder::new().name("changes".into()).spawn(work) {
+            Ok(_) => self.reading = Some(Reading { want, since: Instant::now(), answer }),
+            Err(_) => self.trouble = "This computer has no room for another task right now.".into(),
+        }
+        view.request_frame();
     }
 
     pub fn wake(&mut self, view: View) {
-        self.poll_publication(view);
-        self.poll_history(view);
         self.find_wake(view);
-        let Some(p) = &self.pending else { return };
-        let result = match p.receiver.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("Connection lost. Refresh to check the changes."),
-            Ok(r) => r,
-        };
-        let call = p.call;
-        self.pending = None;
-        self.pressed = None;
-        self.hovering = None;
-        match result {
-            Ok(Page::List(list)) => {
-                if let Some(path)=self.requested_path.take() {
-                    self.file=list.files.iter().find(|f|f.path==path).cloned();
-                    if self.file.is_none() {
-                        self.filter=TextField::new(path,false);
-                        self.notice=Some("This file has no current changes.".to_owned());
+        if self.notice.as_ref().is_some_and(|(_, since)| since.elapsed() >= NOTICE) {
+            self.notice = None;
+            view.request_frame();
+        }
+        if let Some(reading) = &self.reading {
+            match reading.answer.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    if self.late() {
+                        view.request_frame();
                     }
                 }
-                self.list = Some(list);
-                self.refilter();
-                if self.filtered.is_empty() {
-                    self.detail = false;
-                    self.file = None
-                } else {
-                    let at = self.current().unwrap_or(0);
-                    self.choose(view, at, self.detail);
-                }
-            }
-            Ok(Page::Patch(d)) => {
-                if self.file.as_ref() == Some(&d.patch.file) {
-                    if let Some(at) = &self.resume_at {
-                        if at.digest == d.patch.digest {
-                            self.anchor = at.anchor;
-                            self.selected = at.selected;
-                        } else {
-                            self.resume_at = None;
-                        }
-                    }
-                    self.diff = Some(Arc::new(d));
-                    if self.find.open {
-                        self.scan(view);
-                    }
-                } else {
-                    self.problem = Some("The file list changed. Refresh to review it again.")
-                }
-            }
-            Ok(Page::Updated) => {
-                self.changed = true;
-                if let Some(f) = self.file.as_mut() {
-                    f.staged = !f.staged;
-                    self.notice = Some(format!(
-                        "{} {}",
-                        if f.staged { "Staged" } else { "Unstaged" },
-                        diff::visible(f.path.rsplit('/').next().unwrap_or(""))
-                    ));
-                }
-                self.detail = false;
-                self.refresh(view)
-            }
-            Err(error) => {
-                if call.applying() {
-                    self.clear_diff()
-                }
-                self.notice = None;
-                self.problem = Some(error);
-                if self.find.open && self.find.all {
-                    self.scan(view)
+                answer => {
+                    let want = self.reading.take().map_or(Want::First, |reading| reading.want);
+                    self.take(want, answer.unwrap_or(Err(LOST)));
+                    view.request_frame();
                 }
             }
         }
-        view.request_frame()
+        self.release(view);
     }
 
-    fn current(&self) -> Option<usize> {
-        let list = self.list.as_ref()?;
-        let file = self.file.as_ref()?;
-        self.filtered
-            .iter()
-            .position(|&i| list.files[i].path == file.path && list.files[i].staged == file.staged)
-    }
-    fn refilter(&mut self) {
-        let Some(list) = self.list.as_ref() else {
-            return;
+    /// Whether another file is read for so long that the one before it
+    /// gives way.
+    fn late(&self) -> bool {
+        let Some(reading) = &self.reading else { return false };
+        let other = match (&reading.want, &self.file) {
+            (Want::File(path, _), Some(file)) => *path != file.path,
+            _ => self.file.is_none(),
         };
-        let query = fold(&self.filter.value);
-        self.filtered = list
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| {
-                if self.scope.is_some_and(|staged| staged != f.staged) {
-                    return false;
-                }
-                if query.is_empty() {
-                    return true;
-                }
-                let name = fold(&format!("{} {}", f.path, f.from.as_deref().unwrap_or("")));
-                query.split_whitespace().all(|word| name.contains(word))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        (other || From::of(self.source.as_ref()) != From::of(self.seen.as_ref())) && reading.since.elapsed() >= PATIENCE
     }
-    fn filter_changed(&mut self, view: View) {
-        self.files_scroll = 0.;
-        self.notice = None;
-        self.detail = false;
-        self.refilter();
-        if self.list.is_some() && self.current().is_none() {
-            self.file = None;
-            self.clear_diff();
-            self.pending = None;
-            self.problem = None;
-            if !self.filtered.is_empty() {
-                self.choose(view, 0, false);
+
+    /// What was held back for the user comes now, and what happened while
+    /// the last look was taken is looked at.
+    fn release(&mut self, view: View) {
+        if !self.held()
+            && let Some(page) = self.newer.take()
+        {
+            self.put(Want::First, page);
+            view.request_frame();
+        }
+        if self.reading.is_none() && std::mem::take(&mut self.again) {
+            self.renew(view);
+        }
+    }
+
+    fn held(&self) -> bool {
+        self.dragging || self.find.open || self.selected.is_some() || self.writing().is_some()
+    }
+
+    fn take(&mut self, want: Want, answer: Result<Page, &'static str>) {
+        match answer {
+            Ok(page) => {
+                let here = self.diff.as_ref().map(|diff| (&diff.patch.file.path, diff.patch.file.staged));
+                let here = here.filter(|_| self.unmoved());
+                let same = match &page.shown {
+                    Some((file, _)) => here == Some((&file.path, file.staged)),
+                    None => here.is_some(),
+                };
+                if same && self.held() && !self.stays(&page) {
+                    self.newer = Some(page);
+                } else {
+                    self.put(want, page);
+                }
+            }
+            // What is in view may be right still.
+            Err(reason) => {
+                let other = !matches!((&want, &self.file), (Want::File(path, _), Some(file)) if *path == file.path);
+                if other || self.diff.is_none() {
+                    self.clear();
+                    self.file = match want {
+                        Want::File(path, _) => Some(File { path, from: None, staged: false, status: 'M' }),
+                        Want::First => None,
+                    };
+                    self.trouble = review::in_words(reason).into();
+                }
             }
         }
     }
-    fn choose(&mut self, view: View, at: usize, detail: bool) {
-        let (Some(list), Some(&index)) = (&self.list, self.filtered.get(at)) else {
-            return;
+
+    /// Whether the lines the user is at are in another version too, so that
+    /// nothing is taken out of their hands.
+    fn stays(&self, page: &Page) -> bool {
+        let (Some(diff), Some((_, Ok(next)))) = (&self.diff, &page.shown) else { return false };
+        if diff.patch.digest == next.patch.digest {
+            return true;
+        }
+        let there = |(start, end): (usize, usize)| {
+            let lines: Vec<_> = diff.lines[start..=end].iter().map(|line| line.trace()).collect();
+            next.find(&lines, start).is_some()
         };
-        let file = &list.files[index];
-        self.detail = detail;
-        if detail {
-            self.searching = false;
-            self.filter.clear_composing();
-        }
-        if self.file.as_ref() == Some(file) && (self.diff.is_some() || self.pending.is_some()) {
-            return;
-        }
-        let call = self.call.select(list, file);
-        self.file = Some(file.clone());
-        self.clear_diff();
-        self.request(view, call);
+        let writing = self.writing().map(|editor| (editor.note.start, editor.note.end)).filter(|_| self.writing().is_some_and(|editor| !editor.note.lost));
+        !self.dragging && !self.find.open && self.span().is_none_or(there) && writing.is_none_or(there)
     }
-    fn quote(&self) -> Result<String, &'static str> {
-        self.snapshot().map(|n| n.quote)
+
+    /// Whether what is in view is still what the window wants to see.
+    fn unmoved(&self) -> bool {
+        From::of(self.source.as_ref()) == From::of(self.seen.as_ref())
     }
+
+    fn put(&mut self, want: Want, page: Page) {
+        self.list = Some(page.list);
+        match page.shown {
+            Some((file, Ok(diff))) => {
+                self.file = Some(file);
+                self.trouble.clear();
+                self.turn_to(Arc::new(diff));
+            }
+            Some((file, Err(reason))) => {
+                self.clear();
+                (self.file, self.trouble) = (Some(file), review::in_words(reason).into());
+            }
+            None => {
+                self.clear();
+                self.trouble = match (want, self.file.take()) {
+                    (Want::File(path, _), _) | (_, Some(File { path, .. })) if self.source.is_none() => {
+                        let name = path.rsplit('/').next().unwrap_or(&path);
+                        format!("{} has no changes any more.", visible(name))
+                    }
+                    _ => "Nothing changed here.".into(),
+                };
+            }
+        }
+    }
+
+    /// Shows a diff: the same lines stay where they are if it is another
+    /// version of what is in view.
+    fn turn_to(&mut self, next: Arc<Diff>) {
+        let unmoved = self.unmoved();
+        self.seen = self.source.clone();
+        if let Some(diff) = &self.diff {
+            if unmoved && diff.patch.digest == next.patch.digest && diff.patch.file == next.patch.file {
+                return;
+            }
+            if unmoved && (&diff.patch.file.path, diff.patch.file.staged) == (&next.patch.file.path, next.patch.file.staged) {
+                let top = self.top_line();
+                let lines = |start: usize, end: usize| diff.lines[start..=end].iter().map(|line| line.trace()).collect::<Vec<_>>();
+                let resume = diff.lines.get(top).and_then(|_| next.find(&lines(top, top), top)).unwrap_or(top);
+                let span = self.span().and_then(|(start, end)| Some((next.find(&lines(start, end), start)?, end - start)));
+                let part = self.scroll.fract();
+                self.clear();
+                (self.resume, self.scroll) = (Some(resume), part);
+                (self.anchor, self.selected) = span.map_or((None, None), |(start, more)| (Some(start), Some(start + more)));
+            } else {
+                self.clear();
+            }
+        }
+        self.file = Some(next.patch.file.clone());
+        self.diff = Some(next.clone());
+        let Some(place) = self.place() else { return };
+        self.review.settle(&place, &next);
+        if let Some(note) = self.wanted.take().and_then(|at| self.review.notes.get(at)).filter(|note| note.place == place) {
+            self.resume = Some(note.start.saturating_sub(ABOVE));
+        }
+    }
+
+    fn clear(&mut self) {
+        (self.diff, self.selected, self.anchor, self.dragging) = (None, None, None, false);
+        self.rows.clear();
+        self.display = rows::Display::default();
+        (self.resume, self.scroll) = (None, 0.);
+    }
+
+    /// The file in view among those that changed, and how many there are.
+    fn position(&self) -> Option<(usize, usize)> {
+        let (list, file) = (self.list.as_ref()?, self.file.as_ref()?);
+        Some((list.files.iter().position(|other| other == file)?, list.files.len()))
+    }
+
+    fn step(&mut self, view: View, back: bool) {
+        let Some(list) = self.list.clone() else { return };
+        let count = list.files.len();
+        let at = match self.reading.as_ref().map(|reading| &reading.want) {
+            Some(Want::File(path, _)) => list.files.iter().position(|file| file.path == *path),
+            _ => self.position().map(|(at, _)| at),
+        };
+        if let Some(at) = at
+            && count > 1
+        {
+            let file = &list.files[if back { at + count - 1 } else { at + 1 } % count];
+            self.find.close();
+            self.read(view, Want::File(file.path.clone(), Some(file.staged)), false);
+        }
+    }
+
+    fn say(&mut self, what: &'static str) {
+        self.notice = Some((what, Instant::now()));
+    }
+
+    /// What the menu holds now, with the notes under a heading of their own.
+    pub fn offers(&self) -> Vec<(String, Offer)> {
+        let mut offers = Vec::new();
+        let Some(file) = &self.file else { return offers };
+        if self.diff.is_some() {
+            offers.push((if self.selected.is_some() { "Copy Lines" } else { "Copy Patch" }.into(), Offer::Copy));
+        }
+        offers.push(("Copy Path".into(), Offer::CopyPath));
+        if self.source.is_none() && file.status != 'D' {
+            offers.push(("Open File".into(), Offer::Open));
+        }
+        let notes = &self.review.notes;
+        offers.extend(notes.iter().enumerate().map(|(at, note)| {
+            let body: String = note.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(48).collect();
+            (format!("{}   {body}", note.title.rsplit('/').next().unwrap_or(&note.title)), Offer::Note(at))
+        }));
+        if !notes.is_empty() {
+            offers.push((if notes.len() == 1 { "Delete Note" } else { "Delete All Notes" }.into(), Offer::DeleteNotes));
+        }
+        match self.review.removed.len() {
+            0 => {}
+            1 => offers.push(("Bring Back the Note".into(), Offer::BringBack)),
+            count => offers.push((format!("Bring Back {count} Notes"), Offer::BringBack)),
+        }
+        offers
+    }
+
+    pub fn take_offer(&mut self, view: View, offer: Offer) -> Outcome {
+        match offer {
+            Offer::Copy => return self.activate(view, Action::Copy),
+            Offer::CopyPath => {
+                let path = self.file.as_ref().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));
+                if path.is_some_and(|path| view.set_pasteboard_text(&path).is_ok()) {
+                    self.told(view, "Copied");
+                }
+            }
+            Offer::Open => {
+                if let Some(file) = &self.file {
+                    return Outcome::File(file.path.clone(), self.line_in_file());
+                }
+            }
+            Offer::Note(at) => {
+                // It may be about another file than the one in view.
+                let Some(note) = self.review.notes.get(at) else { return Outcome::Stay };
+                let place = note.place.clone();
+                self.wanted = Some(at);
+                if self.place().as_ref() == Some(&place) {
+                    (self.wanted, self.resume) = (None, Some(note.start.saturating_sub(ABOVE)));
+                    self.display = rows::Display::default();
+                } else if place.from == From::of(self.source.as_ref()) {
+                    self.read(view, Want::File(place.path, Some(place.staged)), false);
+                } else if place.from == From::Working {
+                    self.show(view, Some(Shown::File(place.path)), "");
+                }
+            }
+            Offer::DeleteNotes => self.review.clear(),
+            Offer::BringBack => self.review.bring_back(),
+        }
+        view.request_frame();
+        Outcome::Stay
+    }
+
+    /// The line of the file the user is at, as it is on disk.
+    fn line_in_file(&self) -> usize {
+        let Some(diff) = &self.diff else { return 1 };
+        let at = self.selected.unwrap_or_else(|| self.top_line());
+        diff.lines.iter().skip(at).find_map(|line| line.new).unwrap_or(1).max(1) as usize
+    }
+
+    fn told(&mut self, view: View, what: &'static str) {
+        self.say(what);
+        view.waker().wake_after(NOTICE + Duration::from_millis(2));
+    }
+
     fn activate(&mut self, view: View, action: Action) -> Outcome {
         use Action::*;
-        if self.busy() && action != Close {
-            return Outcome::Stay;
-        }
         self.pressed = None;
-        self.hovering = None;
-        self.notice = None;
-        if !matches!(action, Find | AllFiles | NextMatch | PrevMatch) {
-            self.find.typing = false;
-        }
-        if matches!(
-            action,
-            History
-                | Search
-                | Clear
-                | Files
-                | Scope(_)
-                | Refresh
-                | File(_)
-                | Stage
-                | Comment
-                | CommentAt(_)
-                | Notes
-                | Edit(_)
-                | Ask
-                | Line(_)
-                | Extend(_)
-                | Previous
-                | Next
-        ) {
-            self.find.close()
-        }
         match action {
-            Commit | Push if self.modal == Modal::None && !self.call.historical() => self.start_publication(view, action == Push),
-            Proceed if self.modal == Modal::Publish => self.send_publication(view, true),
-            Recheck if self.modal == Modal::Publish => self.send_publication(view, false),
-            Cancel if self.modal == Modal::Publish => self.cancel_publication(view),
-            Close => return Outcome::Close,
-            Files => {
-                self.detail = false;
-                self.searching = false;
-                self.modal = Modal::None;
-            }
-            OpenFile => {
-                if let Some(d) = &self.diff
-                    && !self.call.historical()
-                    && d.patch.file.status != 'D'
-                {
-                    let at = self
-                        .selected
-                        .or_else(|| d.hunks.first().copied())
-                        .unwrap_or(0);
-                    let line = d.lines.iter().skip(at).find_map(|l| l.new).unwrap_or(1);
-                    return Outcome::File(d.patch.file.path.clone(), line.max(1) as usize);
-                }
-            }
-            History => self.open_history(view),
-            Current => self.change_source(view, None),
-            Branches | Commits => {
-                self.history.branches = action == Branches;
-                self.history.clear_query();
-            }
-            Revision(i) => self.change_source(view, Some(i)),
-            HistoryFilter => self.history.query.select_all(),
-            ClearHistory => self.history.clear_query(),
-            Refresh => self.refresh(view),
             Find => self.start_find(view),
-            AllFiles => {
-                self.find.all = !self.find.all || self.diff.is_none();
-                self.find.typing = true;
-                self.scan(view);
-            }
-            NextMatch | PrevMatch => self.step_hit(action == PrevMatch),
             EndFind => self.find.close(),
-            Search => {
-                self.detail = false;
-                self.searching = true;
-                self.filter.select_all();
-            }
-            Clear => {
-                self.filter = TextField::new(String::new(), false);
-                self.searching = true;
-                self.filter_changed(view)
-            }
-            File(at) => self.choose(view, at, true),
-            Scope(which) => {
-                if self.scope != which {
-                    self.scope = which;
-                    self.filter_changed(view)
-                }
-            }
-            Line(i) if self.span() == Some((i, i)) => {
-                self.selected = None;
-                self.anchor = None;
-            }
+            NextMatch | PrevMatch => self.step_hit(action == PrevMatch),
+            Split | Unified => self.split = action == Split,
+            Previous | Next => self.step(view, action == Previous),
+            Line(i) if self.span() == Some((i, i)) => (self.selected, self.anchor) = (None, None),
             Line(i) => self.select(i, false),
             Extend(i) => self.select(i, true),
-            Comment => self.edit(None),
-            CommentAt(i) => {
+            Add(i) => {
                 self.select(i, false);
-                self.edit(None)
+                self.write(None);
             }
-            Notes => {
-                self.modal = Modal::Notes;
-                self.searching = false;
-            }
-            Save if self.modal == Modal::Edit => self.save_note(),
-            Edit(i) | InlineNote(i) => self.edit(Some(i)),
-            Split | Unified => self.side_by_side = action == Split,
-            Remove(i) if self.modal == Modal::Notes => self.remove_note(i),
-            Undo => self.undo_remove(),
-            Previous | Next => {
-                if let Some(d) = &self.diff
-                    && !d.hunks.is_empty()
-                {
-                    let here = self.top_line();
-                    let index = self.selected.unwrap_or(here);
-                    let h = if action == Next {
-                        d.hunks
-                            .iter()
-                            .copied()
-                            .find(|&i| i > index)
-                            .unwrap_or(d.hunks[0])
-                    } else {
-                        d.hunks
-                            .iter()
-                            .copied()
-                            .rev()
-                            .find(|&i| i < index)
-                            .unwrap_or(*d.hunks.last().unwrap())
-                    };
-                    self.scroll = self.row_for_line(h) as f64;
-                    self.select(h, false);
-                    self.searching = false;
+            Comment => self.write(None),
+            Note(at) => self.write(Some(at)),
+            Remove(at) => self.review.remove(at),
+            Save => self.save_note(),
+            Cancel => self.leave_note(),
+            Delete => {
+                if let Some(at) = self.review.editor.take().and_then(|editor| editor.index) {
+                    self.review.remove(at);
                 }
             }
+            Quote | Send => {
+                let words = if action == Send { self.noted() } else { self.quoted() };
+                match words {
+                    Ok(words) => return Outcome::Ask(words, action == Send),
+                    Err(reason) => self.told(view, reason),
+                }
+            }
+            Back if self.find.open => self.find.close(),
+            Back if self.selected.is_some() => (self.selected, self.anchor) = (None, None),
+            Back => return Outcome::Close,
             Copy => {
-                if let Some(d) = &self.diff {
-                    let text = if self.selected.is_some() {
-                        self.quote().ok()
-                    } else {
-                        Some(d.patch.text.clone())
-                    };
-                    self.notice = Some(
-                        if text
-                            .as_deref()
-                            .is_some_and(|s| view.set_pasteboard_text(s).is_ok())
-                        {
-                            if self.selected.is_some() {
-                                "Selection copied"
-                            } else {
-                                "Patch copied"
-                            }
-                        } else {
-                            "Could not copy"
-                        }
-                        .into(),
-                    );
-                }
+                let Some(diff) = &self.diff else { return Outcome::Stay };
+                let text = self.span().map_or_else(|| diff.patch.text.clone(), |(first, last)| diff.plain(first, last));
+                let done = view.set_pasteboard_text(&text).is_ok();
+                self.told(view, if done { "Copied" } else { "Could not copy" });
             }
-            Stage if self.diff.is_some() && !self.call.historical() => {
-                self.modal = Modal::Confirm;
-                self.searching = false;
-            }
-            Cancel if self.modal == Modal::Edit => self.end_edit(),
-            Cancel if self.modal == Modal::History => {
-                self.modal = Modal::None;
-                self.history.pending = None;
-            }
-            Cancel => self.modal = Modal::None,
-            Confirm if self.modal == Modal::Confirm && !self.call.historical() => {
-                self.modal = Modal::None;
-                if let (Some(d), Some(list)) = (&self.diff, &self.list) {
-                    self.request(
-                        view,
-                        self.call
-                            .select(list, &d.patch.file)
-                            .confirm(d.patch.digest),
-                    );
-                }
-            }
-            Ask => match self.words() {
-                Ok(words) => {
-                    self.searching = false;
-                    self.modal = Modal::None;
-                    return Outcome::Ask(words);
-                }
-                Err(e) => self.notice = Some(e.to_string()),
-            },
-            _ => {}
+            More | Body => {}
         }
         Outcome::Stay
     }
+}
+
+/// Reads the list, if it is not known, and the diff of the file that is
+/// wanted from it. A list that moved meanwhile is read once more.
+fn load(connection: &Connection, call: Call, known: Option<Arc<List>>, want: &Want) -> Result<Page, &'static str> {
+    let ask = |call| {
+        if connection.stale() || connection.retired() {
+            return Err(LOST);
+        }
+        review::run(connection.stream(false).map_err(|_| LOST)?, connection.remote(), call)
+    };
+    let mut known = known;
+    for _ in 0..TRIES {
+        let (list, fresh) = match known.take() {
+            Some(list) => (list, false),
+            None => match ask(call)? {
+                Answer::Files(list) => (Arc::new(list), true),
+                _ => return Err(LOST),
+            },
+        };
+        let file = match want {
+            Want::First => list.files.first(),
+            Want::File(path, staged) => {
+                let named = || list.files.iter().filter(|file| file.path == *path);
+                named().find(|file| Some(file.staged) == *staged).or_else(|| named().next())
+            }
+        };
+        let Some(file) = file.cloned() else {
+            if fresh {
+                return Ok(Page { list, shown: None });
+            }
+            continue;
+        };
+        match ask(call.select(&list, &file)) {
+            Ok(Answer::Preview(patch)) => return Ok(Page { list, shown: Some((file, Diff::read(patch))) }),
+            Ok(_) => return Err(LOST),
+            Err(review::STALE) => {}
+            Err(reason) => return Ok(Page { list, shown: Some((file, Err(reason))) }),
+        }
+    }
+    Err(review::STALE)
 }

@@ -236,17 +236,24 @@ impl Viewer {
         let Some(bar) = &mut self.bar else { return };
         if bar.panel_fits() {
             let open = bar.panel().is_none();
-            bar.panel_open = Some(open);
-            if !self.control {
-                native::remember(PANEL_HIDDEN, !open);
-                native::remember(PANEL_OPEN, open);
-            }
+            self.decide_panel(open);
         } else {
             let shown = bar.panel_over().is_some();
             bar.peek_panel(!shown);
         }
         self.place();
         view.request_frame();
+    }
+
+    /// The user wants the panel, or not. From then on no rule decides it.
+    pub(super) fn decide_panel(&mut self, open: bool) {
+        if let Some(bar) = &mut self.bar
+            && bar.panel_open.replace(open) != Some(open)
+            && !self.control
+        {
+            native::remember(PANEL_HIDDEN, !open);
+            native::remember(PANEL_OPEN, open);
+        }
     }
 
     /// What the line above the list's foot says in full: an update, or what

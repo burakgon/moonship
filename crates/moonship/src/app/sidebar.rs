@@ -2461,6 +2461,12 @@ mod tests {
         bar.pill = None;
         bar.lay_out((1280, 800), 1.0);
         assert_eq!(place(&bar, "button panel").unwrap().width, plain.width);
+        // Where it would cost a tab it tells nothing.
+        let mut bar = window(&[1, 2], (389, 700));
+        bar.pill = Some(Pill::Lines(42, 7));
+        bar.lay_out((389, 700), 1.0);
+        assert!(place(&bar, "tab 1").is_some() && place(&bar, "tab 2").is_some(), "{}", bar.describe());
+        assert!(bar.describe().contains("\nbutton panel ") && !bar.describe().contains("+42"), "{}", bar.describe());
     }
 
     #[test]

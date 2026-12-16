@@ -169,7 +169,7 @@ impl Draft<'_> {
     }
 
     fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
-        let _ = writeln!(self.words, "ship-{what} {rect} {words}");
+        let _ = writeln!(self.words, "{what} {rect} {words}");
     }
 
     fn over(&self, action: Action) -> bool {
@@ -202,7 +202,7 @@ impl Draft<'_> {
         let (end, counts) = self.lines(text, Style::Total, lines);
         let x = row.x + self.px(SIDE);
         self.p.text(Rect { x, width: end - x, ..text }, title, Style::Total, Align::Start, self.theme.chrome.secondary);
-        self.say(format_args!("{what}"), row, format!("{title} {counts}").trim_end());
+        self.say(format_args!("ship {what}"), row, format!("{title} {counts}").trim_end());
     }
 
     /// The face of a button, and the ink on it.
@@ -242,7 +242,8 @@ impl Shipping {
         let _ = writeln!(d.words, "ship panel {area}");
         let Some(work) = self.work() else { return scene };
         let Some(state) = &work.state else {
-            let words = d.away.clone().or_else(|| work.unread.clone()).unwrap_or_else(|| "Reading changes…".into());
+            let late = || work.late(std::time::Instant::now()).then(|| "Reading changes…".into());
+            let words = d.away.clone().or_else(|| work.unread.clone()).or_else(late).unwrap_or_default();
             middle(&mut d, area, &words);
             return scene;
         };
@@ -272,7 +273,7 @@ impl Shipping {
             if list.height > d.px(40.) {
                 let rest = Rect { height: list.height - d.px(80.).min(list.height / 3), ..list };
                 d.p.text(rest, "No changes", Style::Quiet, Align::Center, theme.chrome.tertiary);
-                d.say(format_args!("empty"), rest, "No changes");
+                d.say(format_args!("ship empty"), rest, "No changes");
             }
             return scene;
         }
@@ -305,14 +306,12 @@ impl Shipping {
         if let Some(own) = commits {
             let heading = Rect { y, height: head, ..area };
             if seen(y, head) {
-                if d.over(Action::Own) || look.front == Some(Shown::Compared(own.key)) {
+                if d.over(Action::Own) || look.front == Some(Shown::Branch(own.key)) {
                     let lit = Rect { y: y + d.px(10.), height: d.px(30.), ..area };
                     let color = if d.over(Action::Own) { theme.chrome.hover } else { theme.chrome.focus };
                     d.p.fill(lit, 8., color);
                 }
-                let count = if own.more { format!("{}+ commits", own.list.len()) } else { commits_of(own.list.len()) };
-                let title = state.from().map_or_else(|| count.clone(), |base| format!("{count} since {}", visible(base)));
-                d.heading("commits", heading, &title, Some(own.lines));
+                d.heading("commits", heading, &visible(&state.since(own)), Some(own.lines));
                 d.hit(Action::Own, heading);
             }
             y += head;
@@ -340,10 +339,6 @@ impl Shipping {
     }
 }
 
-fn commits_of(count: usize) -> String {
-    if count == 1 { "1 commit".into() } else { format!("{count} commits") }
-}
-
 /// The one thing there is to say, where everything else would be.
 fn middle(d: &mut Draft<'_>, area: Rect, words: &str) {
     if words.is_empty() {
@@ -358,7 +353,7 @@ fn middle(d: &mut Draft<'_>, area: Rect, words: &str) {
         d.p.text(Rect { y, height: line, ..area }, words[range].trim_end(), Style::Quiet, Align::Center, d.theme.chrome.tertiary);
         y += line;
     }
-    d.say(format_args!("empty"), rect, words);
+    d.say(format_args!("ship empty"), rect, words);
 }
 
 fn branch(d: &mut Draft<'_>, row: Rect, state: &State) -> i32 {
@@ -382,7 +377,7 @@ fn branch(d: &mut Draft<'_>, row: Rect, state: &State) -> i32 {
         d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..text }, from, Style::Branch, Align::Start, c.tertiary);
     }
     let words = from.map_or_else(|| name.clone(), |from| format!("{name} {from}"));
-    d.say(format_args!("branch"), row, &words);
+    d.say(format_args!("ship branch"), row, &words);
     row.y + row.height
 }
 
@@ -425,7 +420,7 @@ fn pulled(d: &mut Draft<'_>, row: Rect, pull: &super::Pull, step: u8) {
             }
         }
     }
-    d.say(format_args!("pull"), row, &format!("{number} {word}{}", checks.map(|checks| format!(" | {checks}")).unwrap_or_default()));
+    d.say(format_args!("ship pull"), row, &format!("{number} {word}{}", checks.map(|checks| format!(" | {checks}")).unwrap_or_default()));
     d.hit(Action::Pull, row);
 }
 
@@ -442,7 +437,7 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
     if let Some(words) = busy {
         let ink = d.face(rect, 10., 0xff);
         turning(d, rect, words, step, ink);
-        d.say(format_args!("busy"), rect, words);
+        d.say(format_args!("ship busy"), rect, words);
         y += rect.height;
     } else if let Some(next) = state.next {
         let label = state.says(next);
@@ -450,7 +445,7 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
         if d.away.is_some() || work.plan.is_some() {
             d.p.fill(rect, 10., tint(c.label, 0x12));
             d.p.text(rect, &label, Style::Heading, Align::Center, if d.away.is_some() { c.tertiary } else { c.secondary });
-            d.say(format_args!("off"), rect, &label);
+            d.say(format_args!("ship off"), rect, &label);
         } else {
             let more = Rect { x: rect.x + rect.width - d.px(CARET), width: d.px(CARET), ..rect };
             let ink = d.face(rect, 10., if d.over(Action::Next) { 0xdd } else { 0xff });
@@ -460,8 +455,8 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
             }
             d.p.fill(Rect { width: d.px(0.5).max(1), ..more }, 0., tint(ink, 0x2e));
             d.p.sized(more, Icon::Down, 14., ink);
-            d.say(format_args!("next"), rect, &label);
-            d.say(format_args!("more"), more, "Other steps");
+            d.say(format_args!("ship next"), rect, &label);
+            d.say(format_args!("ship more"), more, "Other steps");
             d.hit(Action::Next, rect);
             d.hit(Action::More, more);
         }
@@ -471,18 +466,18 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
     if let Some(away) = d.away.clone() {
         let top = y;
         y = d.sentence(area, y, &away, c.label);
-        d.say(format_args!("away"), Rect { y: top, height: y - top, ..area }, &away);
+        d.say(format_args!("ship away"), Rect { y: top, height: y - top, ..area }, &away);
     } else if let Some(plan) = work.plan.as_ref().filter(|_| busy.is_none()) {
         let words = format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target));
         let top = y;
         y = d.sentence(area, y, &words, c.secondary);
-        d.say(format_args!("hooks"), Rect { y: top, height: y - top, ..area }, &words);
+        d.say(format_args!("ship hooks"), Rect { y: top, height: y - top, ..area }, &words);
         let buttons = Rect { y: y + d.px(8.), ..rect };
         y = pair(d, buttons, "Push", None, Action::Push, true);
     } else if let Some(reason) = trouble.or(work.unread.as_deref()).or(Some(state.reason.as_str())).filter(|reason| !reason.is_empty() && busy.is_none()) {
         let top = y;
         y = d.sentence(area, y, reason, if trouble.is_some() { d.theme.status_label("error") } else { c.secondary });
-        d.say(format_args!("reason"), Rect { y: top, height: y - top, ..area }, reason);
+        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, reason);
     }
     y
 }
@@ -504,7 +499,7 @@ fn pair(d: &mut Draft<'_>, row: Rect, label: &str, key: Option<&str>, action: Ac
     let lit = if d.over(Action::Cancel) { 0x20 } else { 0x12 };
     d.p.fill(cancel, 9., tint(c.label, lit));
     d.p.text(cancel, "Cancel", Style::Tab, Align::Center, c.label);
-    d.say(format_args!("cancel"), cancel, "Cancel");
+    d.say(format_args!("ship cancel"), cancel, "Cancel");
     d.hit(Action::Cancel, cancel);
     let x = cancel.x + cancel.width + d.px(8.);
     let main = Rect { x, width: row.x + row.width - x, height, ..row };
@@ -523,7 +518,7 @@ fn pair(d: &mut Draft<'_>, row: Rect, label: &str, key: Option<&str>, action: Ac
         let mixed = if ready { mix(ink, c.label) } else { ink };
         d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..main }, key, Style::Title, Align::Start, mixed);
     }
-    d.say(format_args!("{}", if action == Action::Push { "push" } else { "commit-now" }), main, &format!("{label}{}", if ready { "" } else { " off" }));
+    d.say(format_args!("ship {}", if action == Action::Push { "push" } else { "commit" }), main, &format!("{label}{}", if ready { "" } else { " off" }));
     if ready {
         d.hit(action, main);
     }
@@ -556,7 +551,7 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     let committing = work.doing() == Some(Doing::Commit);
     let caret = form.text.draw_focused(&mut d.p, field, d.theme, "Message", keys && !committing);
     let text = &form.text.field;
-    d.say(format_args!("message"), field, &format!("{} text {}", text.describe().trim(), visible(&text.value.replace('\n', "⏎"))));
+    d.say(format_args!("ship message"), field, &format!("{} text {}", text.describe().trim(), visible(&text.value.replace('\n', "⏎"))));
     if !committing {
         d.hit(Action::Message, field);
     }
@@ -565,7 +560,7 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         let main = Rect { height: d.px(SMALL), ..row };
         let ink = d.face(main, 9., 0xff);
         turning(d, main, "Committing…", step, ink);
-        d.say(format_args!("busy"), main, "Committing…");
+        d.say(format_args!("ship busy"), main, "Committing…");
         main.y + main.height
     } else {
         let count = form.count(&state.files);
@@ -589,7 +584,7 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         let top = y;
         y = d.sentence(area, y, words, ink);
         let what = if away.is_some() { "away" } else if form.problem.is_some() { "reason" } else { "hint" };
-        d.say(format_args!("{what}"), Rect { y: top, height: y - top, ..area }, words);
+        d.say(format_args!("ship {what}"), Rect { y: top, height: y - top, ..area }, words);
     }
     (y, (keys && !committing).then_some(caret))
 }
@@ -648,17 +643,17 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
         d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
     }
     let from = if file.from.is_empty() { String::new() } else { format!(" from {}", visible(&file.from)) };
-    d.say(format_args!("file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
+    d.say(format_args!("ship-file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
     d.hit(Action::File(at), row);
     if let Some((chosen, rect)) = mark {
-        d.say(format_args!("box {at}"), rect, if chosen { "on" } else { "off" });
+        d.say(format_args!("ship-box {at}"), rect, if chosen { "on" } else { "off" });
         d.hit(Action::Turn(at), rect);
     }
 }
 
 fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize, look: &Look) {
     let c = d.theme.chrome;
-    let shown = look.front == Some(Shown::Compared(commit.key));
+    let shown = look.front == Some(Shown::Commit(commit.key));
     if shown || d.over(Action::Single(at)) {
         d.p.fill(row, 8., if shown { c.focus } else { c.hover });
     }
@@ -670,7 +665,7 @@ fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize
     let x = row.x + d.px(30.);
     let subject = visible(&commit.subject);
     d.p.text(Rect { x, width: end - d.px(8.) - x, ..row }, &subject, Style::Entry, Align::Start, c.label);
-    d.say(format_args!("commit {at}"), row, &format!("{subject} | {when}{}", if shown { " front" } else { "" }));
+    d.say(format_args!("ship-commit {at}"), row, &format!("{subject} | {when}{}", if shown { " front" } else { "" }));
     d.hit(Action::Single(at), row);
 }
 

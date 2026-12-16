@@ -107,7 +107,7 @@ impl Viewer {
                 }
             }
             REVIEW if !target.directory => {
-                self.open_change(view, &target.path);
+                self.open_change(view, crate::app::changes::Shown::File(target.path), "");
             }
             REVEAL if !self.connection.remote() && full.is_absolute() && !self.control => {
                 let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {

@@ -28,6 +28,14 @@ impl Viewer {
             .collect()
     }
 
+    /// What the one Agent that words would go to is called.
+    pub(super) fn agent_here(&self) -> Option<String> {
+        let bar = self.bar.as_ref()?;
+        let &[(id, _)] = self.agents_beside(bar.focus()?).as_slice() else { return None };
+        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::named(&facts.app));
+        Some(known.map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned()))
+    }
+
     /// Gives words to the Agent of this workspace, or asks which: one of
     /// several, or a new one where none runs.
     pub(super) fn ask_agent(&mut self, view: View, id: u32, words: Words) {

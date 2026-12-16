@@ -307,9 +307,9 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
         escape_to_the_file(&mut app, tool);
     }
     app.ask("review-changes");
-    until(|| app.scene().contains("change refresh "));
+    see(&mut app, "\nchanges ");
     app.ask("command 14");
-    assert!(app.scene().contains("change refresh "), "{}", app.scene());
+    assert!(app.scene().contains("\nchanges "), "{}", app.scene());
     app.ask("command 7"); // Close
     app.click("tab 1");
     for (n, tool) in ["settings", "computers", "go-to-terminal", "command 81"].iter().enumerate() {
@@ -350,25 +350,18 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     until(|| app.scene().contains("file next "));
     send_key(&mut app, 0x35, 0);
     app.ask("review-changes");
-    // The keyboard starts in the list: the last file has one line.
-    until(|| app.scene().contains("change-file 1 ") && app.scene().contains("change-line 9 "));
+    until(|| app.scene().contains("change-line 2 "));
     app.ask("command 18");
-    until(|| app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 9 "));
+    until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 2 "));
     app.ask("command 15");
-    until(|| app.scene().contains("change-line 9 "));
-    app.click("change-file 0");
-    until(|| app.scene().contains("change-line 1 "));
-    app.ask("command 18");
-    until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 1 "));
-    app.ask("command 15");
-    until(|| app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 300 "));
+    until(|| app.scene().contains("change-line 2 ") && !app.scene().contains("change-line 300 "));
     app.ask("command 17"); // Page Down
-    until(|| !app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 300 "));
+    until(|| !app.scene().contains("change-line 2 ") && !app.scene().contains("change-line 300 "));
     app.ask("command 16"); // Page Up
-    until(|| app.scene().contains("change-line 1 "));
+    until(|| app.scene().contains("change-line 2 "));
     app.ask("command 43");
     app.ask("commit line300");
-    until(|| app.scene().contains("change-line 300 "));
+    until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 2 "));
     assert_eq!(host.ok(&["read", "1"]).trim(), "shell-draft");
 }
 
@@ -380,7 +373,7 @@ fn quit_ends_the_window_from_a_review() {
     app.click("file save");
     until(|| app.scene().contains("files-lines 1 1 1 false"));
     app.ask("review-changes");
-    until(|| app.scene().contains("change refresh "));
+    see(&mut app, "\nchanges ");
     writeln!(app.child.stdin.as_mut().unwrap(), "command 23").unwrap();
     until(|| app.child.try_wait().unwrap().is_some());
 }
@@ -449,7 +442,7 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     for width in [1280, 820] {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
-        until(|| app.scene().contains("change-file "));
+        see(&mut app, " 1 of 2\n");
         if width == 1280 {
             let alone = panel_buttons(&host, &mut app);
             assert_ne!(alone[0], alone[1]);
@@ -462,24 +455,23 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
             app.ask(tool);
             if tool != "command 26" {
                 let scene = app.scene();
-                assert!(!scene.contains("change refresh ") && scene.contains("behind Changes "), "{tool}: {scene}");
+                assert!(!scene.contains("\nchanges ") && scene.contains("behind Changes "), "{tool}: {scene}");
                 send_key(&mut app, 0x35, 0);
             }
             // It has nothing to read again.
             let scene = app.scene();
-            assert!(scene.contains("change refresh ") && scene.contains("change-file "), "{tool}: {scene}");
+            assert!(scene.contains("\nchanges ") && scene.contains("change-line 2 "), "{tool}: {scene}");
         }
         app.ask("command 7"); // Close
         assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());
     }
     // Left for another tab, it reads its files again when it is back.
     app.ask("review-changes");
-    until(|| app.scene().contains("change-file "));
-    let before = app.scene().matches("change-file ").count();
+    see(&mut app, " 1 of 2\n");
     app.click("file-tab notes.txt");
     std::fs::write(host.0.join("Orbit/third.txt"), "New\n").unwrap();
     app.click("review-tab changes");
-    until(|| app.scene().matches("change-file ").count() == before + 1);
+    see(&mut app, " 1 of 3\n");
     app.ask("command 7");
     continue_editing(&host, &mut app);
 }

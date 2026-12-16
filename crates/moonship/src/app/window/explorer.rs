@@ -65,6 +65,8 @@ pub(super) struct Explorer {
     offset: f64,
     hover: Option<Action>,
     pressed: Option<Action>,
+    /// How often the workspace was looked at when the letters were read.
+    looks: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,6 +224,13 @@ impl Explorer {
         {
             self.pending = None;
             self.error = Some(Issue::Busy);
+        }
+    }
+
+    /// The panel looked at the workspace again, `looks` times by now.
+    pub(super) fn follow(&mut self, view: View, computer: &Connection, folder: &str, looks: u64) {
+        if std::mem::replace(&mut self.looks, looks) != looks && self.pending.is_none() {
+            self.refresh_changes(view, computer, folder);
         }
     }
 

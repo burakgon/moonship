@@ -75,7 +75,7 @@ impl Ship {
         let mut app = App::start(&host, &["app", "--control"]);
         app.ask("resize 1280 800");
         app.ask("focus in");
-        see(&mut app, "\nship-branch ");
+        see(&mut app, "\nship branch ");
         Self { app, host, folder }
     }
 
@@ -111,7 +111,9 @@ impl Ship {
 
     /// What the panel says of itself, a line each.
     fn panel(&mut self) -> Vec<String> {
-        self.app.scene().lines().filter_map(|line| line.strip_prefix("ship-")).map(|line| {
+        let scene = self.app.scene();
+        let lines = scene.lines().filter(|line| !line.starts_with("ship panel "));
+        lines.filter_map(|line| line.strip_prefix("ship-").or(line.strip_prefix("ship "))).map(|line| {
             let words: Vec<_> = line.split(' ').collect();
             let at = words.windows(4).position(|four| four.iter().all(|word| word.parse::<i32>().is_ok())).unwrap();
             // A row's number is a number too.
@@ -166,7 +168,7 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     assert_eq!(ship.panel(), ["branch topic from main", "next Push 1 commit", "more Other steps", "commits 1 commit since main +3 −1", "commit 0 Draw three | now"]);
     // Another branch is another answer, told by the computer itself.
     ship.git(&["switch", "-q", "main"]);
-    ship.see("\nship-empty ");
+    ship.see("\nship empty ");
     assert_eq!(ship.panel(), ["branch main", "empty No changes"]);
 }
 
@@ -251,7 +253,7 @@ fn a_workspace_without_git_says_so_and_each_keeps_its_own() {
 #[test]
 fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     let mut ship = Ship::at_github("OPEN PENDING");
-    ship.see("\nship-pull ");
+    ship.see("\nship pull ");
     let asked = ship.asked();
     ship.app.ask("command 67");
     let scene = ship.app.scene();
@@ -269,7 +271,7 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     ship.app.click("button files");
     assert!(!ship.app.scene().contains("\nship"));
     ship.app.ask("command 67");
-    assert!(ship.app.scene().contains("\nship-branch "));
+    assert!(ship.app.scene().contains("\nship branch "));
 }
 
 #[test]
@@ -331,12 +333,12 @@ fn a_commit_takes_the_chosen_files_and_the_next_step_is_there_at_once() {
         }
     });
     ship.see(" Commit 3 files…\n");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     let panel = ship.panel();
     assert!(panel.contains(&"message  text".to_owned()) && panel.contains(&"files 3 of 3 files +2 −2".to_owned()), "{panel:?}");
     assert_eq!(panel.iter().filter(|line| line.starts_with("box ") && line.ends_with(" on")).count(), 3);
     // Nothing to say about it yet.
-    assert!(panel.contains(&"commit-now Commit 3 files off".to_owned()), "{panel:?}");
+    assert!(panel.contains(&"commit Commit 3 files off".to_owned()), "{panel:?}");
     ship.app.ask("commit Draw twice");
     for _ in 0..2 {
         ship.app.ask("key down 24 0 0d 0d 0d");
@@ -345,7 +347,7 @@ fn a_commit_takes_the_chosen_files_and_the_next_step_is_there_at_once() {
     ship.app.click("ship-box 1");
     assert!(ship.panel().contains(&"files 2 of 3 files +1 −2".to_owned()), "{:?}", ship.panel());
     ship.app.ask(RETURN);
-    ship.see("\nship-next ");
+    ship.see("\nship next ");
     // What the button says now was read before the form went away.
     let panel = ship.panel();
     assert!(panel.contains(&"next Commit 1 file…".to_owned()) && panel.contains(&"file 0 A notes.txt +1".to_owned()), "{panel:?}");
@@ -353,7 +355,7 @@ fn a_commit_takes_the_chosen_files_and_the_next_step_is_there_at_once() {
     assert_eq!(ship.git(&["log", "-1", "--format=%an|%B"]), "Alex|Draw twice\n\nBoth files of it.");
     assert_eq!(ship.git(&["show", "--format=", "--name-only", "HEAD"]), "README.md\nsrc/draw.rs");
     assert!(ship.host.ok(&["read", "1"]).lines().all(|line| !line.contains("Draw twice")), "the shell got the message");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     ship.app.ask("commit Notes");
     ship.app.ask(RETURN);
     ship.see(" Push 2 commits\n");
@@ -366,8 +368,8 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
         std::fs::create_dir(host.0.join("Plain")).unwrap();
         shell_in(host, &host.0.join("Plain"));
     });
-    ship.see("\nship-next ");
-    ship.app.click("ship-next");
+    ship.see("\nship next ");
+    ship.app.click("ship next");
     ship.app.ask("commit Half a thought");
     assert_eq!(ship.message(), "Half a thought");
     ship.app.ask(ESCAPE);
@@ -377,7 +379,7 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.click("workspace local.Plain");
     ship.see(" no Git repository.\n");
     ship.app.click("workspace local.Orbit");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     assert_eq!(ship.message(), "Half a thought");
     ship.app.ask("commit , finished");
     assert_eq!(ship.message(), "Half a thought, finished");
@@ -386,7 +388,7 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.ask("commit again");
     until(|| ship.host.ok(&["read", "1"]).contains("to-the-shellagain"));
     assert_eq!(ship.message(), "Half a thought, finished");
-    ship.app.click("ship-message");
+    ship.app.click("ship message");
     ship.app.ask("select-all");
     assert_eq!(ship.app.ask("copy").trim_end(), "ok Half a thought, finished");
     // Characters a Turkish keyboard has behind Option.
@@ -413,12 +415,12 @@ fn the_first_commit_of_a_workspace_goes_by_its_name_and_only_what_is_staged_is_c
     std::fs::write(folder.join("src/draw.rs"), "three\n").unwrap();
     ship.host.ok(&["write", "2", "/bin/sleep 0.1\r"]);
     ship.see(" Commit 2 files…\n");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     ship.see(" text Draw faster\n");
     assert_eq!(ship.message(), "selected@0-11 Draw faster");
     let panel = ship.panel();
     assert!(panel.contains(&"box 0 off".to_owned()) && panel.contains(&"box 1 on".to_owned()), "{panel:?}");
-    assert!(panel.contains(&"commit-now Commit 1 file".to_owned()), "{panel:?}");
+    assert!(panel.contains(&"commit Commit 1 file".to_owned()), "{panel:?}");
     // Typing takes the place of the proposal.
     ship.app.ask("commit Draw much faster");
     assert_eq!(ship.message(), "Draw much faster");
@@ -434,8 +436,8 @@ fn a_commit_goes_through_while_an_agent_stages_and_a_hook_that_refuses_keeps_the
         std::fs::write(folder.join("README.md"), "two\n").unwrap();
         std::fs::write(folder.join("src/draw.rs"), "two\n").unwrap();
     });
-    ship.see("\nship-next ");
-    ship.app.click("ship-next");
+    ship.see("\nship next ");
+    ship.app.click("ship next");
     ship.app.ask("commit Both");
     // The key of the form is for another index now.
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -448,11 +450,11 @@ fn a_commit_goes_through_while_an_agent_stages_and_a_hook_that_refuses_keeps_the
     ship.write("README.md", "three\n");
     ship.stir();
     ship.see(" Commit 1 file…\n");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     ship.see(" Runs this repository’s hooks\n");
     ship.app.ask("commit Refused");
     ship.app.ask(RETURN);
-    ship.see("\nship-reason ");
+    ship.see("\nship reason ");
     let panel = ship.panel();
     assert!(panel.iter().any(|line| line.starts_with("reason Git did not confirm a commit.")), "{panel:?}");
     assert_eq!(ship.message(), "Refused");
@@ -469,26 +471,26 @@ fn a_push_is_made_with_one_press_and_one_refused_says_why() {
         git_in(folder, &host.0, &["commit", "-qam", "Mine"]);
     });
     ship.see(" Push 1 commit\n");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     let head = ship.git(&["rev-parse", "HEAD"]);
     until(|| std::fs::read_to_string(ship.host.0.join("server.git/refs/heads/topic")).is_ok_and(|tip| tip.trim() == head));
     ship.see(" Open the pull request on your Git server in a browser.\n");
-    assert!(!ship.app.scene().contains("\nship-next "), "{}", ship.app.scene());
+    assert!(!ship.app.scene().contains("\nship next "), "{}", ship.app.scene());
     // The server does not take the next one.
     install_in(&ship.host, "server.git/hooks/pre-receive", "#!/bin/sh\nsleep 0.3\nexit 1\n");
     ship.write("README.md", "three\n");
     ship.git(&["commit", "-qam", "Theirs"]);
     ship.stir();
     ship.see(" Push 1 commit\n");
-    ship.app.click("ship-next");
+    ship.app.click("ship next");
     // Its hook runs on this computer, so it is told before.
-    ship.see("\nship-hooks ");
-    ship.app.click("ship-cancel");
+    ship.see("\nship hooks ");
+    ship.app.click("ship cancel");
     ship.see(" Push 1 commit\n");
-    ship.app.click("ship-next");
-    ship.see("\nship-hooks ");
-    ship.app.click("ship-push");
-    ship.see("\nship-busy ");
+    ship.app.click("ship next");
+    ship.see("\nship hooks ");
+    ship.app.click("ship push");
+    ship.see("\nship busy ");
     assert!(ship.panel().contains(&"busy Pushing…".to_owned()), "{:?}", ship.panel());
     ship.see(" Check push access, hooks and passwordless Git sign-in");
     assert!(ship.panel().contains(&"next Push 1 commit".to_owned()), "{:?}", ship.panel());
@@ -510,27 +512,27 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.app.ask("focus in");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(ship.asked(), 1);
-    ship.app.click("ship-more");
+    ship.app.click("ship more");
     assert_eq!(ship.app.menu(), ["Refresh"]);
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    ship.app.click("ship-next");
-    ship.app.click("ship-pull");
+    ship.app.click("ship next");
+    ship.app.click("ship pull");
     assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 2);
     // A file to commit comes first. The pull request stays in the menu.
     ship.write("README.md", "two\n");
     ship.stir();
     ship.see(" Commit 1 file…\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    ship.app.click("ship-more");
+    ship.app.click("ship more");
     assert_eq!(ship.app.menu(), ["View #128", "Refresh"]);
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");
     // Not signed in: what is known stays, with the reason.
     std::fs::write(ship.host.0.join("signed-out"), "").unwrap();
-    ship.app.click("ship-more");
+    ship.app.click("ship more");
     ship.app.choose("Refresh");
     ship.see("gh auth login");
     assert!(ship.panel().contains(&"next View #128".to_owned()), "{:?}", ship.panel());
@@ -569,9 +571,188 @@ fn an_offline_computer_keeps_its_last_answer_and_takes_no_step() {
     pair.run(&["bridge", "disconnect", "studio"]);
     see(&mut app, " studio is offline\n");
     let scene = app.scene();
-    assert!(scene.contains(" M README.md +1 −1\n") && scene.contains("\nship-off ") && !scene.contains("\nship-next "), "{scene}");
+    assert!(scene.contains(" M README.md +1 −1\n") && scene.contains("\nship off ") && !scene.contains("\nship next "), "{scene}");
     std::fs::write(folder.join("notes.txt"), "new\n").unwrap();
     pair.run(&["bridge", "connect", "studio"]);
     see(&mut app, " Commit 2 files…\n");
-    assert!(!app.scene().contains("\nship-away "), "{}", app.scene());
+    assert!(!app.scene().contains("\nship away "), "{}", app.scene());
+}
+
+/// The names and the lines of the diff in front, with their signs.
+fn diff(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let line = |line: &str| {
+        let rest = line.strip_prefix("change-line ").or(line.strip_prefix("change name "))?;
+        Some(rest.splitn(if line.starts_with("change-line") { 6 } else { 5 }, ' ').last()?.to_owned())
+    };
+    scene.lines().filter_map(line).collect()
+}
+
+#[test]
+fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\nstaged\n").unwrap();
+        git_in(folder, &host.0, &["add", "README.md"]);
+        std::fs::write(folder.join("README.md"), "two\nstaged\non disk\n").unwrap();
+        std::fs::write(folder.join("notes.txt"), "new\n").unwrap();
+    });
+    ship.see("\nship-file 1 ");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " +on disk\n");
+    assert_eq!(diff(&mut ship.app), ["−one", "+two", "+staged", "+on disk", "README.md +3 −1"]);
+    // Each file comes once, in the order the panel has them.
+    see(&mut ship.app, " 1 of 2\n");
+    ship.app.click("change next");
+    see(&mut ship.app, " +new\n");
+    assert!(ship.panel().contains(&"file 1 A notes.txt +1 front".to_owned()), "{:?}", ship.panel());
+    ship.app.click("change next");
+    see(&mut ship.app, " +on disk\n");
+    // It goes on being written, and nobody presses anything. What is in
+    // view stays until the newer is there.
+    ship.write("README.md", "two\nstaged\non disk\nand more\n");
+    ship.stir();
+    until(|| {
+        let scene = ship.app.scene();
+        for part in ["\nchange next ", "\nchange find ", "\nchange place ", " +staged\n", " README.md +"] {
+            assert!(scene.contains(part), "{part} was gone for a moment: {scene}");
+        }
+        scene.contains(" +and more\n")
+    });
+    // All is committed elsewhere.
+    ship.git(&["add", "."]);
+    ship.git(&["commit", "-qm", "Both"]);
+    ship.stir();
+    see(&mut ship.app, " README.md has no changes any more.\n");
+    ship.see("\nship-commit 0 ");
+    ship.app.click("ship-commit 0");
+    see(&mut ship.app, " README.md +4 −1\n");
+    // The arrows go through the files.
+    ship.app.ask("key down 7c 0 - - -");
+    see(&mut ship.app, " +new\n");
+    ship.app.ask("key down 7b 0 - - -");
+    see(&mut ship.app, " +and more\n");
+}
+
+#[test]
+fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
+    let mut ship = Ship::with(|_, folder| {
+        std::fs::write(folder.join("README.md"), "two\nthree\n").unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "one\ntwo\nthree\n").unwrap();
+    });
+    ship.see("\nship-file 1 ");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " +three\n");
+    let line = ship.app.scene().lines().find(|line| line.ends_with(" +three")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    ship.app.click(&format!("change-line {line}"));
+    assert_eq!(ship.app.ask("copy").trim_end(), "ok three");
+    ship.app.ask("key down 24 0 0d 0d 0d");
+    ship.app.ask("commit Three");
+    ship.app.ask("key down 24 20000 0d 0d 0d");
+    ship.app.ask("commit of what?");
+    // A press beside it keeps it.
+    ship.app.click("ship-file 1");
+    see(&mut ship.app, " src/draw.rs +1\n");
+    assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " README.md +2 −1\n");
+    see(&mut ship.app, " Three⏎of what?\n");
+    ship.app.ask("key down 24 0 0d 0d 0d");
+    see(&mut ship.app, " Send 1 note…\n");
+    // An agent writes above it.
+    ship.write("README.md", "more\ntwo\nthree\n");
+    ship.stir();
+    see(&mut ship.app, " +more\n");
+    ship.app.click("change more");
+    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "README.md#3   Three of what?", "Delete Note"]);
+    ship.app.choose("Delete Note");
+    assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
+    ship.app.click("change more");
+    ship.app.choose("Bring Back the Note");
+    see(&mut ship.app, "\nchange-note 0 ");
+    // Closed and opened again it still has it.
+    ship.app.click("review-tab-close changes");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, "\nchange-note 0 ");
+}
+
+#[test]
+fn find_goes_through_every_file_that_changed_also_past_one_without_lines() {
+    let mut ship = Ship::with(|_, folder| {
+        std::fs::write(folder.join("A.bin"), [0, 1, 2, 0]).unwrap();
+        std::fs::write(folder.join("README.md"), "Active here\nand ACTIVE there\n").unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "one\ntwo\nactive()\n").unwrap();
+    });
+    ship.see("\nship-file 2 ");
+    ship.app.click("ship-file 0");
+    see(&mut ship.app, " This file has no lines to show.\n");
+    ship.app.ask("command 8");
+    ship.app.ask("commit active");
+    see(&mut ship.app, " active | 1 of 3+\n");
+    // The match is in sight, in its file, and the panel marks that.
+    see(&mut ship.app, " +Active here\n");
+    assert!(ship.panel().iter().any(|line| line.starts_with("file 1 ") && line.ends_with(" front")), "{:?}", ship.panel());
+    ship.app.ask("find-next");
+    ship.app.ask("find-next");
+    see(&mut ship.app, " active | 3 of 3+\n");
+    see(&mut ship.app, " +active()\n");
+    ship.app.ask("find-next");
+    see(&mut ship.app, " active | 1 of 3+\n");
+    ship.app.ask("select-all");
+    ship.app.ask("commit nowhere");
+    see(&mut ship.app, " nowhere | No match\n");
+    ship.app.ask(ESCAPE);
+    assert!(!ship.app.scene().contains("change search"), "{}", ship.app.scene());
+    assert_eq!(ship.host.ok(&["read", "1"]).matches("active").count(), 0);
+}
+
+#[test]
+fn a_commit_and_the_branch_are_read_on_the_computer_they_are_on() {
+    let pair = Pair::new();
+    for (host, text) in [(&pair.here, "here\n"), (&pair.there, "there\n")] {
+        let folder = repository(host, "Orbit");
+        git_in(&folder, &host.0, &["switch", "-q", "-c", "topic"]);
+        std::fs::write(folder.join("README.md"), text).unwrap();
+        git_in(&folder, &host.0, &["commit", "-qam", "First"]);
+        std::fs::write(folder.join("src/draw.rs"), "one\ntwo\nthree\n").unwrap();
+        git_in(&folder, &host.0, &["commit", "-qam", "Second"]);
+        std::fs::write(folder.join("README.md"), "draft\n").unwrap();
+        shell_in(host, &folder);
+    }
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nship-commit 1 ");
+    app.click("ship-commit 1");
+    see(&mut app, " +there\n");
+    assert_eq!(diff(&mut app), ["−one", "+there", "README.md +1 −1"]);
+    app.click("change-line 2");
+    app.click("change comment");
+    app.ask("commit Why this word?");
+    app.ask("key down 24 0 0d 0d 0d");
+    app.click("ship commits");
+    see(&mut app, " 1 of 2\n");
+    assert!(!app.scene().contains("draft") && !app.scene().contains("change-note"), "{}", app.scene());
+    app.click("change more");
+    assert!(!app.menu().contains(&"Open File".to_owned()), "a commit is not on disk");
+    app.ask("command 7");
+    // From the note back to what it is about.
+    app.click("ship-commit 1");
+    see(&mut app, " Why this word?\n");
+}
+
+#[test]
+fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
+    let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("README.md"), "two\n").unwrap());
+    ship.see("\nship-file 0 ");
+    ship.app.click("button files");
+    let told = |ship: &mut Ship| ship.app.scene().lines().filter_map(|line| line.strip_prefix("explorer-status ")).map(|line| format!("{} {}", line.split(' ').next().unwrap(), line.rsplit(' ').next().unwrap())).collect::<Vec<_>>();
+    until(|| told(&mut ship) == ["README.md M"]);
+    ship.git(&["add", "README.md"]);
+    ship.write("notes.txt", "new\n");
+    ship.git(&["commit", "-qm", "Two"]);
+    ship.stir();
+    until(|| told(&mut ship).is_empty());
+    ship.write("src/draw.rs", "two\n");
+    ship.stir();
+    ship.app.click("explorer-folder src");
+    until(|| told(&mut ship) == ["src/draw.rs M"]);
 }

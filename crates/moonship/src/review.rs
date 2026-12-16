@@ -22,7 +22,7 @@ pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, run, serve};
+pub use transport::{Answer, Call, in_words, run, serve};
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +30,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const LIMIT: usize = 2 << 20;
 const MANY: &str = "Too many changes to display. Narrow the change in Git.";
 const LARGE: &str = "This patch is too large to preview.";
-const STALE: &str = "The change has moved on. Refresh to review it again.";
+pub(crate) const STALE: &str = "The change has moved on. Refresh to review it again.";
 const FAILED: &str = "Could not read changes. Check Git and folder access.";
 const UNSUPPORTED: &str = "Use Git to review this file type.";
 const BUSY: &str = "Git took too long. Refresh to check the current state.";
