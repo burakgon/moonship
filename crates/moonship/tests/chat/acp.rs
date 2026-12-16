@@ -4,7 +4,7 @@ use super::claude::{quiet, send};
 use super::*;
 
 fn acp_chat() -> (Moonship, Client) {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "antigravity"]);

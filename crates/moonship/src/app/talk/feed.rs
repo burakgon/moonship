@@ -3,6 +3,7 @@
 //! folded to one line and their last words. Built from the items, laid out
 //! to the column's width, and kept until either changes.
 
+use super::asking::beforehand;
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::Style, icons::Icon};
@@ -614,6 +615,8 @@ impl<'a> Builder<'a> {
                 let yes = named.as_ref().is_none_or(|c| !c.flag("no"));
                 let said = if item.str("state") == "gone" {
                     format!("{} (withdrawn)", item.str("title"))
+                } else if item.str("of") == "allow" && beforehand(item) {
+                    if yes { "Trusted" } else { "Not trusted:" }.into()
                 } else if item.str("of") == "allow" {
                     match named.as_ref().and_then(|c| c.str("name")) {
                         Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
@@ -625,8 +628,14 @@ impl<'a> Builder<'a> {
                     answered(item, &answer)
                 };
                 // The line may cut what was allowed; a press shows it whole.
+                // A change goes by its file's name.
                 let whole = if item.str("of") == "allow" { item.str("code") } else { "" };
-                let line = item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole);
+                let change = item.j.str("diff").filter(|diff| !diff.is_empty() && !whole.is_empty());
+                let line = match change {
+                    Some(_) => item.str("what"),
+                    None if beforehand(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
+                    None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
+                };
                 let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
                 let by = match answer.str("by").unwrap_or_default() {
                     "" => String::new(),
@@ -638,10 +647,20 @@ impl<'a> Builder<'a> {
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
                 if open {
                     let room = width - indent - 25.;
-                    let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
-                    let height = 20. + lines.len() as f64 * 18.;
+                    let (lines, height, path) = match change {
+                        Some(diff) => {
+                            let (lines, _) = diff_lines(diff, usize::MAX);
+                            let height = lines.len() as f64 * 19. + 2.;
+                            (lines, height, item.str("what").lines().next().unwrap_or_default().to_owned())
+                        }
+                        None => {
+                            let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
+                            let height = 20. + lines.len() as f64 * 18.;
+                            (lines, height, String::new())
+                        }
+                    };
                     self.y += 5.;
-                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: false, path: String::new() }, None);
+                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: change.is_some(), path }, None);
                     self.y += 7.;
                 }
             }
@@ -971,6 +990,29 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4"]);
+    }
+
+    #[test]
+    fn a_trusted_folder_goes_by_its_name() {
+        let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
+        let said = |choice: &str| build(&conversation(&[&ask(choice)]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>();
+        assert_eq!((said("trust"), said("deny")), (vec!["Trusted orbit · you, on Ada".to_owned()], vec!["Not trusted: orbit · you, on Ada".to_owned()]));
+    }
+
+    #[test]
+    fn an_allowed_change_goes_by_its_files_name_and_opens_to_the_change() {
+        let ask = |id: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"ask","turn":"t","of":"allow","state":"answered","answer":{{"by":"Ada","choice":"allow"}},"choices":[{{"id":"allow","name":"Allow","main":true}}],{rest}}}"#);
+        let diff = r#"--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+One\n+Two\n"#;
+        let file = ask("a1", &format!(r#""at":1,"title":"Write this file?","what":"notes.md","code":"{diff}","diff":"{diff}""#));
+        let run = ask("a2", r#""at":2,"title":"Run this command?","code":"cd /tmp/orbit && cargo test","short":"cargo test""#);
+        let c = conversation(&[&format!(r#"{{"n":1,"set":[{file},{run}]}}"#)]);
+        let mut opened = Opened::default();
+        let said = |built: &Built| built.rows.iter().map(words).collect::<Vec<_>>();
+        assert_eq!(said(&build(&c, &mut Cache::default(), &opened, 600., 0.)), ["Allowed notes.md · you, on Ada", "Allowed cargo test · you, on Ada"]);
+        opened.toggle(&Act::Step("a1".into()));
+        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        let Body::Box { lines, framed: true, path, .. } = &built.rows[1].body else { panic!("{:?}", built.rows[1].body) };
+        assert_eq!((path.as_str(), lines.iter().map(|line| line.sign).collect::<Vec<_>>()), ("notes.md", vec![1, 1]));
     }
 
     #[test]

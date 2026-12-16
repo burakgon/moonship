@@ -45,7 +45,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     if (defined $ENV{OSC7577_TOKEN}) {
         require Digest::SHA; require MIME::Base64;
         my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
-        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->($ENV{PWD} // '/');
+        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->(do { require Cwd; Cwd::getcwd() });
         my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
         print "\e]7577;$body:mac=$mac\e\\";
     }

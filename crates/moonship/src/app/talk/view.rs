@@ -694,8 +694,7 @@ impl Talk {
         }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
-        for k in a.row..=b.row.min(built.rows.len().saturating_sub(1)) {
-            let row = &built.rows[k];
+        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row) {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);

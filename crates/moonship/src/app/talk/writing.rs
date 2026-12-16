@@ -116,7 +116,7 @@ impl Talk {
         let files_ready = self.composer.files.iter().all(File::ready);
         let queued = self.queued();
         let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !self.queued().is_empty());
-        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow");
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::beforehand(a));
         let placeholder = if fresh {
             "What should it do?"
         } else if approval {
@@ -179,7 +179,13 @@ impl Talk {
         self.dock = dock;
         self.dock_hits = hits;
         self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
-        let (cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        let (mut cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, self.dock.top) {
+            // What lies under the menu is not pressed through it.
+            let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
+            cards.retain(|(_, card)| apart(card));
+            self.dock_hits.extend(rows);
+        }
         self.card_hits = cards;
         caret
     }

@@ -525,36 +525,45 @@ impl Composer {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        // The menu of files or commands floats over what is above.
-        if let Some(menu) = &self.menu {
-            let shown_items = menu.items.len().max(1);
-            let h = px(12. + MENU_ROW * shown_items as f64);
-            let w = px(MENU_WIDTH).min(column.width);
-            let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
-            crate::app::card::small(r, 12., scale, t, p.marks);
-            if menu.items.is_empty() {
-                let words = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
-                p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, words, Style::Entry, Align::Start, c.tertiary);
-            }
-            for (n, (name, aside, _)) in menu.items.iter().enumerate() {
-                let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
-                let chosen = n == menu.chosen;
-                if chosen {
-                    p.fill(row, 7., tint(t.accent(), 0xff));
-                }
-                let (ink, quiet) = if chosen { ([0xff; 3], [0xff, 0xff, 0xff]) } else { (c.label, c.tertiary) };
-                let mut at = row.x + px(8.);
-                if menu.files {
-                    p.sized(Rect { x: at, width: px(15.), ..row }, Icon::File, 15., if chosen { [0xff; 3] } else { c.secondary });
-                    at += px(15. + 10.);
-                }
-                let nw = px(text::wide(Style::Title, name));
-                p.text(Rect { x: at, width: nw + 2, ..row }, name, Style::Title, Align::Start, ink);
-                p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { quiet } else { c.tertiary });
-                hits.push((Press::Menu(n), row));
-            }
-        }
         (Dock { card, field, model, mode, top }, hits, focused.then_some(caret))
+    }
+
+    /// The menu of files or commands floats over what stands there, so it
+    /// is drawn after all of that. `top` is where the dock begins. Where it
+    /// is, and its rows.
+    pub fn paint_menu(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
+        let menu = self.menu.as_ref()?;
+        let scale = p.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        let c = &t.chrome;
+        let mut hits = vec![];
+        let shown_items = menu.items.len().max(1);
+        let h = px(12. + MENU_ROW * shown_items as f64);
+        let w = px(MENU_WIDTH).min(column.width);
+        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
+        crate::app::card::small(r, 12., scale, t, p.marks);
+        if menu.items.is_empty() {
+            let words = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
+            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, words, Style::Entry, Align::Start, c.tertiary);
+        }
+        for (n, (name, aside, _)) in menu.items.iter().enumerate() {
+            let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
+            let chosen = n == menu.chosen;
+            if chosen {
+                // As in Search: the row in use stands out, quietly.
+                p.fill(row, 7., c.focus_on_card());
+            }
+            let mut at = row.x + px(8.);
+            if menu.files {
+                p.sized(Rect { x: at, width: px(15.), ..row }, Icon::File, 15., c.secondary);
+                at += px(15. + 10.);
+            }
+            let nw = px(text::wide(Style::Title, name));
+            p.text(Rect { x: at, width: nw + 2, ..row }, name, Style::Title, Align::Start, c.label);
+            p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
+            hits.push((Press::Menu(n), row));
+        }
+        Some((r, hits))
     }
 }
 

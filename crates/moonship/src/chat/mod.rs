@@ -12,6 +12,7 @@ pub mod js;
 mod play;
 mod show;
 mod talk;
+pub mod trust;
 
 use js::J;
 use std::io::{BufRead, BufReader, Read, Write};
