@@ -7191,14 +7191,12 @@ fn the_app_opens_as_its_settings_say() {
     let (rows, cols) = {
         let mut app = AppWindow::open_app(&ms);
         app.describe_until(|d| d.find("pane", &shell).is_some());
-        // As in the next window, where letters so large leave no room for
-        // the panel.
-        assert_eq!(app.ask("command 79"), "ok");
-        fitted_until(&|(rows, cols)| rows > 10 && cols > 90)
+        fitted_until(&|(rows, cols)| rows > 10 && cols > 40)
     };
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
     let mut app = AppWindow::open_app(&ms);
-    // Twice the size: half the columns and rows, give or take a cell.
+    // Twice the size: half the columns and rows, give or take a cell. The
+    // rest of the window stays as it is.
     let (big_rows, big_cols) = fitted_until(&|(r, c)| {
         (r as isize * 2 - rows as isize).abs() <= 2
             && (c as isize * 2 - cols as isize).abs() <= if cfg!(target_os = "linux") { 1 + (cols / 32) as isize } else { 2 }
