@@ -49,8 +49,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[cfg(target_os = "linux")]
-    if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
-        sys::prepare_desktop();
+    {
+        sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());
+        if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
+            sys::prepare_desktop();
+        }
     }
     let args = match args.as_slice() {
         ["--on", name, rest @ ..] => {

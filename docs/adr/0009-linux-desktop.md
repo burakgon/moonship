@@ -29,6 +29,25 @@ The private runtime is under XDG_RUNTIME_DIR or the per-user run
 directory, with a private temporary directory as a last resort. Check
 ownership and permissions before opening sockets.
 
+## Who a process is
+
+Restore, resumes, questions, Bridges and phones know a process by its ID
+and when it started. Linux tells that in ticks since boot, and reckons
+the time of the boot back from the clock at every read. Setting the clock
+therefore changed who every process was. After the next Handoff the Core
+took its own Terminals for those of another session, opened each again
+and resumed agents that were still running. Bridges refused the Keeper
+they came back to.
+
+The Keeper now keeps the boot time it first read, with the kernel's boot
+ID, in the private runtime, and every process there goes by it. An update
+from a version without that file takes the boot time from the record the
+version wrote for Restore.
+
+Naming the boot by its ID alone would need no file, but it changes the
+number. Windows and phones hold the number, and phones keep drafts by it,
+so every one of them would have been turned away once by an updated host.
+
 ## Chromium
 
 The Linux App loads a small native C++ adapter from its installation.

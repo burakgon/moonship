@@ -243,6 +243,15 @@ pub fn shell_alone(shell: Pid) -> bool {
 }
 
 pub fn process(pid: Pid) -> Option<Process> {
+    let mut process = since_boot(pid)?;
+    // A PID and time since boot can recur on the next boot. Include when
+    // the boot began in the identity kept for Restore, as on Darwin.
+    process.started += booted() * 1_000_000;
+    Some(process)
+}
+
+/// Process `pid`, as started so many microseconds after boot.
+fn since_boot(pid: Pid) -> Option<Process> {
     // comm can contain spaces, newlines, parentheses and non-UTF-8 bytes.
     let raw = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     let stat = String::from_utf8_lossy(&raw);
@@ -254,28 +263,76 @@ pub fn process(pid: Pid) -> Option<Process> {
     let parent = fields.next()?.parse().ok()?; // field 4
     let foreground = fields.nth(3)?.parse::<Pid>().ok()?.max(0); // 8
     let ticks = fields.nth(13)?.parse::<u64>().ok()?; // 22
-    // A PID and start time can recur on the next boot. Include the boot
-    // epoch in the identity kept for Restore, as on Darwin.
-    static CLOCK: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
-    let &(boot, hz) = CLOCK.get_or_init(|| {
-        let boot = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .find_map(|line| line.strip_prefix("btime ")?.parse::<u64>().ok())
-            })
-            .unwrap_or(0);
+    static HZ: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let hz = HZ.get_or_init(|| {
         // SAFETY: _SC_CLK_TCK takes no pointers.
         let hz = unsafe { sysconf(2) };
-        (boot, if hz > 0 { hz as u64 } else { 100 })
+        if hz > 0 { hz as u64 } else { 100 }
     });
-    let started = boot * 1_000_000 + ticks * 1_000_000 / hz;
     Some(Process {
         name: name.into(),
         parent,
         foreground,
-        started,
+        started: ticks * 1_000_000 / hz,
     })
+}
+
+/// Where the Keeper keeps when this boot began, if this program has one.
+static BOOT_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Told once, as the program starts, before it asks about any process.
+pub fn boot_is_kept_in(file: std::path::PathBuf) {
+    let _ = BOOT_FILE.set(file);
+}
+
+/// When this boot began, in seconds since 1970. The kernel reckons it back
+/// from the clock at every read, so it moves whenever the clock is set, in
+/// a virtual machine time and again. Whoever names a process by its start
+/// would then take it for another one, so all that share a runtime folder
+/// go by what the Keeper kept there.
+fn booted() -> u64 {
+    static KEPT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    static TOLD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    KEPT.get().copied().unwrap_or_else(|| match kept_boot() {
+        Some(kept) => *KEPT.get_or_init(|| kept),
+        None => *TOLD.get_or_init(|| told_boot().unwrap_or(0)),
+    })
+}
+
+/// What the kernel tells now.
+fn told_boot() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    stat.lines().find_map(|line| line.strip_prefix("btime ")?.parse().ok())
+}
+
+/// What the kernel named this boot, the same until the next one.
+fn boot_id() -> Option<&'static str> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| Some(std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?.trim().to_owned())).as_deref()
+}
+
+/// What the Keeper kept, unless it was in an earlier boot.
+fn kept_boot() -> Option<u64> {
+    let kept = std::fs::read_to_string(BOOT_FILE.get()?).ok()?;
+    kept.trim().strip_prefix(boot_id()?)?.trim_start().parse().ok()
+}
+
+/// Keeps when this boot began, unless it is kept already. Only the Keeper
+/// does, under its lock and before it answers anyone. A version that kept
+/// nothing may have told when this process started, as `recorded` has it:
+/// the boot is then the one that keeps this true.
+pub fn keep_boot(recorded: impl FnOnce() -> Option<u64>) {
+    let (Some(file), Some(id), None) = (BOOT_FILE.get(), boot_id(), kept_boot()) else { return };
+    let by_record = recorded()
+        .zip(since_boot(std::process::id() as Pid))
+        .and_then(|(started, this)| started.checked_sub(this.started))
+        .filter(|boot| boot % 1_000_000 == 0)
+        .map(|boot| boot / 1_000_000);
+    let Some(boot) = by_record.or_else(told_boot) else { return };
+    let partial = file.with_extension("partial");
+    if std::fs::write(&partial, format!("{id} {boot}\n")).is_ok() {
+        let _ = std::fs::rename(&partial, file);
+    }
 }
 
 const INPUT: u32 = 1;

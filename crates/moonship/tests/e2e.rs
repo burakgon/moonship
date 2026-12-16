@@ -10119,6 +10119,58 @@ fn what_waits_to_be_restored_outlasts_whatever_runs_before_it_is() {
     assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
 }
 
+/// Linux reckons the boot time back from the clock, so setting the clock
+/// moves it, and with it when every process seems to have started.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_clock_set_while_programs_run_neither_opens_them_again_nor_changes_who_they_are() {
+    let ms = Moonship::with_agents();
+    let (boot, record) = (ms.dir.join("run/boot"), ms.dir.join("state/restore"));
+    // When the Keeper started, as the record for after a reboot has it and
+    // as a computer connecting now is told.
+    let recorded = || u64::from_le_bytes(std::fs::read(&record).unwrap()[9..17].try_into().unwrap());
+    let welcomed = || {
+        let hello = ms.command(&["bridge", "serve"]).stdin(Stdio::null()).stderr(Stdio::null()).output().unwrap().stdout;
+        u64::from_le_bytes(hello[28..36].try_into().unwrap())
+    };
+    // What another boot left is of no use to this one.
+    std::fs::create_dir_all(ms.dir.join("run")).unwrap();
+    std::fs::set_permissions(ms.dir.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::write(&boot, "another-boot 5\n").unwrap();
+    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
+    for id in [&a, &b] {
+        ms.wait_for_screen(id, at_prompt);
+    }
+    ms.ok(&["layout"]);
+    let started = recorded();
+    assert_eq!(welcomed(), started);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert!(now.abs_diff(Duration::from_micros(started)) < Duration::from_secs(60), "{started}");
+
+    // An earlier version kept no boot time. The clock was set seven seconds
+    // ahead after it wrote its record, then it was updated.
+    let mut bytes = std::fs::read(&record).unwrap();
+    bytes[9..17].copy_from_slice(&(started - 7_000_000).to_le_bytes());
+    std::fs::write(&record, bytes).unwrap();
+    std::fs::remove_file(&boot).unwrap();
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["restore"]), "");
+    assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {b}\n"));
+    assert_eq!(welcomed(), started - 7_000_000);
+
+    // From then on every version goes by what was kept, also for an agent
+    // started after the clock was set.
+    ms.ok(&["write", &b, "cd ~ && claude\r"]);
+    ms.wait_for_screen(&b, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["restore"]), "");
+    assert_eq!((recorded(), welcomed()), (started - 7_000_000, started - 7_000_000));
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    assert_eq!(after_reboot(&ms), ["shell".to_owned(), format!("claude {CONVERSATION} in {}", home.display())]);
+}
+
 #[test]
 fn a_restore_file_that_is_not_one_brings_nothing_back_and_what_fails_to_come_back_is_not_tried_again() {
     let ms = Moonship::new();

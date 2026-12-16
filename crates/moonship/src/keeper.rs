@@ -242,6 +242,8 @@ impl Keeper {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
+        #[cfg(target_os = "linux")]
+        sys::keep_boot(|| None);
         let listener = UnixListener::bind(runtime.socket())?;
         listener.set_nonblocking(true)?;
         std::fs::write(runtime.keeper_pid_file(), std::process::id().to_string())?;
@@ -685,6 +687,11 @@ impl Keeper {
     /// Starts this version from the state its previous version handed down
     /// through `fd`, adopting every open file the state names.
     fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        sys::keep_boot(|| {
+            let ((pid, started), _) = crate::restore::read(&crate::restore::path()?)?;
+            (pid == std::process::id()).then_some(started)
+        });
         let bytes = handoff::read_state(fd)?;
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let mut keep = vec![state.lock, state.listener];

@@ -51,6 +51,13 @@ impl Runtime {
     pub fn log(&self) -> PathBuf {
         self.dir.join("core.log")
     }
+
+    /// Which boot this is and when it began, as its first Keeper was told:
+    /// see `sys::keep_boot`.
+    #[cfg(target_os = "linux")]
+    pub fn boot_file(&self) -> PathBuf {
+        self.dir.join("boot")
+    }
 }
 
 #[cfg(target_os = "macos")]

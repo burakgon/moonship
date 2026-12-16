@@ -11,6 +11,11 @@
 - Clear Scrollback does nothing while a file, review or tool covers the terminal. Output you can’t see stays in its history.
 - On Mac, ⌘Home, ⌘End, ⌘Page Up and ⌘Page Down move through the file or changes in front. In a review’s file list, they move between files. In a file, ⌘E starts Find with the selected text.
 
+### On Linux
+
+- Correcting the computer’s clock no longer makes Moonship lose track of running terminals. In 0.15.8, reopening the window after an update could then open every terminal a second time, and an agent could resume a conversation that was still running.
+- After such a correction, a window connected from another computer could stay disconnected. Now it comes back by itself. Update Moonship on the Linux computer for this fix.
+
 ### On Android
 
 - Open New workspace from a project’s menu and go back. The terminal you were using stays selected. The Android source code in this release has the fix. Downloads are for Mac and Linux.
