@@ -198,6 +198,14 @@ impl Process {
         self.closed
     }
 
+    /// Tells the guard whether a turn runs: it notes what descends from the
+    /// agent only then, and costs nothing while the chat is quiet.
+    pub fn turn(&mut self, on: bool) {
+        if let Some((socket, _)) = self.guard.as_mut() {
+            let _ = socket.write_all(if on { b"W" } else { b"Q" });
+        }
+    }
+
     /// Ends it as `end` does, while the program goes on: the guard is told
     /// to leave what else carries the mark, a server the agent started.
     pub fn rest(&mut self) {
@@ -265,13 +273,15 @@ fn guard(group: sys::Pid, chat: &str, run: &str) -> io::Result<(UnixStream, Chil
 /// and what carries the chat's mark, of every run if the program is gone,
 /// of this run if it ended the agent, of none if the agent only rests.
 /// macOS hides the environment of its own programs (/bin/sh, /bin/sleep):
-/// meanwhile, twice a second, what descends from the agent is noted too.
+/// meanwhile, twice a second while a turn runs, what descends from the
+/// agent is noted too, asking the kernel for the children of the processes
+/// noted. While the chat is quiet the guard does not wake, and it lives only
+/// as long as the agent's process: a chat at rest has none.
 pub fn watch(group: &str, run: &str) -> Result<(), String> {
     use std::os::fd::AsFd;
     let group: sys::Pid = group.parse().map_err(|_| "not a process group")?;
     let (chat, _) = run.split_once('/').ok_or("not a run of a chat")?;
     let mut program = UnixStream::from(io::stdin().as_fd().try_clone_to_owned().map_err(|e| e.to_string())?);
-    let _ = program.set_read_timeout(Some(Duration::from_millis(500)));
     let mut said = Vec::new();
     let mut seen: std::collections::HashMap<sys::Pid, u64> = std::collections::HashMap::new();
     let mut buffer = [0u8; 64];
@@ -282,14 +292,30 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
                 note(group, &mut seen);
                 break;
             }
-            Ok(n) => said.extend_from_slice(&buffer[..n]),
+            Ok(n) => {
+                // W: a turn runs, notes are taken twice a second; Q: quiet,
+                // the guard waits without waking.
+                for &byte in &buffer[..n] {
+                    match byte {
+                        b'W' => {
+                            let _ = program.set_read_timeout(Some(Duration::from_millis(500)));
+                        }
+                        b'Q' => {
+                            note(group, &mut seen);
+                            let _ = program.set_read_timeout(None);
+                        }
+                        _ => said.push(byte),
+                    }
+                }
+            }
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => note(group, &mut seen),
             Err(_) => break,
         }
     }
     // A group is the agent's only while a process in it carries the mark
     // or was seen in it: its number may name another by now.
-    let ours = || marked(run).iter().any(|&(_, g)| g == group) || seen.iter().any(|(&pid, &started)| pid == group && sys::process(pid).is_some_and(|p| p.started == started));
+    let marked_group = marked(run).iter().any(|&(_, g)| g == group);
+    let ours = || (marked_group && sys::process(group).is_some()) || still_ours(&seen, |pid| sys::process(pid).map(|p| p.started)).contains(&group);
     if ours() {
         let _ = sys::signal_group(group, sys::SIGTERM);
         let until = Instant::now() + GRACE;
@@ -300,65 +326,50 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
             let _ = sys::signal_group(group, sys::SIGKILL);
         }
     }
+    // What carries the mark is the chat's by the mark itself, read just now;
+    // what was noted, only while it is the very process noted.
+    let started = |pid| sys::process(pid).map(|p| p.started);
     let left: Vec<sys::Pid> = match said.as_slice() {
         b"rest" => Vec::new(),
-        b"end" => marked(run).into_iter().map(|(pid, _)| pid).chain(seen.keys().copied()).collect(),
-        _ => marked(&format!("{chat}/")).into_iter().map(|(pid, _)| pid).chain(seen.keys().copied()).collect(),
+        b"end" => marked(run).into_iter().map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
+        _ => marked(&format!("{chat}/")).into_iter().map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
     };
     for pid in left {
-        let same = seen.get(&pid).is_none_or(|&started| sys::process(pid).is_some_and(|p| p.started == started));
-        if same {
-            let _ = sys::signal_process(pid, sys::SIGKILL);
-        }
+        let _ = sys::signal_process(pid, sys::SIGKILL);
     }
     Ok(())
 }
 
-/// Notes every process in the agent's group or descending from one noted,
-/// with when it started, which tells it from a later one given its number.
+/// Notes the agent and every process descending from it or from one noted,
+/// with when it started, which tells it from a later one given its number:
+/// the kernel is asked for the children of each, never for every process.
 fn note(group: sys::Pid, seen: &mut std::collections::HashMap<sys::Pid, u64>) {
-    let all = processes();
-    loop {
-        let before = seen.len();
-        for &(pid, parent, pgid) in &all {
-            if !seen.contains_key(&pid) && (pgid == group || seen.contains_key(&parent))
-                && let Some(p) = sys::process(pid)
-            {
-                seen.insert(pid, p.started);
-            }
+    let mut asked: Vec<sys::Pid> = vec![group];
+    asked.extend(seen.keys().copied());
+    asked.sort_unstable();
+    asked.dedup();
+    let mut at = 0;
+    while at < asked.len() && asked.len() < 4096 {
+        let pid = asked[at];
+        at += 1;
+        if let Some(p) = sys::process(pid) {
+            seen.entry(pid).or_insert(p.started);
         }
-        if seen.len() == before {
-            break;
+        for child in sys::children(pid) {
+            if !asked.contains(&child) {
+                asked.push(child);
+            }
         }
     }
 }
 
-/// Every process: its number, its parent's and its group's.
-fn processes() -> Vec<(sys::Pid, sys::Pid, sys::Pid)> {
-    let mut found = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(entries) = std::fs::read_dir("/proc") else { return found };
-        for entry in entries.flatten() {
-            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<sys::Pid>().ok()) else { continue };
-            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
-            let mut rest = stat.rsplit_once(')').map(|(_, r)| r.split_whitespace()).into_iter().flatten().skip(1);
-            if let (Some(Ok(parent)), Some(Ok(pgid))) = (rest.next().map(str::parse), rest.next().map(str::parse)) {
-                found.push((pid, parent, pgid));
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let Ok(out) = Command::new("/bin/ps").args(["-ax", "-o", "pid=,ppid=,pgid="]).output() else { return found };
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let numbers: Vec<sys::Pid> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
-            if let [pid, parent, pgid] = numbers[..] {
-                found.push((pid, parent, pgid));
-            }
-        }
-    }
-    found
+/// Of the processes noted, those that are still the very ones noted: the
+/// same number and the same start. A number given to a later process is
+/// never killed.
+fn still_ours(seen: &std::collections::HashMap<sys::Pid, u64>, started: impl Fn(sys::Pid) -> Option<u64>) -> Vec<sys::Pid> {
+    let mut ours: Vec<sys::Pid> = seen.iter().filter(|&(&pid, &at)| started(pid) == Some(at)).map(|(&pid, _)| pid).collect();
+    ours.sort_unstable();
+    ours
 }
 
 /// Every process of this user whose mark is `run`, or starts with it when
@@ -405,5 +416,22 @@ impl Drop for Process {
         // other run's (a socket closed without a word means the program
         // is gone).
         self.tell_guard(b"end");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_given_to_another_process_since_it_was_noted_is_never_killed() {
+        let seen: std::collections::HashMap<sys::Pid, u64> = [(100, 5), (200, 7), (300, 9)].into();
+        // 100 is the same process; 200 now names a later one; 300 is gone.
+        let now = |pid| match pid {
+            100 => Some(5),
+            200 => Some(8),
+            _ => None,
+        };
+        assert_eq!(still_ours(&seen, now), vec![100]);
     }
 }

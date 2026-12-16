@@ -3,10 +3,12 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+mod acp;
 mod care;
 mod claude;
 mod codex;
 mod forms;
+mod pi;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights.

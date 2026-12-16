@@ -137,7 +137,8 @@ fn program(start: Start) -> Result<(), String> {
                 let items = items.into_iter().map(|item| item.with("turn", id.as_str())).collect();
                 talk.finish_lost(&turn, items, end);
             })?;
-            let driver: Box<dyn drive::Driver> = match talk.head.str("agent") {
+            let agent = talk.head.str("agent").map(str::to_owned);
+            let driver: Box<dyn drive::Driver> = match agent.as_deref() {
                 _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
                 Some("claude") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
@@ -150,6 +151,16 @@ fn program(start: Start) -> Result<(), String> {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     Box::new(drive::codex::Codex::new(&talk.chat, &place, &session, None, None, None))
+                }
+                Some("pi") => {
+                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
+                    let session = talk.head.str("session").unwrap_or_default().to_owned();
+                    Box::new(drive::pi::Pi::new(&talk.chat, &place, &session))
+                }
+                Some(agent @ ("antigravity" | "opencode")) => {
+                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
+                    let session = talk.head.str("session").unwrap_or_default().to_owned();
+                    Box::new(drive::acp::Acp::new(agent, &talk.chat, &place, &session, None, None))
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
                 None => return Err("this conversation names no agent".into()),
@@ -177,6 +188,47 @@ fn program(start: Start) -> Result<(), String> {
             }
             first = new.message.filter(|m| !m.trim().is_empty());
             (talk, Box::new(codex))
+        }
+        Start::New(new) if new.agent == "pi" => {
+            if !drive::pi::PROVEN && !new.unproven {
+                return Err("a chat with Pi comes once a real turn has run through it; Pi goes on as a Terminal".into());
+            }
+            let chat = journal::new_id()?;
+            let session = new.resume.clone().unwrap_or_default();
+            let head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", "pi")
+                .with("name", "Pi")
+                .with("folder", folder.as_str())
+                .with("session", session.as_str())
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms());
+            let talk = talk::Talk::create(&chat, head)?;
+            let pi = drive::pi::Pi::new(&chat, &folder, &session);
+            first = new.message.filter(|m| !m.trim().is_empty());
+            (talk, Box::new(pi))
+        }
+        Start::New(new) if matches!(new.agent, "antigravity" | "opencode") => {
+            if !drive::acp::PROVEN.contains(&new.agent) && !new.unproven {
+                return Err(format!("a chat with {} comes once a real turn has run through it; it goes on as a Terminal", drive::acp::Acp::name(new.agent)));
+            }
+            let chat = journal::new_id()?;
+            let session = new.resume.clone().unwrap_or_default();
+            let head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", new.agent)
+                .with("name", drive::acp::Acp::name(new.agent))
+                .with("folder", folder.as_str())
+                .with("session", session.as_str())
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms());
+            let talk = talk::Talk::create(&chat, head)?;
+            let mut acp = drive::acp::Acp::new(new.agent, &chat, &folder, &session, new.model.clone(), new.mode.clone());
+            if let Err(why) = acp.start() {
+                eprintln!("moonship: {why}");
+            }
+            first = new.message.filter(|m| !m.trim().is_empty());
+            (talk, Box::new(acp))
         }
         Start::New(new) => {
             if new.agent != "claude" {
