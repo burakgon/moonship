@@ -96,6 +96,7 @@ as 145% and 175% work without changing the terminal font setting.
 | Split right, split down | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
 | Go to a pane, move a divider | Ctrl+Shift+arrow, Alt+Shift+arrow |
 | Browser | Ctrl+Shift+B |
+| Show or hide the list | Ctrl+Alt+Shift+B |
 | Full screen | F11 |
 
 The menu shows the others. While you type in a file, a message or a field,
@@ -135,7 +136,6 @@ python3 -I tools/test-linux-install.py "$archive"
 test_dir=$(mktemp -d)
 tar -xf "$archive" -C "$test_dir"
 client=$test_dir/moonship/bin/moonship
-python3 -I tools/test-linux-window.py "$client"
 python3 -I tools/test-linux-desktop.py "$client"
 python3 -I tools/test-linux-wayland.py "$client"
 python3 -I tools/test-linux-web-input.py "$client"

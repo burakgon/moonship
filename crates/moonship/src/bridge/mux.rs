@@ -690,7 +690,7 @@ impl Link<'_> {
                                         (Some(&Request::REVIEW_TAG), ..=256) | (Some(&Request::WORKSPACE_TAG), ..=4608)
                                         | (Some(&Request::RECORD_TAG), ..=crate::review::record::REQUEST_LIMIT)
                                         | (Some(&Request::DOCUMENT_TAG), ..=crate::review::files::REQUEST_LIMIT)
-                                        | (Some(&Request::PROJECTS_TAG), ..=crate::projects::REQUEST_LIMIT))
+                                        | (Some(&Request::PROJECTS_TAG), ..=crate::projects::FILES_LIMIT))
                                     && let Some(operation @ (Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Document(_) | Request::Projects(_))) = Request::decode(&frame)
                                 {
                                     self.pending = self.pending - before + ch.ready.len();

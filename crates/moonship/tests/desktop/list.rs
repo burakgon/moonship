@@ -142,7 +142,7 @@ fn a_row_follows_its_branch_and_the_panel_its_files_with_no_word_from_the_termin
 fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Editor");
-    let mut app = window(&host, "1250 720");
+    let mut app = window(&host, "1290 720");
     see(&mut app, "\npane 1 ");
     until(|| app.row("local.Orbit").is_some());
     let scene = app.scene();
@@ -163,7 +163,7 @@ fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
     app.ask("resize 460 500");
     let least = app.scene();
     assert!(!least.contains("\nworkspace ") && least.contains("\nbutton sidebar "), "{least}");
-    app.ask("resize 1250 720");
+    app.ask("resize 1290 720");
     assert_eq!(rect_of(&app.scene(), "pane 1 ")[2], width);
     app.ask("commit still-typing");
     until(|| host.ok(&["read", "1"]).contains("still-typing"));

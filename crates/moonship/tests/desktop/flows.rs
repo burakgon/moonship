@@ -5,6 +5,8 @@ use super::*;
 mod attention;
 #[path = "computers.rs"]
 mod computers;
+#[path = "computers_card.rs"]
+mod computers_card;
 #[path = "conversations.rs"]
 mod conversations;
 #[path = "starting.rs"]
@@ -27,6 +29,8 @@ mod return_to_work;
 mod search;
 #[path = "servers.rs"]
 mod servers;
+#[path = "shipping.rs"]
+mod shipping;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "upkeep.rs"]
@@ -55,6 +59,7 @@ fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
 // directory instead of looking for part of an absolute path on one row.
 fn assert_terminal_folder(host: &Client, id: &str, folder: &str) {
     let receipt = host.0.join("working-directory");
+    let _ = std::fs::remove_file(&receipt);
     host.ok(&["write", id, "pwd -P > \"$HOME/working-directory\"\r"]);
     until(|| std::fs::read_to_string(&receipt).is_ok_and(|s| s.ends_with('\n')));
     let actual = std::fs::read_to_string(receipt).unwrap();

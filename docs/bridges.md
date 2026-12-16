@@ -29,10 +29,11 @@ moonship --on studio app
 
 ## Computers in the window
 
-Choose **Computers** at the foot of the list, then **Add a Computer…**.
-Enter the SSH address. The name in the list follows it, and you can write
-another. If the connection fails, the card tells you why and keeps what you
-typed.
+Choose **Computers** at the foot of the list, then **Add a Computer…**. Enter
+an SSH address or a name from `~/.ssh/config`. The name in the list follows
+it, and you can write another. If the connection fails, the card tells you why
+and keeps what you typed. The address also takes `--port`, `--identity`,
+`--host-key-alias` and `--bin`, as `moonship bridge add` does.
 
 Each computer has a heading in the list. A green dot means it is connected.
 
@@ -49,8 +50,11 @@ If the connection breaks while you work, the last screen stays in view in
 grey. Moonship connects again by itself, or with the **Connect** button at
 the foot of the screen. Nothing you type in between is sent.
 
-**Computers** also lists the phones paired with this Mac. Remove a computer
-there once you no longer need it. Its terminals keep running.
+The card shows what each computer is doing and, if it can’t connect, what to
+do about it. Remove a computer there once you no longer need it. Its terminals
+keep running. Another computer that works on this one has a row too, with
+**Disconnect**. **Connect a Phone…** opens Moonship Direct on a Mac and shows a
+code to scan on Linux.
 
 ## Find a terminal
 

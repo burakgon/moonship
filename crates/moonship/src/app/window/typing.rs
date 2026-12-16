@@ -30,13 +30,6 @@ impl Viewer {
     /// Text typed or pasted goes in the field of the card in front or of the
     /// find bar, and no further. Whether there is one.
     pub(super) fn enter(&mut self, view: View, text: &str, pasted: bool) -> bool {
-        if let Some(screen) = &mut self.screen {
-            if screen.filter_choices(text) || screen.type_in(text, pasted) {
-                self.lay_out_settings();
-                view.request_frame();
-            }
-            return true;
-        }
         if let Some(renaming) = &mut self.renaming {
             renaming.type_in(text, pasted);
             view.request_frame();
@@ -57,9 +50,11 @@ impl Viewer {
     /// Whether text has the keyboard. It asks what is in front in the order
     /// [`Viewer::handle`] gives it a key.
     fn typing(&self) -> bool {
-        let scale = self.glyphs.scale;
-        if self.confirmation.is_some() || self.notes.is_some() || self.opening() {
+        if self.confirmation.is_some() || self.notes.is_some() || self.opening() || self.hooking.is_some() {
             return false;
+        }
+        if let Some(screen) = &self.screen {
+            return screen.typing();
         }
         if self.starting.in_front() || self.finding.is_some() {
             return true;
@@ -67,20 +62,17 @@ impl Viewer {
         if !self.blocking_dialog() && self.explorer.searching() {
             return true;
         }
+        if self.writing_message() && !self.tool_in_front() {
+            return true;
+        }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
         }
         if let Some(changes) = &self.changes {
-            return changes.typing(self.review_surface(), scale, &self.theme);
+            return changes.typing();
         }
         if let Some(computers) = &self.computers {
             return computers.typing();
-        }
-        if self.hooking.is_some() {
-            return false;
-        }
-        if let Some(screen) = &self.screen {
-            return screen.typing().is_some();
         }
         if self.renaming.is_some() {
             return true;

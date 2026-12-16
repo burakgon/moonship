@@ -116,7 +116,7 @@ impl Bar {
         if let Some((key, cross)) = self.file_at(x, y) {
             return Some(if cross { Action::Close(key) } else { Action::Select(key) });
         }
-        if self.owns(x) || !self.split_button().is_some_and(|rect| rect.contains(x, y)) {
+        if self.owns(x) || self.panel_covers(x) || !self.split_button().is_some_and(|rect| rect.contains(x, y)) {
             return None;
         }
         self.splits().map(Action::Split)

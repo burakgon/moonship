@@ -39,7 +39,8 @@ impl Viewer {
     }
 
     fn link_word(&self) -> Option<Word> {
-        let host = self.connection.host().filter(|_| self.is_lost() && !self.opening())?;
+        // The card of the computers says it too, and is enough.
+        let host = self.connection.host().filter(|_| self.is_lost() && !self.opening() && self.computers.is_none())?;
         let away = self.fleet.connected(&host.name) == Some(false);
         let says = if away { format!("{} is disconnected", host.name) } else { format!("Reconnecting to {}…", host.name) };
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;

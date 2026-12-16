@@ -10,15 +10,17 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
     Plus,
-    /// A cross, and a plain tick.
+    /// A cross; a tick, bold enough for a small box, and the box without.
     Close,
     Check,
+    Unchecked,
     Search,
     /// The panel at the window's left, and the one at its right.
     Sidebar,
     Panel,
-    /// A window divided across.
+    /// A window divided across, and text in two columns.
     PaneRight,
+    Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
     /// An Agent: a star of four points.
@@ -32,6 +34,7 @@ pub enum Icon {
     Problem,
     Complete,
     Branch,
+    Commit,
     PullRequest,
     Folder,
     File,
@@ -43,9 +46,10 @@ pub enum Icon {
     Refresh,
     Pencil,
     Copy,
-    Trash,
     More,
+    Left,
     Right,
+    Up,
     Down,
 }
 
@@ -138,6 +142,14 @@ fn line<const N: usize>(points: [Point; N]) -> Part {
     stroke(points.to_vec())
 }
 
+/// A line drawn with another pen.
+fn thick(part: Part, pen: f64) -> Part {
+    match part.form {
+        Form::Line(points, _) => Part { form: Form::Line(points, pen), ..part },
+        Form::Fill(_) => part,
+    }
+}
+
 /// An arc round a point, from one angle to another, in turns from the
 /// right, down being a quarter.
 fn arc((x, y): Point, radius: f64, from: f64, to: f64) -> Vec<Point> {
@@ -205,11 +217,13 @@ fn shape(icon: Icon) -> Vec<Part> {
     match icon {
         Icon::Plus => vec![line([(8.0, 3.2), (8.0, 12.8)]), line([(3.2, 8.0), (12.8, 8.0)])],
         Icon::Close => vec![line([(4.8, 4.8), (11.2, 11.2)]), line([(11.2, 4.8), (4.8, 11.2)])],
-        Icon::Check => vec![line([(3.8, 8.4), (6.6, 11.2), (12.2, 5.0)])],
+        Icon::Check => vec![thick(line([(3.6, 8.4), (6.5, 11.3), (12.5, 4.9)]), 2.2)],
+        Icon::Unchecked => vec![thick(frame((1.6, 1.6), (12.8, 12.8), 3.6), 1.32)],
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
         Icon::PaneRight => vec![window(), line([(8.0, 3.0), (8.0, 13.0)])],
+        Icon::Columns => [3.0, 9.4].into_iter().flat_map(|x| [4.2, 8.0, 11.8].map(|y| line([(x, y), (x + 3.6, y)]))).collect(),
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
             let tips = [(8.0, 1.8), (14.2, 8.0), (8.0, 14.2), (1.8, 8.0)];
@@ -245,6 +259,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(4.6, 5.5), (4.6, 10.5)]),
             stroke(curve((11.4, 6.8), (11.4, 9.4), (4.6, 8.0), (4.6, 10.5))),
         ],
+        Icon::Commit => vec![ring((8.0, 8.0), 2.6), line([(8.0, 1.5), (8.0, 5.4)]), line([(8.0, 10.6), (8.0, 14.5)])],
         Icon::PullRequest => vec![
             ring((4.6, 3.9), 1.6),
             ring((4.6, 12.1), 1.6),
@@ -278,9 +293,8 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(4.2, 12.8), (8.2, 12.8)]),
             frame((10.2, 6.2), (4.0, 7.0), 1.2),
         ],
-        Icon::Monitor => {
-            vec![frame((2.0, 3.0), (12.0, 7.8), 1.6), line([(8.0, 10.8), (8.0, 13.2)]), line([(5.4, 13.2), (10.6, 13.2)])]
-        }
+        // A screen and the line of its foot, without a stand.
+        Icon::Monitor => vec![frame((1.8, 2.6), (12.4, 8.6), 1.8), line([(5.6, 13.6), (10.4, 13.6)])],
         Icon::Server => vec![
             frame((2.2, 2.8), (11.6, 4.4), 1.3),
             frame((2.2, 8.8), (11.6, 4.4), 1.3),
@@ -295,15 +309,10 @@ fn shape(icon: Icon) -> Vec<Part> {
             frame((5.6, 5.6), (7.6, 7.6), 1.6),
             round([(3.6, 10.4), (2.8, 10.4), (2.8, 2.8), (10.4, 2.8), (10.4, 3.6)], 1.4),
         ],
-        Icon::Trash => vec![
-            line([(2.8, 4.6), (13.2, 4.6)]),
-            round([(6.2, 4.4), (6.2, 2.9), (9.8, 2.9), (9.8, 4.4)], 0.6),
-            round([(4.2, 4.8), (4.8, 13.0), (11.2, 13.0), (11.8, 4.8)], 1.0),
-            line([(6.8, 7.2), (6.8, 10.4)]),
-            line([(9.2, 7.2), (9.2, 10.4)]),
-        ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
+        Icon::Left => vec![line([(9.4, 4.8), (6.2, 8.0), (9.4, 11.2)])],
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
+        Icon::Up => vec![line([(4.8, 9.6), (8.0, 6.4), (11.2, 9.6)])],
         Icon::Down => vec![line([(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)])],
     }
 }
@@ -312,14 +321,16 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 30] = [
+    const ALL: [Icon; 34] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
+        Icon::Unchecked,
         Icon::Search,
         Icon::Sidebar,
         Icon::Panel,
         Icon::PaneRight,
+        Icon::Columns,
         Icon::Prompt,
         Icon::Agent,
         Icon::Spinner(0),
@@ -327,6 +338,7 @@ mod tests {
         Icon::Problem,
         Icon::Complete,
         Icon::Branch,
+        Icon::Commit,
         Icon::PullRequest,
         Icon::Folder,
         Icon::File,
@@ -338,9 +350,10 @@ mod tests {
         Icon::Refresh,
         Icon::Pencil,
         Icon::Copy,
-        Icon::Trash,
         Icon::More,
+        Icon::Left,
         Icon::Right,
+        Icon::Up,
         Icon::Down,
         Icon::Spinner(9),
     ];

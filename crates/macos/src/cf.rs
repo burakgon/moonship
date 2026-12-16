@@ -147,4 +147,6 @@ methods! {
     pub fn monospaced_system_font(size: f64, weight: f64) -> Id = Class c"NSFont" c"monospacedSystemFontOfSize:weight:";
     /// `+[NSFont systemFontOfSize:weight:]`: SF Pro.
     pub fn system_font(size: f64, weight: f64) -> Id = Class c"NSFont" c"systemFontOfSize:weight:";
+    /// `+[NSFont monospacedDigitSystemFontOfSize:weight:]`.
+    pub fn digit_font(size: f64, weight: f64) -> Id = Class c"NSFont" c"monospacedDigitSystemFontOfSize:weight:";
 }

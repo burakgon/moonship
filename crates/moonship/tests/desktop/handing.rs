@@ -52,9 +52,9 @@ fn gave_its_notes(app: &mut App) {
     app.ask("review-changes");
     see(app, "change-line 2 ");
     assert!(!app.scene().contains("change-note 0 "), "{}", app.scene());
-    app.click("change notes");
-    app.click("change undo");
-    see(app, "change-edit 0 ");
+    app.click("change more");
+    app.choose("Bring Back the Note");
+    see(app, "change-note 0 ");
 }
 
 /// The agent has these words in its prompt: in the brackets of one paste,
@@ -87,7 +87,7 @@ fn window(host: &Client, state: &str) -> App {
 fn uncovered(app: &mut App, id: &str) {
     see(app, &format!("\npane {id} "));
     let scene = app.scene();
-    for cover in ["change refresh ", "files-lines ", "\nbehind ", " card "] {
+    for cover in ["\nchanges ", "files-lines ", "\nbehind ", " card "] {
         assert!(!scene.contains(cover), "{cover}covers the agent: {scene}");
     }
 }
@@ -179,6 +179,8 @@ fn lines_chosen_in_a_file_go_to_the_agent_with_their_place() {
     see(&mut app, "file-line 2 ");
     let [x, y, _, h] = rect_of(&app.scene(), "file-line 2 ");
     app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    // The button names the one agent of the workspace.
+    see(&mut app, " Ask Codex\n");
     app.click("file ask");
     takes(&mut app, &host, &codex, &["notes.txt:2", "Second"]);
     assert!(!given(&host, &codex).contains("First"), "{}", given(&host, &codex));
@@ -200,6 +202,9 @@ fn a_file_beside_the_terminal_stays_beside_the_agent_it_gave_its_lines_to() {
     see(&mut app, "file-line 1 ");
     app.click("button split");
     see(&mut app, "file-divider right ");
+    // The button to ask shows where lines are chosen.
+    let [x, y, _, h] = rect_of(&app.scene(), "file-line 1 ");
+    app.ask(&format!("click {} {}", x + 9, y + h / 2));
     app.click("file ask");
     takes(&mut app, &host, &codex, &["notes.txt:1", "First"]);
     see(&mut app, &format!("\npane {codex} "));

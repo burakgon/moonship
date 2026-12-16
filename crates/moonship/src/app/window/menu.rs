@@ -3,7 +3,10 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::changes;
+use crate::app::computers::Choice;
 use crate::app::new_workspace::{Change, Line, Part};
+use crate::app::shipping::Step;
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
 use std::rc::Rc;
 
@@ -49,9 +52,25 @@ enum Offer {
     Elsewhere(String, String),
     /// One that could not be made leaves the list.
     Dismiss(u64),
+    /// Another step of the workspace in front, or a look at it.
+    Step(Option<Step>),
+    /// What there is to do with the diff in front.
+    Review(changes::Offer),
+    /// Of a changed file: its diff, itself, or its path.
+    Diff(String),
+    Changed(String),
+    CopyPath(String),
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
+    /// A setting, and its value as the file says it.
+    Setting(&'static str, String),
+    /// What the file in front does of itself.
+    File(crate::app::files::Item),
+    /// What is done to a computer of the card, and the network its code is
+    /// for.
+    Computer(String, Choice),
+    Network(usize),
 }
 
 #[derive(Default)]
@@ -156,6 +175,100 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// Under the panel's button: the other steps that are possible now.
+    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<(Step, String)>, under: Rect) {
+        let mut menu = Menu::new();
+        for (step, says) in steps {
+            menu.add(says, Offer::Step(Some(step)));
+        }
+        menu.rule();
+        menu.add("Refresh", Offer::Step(None));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What else there is to do with the diff in front, its notes apart.
+    pub(super) fn review_menu(&mut self, view: View, under: Rect) {
+        let Some(changes) = &self.changes else { return };
+        let mut menu = Menu::new();
+        let mut notes = false;
+        for (title, offer) in changes.offers() {
+            let about = matches!(offer, changes::Offer::Note(_));
+            if about && !notes {
+                menu.items.push(MenuItem::Heading("Notes".into()));
+            } else if !about && (notes || offer == changes::Offer::BringBack) {
+                menu.rule();
+            }
+            notes = about;
+            menu.add(title, Offer::Review(offer));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What a right click on a changed file offers.
+    pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
+        let mut menu = Menu::new();
+        menu.add("Open Diff", Offer::Diff(path.clone()));
+        if !gone {
+            menu.add("Open File", Offer::Changed(path.clone()));
+        }
+        menu.rule();
+        menu.add("Copy Path", Offer::CopyPath(path));
+        self.offer(view, menu);
+    }
+
+    /// What else can be done with the file in front: its path, its folder,
+    /// reading it again, and Markdown read or its source.
+    pub(super) fn more_menu(&mut self, view: View, under: Rect) {
+        let mut menu = Menu::new();
+        let Some(file) = self.files.as_deref() else { return };
+        let items = file.items();
+        if let Some((_, full)) = file.places() {
+            menu.add("Copy Path", Offer::Copy(full.clone()));
+            menu.add(items[0].0, Offer::File(items[0].1));
+            if !self.connection.remote() {
+                menu.add(REVEAL, Offer::Reveal(full));
+            }
+        }
+        menu.rule();
+        for &(title, item) in &items[1..] {
+            menu.add(title, Offer::File(item));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What a control of the settings card chooses from.
+    pub(super) fn settings_menu(&mut self, view: View, part: crate::app::settings_screen::Part, under: Rect) {
+        let mut menu = Menu::new();
+        for (title, holds, name, value) in self.settings_choices(part) {
+            menu.choose(title, holds, Offer::Setting(name, value));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What can be done to a computer of the card, under its "…".
+    pub(super) fn computer_menu(&mut self, view: View, name: &str, under: Rect) {
+        let Some(machine) = self.fleet.machines(&self.connection).into_iter().find(|m| m.name == name) else { return };
+        let mut menu = Menu::new();
+        let offer = |choice| Offer::Computer(name.to_owned(), choice);
+        menu.add("Show", offer(Choice::Show));
+        menu.add("Edit…", offer(Choice::Edit));
+        let connected = machine.link.connected();
+        menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
+        menu.rule();
+        menu.add("Remove…", offer(Choice::Remove));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// The networks a phone can reach this computer on.
+    pub(super) fn network_menu(&mut self, view: View, under: Rect) {
+        let Some(card) = &self.computers else { return };
+        let mut menu = Menu::new();
+        for (at, (name, holds)) in card.networks().into_iter().enumerate() {
+            menu.choose(name, holds, Offer::Network(at));
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     /// What a button opens when it is pressed: what goes in a new tab, or
@@ -444,6 +557,16 @@ impl Viewer {
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
+            Offer::Step(step) => self.take_step(view, step),
+            Offer::Review(offer) => {
+                if let Some(changes) = &mut self.changes {
+                    let outcome = changes.take_offer(view, offer);
+                    self.review_outcome(view, outcome);
+                }
+            }
+            Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
+            Offer::Changed(path) => self.open_changed_file(view, path),
+            Offer::CopyPath(path) => self.copy_changed_path(view, &path),
             Offer::Preview(preview, how) => {
                 if how != previews::Open::Stop {
                     self.put_search_away(view);
@@ -451,6 +574,12 @@ impl Viewer {
                 self.open_preview(view, &preview, how);
             }
             Offer::Secure(secure) => self.secure_previews = secure,
+            Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
+            Offer::File(item) => {
+                if let Some(file) = &mut self.files {
+                    file.choose(view, item);
+                }
+            }
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));
@@ -458,10 +587,16 @@ impl Viewer {
             }
             Offer::Reveal(folder) => self.reveal(&folder),
             Offer::Connect(name, connect) => {
-                self.fleet.change(view, name, connect);
+                self.fleet.run(view, name, if connect { computers::Doing::Connect } else { computers::Doing::Disconnect });
                 self.refresh_machines(view);
             }
-            Offer::Manage(name) => self.computers = Some(crate::app::computers::Map::manage(view, &name)),
+            Offer::Manage(name) => self.open_computers(view, Some(&name)),
+            Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
+            Offer::Network(at) => {
+                if let Some(card) = &mut self.computers {
+                    card.choose_network(at);
+                }
+            }
             Offer::Beside(id, _) if let Some(anchor) = page(id) => {
                 if let Some(bar) = &mut self.bar {
                     bar.browsers.beside(anchor, anchor, Side::Right);

@@ -602,49 +602,6 @@ fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
 }
 
 #[test]
-fn the_map_shows_each_live_route_and_can_disconnect_without_closing_a_terminal() {
-    let pair = Pair::new();
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
-    std::fs::create_dir(pair.here.0.join("moonship")).unwrap();
-    pair.here.ok(&[
-        "open",
-        "--",
-        "sh",
-        "-c",
-        r#"cd "$HOME/moonship" && "$MOONSHIP_EXE" --version; exec cat"#,
-    ]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 442");
-    app.ask("computers");
-    let scene = app.ask("describe").replace("\\n", "\n");
-    assert!(
-        scene.contains("computer studio ")
-            && scene.contains("computer build ")
-            && scene.contains("online")
-            && scene.contains("offline"),
-        "{scene}"
-    );
-    let frame = pair.here.0.join("computers.png");
-    app.ask(&format!("frame {}", frame.display()));
-    assert!(frame.metadata().unwrap().len() > 1000);
-    if let Ok(path) = std::env::var("MOONSHIP_TEST_MAP") {
-        std::fs::copy(&frame, path).unwrap();
-    }
-    let line = scene.lines().find(|l| l.starts_with("disconnect studio ")).unwrap();
-    let v: Vec<i32> = line
-        .split_whitespace()
-        .skip(2)
-        .take(4)
-        .map(|x| x.parse().unwrap())
-        .collect();
-    app.ask(&format!("click {} {}", v[0] + v[2] / 2, v[1] + v[3] / 2));
-    until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("offline"));
-    assert!(pair.there.ok(&["layout"]).contains(&format!("tab {}", id.trim())));
-}
-
-#[test]
 fn the_benchmark_measures_real_pty_output_and_cleans_up_only_its_own_terminals() {
     let pair = Pair::new();
     let _ = pair.there.ok(&["open", "cat"]);
@@ -1101,242 +1058,6 @@ struct Row {
     says: String,
 }
 
-#[test]
-fn change_review_compares_commits_and_branches_without_staging_historical_lines(){
-    let pair=Pair::new();
-    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
-    std::fs::write(pair.here.0.join("config/settings"),"theme = light\n").unwrap();
-    let project=pair.there.0.join("Orbit");
-    std::fs::create_dir_all(project.join("Sources")).unwrap();
-    let git=|args:&[&str]|{
-        let out=Command::new("/usr/bin/git").current_dir(&project)
-            .env_clear().env("HOME",&pair.there.0).env("PATH","/usr/bin:/bin")
-            .args(["-c","user.name=Alex","-c","user.email=alex@example.invalid","-c","commit.gpgsign=false"])
-            .args(args).output().unwrap();
-        assert!(out.status.success(),"{:?}",out.stderr);
-        String::from_utf8(out.stdout).unwrap()
-    };
-    git(&["init","-q","-b","main"]);
-    let path=project.join("Sources/App.swift");
-    std::fs::write(&path,"let title = \"Orbit\"\n").unwrap();
-    git(&["add","."]);
-    git(&["commit","-qm","Start the Orbit project"]);
-    git(&["checkout","-qb","feature/active-tab"]);
-    for (body,title) in [
-        ("let title = \"Workspace\"\n","Show the workspace name"),
-        ("let title = \"Workspace\"\nlet active = true\n","Track the active tab"),
-        ("let title = \"Workspace\"\nlet active = true\nlet city = \"İstanbul\"\n","Remember the selected city"),
-    ]{
-        std::fs::write(&path,body).unwrap();
-        git(&["commit","-qam",title]);
-    }
-    git(&["branch","feature/sidebar","HEAD~1"]);
-    std::fs::write(&path,"let title = \"Private draft\"\n").unwrap();
-    let remote=pair.there.command(&["open","--","/bin/cat"]).current_dir(&project).output().unwrap();
-    assert!(remote.status.success());
-    let remote=String::from_utf8(remote.stdout).unwrap();
-    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
-    app.ask("resize 1120 754");
-    until(|| app.scene().contains(&format!("pane {} ", remote.trim())));
-    let it = "button nav-changes";
-    until(||app.scene().contains(it));
-    app.click(it);
-    until(||app.scene().contains("change stage "));
-    app.click("change history");
-    until(||app.scene().contains("change-revision 3 "));
-    maybe_save_frame(&mut app,&pair.here.0,"review-history");
-    app.ask("paste alex active");
-    assert!(!app.scene().contains("change-revision 1 "));
-    send_key(&mut app,0x24,0);
-    until(||app.scene().contains("change-line 2 "));
-    assert!(!app.scene().contains("change stage "));
-    let selected=app.ask("copy");
-    assert!(selected.contains("+let active")&&!selected.contains("İstanbul")&&!selected.contains("Private"),"{selected}");
-    app.click("change-line 2");
-    assert!(app.ask("copy").contains("Commit "));
-    app.click("change comment");
-    app.ask("commit Why did this become the default?");
-    app.click("change save");
-    app.click("change history");
-    app.click("change branches");
-    until(||app.scene().contains("change-revision 1 "));
-    maybe_save_frame(&mut app,&pair.here.0,"review-bases");
-    app.click("change-revision 0");
-    until(||app.scene().contains("change-line 4 "));
-    assert!(!app.scene().contains("change stage "));
-    let selected=app.ask("copy");
-    assert!(selected.contains("+let active")&&selected.contains("İstanbul")&&!selected.contains("Private"),"{selected}");
-    maybe_save_frame(&mut app,&pair.here.0,"review-comparison");
-    app.ask("resize 355 513");
-    app.click("change history");
-    app.click("change commits");
-    until(||app.scene().contains("change-revision 3 "));
-    maybe_save_frame(&mut app,&pair.here.0,"review-history-compact");
-    app.click("change current");
-    app.ask("resize 1120 754");
-    until(||app.scene().contains("change stage "));
-    assert!(app.ask("copy").contains("Private draft"));
-    assert!(git(&["diff","--cached"]).is_empty());
-    assert!(pair.there.ok(&["read",remote.trim()]).trim().is_empty());
-}
-
-#[test]
-fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
-    let pair = Pair::new();
-    let project = pair.there.0.join("Orbit");
-    std::fs::create_dir(&project).unwrap();
-    let git = |args: &[&str]| {
-        let result = Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(&project)
-            .env_clear()
-            .env("HOME", &pair.there.0)
-            .env("PATH", "/usr/bin:/bin")
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{:?}", result.stderr);
-        String::from_utf8(result.stdout).unwrap()
-    };
-    git(&["init", "-q", "-b", "feature/orbit"]);
-    std::fs::create_dir(project.join("Sources")).unwrap();
-    let path = project.join("Sources/Workspace.swift");
-    std::fs::write(
-        &path,
-        "struct Workspace {\n    var name: String\n    var tabs: [Tab]\n\n    var selected: Tab? {\n        tabs.first\n    }\n}\n",
-    ).unwrap();
-    std::fs::write(project.join("README.md"), "Welcome\n").unwrap();
-    git(&["add", "."]);
-    std::fs::write(
-        &path,
-        "struct Workspace {\n    var name: String\n    var tabs: [Tab]\n    var activeID: UUID?\n\n    var selected: Tab? {\n        tabs.first { $0.id == activeID } ?? tabs.first\n    }\n}\n",
-    ).unwrap();
-    std::fs::write(project.join("Tests.md"), "Check the active tab\n").unwrap();
-    let local = pair.here.ok(&["open", "--", "/bin/cat"]);
-    let remote = pair
-        .there
-        .command(&["open", "--", "/bin/cat"])
-        .current_dir(&project)
-        .output()
-        .unwrap();
-    assert!(remote.status.success());
-    let remote = String::from_utf8(remote.stdout).unwrap();
-    assert_eq!(remote.trim(), local.trim());
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("resize 1160 792");
-    until(|| app.scene().contains(&format!("pane {} ", remote.trim())));
-    let it = "button nav-changes";
-    until(|| app.scene().contains(it));
-    app.click(it);
-    until(|| app.scene().contains("change stage "));
-    assert!(app.ask("copy").contains("activeID"));
-    maybe_save_frame(&mut app, &pair.here.0, "review-studio");
-    app.ask("find");
-    app.ask("paste active");
-    until(|| app.scene().contains(" 1 / 2 "));
-    app.click("change allfiles");
-    until(|| app.scene().contains(" 1 / 3 Searched 4 changes"));
-    app.ask("find-next");
-    app.ask("find-next");
-    until(|| app.scene().contains(" 3 / 3 Searched 4 changes"));
-    maybe_save_frame(&mut app, &pair.here.0, "review-search-all");
-    app.ask("resize 360 520");
-    maybe_save_frame(&mut app, &pair.here.0, "review-search-compact");
-    app.ask("find-previous");
-    until(|| app.scene().contains(" 2 / 3 Searched 4 changes"));
-    app.ask("select-all");
-    app.ask("commit activeID");
-    until(|| app.scene().contains(" 1 / 2 Searched 4 changes"));
-    app.ask("select-all");
-    app.ask("commit no-match");
-    until(|| app.scene().contains("No match Searched 4 changes"));
-    app.click("change endfind");
-    app.ask("resize 1160 792");
-    app.click("change-scope staged");
-    assert!(app.scene().contains("change-file 1 ") && !app.scene().contains("change-file 2 "));
-    app.click("change-scope unstaged");
-    app.click("change-file 0");
-    until(|| app.scene().contains("change-line 9 "));
-    app.click("change-line 7");
-    let [x,y,w,h]=rect_of(&app.scene(),"change-line 8 ");
-    app.ask(&format!("click {} {} 0 shift",x+w/2,y+h/2));
-    let copied=app.ask("copy");
-    assert!(copied.contains("tabs.first") && copied.contains("activeID") && !copied.contains("var name"),"{copied}");
-    maybe_save_frame(&mut app, &pair.here.0, "review-range");
-    app.click("change comment");
-    app.ask("commit Could the fallback select a different workspace?");
-    send_key(&mut app,0x24,1<<17);
-    app.ask("paste Check the case where the active tab was closed.");
-    maybe_save_frame(&mut app, &pair.here.0, "review-edit");
-    app.click("change save");
-    app.click("change-file 1");
-    until(|| {
-        let scene = app.scene();
-        scene.contains("change stage ") && scene.contains("change-line 2 ") && !scene.contains("change-line 4 ")
-    });
-    app.click("change-line 2");
-    app.click("change comment");
-    app.ask("commit Add a test for closing the last tab.");
-    app.ask("resize 474 529");
-    maybe_save_frame(&mut app, &pair.here.0, "review-edit-compact");
-    send_key(&mut app,0x24,0);
-    app.click("change notes");
-    maybe_save_frame(&mut app, &pair.here.0, "review-notes-compact");
-    app.click("change-remove 0");
-    assert!(!app.scene().contains("change-edit 1 "));
-    app.click("change undo");
-    assert!(app.scene().contains("change-edit 1 "));
-    app.click("change-edit 1");
-    app.ask("select-all");
-    assert!(app.ask("copy").contains("closing the last tab"));
-    app.ask("paste Test closing the last tab on an empty window.");
-    app.click("change save");
-    app.ask("resize 1160 792");
-    maybe_save_frame(&mut app, &pair.here.0, "review-notes");
-    app.click("change cancel");
-    app.click("change-scope all");
-    app.click("change-file 0");
-    until(|| app.scene().contains("change-line 9 "));
-    maybe_save_frame(&mut app, &pair.here.0, "review-annotated");
-    app.click("change stage");
-    until(|| app.scene().contains("change confirm "));
-    assert!(!git(&["show", ":Sources/Workspace.swift"]).contains("activeID"));
-    maybe_save_frame(&mut app, &pair.here.0, "review-confirm");
-    app.click("change confirm");
-    until(|| git(&["show", ":Sources/Workspace.swift"]).contains("activeID"));
-    until(|| app.scene().contains("change stage ") && !app.scene().contains("change confirm "));
-    assert!(git(&["diff", "--cached", "--name-only"]).contains("README.md"));
-    assert!(!git(&["diff", "--cached", "--name-only"]).contains("Tests.md"));
-    app.ask("resize 474 529");
-    until(|| app.scene().contains("change-file 0 "));
-    maybe_save_frame(&mut app, &pair.here.0, "review-compact");
-    app.click("change-file 0");
-    until(|| app.scene().contains("change files ") && app.scene().contains("change stage "));
-    maybe_save_frame(&mut app, &pair.here.0, "review-compact-diff");
-    app.click("change close");
-    until(|| !app.scene().contains("change stage "));
-    assert!(pair.here.ok(&["read", local.trim()]).trim().is_empty());
-    assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
-
-    // A binary file sorts first. Search must still reach the other files.
-    std::fs::write(project.join("A.bin"),[1,0,3,5,0,7]).unwrap();
-    app.ask("resize 1000 650");
-    app.click(it);
-    until(|| app.scene().contains("change find "));
-    app.click("change find");
-    app.ask("paste active");
-    until(|| app.scene().contains(" 1 / 3+ 3 searched · 1 unavailable"));
-    maybe_save_frame(&mut app,&pair.here.0,"review-search-unavailable");
-    app.click("change endfind");
-    app.click("change-scope staged");
-    until(|| app.scene().contains("change stage "));
-    app.click("change find");
-    app.ask("paste activeID");
-    until(|| app.scene().contains(" 1 / 2 Searched 2 changes"));
-    app.click("change endfind");
-    app.click("change close");
-    assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
-}
-
 fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
     let line = scene
         .lines()
@@ -1351,745 +1072,15 @@ fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
     [v[0], v[1], v[2], v[3]]
 }
 
-fn click_rect(app: &mut App, rect: [i32; 4]) {
-    app.ask(&format!("click {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
-}
-
 fn send_key(app: &mut App, code: u16, mods: usize) {
     app.ask(&format!("key down {code:x} {mods:x} - - -"));
 }
 
-fn write_fake_ssh(here: &Client, there: &Client, succeed: bool) {
-    use std::os::unix::fs::PermissionsExt;
-    let ssh = here.0.join("ssh");
-    let bin = env!("CARGO_BIN_EXE_moonship");
-    let body = if succeed {
-        format!(
-            "#!/bin/sh\nset -eu\necho \"$*\" >> '{local}/ssh_calls'\nexec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve\n",
-            local = here.0.display(),
-            remote = there.0.display(),
-        )
-    } else {
-        format!(
-            "#!/bin/sh\necho \"$*\" >> '{local}/ssh_calls'\necho 'Permission denied (publickey).' >&2\nexit 255\n",
-            local = here.0.display(),
-        )
-    };
-    std::fs::write(&ssh, body).unwrap();
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-}
-
+/// Draws a frame, as a check that one is drawn at all.
 fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
     let frame = dir.join(format!("{name}.png"));
     app.ask(&format!("frame {}", frame.display()));
     assert!(frame.metadata().unwrap().len() > 1000, "{name}");
-    if let Ok(out_dir) = std::env::var("MOONSHIP_TEST_MAP_DIR") {
-        let dest = PathBuf::from(out_dir).join(format!("{name}.png"));
-        std::fs::copy(&frame, dest).unwrap();
-    }
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn connect_phone_shares_only_selected_routes_and_does_not_start_a_connection() {
-    for (sample, light) in [("example", false), ("example", true), ("missing", false)] {
-        let here = Client::new();
-        let id = here.ok(&["open", "--", "cat"]);
-        if light {
-            here.ok(&["bridge", "add", "builder", "demo@builder.local"]);
-            std::fs::create_dir_all(here.0.join("config")).unwrap();
-            std::fs::write(here.0.join("config/settings"), "theme = light\n").unwrap();
-        }
-        let mut app = App::launch(
-            here.command(&["app", "--control"])
-                .env("MOONSHIP_TEST_PHONE_CARD", sample),
-        );
-        until(|| app.ask("describe").contains("pane "));
-        app.ask("resize 850 480");
-        app.ask("computers");
-        let theme = if light { "light" } else { "dark" };
-        maybe_save_frame(&mut app, &here.0, &format!("devices_{theme}"));
-        app.click("phone map");
-        until(|| app.scene().contains("phone-back map "));
-        if sample == "missing" {
-            let help = app.scene();
-            assert!(
-                help.contains(" phone-help\n")
-                    && !help.contains("phone-copy")
-                    && !help.contains("phone-code"),
-                "{help}"
-            );
-            maybe_save_frame(&mut app, &here.0, "phone_help");
-            send_key(&mut app, 0x35, 0);
-            assert!(app.scene().contains(" empty\n"));
-            continue;
-        }
-        let first = app.scene();
-        assert!(!first.contains("192.0.2.") && !first.contains("SHA256:"));
-        assert!(first.contains("phone-code map ") && first.contains("phone-network map "));
-        maybe_save_frame(&mut app, &here.0, &format!("phone_{theme}"));
-        app.click("phone-copy map");
-        let original = app.ask("pasteboard");
-        assert!(
-            original.contains("192.0.2.15")
-                && original.contains("SHA256:")
-                && !original.contains("198.51."),
-            "{original}"
-        );
-        app.click("phone-network map");
-        maybe_save_frame(&mut app, &here.0, &format!("phone_tail_{theme}"));
-        app.click("phone-copy map");
-        let next = app.ask("pasteboard");
-        assert!(
-            next.contains("198.51.100.5") && !next.contains("192.0.2."),
-            "{next}"
-        );
-        app.click("phone-both map");
-        maybe_save_frame(&mut app, &here.0, &format!("phone_both_{theme}"));
-        app.click("phone-copy map");
-        let both = app.ask("pasteboard");
-        assert!(
-            both.contains("192.0.2.15") && both.contains(r#""alternate":"198.51.100.5""#),
-            "{both}"
-        );
-        app.click("phone-refresh map");
-        until(|| !app.scene().contains("phone-refreshing map"));
-        app.click("phone-copy map");
-        assert_eq!(app.ask("pasteboard"), both);
-        send_key(&mut app, 0x7b, 0);
-        app.click("phone-copy map");
-        assert_eq!(app.ask("pasteboard"), next);
-        app.click("phone-first map");
-        app.click("phone-copy map");
-        assert_eq!(app.ask("pasteboard"), original);
-        for (w, h) in [
-            (538, 342),
-            (414, 644),
-            (320, 340),
-            (320, 226),
-            (278, 512),
-            (440, 290),
-            (706, 318),
-        ] {
-            app.ask(&format!("resize {w} {h}"));
-            let s = app.scene();
-            let [x, y, width, height] = rect_of(&s, "map card ");
-            let mut rects: Vec<[i32; 4]> = vec![];
-            for tag in [
-                "phone-back",
-                "phone-refresh",
-                "phone-copy",
-                "phone-first",
-                "phone-network",
-                "phone-both",
-                "phone-code",
-            ] {
-                let target = format!("{tag} map ");
-                if !s.contains(&target)
-                    && matches!(
-                        tag,
-                        "phone-first" | "phone-network" | "phone-both" | "phone-code"
-                    )
-                {
-                    continue;
-                }
-                let [l, t, a, b] = rect_of(&s, &target);
-                assert!(
-                    l >= x && t >= y && l + a <= x + width && t + b <= y + height && a > 0 && b > 0,
-                    "{s}"
-                );
-                for &[r, u, c, d] in &rects {
-                    assert!(l >= r + c || t >= u + d || r >= l + a || u >= t + b, "{s}");
-                }
-                rects.push([l, t, a, b]);
-            }
-            assert!(s.contains("phone-code map ") || w < 445, "{s}");
-            maybe_save_frame(&mut app, &here.0, &format!("phone_{theme}_{w}_{h}"));
-        }
-        app.click("phone-back map");
-        let list = app.scene();
-        assert!(list.contains("phone map ") && !list.contains("phone-copy map "));
-        app.ask("key down 23 0 70 70 70");
-        until(|| app.scene().contains("phone-copy map "));
-        send_key(&mut app, 0x35, 0);
-        send_key(&mut app, 0x35, 0);
-        assert!(!app.scene().contains("map card "));
-        assert!(here.ok(&["read", id.trim()]).trim().is_empty());
-        assert!(!here.0.join("ssh_calls").exists());
-    }
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn phone_route_changes_and_back_work_during_refresh() {
-    let here = Client::new();
-    here.ok(&["open", "--", "cat"]);
-    let gate = here.0.join("hold-refresh");
-    let mut app = App::launch(
-        here.command(&["app", "--control"])
-            .env("MOONSHIP_TEST_PHONE_CARD", "example")
-            .env("MOONSHIP_TEST_PHONE_GATE", &gate),
-    );
-    until(|| app.scene().contains("pane "));
-    app.ask("resize 850 480");
-    app.ask("computers");
-    app.click("phone map");
-    until(|| app.scene().contains("phone-copy map "));
-    app.click("phone-copy map");
-    let local = app.ask("pasteboard");
-    assert!(local.contains("192.0.2.15") && !local.contains("198.51.100.5"));
-
-    for by_keyboard in [true, false] {
-        std::fs::write(&gate, []).unwrap();
-        app.click("phone-refresh map");
-        assert!(app.scene().contains("phone-refreshing map"));
-        if by_keyboard {
-            send_key(&mut app, 0x7c, 0);
-        } else {
-            app.click("phone-both map");
-        }
-        app.click("phone-copy map");
-        assert_eq!(app.ask("pasteboard"), local);
-        std::fs::remove_file(&gate).unwrap();
-        until(|| !app.scene().contains("phone-refreshing map"));
-        app.click("phone-copy map");
-        let updated = app.ask("pasteboard");
-        assert!(updated.contains("198.51.100.5"));
-        assert_eq!(updated.contains("192.0.2.15"), !by_keyboard);
-        app.click("phone-first map");
-        app.click("phone-copy map");
-        assert_eq!(app.ask("pasteboard"), local);
-    }
-
-    std::fs::write(&gate, []).unwrap();
-    app.click("phone-refresh map");
-    send_key(&mut app, 0x35, 0);
-    assert!(app.scene().contains(" empty\n"));
-    std::fs::remove_file(&gate).unwrap();
-    app.click("phone map");
-    until(|| app.scene().contains("phone-copy map "));
-    app.click("phone-copy map");
-    assert_eq!(app.ask("pasteboard"), local);
-}
-
-#[test]
-fn first_run_keyboard_flow_text_editing_and_save_connect() {
-    let (here, there) = (Client::new(), Client::new());
-    write_fake_ssh(&here, &there, true);
-    here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 480");
-    app.ask("computers");
-
-    // First-run empty state has a clear Add computer action.
-    let empty = app.ask("describe").replace("\\n", "\n");
-    assert!(empty.contains("map card ") && empty.contains(" empty\n"), "{empty}");
-    assert!(empty.contains("add computer "), "{empty}");
-    maybe_save_frame(&mut app, &here.0, "empty_dark");
-
-    // Return on empty map opens the Add computer form immediately.
-    send_key(&mut app, 0x24, 0);
-    let form = app.ask("describe").replace("\\n", "\n");
-    assert!(form.contains(" add\n") && form.contains("field name ") && form.contains(" active "), "{form}");
-    maybe_save_frame(&mut app, &here.0, "add_empty_dark");
-
-    // Exercise typing, caret Left/Right, Shift-selection, Backspace, Select All, and Paste.
-    app.ask("commit studxo");
-    send_key(&mut app, 0x7b, 0); // Left -> before 'o'
-    send_key(&mut app, 0x33, 0); // Backspace -> deletes 'x' -> "studo"
-    app.ask("commit i"); // inserts 'i' -> "studio"
-    let edited = app.ask("describe").replace("\\n", "\n");
-    assert!(edited.contains(" active studio\n"), "{edited}");
-
-    // Tab advances to SSH route; paste with leading newline/tabs is sanitized.
-    send_key(&mut app, 0x30, 0);
-    app.ask("paste   dev@wrong.local");
-    // Select All (Command::SelectAll = 21) and replace with real route.
-    app.ask("command 21");
-    app.ask("paste dev@studio");
-    // Shift+Left selects 'o', Backspace removes it, commit 'o' restores it.
-    send_key(&mut app, 0x7b, 1 << 17);
-    send_key(&mut app, 0x33, 0);
-    app.ask("commit o");
-    let ready = app.ask("describe").replace("\\n", "\n");
-    assert!(ready.contains("field route ") && ready.contains(" active dev@studio\n"), "{ready}");
-    maybe_save_frame(&mut app, &here.0, "add_filled_dark");
-
-    // Return submits: saves AND connects automatically.
-    send_key(&mut app, 0x24, 0);
-    until(|| {
-        let s = app.ask("describe").replace("\\n", "\n");
-        s.contains(" list\n") && s.contains("computer studio ") && s.contains("online")
-    });
-    assert!(here.ok(&["bridge", "status", "studio"]).contains("online"));
-}
-
-#[test]
-fn new_bridge_connect_failure_offers_retry_and_edit_without_readding() {
-    let (here, there) = (Client::new(), Client::new());
-    write_fake_ssh(&here, &there, false);
-    here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 500");
-    app.ask("computers");
-
-    let empty = app.ask("describe").replace("\\n", "\n");
-    click_rect(&mut app, rect_of(&empty, "add computer "));
-
-    app.ask("commit lab");
-    send_key(&mut app, 0x30, 0); // Tab to route
-    app.ask("commit dev@wrong-host");
-    let filled = app.ask("describe").replace("\\n", "\n");
-    click_rect(&mut app, rect_of(&filled, "save map "));
-
-    // Bridge is saved on disk, connect fails, UI stays in retry/edit with Name locked.
-    until(|| {
-        let s = app.ask("describe").replace("\\n", "\n");
-        s.contains(" retry\n") && s.contains("map error ")
-    });
-    let failed = app.ask("describe").replace("\\n", "\n");
-    assert!(failed.contains("field name ") && failed.contains(" locked lab\n"), "{failed}");
-    assert!(failed.contains("field route ") && failed.contains(" active dev@wrong-host\n"), "{failed}");
-    assert!(failed.contains("Saved") && failed.contains("Permission denied"), "{failed}");
-    assert!(here.ok(&["bridge", "list"]).contains("lab\tdev@wrong-host"));
-    maybe_save_frame(&mut app, &here.0, "add_retry_error_dark");
-
-    // Clicking Retry without changing the route retries connect, NEVER "add" (no "already exists").
-    click_rect(&mut app, rect_of(&failed, "save map "));
-    until(|| {
-        std::fs::read_to_string(here.0.join("ssh_calls"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-            >= 2
-            && !app.ask("describe").contains("map pending ")
-    });
-    let after_retry = app.ask("describe").replace("\\n", "\n");
-    assert!(!after_retry.contains("already exists"), "{after_retry}");
-    assert!(after_retry.contains(" retry\n"), "{after_retry}");
-
-    // Now edit the route and switch fake SSH to succeed; Save & Retry updates via "set" and connects.
-    write_fake_ssh(&here, &there, true);
-    app.ask("command 21"); // Select All in active route field
-    app.ask("paste dev@lab.local --port 2222");
-    let edited = app.ask("describe").replace("\\n", "\n");
-    assert!(edited.contains(" active dev@lab.local --port 2222\n"), "{edited}");
-    click_rect(&mut app, rect_of(&edited, "save map "));
-
-    until(|| {
-        let s = app.ask("describe").replace("\\n", "\n");
-        s.contains(" list\n") && s.contains("computer lab ") && s.contains("online")
-    });
-    let list = here.ok(&["bridge", "list"]);
-    assert!(list.contains("lab\tdev@lab.local --port 2222\tonline"), "{list}");
-}
-
-#[test]
-fn editing_routes_and_removing_a_bridge_require_confirmation_and_preserve_remote_terminals() {
-    let pair = Pair::new();
-    let remote_id = pair.there.ok(&["open", "--", "cat"]);
-    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
-    pair.here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 500");
-    app.ask("computers");
-
-    // Edit route of existing "build" Bridge.
-    let list_scene = app.ask("describe").replace("\\n", "\n");
-    click_rect(&mut app, rect_of(&list_scene, "edit build "));
-    let edit_scene = app.ask("describe").replace("\\n", "\n");
-    assert!(edit_scene.contains(" edit\n") && edit_scene.contains(" locked build\n"), "{edit_scene}");
-    maybe_save_frame(&mut app, &pair.here.0, "edit_route_dark");
-    app.ask("paste b@2001:db8::9 --port 2222");
-    click_rect(&mut app, rect_of(&edit_scene, "save map "));
-    until(|| {
-        let s = app.ask("describe").replace("\\n", "\n");
-        s.contains(" list\n") && pair.here.ok(&["bridge", "list"]).contains("b@2001:db8::9 --port 2222")
-    });
-
-    // Click Remove on live "studio" Bridge -> must show confirmation before removing.
-    let list_scene = app.ask("describe").replace("\\n", "\n");
-    click_rect(&mut app, rect_of(&list_scene, "remove studio "));
-    let confirm = app.ask("describe").replace("\\n", "\n");
-    assert!(
-        confirm.contains(" confirm-remove\n")
-            && confirm.contains("confirm-remove studio ")
-            && confirm.contains("cancel map "),
-        "{confirm}"
-    );
-    assert!(pair.here.ok(&["bridge", "list"]).contains("studio"));
-    maybe_save_frame(&mut app, &pair.here.0, "confirm_remove_dark");
-
-    // Cancel keeps the Bridge intact and still online.
-    click_rect(&mut app, rect_of(&confirm, "cancel map "));
-    let back = app.ask("describe").replace("\\n", "\n");
-    assert!(back.contains(" list\n") && back.contains("computer studio "), "{back}");
-    assert!(pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
-
-    // Confirm removal disconnects and deletes the Bridge, leaving remote Terminals running.
-    click_rect(&mut app, rect_of(&back, "remove studio "));
-    let confirm = app.ask("describe").replace("\\n", "\n");
-    click_rect(&mut app, rect_of(&confirm, "confirm-remove studio "));
-    until(|| !pair.here.ok(&["bridge", "list"]).contains("studio"));
-    until(|| {
-        let s = app.ask("describe").replace("\\n", "\n");
-        s.contains(" list\n") && !s.contains("computer studio ")
-    });
-    assert!(pair.there.ok(&["layout"]).contains(&format!("tab {}", remote_id.trim())));
-}
-
-#[test]
-fn map_is_responsive_in_small_windows_light_theme_and_hides_bridge_edits_for_incoming() {
-    let pair = Pair::new();
-    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
-    pair.here.ok(&["open", "--", "cat"]);
-    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
-    std::fs::write(pair.here.0.join("config/settings"), "theme = light\n").unwrap();
-
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 480");
-    app.ask("computers");
-    // A full desktop row keeps every action on one line, without
-    // shrinking the host and its address to make space for a diagram.
-    let wide = app.scene();
-    let row = rect_of(&wide, "computer build ");
-    let card = rect_of(&wide, "map card ");
-    assert!(row[2] * 10 > card[2] * 8);
-    for action in ["connect build ", "open build ", "edit build ", "remove build "] {
-        let [x,y,w,h] = rect_of(&wide,action);
-        assert!((2*y+h-2*row[1]-row[3]).abs() <= 1 && x >= row[0] + row[2]/2 && x+w <= row[0]+row[2]);
-    }
-    maybe_save_frame(&mut app, &pair.here.0, "populated_light");
-
-    // Compact small window: every control stays visible, non-overlapping, inside the card.
-    app.ask("resize 320 340");
-    let small = app.ask("describe").replace("\\n", "\n");
-    let card = rect_of(&small, "map card ");
-    let inside = |r: [i32; 4]| {
-        r[2] > 0
-            && r[3] > 0
-            && r[0] >= card[0]
-            && r[1] >= card[1]
-            && r[0] + r[2] <= card[0] + card[2]
-            && r[1] + r[3] <= card[1] + card[3]
-    };
-    let overlaps = |a: [i32; 4], b: [i32; 4]| {
-        a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
-    };
-    let add = rect_of(&small, "add computer ");
-    let close = rect_of(&small, "close map ");
-    let open = rect_of(&small, "open build ");
-    let conn = rect_of(&small, "connect build ");
-    let edit = rect_of(&small, "edit build ");
-    let rem = rect_of(&small, "remove build ");
-    for r in [add, close, open, conn, edit, rem] {
-        assert!(inside(r), "rect {r:?} outside card {card:?} in:\n{small}");
-    }
-    assert!(!overlaps(add, close));
-    for (i, a) in [open, conn, edit, rem].iter().enumerate() {
-        for b in &[open, conn, edit, rem][i + 1..] {
-            assert!(!overlaps(*a, *b), "buttons {a:?} and {b:?} overlap in:\n{small}");
-        }
-    }
-    maybe_save_frame(&mut app, &pair.here.0, "compact_light");
-
-    // Small window in Add mode keeps fields and actions inside the card without overlap.
-    click_rect(&mut app, add);
-    app.ask("resize 320 290");
-    let small_add = app.ask("describe").replace("\\n", "\n");
-    let add_card = rect_of(&small_add, "map card ");
-    let name_f = rect_of(&small_add, "field name ");
-    let route_f = rect_of(&small_add, "field route ");
-    let cancel_b = rect_of(&small_add, "cancel map ");
-    let save_b = rect_of(&small_add, "save map ");
-    for r in [name_f, route_f, cancel_b, save_b] {
-        assert!(
-            r[2] > 0
-                && r[3] > 0
-                && r[0] >= add_card[0]
-                && r[1] >= add_card[1]
-                && r[0] + r[2] <= add_card[0] + add_card[2]
-                && r[1] + r[3] <= add_card[1] + add_card[3],
-            "edit rect {r:?} outside {add_card:?}:\n{small_add}"
-        );
-    }
-    assert!(!overlaps(name_f, route_f));
-    assert!(!overlaps(route_f, save_b));
-    assert!(!overlaps(cancel_b, save_b));
-    drop(app);
-
-    // Incoming SSH connection on the remote host only exposes Disconnect (never Open/Edit/Remove).
-    pair.there.ok(&["open", "--", "cat"]);
-    let mut remote_app = App::start(&pair.there, &["app", "--control"]);
-    until(|| remote_app.ask("describe").contains("pane "));
-    remote_app.ask("resize 850 480");
-    remote_app.ask("computers");
-    let host_scene = remote_app.ask("describe").replace("\\n", "\n");
-    assert!(host_scene.contains("computer @") && host_scene.contains("incoming"), "{host_scene}");
-    assert!(host_scene.contains("disconnect @"), "{host_scene}");
-    assert!(!host_scene.contains("open @") && !host_scene.contains("edit @") && !host_scene.contains("remove @"), "{host_scene}");
-}
-
-#[test]
-fn computer_search_follows_status_and_cancels_a_press_if_its_target_changed() {
-    let (here, there) = (Client::new(), Client::new());
-    write_fake_ssh(&here, &there, true);
-    here.ok(&["bridge", "add", "one", "dev@atlas.local", "--port", "2233"]);
-    here.ok(&["bridge", "add", "two", "dev@atlas.local", "--port", "2244"]);
-    here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&here, &["app", "--control"]);
-    until(|| app.scene().contains("pane "));
-    app.ask("resize 640 460");
-    app.ask("computers");
-    app.ask("key down 2c 0 2f 2f 3f");
-    assert!(app.scene().contains("field search "));
-    app.ask("commit atlas offline");
-    let both = app.scene();
-    let [left, top, width, height] = rect_of(&both, "connect one ");
-    let x = left + width / 2;
-    let y = top + height / 2;
-    app.ask(&format!("mouse down 0 {x} {y}"));
-    // Narrow while a pointer is held down. The same button and index
-    // now belong to a different computer in the same screen position.
-    app.ask("commit  2244");
-    let one = app.scene();
-    assert!(
-        one.contains("map selected two ") && !one.contains("computer one "),
-        "{one}"
-    );
-    assert_eq!(rect_of(&one, "connect two "), [left, top, width, height]);
-    app.ask(&format!("mouse up 0 {x} {y}"));
-    assert!(!app.scene().contains("map pending "));
-    assert!(!here.0.join("ssh_calls").exists());
-    click_rect(&mut app, rect_of(&one, "connect two "));
-    until(|| app.scene().contains("no-results map "));
-    let logged = std::fs::read_to_string(here.0.join("ssh_calls")).unwrap();
-    assert!(
-        logged.contains("2244") && !logged.contains("2233"),
-        "{logged}"
-    );
-    app.ask("find");
-    app.ask("commit connected atlas");
-    let online = app.scene();
-    assert!(
-        online.contains("map selected two ") && online.contains("disconnect two "),
-        "{online}"
-    );
-    assert!(!online.contains("computer one "));
-    click_rect(&mut app, rect_of(&online, "disconnect two "));
-    until(|| app.scene().contains("no-results map "));
-    send_key(&mut app, 0x35, 0);
-    assert!(app.scene().contains("connect one "));
-}
-
-#[test]
-fn computer_search_filters_the_open_list_without_routing_keys_to_actions() {
-    let pair = Pair::new();
-    for (name, user, port) in [
-        ("web", "dev", "2233"),
-        ("api", "dev", "2244"),
-        ("other", "reader", "2244"),
-    ] {
-        pair.here.ok(&[
-            "bridge",
-            "add",
-            name,
-            &format!("{user}@studio.local"),
-            "--port",
-            port,
-        ]);
-    }
-    pair.here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("pane "));
-    app.ask("resize 850 480");
-    app.ask("computers");
-    let list = app.scene();
-    let card = rect_of(&list, "map card ");
-    click_rect(&mut app, rect_of(&list, "search computers "));
-    let field = rect_of(&app.scene(), "field search ");
-    maybe_save_frame(&mut app, &pair.here.0, "find_empty");
-    app.ask("paste DEV 2244");
-    let found = app.scene();
-    assert!(
-        found.contains("map selected api ")
-            && !found.contains("computer web ")
-            && !found.contains("computer other "),
-        "{found}"
-    );
-    assert_eq!(field, rect_of(&found, "field search "));
-    let filtered = rect_of(&found, "map card ");
-    assert_eq!(card[..3], filtered[..3]);
-    assert!(filtered[3] < card[3]);
-    maybe_save_frame(&mut app, &pair.here.0, "find_match");
-    // Even letters with list shortcuts, space and delete edit the query.
-    app.ask("key down 0e 0 65 65 65");
-    app.ask("key down 00 0 61 61 61");
-    app.ask("key down 23 0 70 70 70");
-    app.ask("key down 31 0 20 20 20");
-    send_key(&mut app, 0x24, 0);
-    let empty = app.scene();
-    assert!(
-        empty.contains("no-results map ") && !empty.contains("computer api "),
-        "{empty}"
-    );
-    assert_eq!(field, rect_of(&empty, "field search "));
-    maybe_save_frame(&mut app, &pair.here.0, "find_no_results");
-    for _ in 0..4 {
-        send_key(&mut app, 0x33, 0);
-    }
-    assert!(app.scene().contains("map selected api "));
-    app.ask("select-all");
-    app.ask("commit dev .local");
-    send_key(&mut app, 0x7d, 0);
-    let second = app.scene();
-    assert!(second.contains("map selected web "), "{second}");
-    send_key(&mut app, 0x35, 0);
-    let cleared = app.scene();
-    assert!(
-        cleared.contains("computer other ") && cleared.contains("map selected web "),
-        "{cleared}"
-    );
-    app.ask("find");
-    app.ask("commit 2244");
-    app.ask("key down 03 40000 66 66 06");
-    app.ask("commit reader");
-    let narrowed = app.scene();
-    assert!(
-        narrowed.contains("map selected other ") && !narrowed.contains("computer api "),
-        "{narrowed}"
-    );
-    click_rect(&mut app, rect_of(&narrowed, "edit other "));
-    assert!(app.scene().contains(" edit\n"));
-    send_key(&mut app, 0x35, 0);
-    assert!(app.scene().contains("field search "));
-    let cancel = rect_of(&app.scene(), "cancel search ");
-    click_rect(&mut app, cancel);
-    for width in [278, 320, 440, 520, 620, 850] {
-        app.ask(&format!("resize {width} 340"));
-        let narrow = app.scene();
-        let [x, _, w, _] = rect_of(&narrow, "map card ");
-        let mut last = x;
-        for tag in [
-            "search computers ",
-            "phone map ",
-            "add computer ",
-            "close map ",
-        ] {
-            let [left, _, width, _] = rect_of(&narrow, tag);
-            assert!(
-                left >= last && width >= 24 && left + width <= x + w,
-                "{tag} {narrow}"
-            );
-            last = left + width;
-        }
-        maybe_save_frame(&mut app, &pair.here.0, &format!("find_{width}"));
-        click_rect(&mut app, rect_of(&narrow, "search computers "));
-        app.ask("commit 2233");
-        let query = app.scene();
-        assert!(
-            query.contains("map selected web ") && !query.contains("computer api "),
-            "{query}"
-        );
-        if width <= 320 {
-            maybe_save_frame(&mut app, &pair.here.0, &format!("find_compact_{width}"));
-        }
-        let clear = rect_of(&query, "clear search ");
-        click_rect(&mut app, clear);
-        assert!(app.scene().contains("field search "));
-        send_key(&mut app, 0x35, 0);
-    }
-    send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("map card "));
-    let after = pair.here.ok(&["bridge", "list"]);
-    for name in ["web", "api", "other"] {
-        assert!(
-            after
-                .lines()
-                .any(|line| line.starts_with(&format!("{name}\t")) && line.contains("offline")),
-            "{after}"
-        );
-    }
-}
-
-#[test]
-fn map_keyboard_shortcuts_validation_and_focus_unwind_cleanly() {
-    let pair = Pair::new();
-    pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
-    pair.here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.ask("describe").contains("pane "));
-    app.ask("resize 850 480");
-    app.ask("computers");
-
-    // '+' opens Add form; submitting empty shows validation error without saving.
-    app.ask("key down 18 20000 2b 3d 2b"); // '+'
-    let add = app.ask("describe").replace("\\n", "\n");
-    assert!(add.contains(" add\n"), "{add}");
-    click_rect(&mut app, rect_of(&add, "save map "));
-    let err = app.ask("describe").replace("\\n", "\n");
-    assert!(err.contains("map error ") && err.contains("Enter a name"), "{err}");
-
-    // Helpful SSH route validation for pasted "ssh ..." and "host:port".
-    app.ask("commit demo");
-    send_key(&mut app, 0x30, 0); // Tab to route
-    app.ask("commit ssh dev@demo.local");
-    send_key(&mut app, 0x24, 0); // Return -> submits -> validation hint
-    let ssh_err = app.ask("describe").replace("\\n", "\n");
-    assert!(ssh_err.contains("map error ") && ssh_err.contains("Omit \"ssh\""), "{ssh_err}");
-
-    app.ask("command 21"); // Select All
-    app.ask("paste dev@demo.local:2222");
-    send_key(&mut app, 0x24, 0);
-    let port_err = app.ask("describe").replace("\\n", "\n");
-    assert!(port_err.contains("map error ") && port_err.contains("--port 2222"), "{port_err}");
-
-    // Clicking inside the route field near its start places caret there so typing inserts at start.
-    let route_box = rect_of(&port_err, "field route ");
-    app.ask(&format!("click {} {}", route_box[0] + 2, route_box[1] + route_box[3] / 2));
-    app.ask("commit x");
-    let clicked = app.ask("describe").replace("\\n", "\n");
-    assert!(clicked.contains(" active xdev@demo.local:2222\n"), "{clicked}");
-
-    // Esc exits Add back to List; 'e' edits selected host; Esc back to List; Backspace opens Remove confirm; Esc back; Esc closes map.
-    send_key(&mut app, 0x35, 0);
-    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
-    app.ask("key down 0e 0 65 65 45"); // 'e'
-    assert!(app.ask("describe").replace("\\n", "\n").contains(" edit\n"));
-    send_key(&mut app, 0x35, 0);
-    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
-    send_key(&mut app, 0x33, 0); // Backspace -> confirm-remove
-    assert!(app.ask("describe").replace("\\n", "\n").contains(" confirm-remove\n"));
-    send_key(&mut app, 0x35, 0);
-    assert!(app.ask("describe").replace("\\n", "\n").contains(" list\n"));
-    send_key(&mut app, 0x35, 0); // Esc in list -> closes overlay
-    assert!(!app.ask("describe").contains("map card "));
-    assert!(!pair.here.ok(&["bridge", "list"]).contains("demo"));
-}
-
-
-#[test]
-fn the_submit_action_stays_inside_short_windows_including_after_validation() {
-    let here=Client::new();
-    here.ok(&["open","--","cat"]);
-    let mut app=App::start(&here,&["app","--control"]);
-    until(||app.scene().contains("pane 1 "));
-    app.ask("resize 320 240");
-    app.ask("computers");
-    app.click("add computer");
-    for expected in [" add\n","map error "]{
-        let s=app.scene();
-        assert!(s.contains(expected),"{s}");
-        let [x,y,w,h]=rect_of(&s,"map card ");
-        let [bx,by,bw,bh]=rect_of(&s,"save map ");
-        let [_,fy,_,fh]=rect_of(&s,"field route ");
-        assert!(bx>=x && by>=fy+fh && bx+bw<=x+w && by+bh<=y+h,"{s}");
-        app.click("save map");
-    }
 }
 
 #[test]
@@ -2102,15 +1093,15 @@ fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
     app.ask("settings");
-    let [x, y, w, h] = rect_of(&app.scene(), "setting appearance-light ");
+    let [x, y, w, h] = rect_of(&app.scene(), "setting theme-light ");
     let point = format!("0 {} {}", x + w / 2, y + h / 2);
     app.ask(&format!("mouse down {point}"));
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| app.scene().contains("bridge studio 0 0 0 0 offline"));
     app.ask(&format!("mouse up {point}"));
-    assert!(app.scene().contains("setting light-next "));
+    assert!(app.scene().contains("setting theme-light ") && app.scene().contains("setting dark ") && app.scene().contains(" off Dark"));
     assert!(std::fs::read_to_string(&path).unwrap().contains("theme = light"));
-    let [x, y, w, h] = rect_of(&app.scene(), "setting sounds-off ");
+    let [x, y, w, h] = rect_of(&app.scene(), "setting sounds ");
     let point = format!("0 {} {}", x + w / 2, y + h / 2);
     app.ask(&format!("mouse down {point}"));
     std::thread::sleep(std::time::Duration::from_millis(120));
@@ -2140,15 +1131,15 @@ fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() 
         let [x, y, w, h] = rect_of(&app.scene(), &format!("setting {name} "));
         format!("{} {}", x + w / 2, y + h / 2)
     };
-    let off = point(&mut app, "sounds-off");
-    let on = point(&mut app, "sounds-on");
-    for step in [format!("down 0 {off}"), format!("drag 0 {on}"), format!("up 0 {on}"),
-                 format!("down 1 {off}"), format!("up 1 {off}")] {
+    let sounds = point(&mut app, "sounds");
+    let light = point(&mut app, "theme-light");
+    for step in [format!("down 0 {sounds}"), format!("drag 0 {light}"), format!("up 0 {light}"),
+                 format!("down 1 {sounds}"), format!("up 1 {sounds}")] {
         app.ask(&format!("mouse {step}"));
     }
     assert!(app.scene().contains("setting card "));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = oled\nsounds = on\n");
-    for name in ["sounds-off", "appearance-light", "size-up", "command", "done"] {
+    for name in ["sounds", "theme-light", "larger", "command", "close"] {
         let pos = point(&mut app, name);
         app.ask(&format!("mouse down 0 {pos}"));
         pair.here.ok(&["write", id.trim(), "output\r"]);
@@ -2163,60 +1154,155 @@ fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() 
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nsounds = off\nfont-size = 14\n");
 }
 
+/// Presses on a control of the settings card, as a menu opens on a press.
+fn press_setting(app: &mut App, name: &str) -> Vec<String> {
+    let [x, y, w, h] = rect_of(&app.scene(), &format!("setting {name} "));
+    app.ask(&format!("mouse down 0 {} {}", x + w / 2, y + h / 2));
+    let menu = app.menu();
+    app.ask(&format!("mouse up 0 {} {}", x + w / 2, y + h / 2));
+    menu
+}
+
 #[test]
-fn settings_values_are_searchable_and_paged_without_losing_keyboard_focus() {
-    let c=Client::new();
-    let path=c.0.join("config/settings");
+fn settings_are_chosen_from_menus_and_written_where_the_file_has_them() {
+    let c = Client::new();
+    let path = c.0.join("config/settings");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path,"theme = dark\nsounds = on\n").unwrap();
-    let id=c.ok(&["open","--","cat"]);
-    let mut app=App::start(&c,&["app","--control"]);
-    app.ask("resize 1112 746");
-    until(||app.scene().contains(&format!("pane {} ",id.trim())));
-    app.click("button nav-settings");
-    until(||app.scene().contains("setting size "));
-    maybe_save_frame(&mut app,&c.0,"settings-main");
-    app.click("setting appearance-auto");
-    app.click("setting light-next");
-    app.ask("commit no_such_theme");
-    assert!(!app.scene().contains("setting apply "));
-    app.click("setting back");
-    app.click("setting appearance-dark");
-    app.click("setting size");
-    until(||app.scene().contains("setting choice-"));
-    app.ask("commit 22");
-    maybe_save_frame(&mut app,&c.0,"settings-size");
-    send_key(&mut app,0x24,0);
-    until(||std::fs::read_to_string(&path).unwrap().contains("font-size = 22"));
-    app.click("setting dark");
-    maybe_save_frame(&mut app,&c.0,"settings-theme");
-    app.click("setting choice-1");
-    until(||std::fs::read_to_string(&path).unwrap().contains("theme = oled"));
+    std::fs::write(&path, "# mine\ntheme = dark # always\nsounds = on\n").unwrap();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    see(&mut app, "setting card ");
+    let file = || std::fs::read_to_string(&path).unwrap();
+    // Always dark: the light theme is not for choosing.
+    let scene = app.scene();
+    assert!(scene.contains(" off Light") && scene.lines().any(|line| line.starts_with("setting theme-dark ") && line.ends_with(" on")), "{scene}");
+    assert!(press_setting(&mut app, "light").is_empty());
+    // A menu opens on the press, what holds ticked; a choice is written on
+    // the line that has the setting, with its comment.
+    assert_eq!(press_setting(&mut app, "updates"), ["Install by themselves", "Ask first", "Never"]);
+    assert!(app.scene().contains("context-holds 0 0 0 0 0 Install by themselves\n"));
+    app.choose("Ask first");
+    until(|| file().contains("updates = check"));
+    let words = press_setting(&mut app, "option");
+    assert!(words.contains(&"Types characters".to_owned()) && words.contains(&"Left is Alt, right types".to_owned()), "{words:?}");
+    app.choose("Types characters");
+    until(|| file().contains("option = characters"));
+    app.click("setting theme-auto");
+    until(|| file().contains("theme = light/dark # always"));
+    assert_eq!(press_setting(&mut app, "dark"), ["Dark", "OLED"]);
+    app.choose("OLED");
+    until(|| file().starts_with("# mine\ntheme = light/oled # always\nsounds = on\n"));
+    see(&mut app, " OLED\n");
+    assert!(c.ok(&["read", id.trim()]).trim().is_empty());
+}
+
+#[test]
+fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under_it() {
+    let c = Client::new();
+    let path = c.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "font-size = 99\ncolour = blue\n").unwrap();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    // What is wrong in the file, under the row it is about, or at the end.
+    see(&mut app, "setting-says text-size ");
+    assert!(app.scene().contains("Line 1: font-size is a size in points from 6 to 72"));
+    assert!(app.scene().lines().any(|line| line.starts_with("setting-says end ") && line.contains("Line 2: no setting called")));
+    let file = || std::fs::read_to_string(&path).unwrap();
+    // Tab leaves a field with what it says kept.
+    app.click("setting folder");
+    app.ask("commit /usr/bin");
+    send_key(&mut app, 0x30, 0);
+    until(|| file().contains("folder = /usr/bin"));
+    assert!(app.scene().lines().any(|line| line.starts_with("setting option ") && line.contains(" focus ")), "{}", app.scene());
+    // So does a click elsewhere on the card.
+    app.click("setting command");
+    app.ask("commit /bin/sh -l");
     app.click("setting font");
-    until(||app.scene().contains("setting choice-"));
-    maybe_save_frame(&mut app,&c.0,"settings-fonts");
-    send_key(&mut app,0x35,0);
-    assert!(app.scene().contains("setting size "));
-    app.ask("resize 320 240");
-    maybe_save_frame(&mut app,&c.0,"settings-small");
-    for _ in 0..5 {
-        if app.scene().contains("setting folder "){break}
-        app.click("setting next-page");
+    until(|| file().contains("command = /bin/sh -l"));
+    assert!(!app.scene().contains("field command "));
+    // What the settings do not take stays in its field, said under it,
+    // however often Return is pressed; Escape leaves it as it was.
+    app.click("setting command");
+    app.ask("commit /nowhere/at/all");
+    for _ in 0..2 {
+        send_key(&mut app, 0x24, 0);
+        see(&mut app, "setting-says runs ");
+        assert!(app.scene().contains("field command ") && app.scene().contains("/nowhere/at/all is not executable on this computer"));
     }
-    maybe_save_frame(&mut app,&c.0,"settings-small-end");
-    app.click("setting option");
-    maybe_save_frame(&mut app,&c.0,"settings-small-options");
-    send_key(&mut app,0x7d,0);
-    app.click("setting apply");
-    until(||std::fs::read_to_string(&path).unwrap().contains("option = characters"));
-    app.click("setting previous-page");
-    send_key(&mut app,0x30,0);
-    assert!(app.scene().contains("setting command "));
-    send_key(&mut app,0x30,0);
-    assert!(app.scene().contains("field folder "));
-    app.click("setting done");
-    assert!(!app.scene().contains("setting card "));
-    assert!(c.ok(&["read",id.trim()]).trim().is_empty());
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("field command ") && !app.scene().contains("setting-says runs "));
+    assert!(file().contains("command = /bin/sh -l"));
+    // Closing keeps what a field says.
+    app.click("setting folder");
+    app.ask("commit /");
+    app.ask("command 1");
+    until(|| !app.scene().contains("setting card "));
+    assert!(file().contains("folder = /\n"));
+    // A click beside the card closes it the same way.
+    app.ask("settings");
+    app.click("setting folder");
+    app.ask("commit /tmp");
+    app.ask("click 4 600");
+    until(|| !app.scene().contains("setting card "));
+    assert!(file().contains("folder = /tmp\n"));
+    assert!(c.ok(&["read", id.trim()]).trim().is_empty());
+}
+
+#[test]
+fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
+    let c = Client::new();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    app.click("setting agents");
+    see(&mut app, "agents card ");
+    assert!(app.scene().contains("setting card "));
+    // Nothing typed goes past either card.
+    app.ask("commit typed");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("agents card "));
+    assert!(app.scene().contains("setting card "));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("setting card "));
+    app.ask("commit after");
+    until(|| c.ok(&["read", id.trim()]).contains("after"));
+    assert!(!c.ok(&["read", id.trim()]).contains("typed"));
+}
+
+#[test]
+fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() {
+    let c = Client::new();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    app.ask("resize 320 240");
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    see(&mut app, "setting card ");
+    let [x, y, w, h] = rect_of(&app.scene(), "setting card ");
+    let (width, height) = (x + w, y + h);
+    assert!(app.scene().contains(" scrolls\n") && width <= 640 && height <= 480);
+    assert!(!app.scene().contains("setting folder "), "{}", app.scene());
+    for _ in 0..8 {
+        send_key(&mut app, 0x30, 0);
+    }
+    let [fx, fy, fw, fh] = rect_of(&app.scene(), "field folder ");
+    assert!(fx >= x && fy >= y && fx + fw <= width && fy + fh <= height, "{}", app.scene());
+    app.ask("commit /usr");
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(c.0.join("config/settings")).unwrap_or_default().contains("folder = /usr"));
+    // Shift-Tab goes back, a page at a time if need be.
+    for _ in 0..7 {
+        send_key(&mut app, 0x30, 1 << 17);
+    }
+    see(&mut app, "setting theme-auto ");
+    assert!(app.scene().lines().any(|line| line.starts_with("setting theme-") && line.contains(" focus")), "{}", app.scene());
 }
 
 #[path = "agents/desktop.rs"]

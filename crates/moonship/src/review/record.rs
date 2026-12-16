@@ -1,4 +1,5 @@
-//! The app asks for the staged paths, then confirms that exact snapshot.
+//! What is staged in a Terminal's folder, committed for a window or a phone
+//! from before 0.17. It asks for the paths, then confirms that very state.
 //! Resolve the terminal again for each request. Neither a path supplied by
 //! the caller nor a retry after a lost reply may select another checkout.
 use super::{ship, transport};
@@ -22,7 +23,9 @@ pub const MESSAGE_LIMIT: usize = 8192;
 pub const REQUEST_LIMIT: usize = MESSAGE_LIMIT + 96;
 const REPLY_LIMIT: usize = 1 << 20;
 const STALE: &str = "The staged files or checkout changed. Review the current changes again.";
+#[cfg(test)]
 const UNKNOWN: &str = "Git did not confirm this commit. Check History before trying again.";
+#[cfg(test)]
 const UNSUPPORTED: &str = "Cannot preview this commit. Check the connection and update Moonship on the host.";
 const BUSY: &str = "Another Git operation is in progress. Wait for it to finish.";
 
@@ -33,9 +36,11 @@ pub struct Call {
     confirm: Option<([u8; 32], String)>,
 }
 impl Call {
+    #[cfg(test)]
     pub fn preview(terminal: u32, folder: &str) -> Self {
         Self { terminal, folder: sys::sha256(folder.as_bytes()), confirm: None }
     }
+    #[cfg(test)]
     pub fn confirm(mut self, token: [u8; 32], message: String) -> Self {
         self.confirm = Some((token, message));
         self
@@ -110,6 +115,7 @@ fn safe(s: &str) -> bool {
         && s.len() <= 4096
         && !s.chars().any(|c| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
+#[cfg(test)]
 fn decode(bytes: &[u8], confirm: bool) -> Option<Result<Answer>> {
     let mut r = Reader(bytes);
     let answer = match r.u8()? {
@@ -219,7 +225,9 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     });
 }
 
-/// Once a confirmation is submitted there is no automatic retry.
+/// As those windows ask. Once a confirmation is submitted there is no
+/// automatic retry.
+#[cfg(test)]
 pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if !remote {
         return local(stream, call);

@@ -2,12 +2,38 @@
 //! launch. Git interprets both pattern sets. It never opens the selector
 //! by path, and no file from the source can replace a destination.
 use super::super::{FAILED, git, valid_path};
+use crate::runtime::Runtime;
 use crate::sys::document;
 use std::collections::HashSet;
-use std::fs::{File, Permissions};
-use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::fs::{self, File, Permissions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The patterns in a file of our own, as they were read and checked. Git
+/// asks for the size of what it reads them from, and on Linux that of a pipe
+/// is nothing.
+struct Patterns(PathBuf);
+
+impl Patterns {
+    fn of(bytes: &[u8]) -> io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let runtime = Runtime::locate();
+        runtime.ensure_private()?;
+        let name = format!("include-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let patterns = Self(runtime.dir.join(name));
+        let _ = fs::remove_file(&patterns.0);
+        File::options().write(true).create_new(true).mode(0o600).open(&patterns.0)?.write_all(bytes)?;
+        Ok(patterns)
+    }
+}
+
+impl Drop for Patterns {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 fn selected(root: &Path, from: &File) -> io::Result<Vec<u8>> {
     let file = match document::read(from, ".worktreeinclude") {
@@ -25,8 +51,9 @@ fn selected(root: &Path, from: &File) -> io::Result<Vec<u8>> {
     if patterns.len() > 1 << 20 || patterns.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let args = ["ls-files", "--others", "--ignored", "-z", "--exclude-from=/dev/stdin"];
-    let chosen = git(root, &args, Some(&patterns), FAILED).map_err(io::Error::other)?;
+    let patterns = Patterns::of(&patterns)?;
+    let from = format!("--exclude-from={}", patterns.0.to_str().ok_or(io::ErrorKind::InvalidInput)?);
+    let chosen = git(root, &["ls-files", "--others", "--ignored", "-z", &from], None, FAILED).map_err(io::Error::other)?;
     // Don't enumerate every ignored dependency in a large checkout.
     // check-ignore rejects --literal-pathspecs. Prefix each name to
     // keep even a leading colon literal.

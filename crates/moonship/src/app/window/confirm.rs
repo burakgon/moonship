@@ -19,6 +19,8 @@ pub(super) enum Matter {
     Close { ids: Vec<u32>, helpers: Vec<u32> },
     /// A workspace: its folder, or its place in the list.
     Delete(upkeep::Deletion),
+    /// A saved computer, by its name.
+    Remove(String),
 }
 
 pub(super) struct Asked {
@@ -170,7 +172,7 @@ impl Viewer {
         let Some(asked) = &mut self.confirmation else {
             // Finish any outstanding document prompts first. Their final
             // action routes Quit back here. Cancel always leaves drafts intact.
-            if !quitting || self.changes.as_ref().is_some_and(Changes::writing) || self.unsaved_files() {
+            if !quitting || self.unsaved_files() {
                 return false;
             }
             let costs = self.quit_costs();
@@ -220,7 +222,7 @@ impl Viewer {
 
     fn go_on(&mut self, view: View, Asked { matter, question }: Asked) {
         match matter {
-            Matter::Quit if !self.unsaved_files() && !self.changes.as_ref().is_some_and(Changes::writing) => self.quit(view),
+            Matter::Quit if !self.unsaved_files() => self.quit(view),
             Matter::Quit => {}
             Matter::Paste { pane, terminal, focused, subscription, inputs } => {
                 if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {
@@ -237,6 +239,7 @@ impl Viewer {
                 }
             }
             Matter::Delete(deletion) => self.delete_now(view, deletion),
+            Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
         }
     }
 }
