@@ -478,7 +478,9 @@ impl Host {
         } else if self.quiet_since.is_none() {
             self.quiet_since = Some(Instant::now());
         }
-        self.awake(working);
+        // Sub-agents at work in the background keep it awake as a turn does.
+        let behind = self.talk.state().num("background").is_some_and(|n| n > 0.0);
+        self.awake(working || behind);
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
@@ -499,7 +501,12 @@ impl Host {
         let state = self.talk.state();
         let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
         let end = self.talk.last_end();
-        let words = if state.str("phase") == Some("quiet") { self.talk.last_words() } else { None };
+        // Quiet with sub-agents still at work: the last word is to come.
+        let words = match state.str("phase") {
+            Some("quiet") if state.num("background").is_some_and(|n| n > 0.0) => self.talk.behind_words(),
+            Some("quiet") => self.talk.last_words(),
+            _ => None,
+        };
         self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
     }
 
