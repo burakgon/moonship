@@ -21,6 +21,7 @@ mod projects;
 mod starting;
 mod finding;
 mod upkeep;
+mod link;
 mod confirm;
 mod quit;
 mod notes;
@@ -277,6 +278,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     let told = sidebar::Shared::default();
     super::releases::begin();
     let mut bar = Bar::new(told.clone());
+    bar.away = connection.remote();
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
     if !control {
@@ -418,6 +420,7 @@ fn open(
     };
     let viewer = Viewer {
         fleet: Default::default(),
+        lost: None,
         forwards: Default::default(),
         connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
@@ -975,6 +978,8 @@ struct Viewer {
     fleet: computers::Fleet,
     forwards: super::forwards::Forwards,
     connection: Connection,
+    /// Since when the computer in front has not answered.
+    lost: Option<Instant>,
     /// The Terminals shown, in the order they are drawn.
     panes: Vec<Pane>,
     /// The text of a Terminal selected whole, once the Core tells it.
@@ -1327,7 +1332,7 @@ impl Viewer {
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) {
             return;
         }
-        if self.opening_input(view, &event) {
+        if self.opening_input(view, &event) || self.link_input(view, &event) {
             return;
         }
         if self.changes.as_ref().is_some_and(Changes::writing)
@@ -1427,6 +1432,9 @@ impl Viewer {
                 }
                 _ => {}
             }
+        }
+        if matches!(event, Event::Wake) {
+            self.tend_link(view);
         }
         if self.connection.disconnected() {
             if self.bar.as_mut().is_some_and(Bar::cancel_drag) {
@@ -3253,6 +3261,7 @@ impl Viewer {
     fn describe(&self) -> String {
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
+        self.describe_link(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
         }
@@ -3421,7 +3430,7 @@ impl Viewer {
         }
         // Waiting for a new computer must never leave the previous
         // computer on screen with the new one's hit targets.
-        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.incomplete());
+        let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.blank());
         if !ready && !waiting {
             return;
         }
@@ -3447,7 +3456,7 @@ impl Viewer {
             })
             .collect();
         // Input methods put their candidates by the cursor.
-        if self.opening() {
+        if self.opening() || self.connection.disconnected() {
             for pane in &mut views { pane.cursor = false; }
         }
         if let Some(shown) = views.get(self.focused) {
@@ -3473,6 +3482,7 @@ impl Viewer {
             self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, &mut marks);
         }
         let mut over = Vec::new();
+        self.fade_lost(&mut over);
         if let Some(bar) = &self.bar {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
@@ -3533,26 +3543,6 @@ impl Viewer {
         if let Some(card) = &self.hooking {
             card.marks(&self.theme, &mut over);
         }
-        if self.connection.disconnected()
-            && let Some(host) = self.connection.host()
-        {
-            let scale = self.glyphs.scale;
-            let px = |n: f64| (n * scale).round() as i32;
-            let width = px(386.).min(self.size.0 as i32);
-            let x = (self.size.0 as i32 - width) / 2;
-            let y = px(44.);
-            let text = format!("{}  ·  Disconnected. Open Computers to check the link.", host.name);
-            over.push(super::card::filled(Rect { x, y, width, height: px(31.) }, 9., scale, [107, 43, 27, 254]));
-            over.push(Mark::Label {
-                text: text.into(),
-                style: Style::Note,
-                x: x + px(8.),
-                y: y + px(20.),
-                width: (width - px(16.)).max(0) as u16,
-                color: [255; 3],
-                align: Align::Center,
-            });
-        }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -3564,6 +3554,7 @@ impl Viewer {
             map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
         }
         self.draw_opening(&mut over);
+        self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);

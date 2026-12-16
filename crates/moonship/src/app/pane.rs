@@ -56,6 +56,9 @@ pub struct Live {
     /// During recovery the previous program may no longer be running.
     /// Don't accept any input until the replacement screen is complete.
     recovering: bool,
+    /// What was last seen before its connection broke, and that one's
+    /// number: shown until the screen that replaces it is complete.
+    last: Option<(u64, vt::Screen)>,
     /// The window no longer shows it: its thread stops.
     detached: bool,
     /// The stream its thread reads now, to end when it is no longer shown:
@@ -84,6 +87,20 @@ pub struct Live {
 impl Live {
     // Input belongs only to the subscription that supplied the screen.
     pub fn incomplete(&self) -> bool { self.owed > 0 }
+
+    /// Whether there is nothing to show yet, not even what was seen last.
+    pub fn blank(&self) -> bool {
+        self.incomplete() && !self.keeps()
+    }
+
+    fn keeps(&self) -> bool {
+        self.recovering && (self.last.is_some() || self.screens > 0)
+    }
+
+    /// The screen to show, and the connection it came by.
+    fn seen(&self) -> (u64, &vt::Screen) {
+        self.last.as_ref().map_or((self.screen_connection, &self.screen), |(by, screen)| (*by, screen))
+    }
 
     pub fn subscription(&self) -> Option<Subscription> {
         let key = Subscription(self.connections, self.connection.interruptions());
@@ -451,6 +468,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         connections,
         screen_connection: connections,
         recovering: false,
+        last: None,
         detached: false,
         stream: stream.try_clone().ok(),
         first: 0,
@@ -565,10 +583,15 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
+                    let seen = live.keeps();
                     live.screens += 1;
-                    live.screen_connection = live.connections;
                     live.resized += u64::from(live.screen.size() != (cols, rows));
-                    (live.screen, live.owed, live.first) = (screen(cols, rows), len, 0);
+                    let before = std::mem::replace(&mut live.screen, screen(cols, rows));
+                    if seen && live.last.is_none() {
+                        live.last = Some((live.screen_connection, before));
+                    }
+                    live.screen_connection = live.connections;
+                    (live.owed, live.first) = (len, 0);
                     anew = true;
                 }
                 Some(Reply::Numbered { first }) => live.first = first,
@@ -587,6 +610,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     let done = live.done;
     if !was_ready && live.owed == 0 {
         live.recovering = false;
+        live.last = None;
         live.connection.screen_ready(true);
     }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
@@ -941,7 +965,7 @@ impl Pane {
     pub fn ready(&mut self, live: &Live, view: View) -> bool {
         if live.owed > 0 {
             // The reader wakes the window once the rest has come.
-            return false;
+            return live.keeps();
         }
         self.synchronized = match (live.screen.modes().synchronized, self.synchronized) {
             (true, None) => Some(Instant::now()),
@@ -969,14 +993,15 @@ impl Pane {
         // The images of the history shown are the screen's, which keeps
         // them above its top.
         let first = self.back.as_ref().map_or(0, |back| back.top as i64 - live.top() as i64);
-        let pictures = (&live.screen, first);
+        let (connection, last) = live.seen();
+        let pictures = (last, first);
         // What an input method composes goes to the find bar while it is open.
         let composing = if self.finding.is_some() || self.copying() { ("", 0) } else { composing };
         let found = self.found_cells(live);
         let grid = self.grid(shown);
         renderer::View {
             id: self.id,
-            connection: live.screen_connection,
+            connection,
             screen: shown,
             pictures,
             grid,
@@ -1008,7 +1033,7 @@ impl Pane {
     /// The screen shown: the history if it is scrolled back, else the
     /// screen. What is selected and what links lead to are read from it.
     fn shown<'a>(&'a self, live: &'a Live) -> &'a vt::Screen {
-        self.back.as_ref().map_or(&live.screen, |back| &back.screen)
+        self.back.as_ref().map_or(live.seen().1, |back| &back.screen)
     }
 
     /// What is selected, as text: of the history if it is scrolled back.
@@ -1663,6 +1688,7 @@ mod tests {
             connections: 1,
             screen_connection: 1,
             recovering: false,
+            last: None,
             detached: false,
             stream: None,
             first: 0,

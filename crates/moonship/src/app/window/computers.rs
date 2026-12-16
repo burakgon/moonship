@@ -37,7 +37,8 @@ impl Parked {
     fn open(view: View, connection: Connection, writer: UnixStream) -> Self {
         let (requests, queue) = mpsc::channel();
         let told = sidebar::Shared::default();
-        let bar = Bar::new(told.clone());
+        let mut bar = Bar::new(told.clone());
+        bar.away = connection.remote();
         let route = connection.clone();
         let waker = view.waker();
         std::thread::spawn(move || sidebar::follow(&told, &waker, &route, false));
@@ -546,6 +547,11 @@ impl Viewer {
     /// Shows a computer that is connected.
     pub(super) fn go_to(&mut self, view: View, name: &str) -> bool {
         self.activate(view, name, None)
+    }
+
+    /// Connects the computer in front again.
+    pub(super) fn reach(&mut self, view: View, name: String) {
+        self.go_to_computer(view, name, Then::Show);
     }
 
     /// Goes to a computer, connecting to it first if it has to.
