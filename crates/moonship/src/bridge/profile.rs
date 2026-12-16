@@ -26,8 +26,12 @@ fn directory() -> Result<PathBuf, String> {
     let settings = crate::settings::path().ok_or("no configuration folder")?;
     Ok(settings.parent().ok_or("no configuration folder")?.join("bridges"))
 }
+/// Whether a computer can be saved under this name.
+pub fn named(name: &str) -> bool {
+    valid(name) && name.len() <= 48 && !name.eq_ignore_ascii_case("local")
+}
 fn path(name: &str) -> Result<PathBuf, String> {
-    if !valid(name) || name.len() > 48 || name.eq_ignore_ascii_case("local") {
+    if !named(name) {
         return Err("use a bridge name of up to 48 letters, digits, dots, dashes or underscores, starting with a letter or digit".into());
     }
     Ok(directory()?.join(name))

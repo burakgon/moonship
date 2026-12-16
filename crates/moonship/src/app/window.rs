@@ -26,6 +26,8 @@ mod confirm;
 mod quit;
 mod notes;
 mod typing;
+mod setting_card;
+mod hooking;
 mod pages;
 
 use std::borrow::Cow;
@@ -52,9 +54,9 @@ use super::changes::{Changes, Notebooks, Outcome};
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
-use super::hook_card::{HookCard, HookControl};
+use super::hook_card::HookCard;
 use super::icons;
-use super::settings_screen::{Action as SettingAction, Control, Kept, SettingsScreen};
+use super::settings_screen::SettingsScreen;
 use super::sounds::Player;
 use super::updater::{self, Stage, Updater};
 use super::glyphs::{Glyphs, Style};
@@ -479,6 +481,7 @@ fn open(
         secured: false,
         hooking: None,
         computers: None,
+        computer_draft: None,
         explorer: Default::default(),
         project_actions: Default::default(),
         files: None,
@@ -929,14 +932,6 @@ enum Pressed {
     /// Where the window has nothing but its title bar would: a press there
     /// moves the window.
     Chrome,
-    /// The settings screen's card, at a control or not; or the window
-    /// around a card, which puts it away when let go of.
-    Setting(Option<Control>),
-    Backdrop,
-    /// The card that asks before a Terminal closes, at a control or not.
-    /// The card that asks about Claude Code's hook, or about setting up
-    /// the agents, at a control or not.
-    Hook(Option<HookControl>),
 }
 
 /// The escape key's code (`kVK_Escape`).
@@ -1081,7 +1076,10 @@ struct Viewer {
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
     hooking: Option<HookCard>,
-    computers: Option<super::computers::Map>,
+    /// The card of the computers, while it shows, and what was written in
+    /// it for a new one and not saved.
+    computers: Option<super::computers::Computers>,
+    computer_draft: Option<super::computers::Form>,
     explorer: explorer::Explorer,
     project_actions: projects::ProjectActions,
     files: Option<Box<super::files::Files>>,
@@ -1334,7 +1332,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1366,77 +1364,6 @@ impl Viewer {
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
             return;
-        }
-        if let Some(map) = &mut self.computers {
-            match &event {
-                Event::Command(n)
-                    if !matches!(
-                        Command::numbered(*n),
-                        Some(Command::SelectAll | Command::Find)
-                    ) =>
-                {
-                    self.computers = None;
-                    view.request_frame();
-                    if matches!(Command::numbered(*n), Some(Command::Computers | Command::CloseTerminal)) {
-                        return;
-                    }
-                }
-                Event::Mouse(_)
-                | Event::Key(_)
-                | Event::Scroll(_)
-                | Event::Drop { .. }
-                | Event::Paste(_)
-                | Event::Text(_)
-                | Event::Copy
-                | Event::Marked { .. }
-                | Event::Command(_) => {
-                    if !map.input(view, &event, self.size, self.glyphs.scale) {
-                        self.computers = None;
-                        view.request_frame();
-                    }
-                    return;
-                }
-                Event::Wake => map.refresh(view),
-                _ => {}
-            }
-        }
-        // A local dialog owns its pointer sequence even if the selected
-        // terminal disconnects or a machine refresh changes the sidebar.
-        if let Some(screen) = &mut self.screen {
-            match &event {
-                Event::Mouse(mouse) => {
-                    if screen.point_in(&mut self.glyphs, mouse) {
-                        view.request_frame();
-                    }
-                    let action = screen.mouse(mouse);
-                    self.pointed = Some((mouse.x, mouse.y));
-                    self.point(mouse.x, mouse.y);
-                    match action {
-                        SettingAction::None => {}
-                        SettingAction::Redraw => view.request_frame(),
-                        SettingAction::Reflow => {
-                            self.lay_out_settings();
-                            view.request_frame();
-                        }
-                        SettingAction::Dismiss => self.toggle_settings(view),
-                        SettingAction::Use(control) => {
-                            self.lay_out_settings();
-                            self.use_setting(view, control);
-                            view.request_frame();
-                        }
-                    }
-                    return;
-                }
-                Event::Scroll(s) => {
-                    screen.scroll(s.dy,s.precise);
-                    view.request_frame();
-                    return;
-                }
-                Event::Left | Event::Focus(false) if screen.unpoint(matches!(event, Event::Focus(false))) => {
-                    view.request_frame();
-                }
-                _ => {}
-            }
         }
         if matches!(event, Event::Wake) {
             self.tend_link(view);
@@ -1519,19 +1446,14 @@ impl Viewer {
                 }
                 // While a card is typed in, Select All is the card's, as in
                 // any text field, and selects nothing of the Terminal
-                // behind it: a field of the settings screen, the switcher
-                // and the card that names a Terminal select what they say
-                // again, as the find bar does.
-                Some(Command::SelectAll) if let Some(screen) = self.screen.as_mut().filter(|screen| screen.typing().is_some()) => {
-                    screen.select_all();
-                    view.request_frame();
-                }
+                // behind it: the card that names a Terminal selects what it
+                // says again, as the find bar does.
                 Some(Command::SelectAll) if let Some(renaming) = &mut self.renaming => {
                     renaming.select_all();
                     view.request_frame();
                 }
                 Some(Command::SelectAll)
-                    if self.screen.is_none() && self.hooking.is_none()
+                    if self.hooking.is_none()
                         && let Some(text) = self.panes.get_mut(self.focused).and_then(Pane::sought) =>
                 {
                     text.select_all();
@@ -1563,13 +1485,7 @@ impl Viewer {
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
-                        Command::Direct | Command::PairPhone => {
-                            #[cfg(target_os = "macos")]
-                            if !(if command == Command::PairPhone { desktop::direct::pair() } else { desktop::direct::show() }) {
-                                self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
-                                view.request_frame();
-                            }
-                        }
+                        Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::Review => {
@@ -1578,11 +1494,7 @@ impl Viewer {
                             }
                         }
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
-                        Command::Computers => {
-                            self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
-                            self.pressed = None;
-                            view.request_frame();
-                        }
+                        Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
                         Command::ShowWaitingAgent => self.show_waiting(view),
@@ -1701,28 +1613,6 @@ impl Viewer {
                 {
                     self.hover(view, x, y, key.modifiers);
                 }
-                // The card that asks about Claude Code's hook, or about the
-                // agents, takes every key: escape puts it away, and return
-                // presses its first button; but return does not add the hook
-                // alone, as that card comes unasked.
-                if let Some(card) = &self.hooking {
-                    let pressed = if matches!(key.code, RETURN | ENTER) { card.on_return() } else { None };
-                    if key.kind == Some(KeyKind::Down) {
-                        match pressed {
-                            Some(HookControl::Add) => self.add_hook(view),
-                            Some(_) => self.put_away_hook(view),
-                            None if key.code == ESCAPE => self.put_away_hook(view),
-                            None => {}
-                        }
-                    }
-                    return;
-                }
-                // The settings screen takes every key: escape puts it away,
-                // unless a field of it is being typed in.
-                if self.screen.is_some() {
-                    self.settings_key(view, &key);
-                    return;
-                }
                 if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
                     return;
                 }
@@ -1756,7 +1646,6 @@ impl Viewer {
             }
             // Nothing typed or pasted goes past a card that asks, nor past
             // a field in front.
-            Event::Text(_) | Event::Paste(_) if self.hooking.is_some() => {}
             Event::Text(ref text) if self.enter(view, text, false) => {}
             Event::Paste(ref text) if self.enter(view, text, true) => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
@@ -1903,21 +1792,6 @@ impl Viewer {
                             self.move_window(view, mouse.clicks);
                         }
                     }
-                    Some(Pressed::Setting(_)) => {} // Handled by the local settings card.
-                    Some(Pressed::Backdrop) => {
-                        if mouse.kind == MouseKind::Up && self.hooking.is_some() {
-                            self.put_away_hook(view);
-                        }
-                    }
-                    Some(Pressed::Hook(None)) => {}
-                    Some(Pressed::Hook(Some(control))) => {
-                        if mouse.kind == MouseKind::Up && self.hooking.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
-                            match control {
-                                HookControl::Add => self.add_hook(view),
-                                HookControl::Decline | HookControl::Done => self.put_away_hook(view),
-                            }
-                        }
-                    }
                     Some(Pressed::BrowserDivider(slot)) => {
                         let reset = mouse.kind == MouseKind::Down && mouse.clicks > 1;
                         if reset { self.pressed = None; }
@@ -2001,8 +1875,7 @@ impl Viewer {
             }
             Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
-                if self.screen.is_none() && self.hooking.is_none()
-                    && let Some(bar) = &mut self.bar && bar.owns(scroll.x)
+                if let Some(bar) = &mut self.bar && bar.owns(scroll.x)
                 {
                     if bar.scroll_list(scroll.dy, scroll.precise) {
                         self.forget_pointer(view);
@@ -2045,8 +1918,7 @@ impl Viewer {
                 }
             }
             // Nothing dropped goes past the settings screen or a card either.
-            Event::Drop { .. } if self.screen.is_some() || self.hooking.is_some()
-                || self.renaming.is_some() => {}
+            Event::Drop { .. } if self.renaming.is_some() => {}
             // What is dropped is pasted into the Pane it was dropped on, as
             // Ghostty pastes it: a file by its path, escaped for a shell.
             Event::Drop { items, x, y } => {
@@ -2141,238 +2013,11 @@ impl Viewer {
         }
         self.put_away_hook(view);
         self.renaming = None;
-        if self.screen.is_some() {
-            self.toggle_settings(view);
-        }
+        self.close_settings(view, true);
         if in_front {
             view.request_frame();
         }
         in_front
-    }
-
-    /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
-    /// when Claude Code is there without the hook and no other card shows:
-    /// once the Core has told the Sidebar, which only the App's own window
-    /// has. A hook seen there needs no asking ever after.
-    fn ask_about_hook(&mut self) {
-        if self.confirmation.is_some() || self.screen.is_some() || self.hooking.is_some() || claude::asked() {
-            return;
-        }
-        match claude::state() {
-            Some((claude::State::NotInstalled | claude::State::Unreadable, path)) => self.hooking = Some(HookCard::new(from_home(&path), claude::COMMAND)),
-            Some((claude::State::Installed, _)) => claude::answered("installed"),
-            _ => {}
-        }
-    }
-
-    /// Asks whether to set up the agents on this Mac, as the user asked to
-    /// from the menu: showing what `moonship skill setup` would change. With
-    /// nothing to change, the card tells so, and what is in the way.
-    fn ask_about_agents(&mut self, view: View) {
-        self.hooking = Some(match agents::carry_out(&[], true, true, false) {
-            Ok(report) if report.rows.iter().any(|row| row.changes) => {
-                let files = report.rows.iter().filter(|row| row.changes).map(|row| (row.hook, from_home(&row.path))).collect();
-                HookCard::agents(files, report.found)
-            }
-            done => set_up(done),
-        });
-        self.place();
-        view.request_frame();
-    }
-
-    /// Does what the card asks about, as the user said to. Adds Claude
-    /// Code's hook and puts the card away; or keeps it, telling why the
-    /// hook could not be added. Sets up the agents, and tells what that
-    /// did.
-    fn add_hook(&mut self, view: View) {
-        let Some(card) = &mut self.hooking else { return };
-        if card.of_agents() {
-            *card = set_up(agents::carry_out(&[], true, false, false));
-        } else {
-            claude::answered("yes");
-            match claude::change(true) {
-                Ok(()) => self.hooking = None,
-                Err(why) => card.fail(why),
-            }
-        }
-        self.place();
-        view.request_frame();
-    }
-
-    /// Puts away the card that asks about Claude Code's hook, or about the
-    /// agents: the hook answered no, unless the user said to add it.
-    fn put_away_hook(&mut self, view: View) {
-        if let Some(card) = self.hooking.take() {
-            if card.unanswered() {
-                claude::answered("no");
-            }
-            view.request_frame();
-        }
-    }
-
-    /// Shows the settings screen, or puts it away.
-    fn toggle_settings(&mut self, view: View) {
-        self.pressed = None;
-        self.context = None;
-        if let Some(bar) = &mut self.bar { bar.cancel_drag(); }
-        self.screen = match self.screen {
-            Some(_) => None,
-            None => Some(SettingsScreen::new(self.remembered)),
-        };
-        self.forget_pointer(view);
-        self.place();
-        view.request_frame();
-    }
-
-    /// Does what a control on the settings screen does: writes the setting
-    /// it changes to the file, and applies it at once; opens a field, to be
-    /// typed in; or opens the file.
-    fn use_setting(&mut self, view: View, control: Control) {
-        let Some(path) = settings::path() else {
-            self.setting_failed(view, "No home directory for settings".into());
-            return;
-        };
-        if control == Control::OpenFile {
-            if let Err(reason) = settings::make(&path, &self.settings) {
-                self.setting_failed(view, reason.briefly());
-                return;
-            }
-            if self.control {
-                self.opened = Some(path);
-            } else {
-                #[cfg(target_os = "macos")]
-                let mut editor = std::process::Command::new("/usr/bin/open");
-                #[cfg(target_os = "macos")]
-                editor.arg("-t");
-                #[cfg(target_os = "linux")]
-                let mut editor = std::process::Command::new("xdg-open");
-                match editor.arg(&path).spawn() {
-                    // Waited for, so that it leaves nothing behind.
-                    Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
-                    Err(e) => self.setting_failed(view, format!("Could not open settings ({e})")),
-                }
-            }
-            return;
-        }
-        // A field is opened, to be typed in.
-        if control.is_field() {
-            if let Some(screen) = &mut self.screen {
-                screen.open(control, &self.settings);
-            }
-            view.request_frame();
-            return;
-        }
-        let Some((name, value)) = self.screen.as_mut().and_then(|screen| screen.change(control, &self.settings)) else { return };
-        // What the file could not be written with is told under the rows.
-        if let Err(why) = self.write_setting(view, &path, name, &value) {
-            self.setting_failed(view, why);
-        }
-    }
-
-    fn setting_failed(&mut self, view: View, why: String) {
-        if let Some(screen) = &mut self.screen {
-            screen.refuse(why);
-            self.lay_out_settings();
-            view.request_frame();
-        }
-    }
-
-    /// Writes a setting to the file, its own line and no other, and
-    /// applies what the file says then; or tells why it could not, in
-    /// the few words the settings screen has room for.
-    fn write_setting(&mut self, view: View, path: &Path, name: &str, value: &str) -> Result<(), String> {
-        let text = settings::write_setting(path, name, value).map_err(|problem| problem.briefly())?;
-        let (settings, problems) = Settings::parse(&text, &self.settings);
-        self.problems = problems;
-        self.apply(view, settings);
-        self.place();
-        view.request_frame();
-        Ok(())
-    }
-
-    /// Lays the settings screen out again, as when what it tells under its
-    /// rows changed.
-    fn lay_out_settings(&mut self) {
-        if let Some(screen) = &mut self.screen {
-            screen.lay_out(self.size, self.glyphs.scale, &self.settings, &self.problems);
-        }
-    }
-
-    /// A key pressed while the settings screen shows. With a field being
-    /// typed in: return keeps what it says, if the settings take it and
-    /// the file can be written, and so does tab, which then opens the
-    /// other field; escape leaves the field, its setting as it was; delete
-    /// and the arrows edit as in the card that names a Terminal; what keys
-    /// type goes in the field. With none: escape puts the screen away, and
-    /// tab opens the first field, with shift the last.
-    fn settings_key(&mut self, view: View, key: &native::Key) {
-        if key.kind != Some(KeyKind::Down) {
-            return;
-        }
-        let Some(screen) = &mut self.screen else { return };
-        if let Some(action)=screen.choice_key(key){
-            if let SettingAction::Use(control)=action{self.use_setting(view,control);}
-            view.request_frame();
-            return;
-        }
-        let Some(other) = screen.typing().map(|typing| typing.other()) else {
-            match key.code {
-                ESCAPE => self.toggle_settings(view),
-                TAB => {
-                    let field = if key.modifiers & modifiers::SHIFT == 0 { Control::Command } else { Control::Folder };
-                    screen.open(field, &self.settings);
-                    view.request_frame();
-                }
-                _ => {}
-            }
-            return;
-        };
-        // What an input method composed is all a key sends.
-        if key.composing {
-            screen.type_in(&key.text, false);
-        } else {
-            match key.code {
-                ESCAPE => {
-                    screen.leave();
-                }
-                RETURN | ENTER | TAB => {
-                    let kept = match screen.keep(&self.settings) {
-                        // The field is left once the file says what it
-                        // said; what the file could not be written with
-                        // is told as what the settings would not take.
-                        Kept::Change(name, value) => {
-                            let written = match settings::path() {
-                                Some(path) => self.write_setting(view, &path, name, &value),
-                                None => Err("there is no home folder to keep a settings file in".into()),
-                            };
-                            let Some(screen) = &mut self.screen else { return };
-                            match written {
-                                Ok(()) => {
-                                    screen.leave();
-                                    true
-                                }
-                                Err(why) => {
-                                    screen.refuse(why);
-                                    false
-                                }
-                            }
-                        }
-                        Kept::Nothing => true,
-                        Kept::Refused => false,
-                    };
-                    if key.code == TAB && kept
-                        && let Some(screen) = &mut self.screen
-                    {
-                        screen.open(other, &self.settings);
-                    }
-                }
-                _ => {
-                    screen.edit(|text| text.edit_key(view, key));
-                }
-            }
-        }
-        self.lay_out_settings();
-        view.request_frame();
     }
 
     /// Reads the settings again, as they were saved: a line not understood
@@ -2666,18 +2311,6 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
-        if let Some(card) = &self.hooking {
-            return Some(match card.control_at(x, y) {
-                None if !card.inside(x, y) => Pressed::Backdrop,
-                control => Pressed::Hook(control),
-            });
-        }
-        if let Some(screen) = &self.screen {
-            return Some(match screen.control_at(x, y) {
-                None if !screen.inside(x, y) => Pressed::Backdrop,
-                control => Pressed::Setting(control),
-            });
-        }
         if self.find_bar().is_some_and(|bar| bar.inside(x, y)) {
             return Some(Pressed::Find);
         }
@@ -2800,10 +2433,7 @@ impl Viewer {
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
             Some(Pressed::Edge { .. }) => Pointer::ResizeAcross,
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
-            // Over a field of the settings screen, as over any text field.
-            Some(Pressed::Setting(Some(control))) if control.is_field() => Pointer::Text,
             Some(Pressed::Find) if self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some()) => Pointer::Text,
-            Some(Pressed::Setting(Some(Control::OpenFile | Control::Values(_) | Control::Pick(_)))) => Pointer::Link,
             _ => Pointer::Arrow,
         };
         // AppKit may show the arrow again behind our back: set it each time.
@@ -3149,10 +2779,7 @@ impl Viewer {
         let (cell, scale) = (self.glyphs.cell, self.glyphs.scale);
         let colors = vt::Colors { foreground: self.theme.foreground, background: self.theme.background, cursor: self.theme.cursor };
         if let Some(screen) = &mut self.screen {
-            screen.lay_out(self.size, scale, &self.settings, &self.problems);
-        }
-        if let Some(card) = &mut self.hooking {
-            card.lay_out(self.size, scale, &mut self.glyphs);
+            screen.problems(&self.problems);
         }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
@@ -3213,8 +2840,8 @@ impl Viewer {
             .filter_map(|pane| Some((pane.id, pane.thumb(&lock(&pane.live), now)?)))
             .map(|(id, thumb)| format!("scroller {id} {} {} {} {}\n", thumb.x, thumb.y, thumb.width, thumb.height))
             .collect();
-        let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
-        let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
+        let screen = self.describe_settings();
+        let hooking = self.hooking.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default();
         let finding = self.panes.get(self.focused).and_then(|pane| {
             let bar = self.find_bar()?;
             pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
@@ -3234,7 +2861,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
-        if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
+        rows.push_str(&self.describe_computers());
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
         rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
@@ -3280,9 +2907,6 @@ impl Viewer {
     /// Terminal's: with no card in front, and nothing selected in the find
     /// bar.
     fn typed_in(&self) -> Option<Option<&str>> {
-        if let Some(screen) = &self.screen {
-            return screen.typing().map(|_| screen.selected());
-        }
         if let Some(renaming) = &self.renaming {
             return Some(renaming.copied());
         }
@@ -3451,17 +3075,9 @@ impl Viewer {
             field.marks(&self.theme, name, empty, &mut over);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
-        if let Some(screen) = &self.screen {
-            let typed = screen.typing().zip(screen.text()).map(|(typing, place)| {
-                typing.text.shown(&mut self.glyphs, place, (&self.marked.0, self.marked.1))
-            });
-            if let Some(caret) = typed.as_ref().and_then(|typed| screen.cursor(typed)) {
-                view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            }
-            screen.marks(&self.theme, typed, &mut over);
-        }
+        self.draw_settings(view, &mut over);
         if let Some(card) = &self.hooking {
-            card.marks(&self.theme, &mut over);
+            card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
@@ -3470,9 +3086,7 @@ impl Viewer {
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
-        if let Some(map) = &self.computers {
-            map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
-        }
+        self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
@@ -3837,11 +3451,11 @@ impl Viewer {
             // What the card that asks about Claude Code's hook tells, or
             // the one about setting up the agents.
             ["hook"] => match self.hooking.as_ref().filter(|card| !card.of_agents()) {
-                Some(card) => reply_text(&card.told()),
+                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
             },
             ["agents"] => match self.hooking.as_ref().filter(|card| card.of_agents()) {
-                Some(card) => reply_text(&card.told()),
+                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
                 None => reply(Err("no card asks about the agents".into())),
             },
             // What the Find, Clear Scrollback and View menu items do, for
@@ -4115,29 +3729,6 @@ fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
     Ok(native::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..native::Key::default() })
-}
-
-/// The card that tells what setting up the agents did, or with nothing
-/// to change what stands: why what could not be done could not be, the
-/// file as the user would write it; then what the user is to know.
-fn set_up(done: Result<agents::Report, String>) -> HookCard {
-    match done {
-        Ok(report) => {
-            let failed = report.rows.iter().filter_map(|row| Some(format!("cannot change {}: {}", from_home(&row.path), row.problem.as_ref()?)));
-            let hooks = report.rows.iter().any(|row| row.hook);
-            HookCard::set_up(failed.collect(), report.notes, report.found, hooks)
-        }
-        Err(why) => HookCard::set_up(vec![why], Vec::new(), true, true),
-    }
-}
-
-/// A path as the user would write it: from `~` in their home folder.
-fn from_home(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute() && home.parent().is_some());
-    match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
-        _ => path.display().to_string(),
-    }
 }
 
 fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {

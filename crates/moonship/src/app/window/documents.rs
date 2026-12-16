@@ -200,8 +200,13 @@ impl Viewer {
         if let Some(c) = &mut self.changes {
             c.tab_close = self.bar.as_ref().and_then(|b| b.close_document(c.tab));
         }
+        let asks = self.files.as_ref().map(|file| self.ask_label(file.id));
+        let project = self.files.as_ref().and_then(|file| Some(self.bar.as_ref()?.projects.workspace(file.id)?.project.clone()));
         if let Some(file) = &mut self.files {
+            file.project = project;
             file.tab_close = self.bar.as_ref().and_then(|bar| bar.close_document(file.tab));
+            file.window = self.size;
+            file.asks = asks.unwrap_or_default();
             if self.bar.as_ref().and_then(Bar::file_dock).is_none() {
                 file.terminal_focus = false;
             }

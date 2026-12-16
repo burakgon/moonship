@@ -289,7 +289,7 @@ impl Bar {
         let Some(facts) = self.facts.get(&id) else { return String::new() };
         let folder = || self.abbreviate(&facts.folder);
         if self.agent(id).is_none() && !facts.conversation {
-            let shell = facts.title.is_empty() || facts.title == facts.program;
+            let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program);
             return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
         }
         if facts.exited.is_some() {
@@ -445,7 +445,14 @@ impl Bar {
         }
     }
 
-    pub fn groups_changed(&mut self, active: &str, groups: Vec<Group>) -> bool {
+    /// Takes in what every computer's heading and rows are now. Whether any
+    /// of it is new: this is asked once a second, and a window that draws
+    /// for nothing keeps the memory of its frames.
+    pub fn groups_changed(&mut self, active: &str, mut groups: Vec<Group>) -> bool {
+        // The one in front fills in its own rows.
+        if let Some(group) = groups.iter_mut().find(|group| group.name == active) {
+            *group = self.group(&group.name, &group.status, &group.detail);
+        }
         if self.list.active == active && self.list.groups == groups {
             return false;
         }
@@ -1170,6 +1177,19 @@ mod tests {
         bar.projects.workspaces[1].id = "host-orbit".into();
         bar.projects.ready = true;
         assert_eq!(bar.entries()[1].terminal, Some(3));
+    }
+
+    #[test]
+    fn a_list_that_is_as_it_was_asks_for_no_frame() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "working", "Reading render.rs");
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", vec![Group::local()]);
+        assert!(!bar.groups_changed("local", vec![Group::local()]));
+        agent(&mut bar, 1, "blocked", "Allow edit?");
+        assert!(bar.groups_changed("local", vec![Group::local()]));
+        assert!(!bar.groups_changed("local", vec![Group::local()]));
+        assert_eq!(bar.list.groups[0].rows[0].line, "Allow edit?");
     }
 
     #[test]

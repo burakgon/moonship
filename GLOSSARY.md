@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists this computer, the others it is connected to and the phones paired with it. Open it from the foot of the Sidebar.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the foot of the Sidebar, Go ▸ Computers… or a computer's heading.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
@@ -159,5 +159,5 @@ A command an agent runs at moments of its own, as its settings say. Moonship add
 _Avoid_: plugin, integration
 
 **Skill**:
-A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
+A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu or Set Up… in the settings, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
 _Avoid_: plugin, extension, prompt

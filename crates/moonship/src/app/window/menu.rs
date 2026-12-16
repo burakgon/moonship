@@ -3,6 +3,7 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::computers::Choice;
 use crate::app::new_workspace::{Change, Line, Part};
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
 use std::rc::Rc;
@@ -52,6 +53,14 @@ pub(super) enum Offer {
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
+    /// A setting, and its value as the file says it.
+    Setting(&'static str, String),
+    /// What the file in front does of itself.
+    File(crate::app::files::Item),
+    /// What is done to a computer of the card, and the network its code is
+    /// for.
+    Computer(String, Choice),
+    Network(usize),
     /// Something the browser does with a page, by its number; a page goes
     /// to a tab of its own, or beside a Terminal, by its row key.
     Page(u32, &'static str),
@@ -161,6 +170,59 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// What else can be done with the file in front: its path, its folder,
+    /// reading it again, and Markdown read or its source.
+    pub(super) fn more_menu(&mut self, view: View, under: Rect) {
+        let mut menu = Menu::new();
+        let Some(file) = self.files.as_deref() else { return };
+        let items = file.items();
+        if let Some((_, full)) = file.places() {
+            menu.add("Copy Path", Offer::Copy(full.clone()));
+            menu.add(items[0].0, Offer::File(items[0].1));
+            if !self.connection.remote() {
+                menu.add(REVEAL, Offer::Reveal(full));
+            }
+        }
+        menu.rule();
+        for &(title, item) in &items[1..] {
+            menu.add(title, Offer::File(item));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What a control of the settings card chooses from.
+    pub(super) fn settings_menu(&mut self, view: View, part: crate::app::settings_screen::Part, under: Rect) {
+        let mut menu = Menu::new();
+        for (title, holds, name, value) in self.settings_choices(part) {
+            menu.choose(title, holds, Offer::Setting(name, value));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What can be done to a computer of the card, under its "…".
+    pub(super) fn computer_menu(&mut self, view: View, name: &str, under: Rect) {
+        let Some(machine) = self.fleet.machines(&self.connection).into_iter().find(|m| m.name == name) else { return };
+        let mut menu = Menu::new();
+        let offer = |choice| Offer::Computer(name.to_owned(), choice);
+        menu.add("Show", offer(Choice::Show));
+        menu.add("Edit…", offer(Choice::Edit));
+        let connected = machine.link.connected();
+        menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
+        menu.rule();
+        menu.add("Remove…", offer(Choice::Remove));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// The networks a phone can reach this computer on.
+    pub(super) fn network_menu(&mut self, view: View, under: Rect) {
+        let Some(card) = &self.computers else { return };
+        let mut menu = Menu::new();
+        for (at, (name, holds)) in card.networks().into_iter().enumerate() {
+            menu.choose(name, holds, Offer::Network(at));
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     /// What a button opens when it is pressed: what goes in a new tab, or
@@ -344,7 +406,7 @@ impl Viewer {
                 }
                 menu.rule();
                 // A project's own folder goes by the project's name.
-                if bar.projects.ready && !ws.main() {
+                if bar.projects.ready && bar.projects.tasks && !ws.main() {
                     menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
                 }
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
@@ -444,6 +506,12 @@ impl Viewer {
                 self.open_preview(view, &preview, how);
             }
             Offer::Secure(secure) => self.secure_previews = secure,
+            Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
+            Offer::File(item) => {
+                if let Some(file) = &mut self.files {
+                    file.choose(view, item);
+                }
+            }
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));
@@ -451,10 +519,16 @@ impl Viewer {
             }
             Offer::Reveal(folder) => self.reveal(&folder),
             Offer::Connect(name, connect) => {
-                self.fleet.change(view, name, connect);
+                self.fleet.run(view, name, if connect { computers::Doing::Connect } else { computers::Doing::Disconnect });
                 self.refresh_machines(view);
             }
-            Offer::Manage(name) => self.computers = Some(crate::app::computers::Map::manage(view, &name)),
+            Offer::Manage(name) => self.open_computers(view, Some(&name)),
+            Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
+            Offer::Network(at) => {
+                if let Some(card) = &mut self.computers {
+                    card.choose_network(at);
+                }
+            }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {

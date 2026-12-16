@@ -233,3 +233,16 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
     app.click("workspace local.Project-01");
     see(&mut app, "\npane 1 ");
 }
+
+#[test]
+fn a_row_says_what_a_shell_was_named_and_else_where_it_is() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(host.command(&["open", "--", "sh"]).current_dir(&folder).output().unwrap().status.success());
+    let mut app = window(&host, "1280 800");
+    for (name, says) in [("", "~/Orbit"), ("Deploy", "Deploy"), ("", "~/Orbit")] {
+        host.ok(&["rename", "1", name]);
+        until(|| app.row("local.Orbit").is_some_and(|row| row.says == says));
+    }
+}

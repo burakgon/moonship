@@ -35,17 +35,12 @@ library!(c"libgtk-4.so.1",
     gtk_window_is_maximized(win:Ptr) -> i32;
     gtk_window_set_titlebar(win:Ptr,titlebar:Ptr);
     gtk_header_bar_new() -> Ptr;
-    gtk_header_bar_pack_start(bar:Ptr,child:Ptr);
     gtk_header_bar_pack_end(bar:Ptr,child:Ptr);
-    gtk_button_new_from_icon_name(icon:*const c_char) -> Ptr;
-    gtk_button_set_has_frame(button:Ptr,has_frame:i32);
     gtk_menu_button_set_has_frame(button:Ptr,has_frame:i32);
     gtk_widget_add_css_class(widget:Ptr,class:*const c_char);
     gtk_css_provider_new() -> Ptr;
     gtk_css_provider_load_from_string(provider:Ptr,css:*const c_char);
     gtk_style_context_add_provider_for_display(display:Ptr,provider:Ptr,priority:u32);
-    gtk_icon_theme_get_for_display(display:Ptr) -> Ptr;
-    gtk_icon_theme_has_icon(theme:Ptr,icon:*const c_char) -> i32;
     gtk_menu_button_new() -> Ptr;
     gtk_menu_button_set_icon_name(button:Ptr,icon:*const c_char);
     gtk_menu_button_set_primary(button:Ptr,primary:i32);
@@ -152,8 +147,6 @@ struct State {
     area: Ptr,
     overlay: Ptr,
     menu_button: Ptr,
-    side_button: Ptr,
-    find_button: Ptr,
     main_popover: Cell<Ptr>,
     fallback_popover: Cell<Ptr>,
     menu_model: Cell<Ptr>,
@@ -423,9 +416,8 @@ impl Window {
         unsafe {
             let native = gtk_window_new();
             // GTK's header bar draws the window controls the desktop asks for,
-            // in the order it asks, and takes its theme. The Sidebar's button
-            // leads and the primary menu ends the bar, where GNOME has them.
-            // Each button gives one of the App's commands, set with the menus.
+            // in the order it asks, and takes its theme. The primary menu ends
+            // the bar, where GNOME has it. What else the window needs is in it.
             let header = gtk_header_bar_new();
             let display = gtk_widget_get_display(native);
             let style = gtk_css_provider_new();
@@ -433,20 +425,6 @@ impl Window {
             gtk_style_context_add_provider_for_display(display, style, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
             g_object_unref(style);
             gtk_widget_add_css_class(header, c"moonship".as_ptr());
-            let icons = gtk_icon_theme_get_for_display(display);
-            let action = |named: &[&CStr]| {
-                let icon = named
-                    .iter()
-                    .find(|icon| gtk_icon_theme_has_icon(icons, icon.as_ptr()) != 0)
-                    .unwrap_or(&named[0]);
-                let button = gtk_button_new_from_icon_name(icon.as_ptr());
-                gtk_button_set_has_frame(button, 0);
-                gtk_widget_set_focus_on_click(button, 0);
-                gtk_widget_add_css_class(button, c"moonship-action".as_ptr());
-                button
-            };
-            let side_button = action(&[c"sidebar-show-symbolic", c"view-sidebar-start-symbolic", c"view-list-symbolic"]);
-            gtk_header_bar_pack_start(header, side_button);
             let menu_button = gtk_menu_button_new();
             gtk_menu_button_set_icon_name(menu_button, c"open-menu-symbolic".as_ptr());
             gtk_menu_button_set_primary(menu_button, 1);
@@ -455,8 +433,6 @@ impl Window {
             gtk_widget_set_focus_on_click(menu_button, 0);
             gtk_widget_add_css_class(menu_button, c"moonship-action".as_ptr());
             gtk_header_bar_pack_end(header, menu_button);
-            let find_button = action(&[c"edit-find-symbolic", c"system-search-symbolic"]);
-            gtk_header_bar_pack_end(header, find_button);
             gtk_window_set_titlebar(native, header);
             let area = gtk_gl_area_new();
             let overlay = gtk_overlay_new();
@@ -478,8 +454,6 @@ impl Window {
                 area,
                 overlay,
                 menu_button,
-                side_button,
-                find_button,
                 main_popover: Cell::new(null),
                 fallback_popover: Cell::new(null),
                 menu_model: Cell::new(null),

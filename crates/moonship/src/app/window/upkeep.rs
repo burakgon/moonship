@@ -15,6 +15,9 @@ pub(super) struct Deletion {
     folder: String,
     /// The computer proves by this that nothing changed since.
     key: Option<String>,
+    /// An earlier Moonship deletes nothing: it lets go of a row that has no
+    /// Terminal any more.
+    older: bool,
     looking: Option<mpsc::Receiver<Result<Plan, String>>>,
 }
 
@@ -105,6 +108,20 @@ impl Plan {
     }
 }
 
+/// What an earlier Moonship does with a workspace: it lets go of the row and
+/// touches nothing else, once no Terminal is open in it.
+fn before_0_17(computer: &str, open: usize, branch: bool) -> Vec<(Tone, String)> {
+    let stays = if branch { "Its folder and its branch stay where they are." } else { "The folder and everything in it stay where they are." };
+    let mut lines = vec![(Tone::Plain, stays.to_owned())];
+    if open > 0 {
+        let tabs = if open == 1 { "its tab".to_owned() } else { format!("its {open} tabs") };
+        lines.insert(0, (Tone::Busy, format!("Close {tabs} first, or update Moonship on {computer}.")));
+    } else if branch {
+        lines.push((Tone::Plain, format!("Update Moonship on {computer} to delete them too.")));
+    }
+    lines
+}
+
 /// Asks a computer on a thread of its own.
 fn asked<T: Send + 'static>(view: View, connection: &Connection, args: Vec<String>, read: impl FnOnce(&str) -> Option<T> + Send + 'static) -> mpsc::Receiver<Result<T, String>> {
     let (tx, rx) = mpsc::channel();
@@ -152,6 +169,7 @@ impl Viewer {
             name,
             folder: ws.folder.clone(),
             key: None,
+            older: false,
             looking: Some(asked(view, &self.connection, vec!["delete".into(), id.to_owned()], Plan::read)),
         };
         self.set_aside();
@@ -160,12 +178,14 @@ impl Viewer {
     }
 
     pub(super) fn delete_now(&mut self, view: View, deletion: Deletion) {
-        let Deletion { connection, id, name, folder, key, .. } = deletion;
-        let Some(key) = key else {
+        let Deletion { connection, id, name, folder, key, older, .. } = deletion;
+        let args = match key {
+            Some(key) => vec!["delete".into(), id.clone(), key],
+            None if older => vec!["forget".into(), id.clone()],
             // It could not be done before: look again.
-            return self.delete_workspace(view, &id);
+            None => return self.delete_workspace(view, &id),
         };
-        let answer = asked(view, &connection, vec!["delete".into(), id.clone(), key], |_| Some(()));
+        let answer = asked(view, &connection, args, |_| Some(()));
         if let Some(bar) = self.bar_of(&connection) {
             bar.leaving.insert(id.clone());
         }
@@ -224,7 +244,7 @@ impl Viewer {
                 Err(reason) if self.connection.same(&route) && !self.tool_in_front() => {
                     let words = Words { card: "delete card", cancel: "cancel", accept: "confirm" };
                     let question = Question::new(words, format!("“{name}” is still there"), vec![(Tone::Busy, reason)], "Look Again");
-                    let deletion = Deletion { connection: route, id, name, folder, key: None, looking: None };
+                    let deletion = Deletion { connection: route, id, name, folder, key: None, older: false, looking: None };
                     self.ask(view, Matter::Delete(deletion), question);
                 }
                 Err(reason) => {
@@ -248,6 +268,7 @@ impl Viewer {
         };
         deletion.looking = None;
         let (id, folder) = (deletion.id.clone(), deletion.folder.clone());
+        let mut older = false;
         let lines = match &answer {
             Ok(plan) => {
                 let working = self.bar.as_ref().map(|bar| bar.working_in(&id)).unwrap_or_default();
@@ -255,12 +276,20 @@ impl Viewer {
                 let unsaved = if plan.fate == "deleted" { self.unsaved_in(&folder) } else { 0 };
                 plan.lines(&working, unsaved)
             }
+            Err(reason) if *reason == projects::older(&deletion.connection) => {
+                let computer = deletion.connection.name().to_owned();
+                let ws = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id));
+                let open = ws.map_or(0, |ws| ws.terminals.len());
+                older = open == 0;
+                before_0_17(&computer, open, ws.is_some_and(projects::Workspace::linked))
+            }
             Err(reason) => vec![(Tone::Busy, reason.clone())],
         };
         if let Some(Asked { matter: Matter::Delete(deletion), question }) = &mut self.confirmation {
             deletion.key = answer.ok().map(|plan| plan.key);
+            deletion.older = older;
             question.lines = lines;
-            question.waits = deletion.key.is_none();
+            question.waits = deletion.key.is_none() && !older;
             question.settle();
         }
         view.request_frame();
@@ -291,6 +320,16 @@ mod tests {
         assert_eq!(clean.lines(&[], 0), [(Tone::Plain, "Its folder and its branch go.".into()), (Tone::Plain, "Its tab closes.".into())]);
         let own = Plan { fate: "kept".into(), ..Plan::default() };
         assert_eq!(own.lines(&[], 0), [(Tone::Plain, "The folder and everything in it stay where they are.".into())]);
+    }
+
+    #[test]
+    fn a_computer_before_0_17_lets_go_of_a_row_without_tabs_and_touches_nothing() {
+        let says = |open, branch| before_0_17("studio", open, branch).into_iter().map(|(tone, text)| (tone == Tone::Busy, text)).collect::<Vec<_>>();
+        let stays = (false, "Its folder and its branch stay where they are.".to_owned());
+        assert_eq!(says(0, true), [stays.clone(), (false, "Update Moonship on studio to delete them too.".into())]);
+        assert_eq!(says(1, true), [(true, "Close its tab first, or update Moonship on studio.".into()), stays.clone()]);
+        assert_eq!(says(3, true)[0].1, "Close its 3 tabs first, or update Moonship on studio.");
+        assert_eq!(says(0, false), [(false, "The folder and everything in it stay where they are.".into())]);
     }
 
     #[test]

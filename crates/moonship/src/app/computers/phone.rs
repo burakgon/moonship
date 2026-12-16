@@ -108,16 +108,16 @@ impl Problem {
                 "Check that the SSH server is installed and has an Ed25519 or ECDSA host key in /etc/ssh. Then try again.",
             ),
             Self::NoNetwork => (
-                "Connect to your network",
-                "Join the same local network as your phone or connect to Tailscale. You can also enter a hostname on your phone.",
+                "Connect to a network",
+                "Join the network your phone is on, or Tailscale, then try again. You can also write this computer's address on your phone.",
             ),
             Self::NoUser => (
                 "Check your login name",
-                "Add this computer manually on your phone and enter the username you use for SSH.",
+                "Add this computer on your phone by hand, with the name you use for SSH.",
             ),
             Self::TooLong => (
-                "This address needs more room",
-                "Choose Add a computer on your phone and enter the address manually.",
+                "The code would be too large",
+                "Add this computer on your phone by hand, with its address.",
             ),
         }
     }
@@ -211,10 +211,10 @@ impl Card {
                 primary: address.ip,
                 alternate: None,
                 label: match address.network {
-                    Network::Local => "Local",
+                    Network::Local => "Local network",
                     Network::Tailnet => "Tailscale",
                     Network::Vpn => "VPN",
-                    Network::Private => "Private",
+                    Network::Private => "Private network",
                 },
             })
             .collect();
@@ -226,7 +226,7 @@ impl Card {
                 routes.push(Route {
                     primary: lan.ip,
                     alternate: Some(tail.ip),
-                    label: "Both",
+                    label: "Local network and Tailscale",
                 });
             }
         }
@@ -280,28 +280,8 @@ impl Card {
         self.routes[index].label
     }
 
-    pub fn address(&self) -> String {
-        format!("{}@{}", self.user, self.routes[self.selected].primary)
-    }
-
-    pub fn alternate(&self) -> Option<Ipv4Addr> {
-        self.routes[self.selected].alternate
-    }
-
     pub fn count(&self) -> usize {
         self.routes.len()
-    }
-
-    pub fn distinct_networks(&self) -> bool {
-        self.routes
-            .iter()
-            .enumerate()
-            .all(|(i, a)| self.routes[..i].iter().all(|b| b.label != a.label))
-    }
-
-    pub fn next(&self, forward: bool) -> usize {
-        let step = if forward { 1 } else { self.count() - 1 };
-        (self.selected + step) % self.count()
     }
 
     pub fn choose(&mut self, selected: usize) {
@@ -316,15 +296,6 @@ impl Card {
         }
     }
 
-    pub fn keep_selection(&mut self, previous: &Self) {
-        if let Some(i) = self
-            .routes
-            .iter()
-            .position(|r| *r == previous.routes[previous.selected])
-        {
-            self.choose(i);
-        }
-    }
 }
 
 fn fingerprint(line: &str) -> Option<String> {
@@ -401,8 +372,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(card.count(), 3);
-        assert_eq!(card.address(), "demo@192.168.1.15");
-        assert_eq!(card.network(card.selected), "Local");
+        assert_eq!(card.network(card.selected), "Local network");
         assert!(!card.json.contains("100.96.") && !card.json.contains("comment"));
         let first = card.json.clone();
         let data = crate::json::parse(&first).unwrap();
@@ -410,26 +380,17 @@ mod tests {
         let host = data.get("endpoint").unwrap();
         assert_eq!(host.get("user").unwrap().as_str(), Some("demo"));
         assert_eq!(host.get("host").unwrap().as_str(), Some("192.168.1.15"));
-        card.choose(card.next(true));
+        card.choose(1);
         assert_eq!(card.network(card.selected), "Tailscale");
-        assert_eq!(card.address(), "demo@100.96.0.24");
-        assert!(!card.json.contains("192.168."));
-        card.choose(card.next(true));
-        assert_eq!(card.network(card.selected), "Both");
+        assert!(card.json.contains("100.96.0.24") && !card.json.contains("192.168."));
+        card.choose(2);
+        assert_eq!(card.network(card.selected), "Local network and Tailscale");
         let both = crate::json::parse(&card.json).unwrap();
         assert_eq!(both.get("alternate").unwrap().as_str(), Some("100.96.0.24"));
         assert_eq!(
             both.get("endpoint").unwrap().get("host").unwrap().as_str(),
             Some("192.168.1.15")
         );
-        let mut refreshed = card.clone();
-        refreshed.choose(0);
-        refreshed.keep_selection(&card);
-        assert_eq!(refreshed.json, card.json);
-        card.choose(card.next(true));
-        assert_eq!(card.selected, 0);
-        card.choose(card.next(false));
-        assert_eq!(card.selected, 2);
         card.choose(0);
         assert_eq!(card.json, first);
     }

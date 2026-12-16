@@ -101,7 +101,8 @@ pub enum Command {
     MarkupBrowser = 61,
     Computers = 62,
     DevelopmentServers = 63,
-    Direct = 65,
+    // 65 was Moonship Direct…: Connect Phone… opens the same window, with
+    // all it sets. Never used again.
     PairPhone = 66,
     Review = 67,
     OpenFolder = 69,
@@ -111,7 +112,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 67] = [
+    const ALL: [Command; 66] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -172,7 +173,6 @@ impl Command {
         Command::MarkupBrowser,
         Command::Computers,
         Command::DevelopmentServers,
-        Command::Direct,
         Command::PairPhone,
         Command::Review,
         Command::OpenFolder,
@@ -197,7 +197,7 @@ impl Command {
         use Command::*;
         matches!(
             self,
-            Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | Direct | PairPhone | GoToTerminal | Commands
+            Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
                 | Terminal7 | Terminal8 | LastTerminal
         )
@@ -221,7 +221,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | Direct | PairPhone | Review | OpenFolder | NewWorkspace => Reach::Front,
+            | PairPhone | Review | OpenFolder | NewWorkspace => Reach::Front,
         }
     }
 }
@@ -389,8 +389,6 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
-            #[cfg(target_os = "macos")]
-            Do("Moonship Direct…", Command::Direct as isize, "", 0),
         ],
     },
     Menu {

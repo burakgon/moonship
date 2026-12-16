@@ -5,6 +5,8 @@ use super::*;
 mod attention;
 #[path = "computers.rs"]
 mod computers;
+#[path = "computers_card.rs"]
+mod computers_card;
 #[path = "conversations.rs"]
 mod conversations;
 #[path = "starting.rs"]
