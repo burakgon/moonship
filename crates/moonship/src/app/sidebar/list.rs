@@ -296,7 +296,7 @@ impl Bar {
             return "Ended".into();
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
-        if !message.is_empty() && !facts.inferred {
+        if !message.is_empty() {
             return message.to_owned();
         }
         match (facts.attention_status(), facts.attention_kind()) {

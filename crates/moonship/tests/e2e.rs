@@ -9413,6 +9413,32 @@ fn a_program_that_asks_for_attention_but_reports_nothing_waits_for_you_inferred(
 }
 
 #[test]
+fn an_agent_that_asks_whether_to_trust_its_folder_waits_for_you() {
+    let ms = Moonship::new();
+    // As Claude Code, Codex and Antigravity ask: on their screen alone,
+    // before they report anything or take their first message.
+    for asks in ["  Yes, I trust this folder", "  Trust this folder? Codex can read it", "Do you trust the contents of this project?"] {
+        let agent = ms.open(&["sh", "-c", &format!("echo 'Accessing workspace:'; echo '{asks}'; read x; echo began; read x")]);
+        wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tAsks whether you trust this folder\tinferred\n"));
+        wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
+        // The answer ends it, and the words left on the screen ask no more.
+        ms.ok(&["write", &agent, "\r"]);
+        ms.wait_for_screen(&agent, |rows| rows.contains(&"began"));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(ms.ok(&["status"]), format!("{agent}\tidle\t-\t-\t\tinferred\n"));
+        ms.ok(&["close", &agent]);
+    }
+    // The same words asked of a program by the user, or said by an agent
+    // that reports what it does, are no question.
+    let shell = ms.open(&["sh"]);
+    ms.ok(&["write", &shell, "echo I trust this folder\r"]);
+    let speaks = ms.open(&["sh", "-c", r"printf '\033]7501;state=working:app=test-agent\033\\'; echo 'Do you trust this folder?'; read x"]);
+    ms.wait_for_screen(&speaks, |rows| rows.contains(&"Do you trust this folder?"));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(ms.ok(&["status"]), format!("{speaks}\tworking\t-\ttest-agent\t\n"));
+}
+
+#[test]
 fn a_reported_status_outweighs_any_guess_and_a_guess_ends_with_its_program() {
     let ms = Moonship::new();
     // Once a program reports its Status, its bells and notifications ask
