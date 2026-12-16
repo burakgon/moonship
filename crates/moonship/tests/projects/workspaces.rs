@@ -1,5 +1,121 @@
 use super::*;
 
+/// The id of the workspace with this name.
+fn named<'a>(list: &'a str, name: &str) -> &'a str {
+    let row = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""name":"{name}""#)));
+    row.unwrap_or_else(|| panic!("no {name}: {list}")).split('"').next().unwrap()
+}
+
+/// 0.15 reads the catalog itself and knows nothing of the file beside it.
+/// What it changes there must not cost a name, a workspace or a bot.
+#[test]
+fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read() {
+    let host = Host::new();
+    host.install(".config/moonship/agents/local", include_str!("local"));
+    let repo = host.repo();
+    let main = field(&host.ok(&["projects", "add", repo.to_str().unwrap()]), "id").to_owned();
+    host.ok(&["projects", "create", &main, "Sidebar review"]);
+    host.ok(&["projects", "share", &main, "Reading list"]);
+    let list = host.ok(&["projects", "list"]);
+    let reading = named(&list, "Reading list").to_owned();
+    host.ok(&["projects", "bot-add", &reading, "Reader", "local", "Read the notes."]);
+    host.ok(&["projects", "bot-add", &main, "Tester", "local", "Run the tests."]);
+    let before = host.ok(&["projects", "list"]);
+
+    let catalog = host.0.join("state/restore.projects");
+    let beside = host.0.join("state/restore.projects.names");
+    let bytes = std::fs::read(&catalog).unwrap();
+    let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    assert_eq!((bytes[4], &bytes[5..9]), (1, &2u32.to_le_bytes()[..]), "two folders, as version one has them");
+    assert!(has("sidebar-review") && has("Tester"));
+    assert!(!has("Sidebar review") && !has("Reading list") && !has(&reading) && !has("Reader"));
+
+    // Without that file this is what an earlier version sees and changes.
+    let away = host.0.join("state/away");
+    std::fs::rename(&beside, &away).unwrap();
+    host.ok(&["handoff"]);
+    let old = host.ok(&["projects", "list"]);
+    assert_eq!(old.matches(r#""folder":"#).count(), 2, "{old}");
+    assert!(old.contains(r#""name":"ms/sidebar-review""#) && !old.contains("Reading list"), "{old}");
+    let review = named(&old, "ms/sidebar-review").to_owned();
+    host.ok(&["projects", "move", &review, "done"]);
+    let added = host.0.join("Atlas");
+    std::fs::create_dir(&added).unwrap();
+    host.ok(&["projects", "add", added.to_str().unwrap()]);
+    assert!(!beside.exists(), "nothing to keep there");
+
+    std::fs::rename(&away, &beside).unwrap();
+    host.ok(&["handoff"]);
+    let after = host.ok(&["projects", "list"]);
+    assert_eq!((named(&after, "Sidebar review"), named(&after, "Reading list")), (&*review, &*reading));
+    assert!(after.split_once(&review).unwrap().1.contains(r#""stage":"done""#), "{after}");
+    assert!(after.contains(r#""project":"Atlas""#) && after.contains("Reader") && after.contains("Tester"), "{after}");
+    assert_eq!(after.matches(r#""id":"#).count(), before.matches(r#""id":"#).count() + 1);
+
+    // A workspace it forgot takes its name along, whatever the file says.
+    host.ok(&["close", "1"]);
+    let stale = std::fs::read(&beside).unwrap();
+    host.ok(&["projects", "forget", &review]);
+    assert_ne!(std::fs::read(&beside).unwrap(), stale);
+    std::fs::write(&beside, stale).unwrap();
+    host.ok(&["handoff"]);
+    let last = host.ok(&["projects", "list"]);
+    assert!(!last.contains("idebar") && last.contains("Reading list"), "{last}");
+}
+
+/// The window stays open while an update replaces the Core behind it.
+#[test]
+fn a_window_from_before_an_update_sees_each_folder_once_with_all_its_terminals() {
+    let host = Host::new();
+    let folder = host.0.join("Studio");
+    std::fs::create_dir(&folder).unwrap();
+    let main = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").to_owned();
+    host.ok(&["projects", "open", &main]);
+    host.ok(&["projects", "share", &main, "Reading list"]);
+    let ask = |args: &[&str]| {
+        let mut call = vec![56];
+        call.extend((args.len() as u32).to_le_bytes());
+        for arg in args {
+            call.extend((arg.len() as u32).to_le_bytes());
+            call.extend(arg.as_bytes());
+        }
+        host.core(&call).read()
+    };
+    let count = |reply: &[u8], text: &str| reply.windows(text.len()).filter(|w| *w == text.as_bytes()).count();
+    let old = ask(&["list"]);
+    assert_eq!((old[0], &old[1..5]), (25, &1u32.to_le_bytes()[..]), "{old:?}");
+    assert_eq!((count(&old, folder.to_str().unwrap()), count(&old, "Reading list")), (1, 0));
+    let ids = [2u32, 1, 2].map(u32::to_le_bytes).concat();
+    assert!(old.windows(ids.len()).any(|w| w == ids), "both Terminals: {old:?}");
+    let new = ask(&["with-titles", "list"]);
+    assert_eq!((count(&new, folder.to_str().unwrap()), count(&new, "Reading list")), (2, 1));
+}
+
+#[test]
+fn a_write_that_fails_halfway_leaves_every_workspace_its_name() {
+    let host = Host::new();
+    let repo = host.repo();
+    let main = field(&host.ok(&["projects", "add", repo.to_str().unwrap()]), "id").to_owned();
+    host.ok(&["projects", "create", &main, "Sidebar review"]);
+    host.ok(&["close", "1"]);
+    let list = host.ok(&["projects", "list"]);
+    let review = named(&list, "Sidebar review");
+    // A folder in the place where a new file is first written.
+    let fails = |file: &str, args: &[&str]| {
+        let blocked = host.0.join(format!("state/{file}.partial"));
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(host.fails(args).contains("save"), "{args:?}");
+        std::fs::remove_dir(&blocked).unwrap();
+        // The next Core knows only what the files say.
+        host.ok(&["handoff"]);
+        host.ok(&["projects", "list"])
+    };
+    assert_eq!(fails("restore.projects", &["projects", "forget", review]), list);
+    assert_eq!(fails("restore.projects.names", &["projects", "share", &main, "Reading list"]), list);
+    let gone = fails("restore.projects.names", &["projects", "forget", review]);
+    assert!(!gone.contains(review) && gone.contains(&main), "{gone}");
+}
+
 #[test]
 fn shared_folder_keeps_titles_and_terminal_owners_through_close_and_handoff() {
     let host = Host::new();

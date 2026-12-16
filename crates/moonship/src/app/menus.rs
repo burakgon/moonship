@@ -244,7 +244,7 @@ impl Command {
             | Terminal4 | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent
             | NavigateBack | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers
             | DevelopmentServers | ForwardedPorts | Direct | PairPhone | Review | Workspaces | OpenFolder | AgentInbox
-            | AgentTab | OpenFile | NewTask | Board | Tasks | Bots => Reach::Front,
+            | AgentTab | OpenFile | NewTask | NewWorkspace | Board | Tasks | Bots => Reach::Front,
         }
     }
 }

@@ -11,8 +11,9 @@ use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-const ORIGINAL: u8 = 1;
-const TITLES: u8 = 2;
+const VERSION: u8 = 1;
+/// Of the file beside the catalog, and of names in a private reply.
+const NAMES: u8 = 1;
 const MAX_BYTES: usize = 1 << 20;
 const MAX_WORKSPACES: usize = 1024;
 pub(super) const FULL: &str = "Projects is full. Forget a closed workspace first.";
@@ -28,8 +29,9 @@ struct Workspace {
     folder: String,
     stage: String,
     issue: String,
+    /// The name the user gave it, or nothing for its branch or folder.
     title: String,
-    // Only the original card receives new, unparented shells from this path.
+    /// Shares the folder of another, which gets the shells opened there.
     additional: bool,
 }
 
@@ -116,9 +118,9 @@ impl Snapshot {
             }
         }
         w.str(&self.bots);
-        // Keep the original private reply byte-for-byte for older windows.
+        // A window of before reads nothing after the bots.
         if self.titles {
-            w.u32(TITLES.into());
+            w.u32(NAMES.into());
             for (workspace, _) in &self.rows {
                 workspace.write_title(w);
             }
@@ -143,7 +145,7 @@ impl Snapshot {
         let bots = r.str()?;
         let titles = !r.0.is_empty();
         if titles {
-            if r.u32()? != u32::from(TITLES) {
+            if r.u32()? != u32::from(NAMES) {
                 return None;
             }
             for (workspace, _) in &mut rows {
@@ -153,70 +155,57 @@ impl Snapshot {
         Some(Self { rows, bots, titles })
     }
 
-    pub(super) fn json(&self, bridge: bool) -> Result<String, String> {
-        // A folder can own several independent groups of tabs. Inspect it
-        // once, so changes to HEAD cannot give them inconsistent branches.
-        let mut folders = BTreeMap::new();
-        for (w, _) in &self.rows {
-            let entry = folders.entry(&w.folder).or_insert_with(|| (super::checkout::describe(&w.folder), w, 0));
-            if !w.additional {
-                entry.1 = w;
-            }
-            entry.2 += 1;
-        }
-        let rows = self.rows.iter().map(|(w, ids)| {
-            let (checkout, _, count) = &folders[&w.folder];
-            w.json(ids, *count > 1, checkout.as_ref())
-        }).collect::<Vec<_>>();
-        let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
-        let support = if self.titles { r#","sharedWorkspaces":true"# } else { "" };
-        let catalog = format!(
-            r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{agents}]{support}}}"#,
-            rows.join(","), self.bots
-        );
-        if !bridge || folders.len() == self.rows.len() {
-            return Ok(catalog);
-        }
-
-        // Clients through 0.15.8 require unique folders, including in the
-        // reply to a mutation. Keep every terminal and use the same stable
-        // representative for bot references. New clients read the complete
-        // catalog from this same snapshot, without a second request.
-        let mut aliases = BTreeMap::new();
-        let mut terminals = BTreeMap::<_, Vec<u32>>::new();
+    /// Each folder once, with the Terminals and bots of every workspace in
+    /// it. That is all a window, a phone or a Bridge knows up to 0.15.10.
+    pub fn folded(&self) -> Option<Self> {
+        let mut rows = Vec::<(Workspace, Vec<u32>)>::new();
+        let (mut places, mut instead) = (BTreeMap::new(), BTreeMap::new());
         for (w, ids) in &self.rows {
-            let primary = folders[&w.folder].1;
-            aliases.insert(w.id.as_str(), primary.id.as_str());
-            terminals.entry(&w.folder).or_default().extend(ids);
-        }
-        let mut unique = Vec::new();
-        for (w, _) in &self.rows {
-            let (checkout, primary, _) = &folders[&w.folder];
-            if w.id == primary.id {
-                let ids = terminals.get_mut(&w.folder).unwrap();
-                ids.sort_unstable();
-                unique.push(w.json(ids, false, checkout.as_ref()));
+            // What shares a folder comes after the one it shares it with.
+            let at = *places.entry(w.folder.as_str()).or_insert(rows.len());
+            if at == rows.len() {
+                rows.push((Workspace { additional: false, ..w.clone() }, ids.clone()));
+            } else {
+                rows[at].1.extend(ids);
+                rows[at].1.sort_unstable();
+                instead.insert(w.id.as_str(), rows[at].0.id.clone());
             }
         }
-        let bots = self.grouped_bots(&aliases).ok_or(super::CHECK)?;
-        Ok(format!(
-            r#"{{"version":1,"workspaces":[{}],"bots":{bots},"agents":[{agents}],"workspaceCatalog":{catalog}}}"#,
-            unique.join(",")
-        ))
+        let mut bots = format!("[{}]", self.bots);
+        let crate::json::Kind::Array(list) = crate::json::parse(&bots)?.kind else { return None };
+        for bot in list.iter().rev() {
+            let value = bot.get("workspace")?;
+            if let Some(id) = instead.get(value.as_str()?) {
+                bots.replace_range(value.start..value.end, &quoted(id));
+            }
+        }
+        Some(Self { rows, bots: bots[1..bots.len() - 1].to_owned(), titles: false })
     }
 
-    fn grouped_bots(&self, aliases: &BTreeMap<&str, &str>) -> Option<String> {
-        let mut bots = format!("[{}]", self.bots);
-        let crate::json::Kind::Array(rows) = crate::json::parse(&bots)?.kind else { return None };
-        for bot in rows.iter().rev() {
-            let value = bot.get("workspace")?;
-            let id = value.as_str()?;
-            let primary = *aliases.get(id)?;
-            if primary != id {
-                bots.replace_range(value.start..value.end, &quoted(primary));
-            }
+    /// For a Bridge, whose other end may be of an earlier version: that
+    /// reads the folded list, and a newer one the whole list inside it,
+    /// both from this one answer.
+    pub(super) fn json(&self, bridge: bool) -> Result<String, String> {
+        // Read each folder once, so that a HEAD that moves meanwhile cannot
+        // tell two branches for one folder.
+        let mut folders = BTreeMap::new();
+        for (w, _) in &self.rows {
+            folders.entry(w.folder.as_str()).or_insert_with(|| (super::checkout::describe(&w.folder), 0)).1 += 1;
         }
-        Some(bots)
+        let agents = crate::directory::available().iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+        let list = |of: &Self| {
+            let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
+                let (checkout, sharing) = &folders[w.folder.as_str()];
+                w.json(ids, of.titles && *sharing > 1, checkout.as_ref())
+            }).collect();
+            format!(r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{agents}]"#, rows.join(","), of.bots)
+        };
+        let whole = list(self) + if self.titles { r#","sharedWorkspaces":true}"# } else { "}" };
+        if !bridge || folders.len() == self.rows.len() {
+            return Ok(whole);
+        }
+        let folded = self.folded().ok_or(super::CHECK)?;
+        Ok(format!(r#"{},"workspaceCatalog":{whole}}}"#, list(&folded)))
     }
 }
 
@@ -241,18 +230,59 @@ impl Data {
         Snapshot { rows, bots, titles: false }
     }
 
+    /// The order they are read back in: what shares a folder comes last,
+    /// as it and its bots are kept apart.
+    fn arrange(&mut self) {
+        self.workspaces.sort_by_key(|w| w.additional);
+        let shared = self.shared();
+        self.bots.sort_by_key(|b| shared.contains(&b.workspace));
+    }
+
+    fn shared(&self) -> BTreeSet<String> {
+        self.workspaces.iter().filter(|w| w.additional).map(|w| w.id.clone()).collect()
+    }
+
+    /// The catalog as every version since 0.15 reads it: one workspace for
+    /// a folder, without the names people gave them.
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let titles = self.workspaces.iter().any(|entry| !entry.title.is_empty());
-        w.tag(if titles { TITLES } else { ORIGINAL }).u32(self.workspaces.len() as u32);
-        for entry in &self.workspaces {
+        let shared = self.shared();
+        let own: Vec<_> = self.workspaces.iter().filter(|w| !w.additional).collect();
+        w.tag(VERSION).u32(own.len() as u32);
+        for entry in own {
             entry.write(&mut w);
-            if titles {
-                entry.write_title(&mut w);
-            }
         }
-        w.u32(self.bots.len() as u32);
-        for bot in &self.bots {
+        let bots: Vec<_> = self.bots.iter().filter(|b| !shared.contains(&b.workspace)).collect();
+        w.u32(bots.len() as u32);
+        for bot in bots {
+            bot.write(&mut w);
+        }
+        w.finish()
+    }
+
+    /// What such a version cannot hold: those names, and the workspaces
+    /// that share a folder with another, with their bots. Nothing while
+    /// there is none of it.
+    fn encode_names(&self) -> Vec<u8> {
+        let shared = self.shared();
+        let (more, own): (Vec<_>, Vec<_>) = self.workspaces.iter().partition(|w| w.additional);
+        let named: Vec<_> = own.into_iter().filter(|w| !w.title.is_empty()).collect();
+        if named.is_empty() && more.is_empty() {
+            return Vec::new();
+        }
+        let mut w = Writer::default();
+        w.tag(NAMES).u32(named.len() as u32);
+        for entry in named {
+            w.str(&entry.id).str(&entry.title);
+        }
+        w.u32(more.len() as u32);
+        for entry in more {
+            entry.write(&mut w);
+            w.str(&entry.title);
+        }
+        let bots: Vec<_> = self.bots.iter().filter(|b| shared.contains(&b.workspace)).collect();
+        w.u32(bots.len() as u32);
+        for bot in bots {
             bot.write(&mut w);
         }
         w.finish()
@@ -260,47 +290,88 @@ impl Data {
 
     fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
-        if r.u32()? as usize != r.0.len() {
+        if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
             return None;
         }
-        let titles = match r.u8()? {
-            ORIGINAL => false,
-            TITLES => true,
-            _ => return None,
-        };
         let n = r.u32()? as usize;
         if n > MAX_WORKSPACES {
             return None;
         }
-        let mut workspaces = Vec::with_capacity(n);
-        for _ in 0..n {
-            let mut workspace = Workspace::read(&mut r)?;
-            if titles {
-                workspace.read_title(&mut r)?;
-            }
-            workspaces.push(workspace);
+        let workspaces: Vec<_> = (0..n).map(|_| Workspace::read(&mut r)).collect::<Option<_>>()?;
+        let mut folders = BTreeSet::new();
+        if workspaces.iter().any(|w| !folders.insert(&w.folder)) {
+            return None;
         }
-        let (mut ids, mut folders) = (BTreeSet::new(), BTreeSet::new());
-        for workspace in &workspaces {
-            let group = workspace.additional.then(|| workspace.title.to_lowercase());
-            if !ids.insert(&workspace.id) || !folders.insert((&workspace.folder, group)) {
+        let mut data = Self { workspaces, bots: Vec::new() };
+        data.read_bots(&mut r)?;
+        r.end(data)
+    }
+
+    /// Adds what is kept beside the catalog. A name of a workspace that an
+    /// earlier version has forgotten since is passed over.
+    fn decode_names(&mut self, bytes: &[u8]) -> Option<()> {
+        if bytes.is_empty() {
+            return Some(());
+        }
+        let mut r = Reader(bytes);
+        if r.u32()? as usize != r.0.len() || r.u8()? != NAMES {
+            return None;
+        }
+        let n = r.u32()? as usize;
+        if n > MAX_WORKSPACES {
+            return None;
+        }
+        for _ in 0..n {
+            let (id, title) = (r.str()?, r.str()?);
+            if !super::valid_title(&title) {
                 return None;
+            }
+            if let Some(entry) = self.workspaces.iter_mut().find(|w| w.id == id) {
+                entry.title = title;
             }
         }
         let n = r.u32()? as usize;
-        if n > bots::MAX_BOTS {
+        if self.workspaces.len() + n > MAX_WORKSPACES {
             return None;
         }
-        let mut bots: Vec<Bot> = Vec::with_capacity(n);
+        let mut groups = BTreeSet::new();
         for _ in 0..n {
-            let bot = Bot::read(&mut r)?;
-            if !ids.contains(&bot.workspace) || bots.iter().any(|b| b.id == bot.id) {
+            let mut entry = Workspace::read(&mut r)?;
+            (entry.title, entry.additional) = (r.str()?, true);
+            if !super::valid_title(&entry.title) || !groups.insert((entry.folder.clone(), entry.title.to_lowercase())) {
                 return None;
             }
-            bots.push(bot);
+            self.workspaces.push(entry);
         }
-        r.end(Self { workspaces, bots })
+        self.read_bots(&mut r)?;
+        r.end(())
     }
+
+    fn read_bots(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let mut ids = BTreeSet::new();
+        if self.workspaces.iter().any(|w| !ids.insert(w.id.as_str())) {
+            return None;
+        }
+        let n = r.u32()? as usize;
+        if self.bots.len() + n > bots::MAX_BOTS {
+            return None;
+        }
+        for _ in 0..n {
+            let bot = Bot::read(r)?;
+            if !ids.contains(bot.workspace.as_str()) || self.bots.iter().any(|b| b.id == bot.id) {
+                return None;
+            }
+            self.bots.push(bot);
+        }
+        Some(())
+    }
+}
+
+/// The file beside the catalog that holds what `Data::encode` leaves out.
+fn names(catalog: &Path) -> PathBuf {
+    let mut file = catalog.as_os_str().to_owned();
+    file.push(".names");
+    file.into()
 }
 
 pub(super) fn path_ok(folder: &str) -> bool {
@@ -385,10 +456,13 @@ impl Catalog {
             let mut path = file.into_os_string();
             path.push(".projects");
             let path = PathBuf::from(path);
-            let data = match read_private(&path, MAX_BYTES).ok()? {
+            let mut data = match read_private(&path, MAX_BYTES).ok()? {
                 Some(bytes) => Data::decode(&bytes)?,
                 None => Data::default(),
             };
+            if let Some(bytes) = read_private(&names(&path), MAX_BYTES).ok()? {
+                data.decode_names(&bytes)?;
+            }
             Some((path, data))
         });
         let Some((path, mut data)) = loaded else {
@@ -424,16 +498,27 @@ impl Catalog {
         }
     }
 
-    fn save(&mut self, data: Data) -> Result<(), String> {
+    fn save(&mut self, mut data: Data) -> Result<(), String> {
         let path = self.path.as_ref().ok_or(UNREADABLE)?;
+        data.arrange();
         if data == self.data {
             return Ok(());
         }
-        let bytes = data.encode();
-        if data.workspaces.len() > MAX_WORKSPACES || bytes.len() > MAX_BYTES {
+        let mut files = [(names(path), data.encode_names()), (path.clone(), data.encode())];
+        if data.workspaces.len() > MAX_WORKSPACES || files.iter().any(|(_, bytes)| bytes.len() > MAX_BYTES) {
             return Err(FULL.into());
         }
-        restore::write(path, &bytes).map_err(|_| STORAGE)?;
+        // A name without its workspace is passed over, a workspace without
+        // its name is not. So the names go before a new workspace and after
+        // a forgotten one, should the second write fail.
+        if data.workspaces.len() < self.data.workspaces.len() {
+            files.reverse();
+        }
+        for (file, bytes) in files {
+            if read_private(&file, MAX_BYTES).ok().flatten().unwrap_or_default() != bytes {
+                restore::write(&file, &bytes).map_err(|_| STORAGE)?;
+            }
+        }
         self.next_run = data.next_run();
         self.data = data;
         self.changed();
@@ -532,7 +617,7 @@ impl Catalog {
                 workspace.stage = (*stage).into();
                 self.save(data)?;
             }
-            _ => return Err("Unknown Projects command.".into()),
+            _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.data.list(opened))
     }
@@ -722,14 +807,12 @@ impl Catalog {
         }
         // The encoded count has fixed width, as does a receipt. Include
         // the four length prefixes, stage and optional local link.
-        let mut extra = 4 * 4 + 32 + folder.len() + "doing".len() + issue.len();
-        // The first saved title adds a flag and a length to every existing row.
-        if self.data.workspaces.iter().any(|w| !w.title.is_empty()) {
-            extra += 8 + title.len();
-        } else if !title.is_empty() {
-            extra += 8 * (self.data.workspaces.len() + 1) + title.len();
-        }
-        if self.data.workspaces.len() >= MAX_WORKSPACES || self.data.encode().len() + extra > MAX_BYTES {
+        let extra = 4 * 4 + 32 + folder.len() + "doing".len() + issue.len();
+        let name = if title.is_empty() { 0 } else { 64 + title.len() };
+        if self.data.workspaces.len() >= MAX_WORKSPACES
+            || self.data.encode().len() + extra > MAX_BYTES
+            || self.data.encode_names().len() + name > MAX_BYTES
+        {
             return Err(FULL.into());
         }
         Ok(true)

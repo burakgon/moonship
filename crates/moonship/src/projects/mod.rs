@@ -17,6 +17,7 @@ use std::time::Duration;
 pub const REQUEST_LIMIT: usize = 32 << 10;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
+const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 
@@ -122,7 +123,7 @@ enum Route {
 fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     let remote = route == Route::Remote;
     if matches!(args, ["with-titles" | "folder" | "open-created" | "creation-slot", ..]) {
-        return Err("Unknown Projects command.".into());
+        return Err(UNKNOWN.into());
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
@@ -158,19 +159,29 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 }
 
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
-    let remote = route == Route::Remote;
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    let titles = !remote && matches!(args.first().copied(),
+    if route != Route::Remote && matches!(args.first().copied(),
         Some("list" | "add" | "forget" | "move" | "link" | "bot-add" | "bot-edit" | "bot-remove" | "bot-stop" | "bot-schedule")
-    );
-    let prefix = titles.then_some("with-titles");
-    let request = Request::Projects(Call(prefix.into_iter().chain(args.iter().copied()).map(str::to_owned).collect()));
+    ) {
+        match send(stream, route, &[&["with-titles"], args].concat()) {
+            // Moonship was replaced and its old Core still runs.
+            Err(reason) if reason == UNKNOWN => {}
+            answer => return answer,
+        }
+    }
+    send(stream, route, args)
+}
+
+fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
+    let remote = route == Route::Remote;
+    let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
     let frame = request.encode();
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let fail = if matches!(args, ["list"] | ["github" | "folder" | "bases", _]) { UPDATE } else { CHECK };
+    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["github" | "folder" | "bases", _]);
+    let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create", ..]) => 150,
         (true, ["github" | "github-state" | "link" | "bases", ..]) => 75,

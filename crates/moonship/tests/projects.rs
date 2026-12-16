@@ -105,15 +105,25 @@ exec /usr/bin/env -i HOME='{dir}' SHELL=/bin/sh PATH='{dir}/bin:/usr/bin:/bin' M
         self.frame(&data)
     }
 
+    /// Over the Bridge of the only computer connected.
     fn frame(&self, data: &[u8]) -> Client {
-        use std::io::Write;
         use std::os::unix::fs::FileTypeExt;
         let entry = std::fs::read_dir(self.0.join("r"))
             .unwrap()
             .flatten()
             .find(|e| e.file_type().unwrap().is_socket() && e.path().extension().is_some_and(|ext| ext.len() == 12))
             .unwrap();
-        let mut stream = std::os::unix::net::UnixStream::connect(entry.path()).unwrap();
+        Self::send(&entry.path(), data)
+    }
+
+    /// As a window on this computer does.
+    fn core(&self, data: &[u8]) -> Client {
+        Self::send(&self.0.join("r/core.sock"), data)
+    }
+
+    fn send(socket: &std::path::Path, data: &[u8]) -> Client {
+        use std::io::Write;
+        let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
         stream.set_read_timeout(Some(std::time::Duration::from_secs(4))).unwrap();
         stream.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
         stream.write_all(data).unwrap();

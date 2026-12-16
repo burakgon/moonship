@@ -62,10 +62,15 @@ impl Core {
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
         };
         match result {
-            Ok(Reply::ProjectSnapshot(mut snapshot)) => {
-                snapshot.titles = titles;
+            Ok(Reply::ProjectSnapshot(mut snapshot)) if titles => {
+                snapshot.titles = true;
                 Reply::ProjectSnapshot(snapshot)
             }
+            // A window from before an update, still open.
+            Ok(Reply::ProjectSnapshot(snapshot)) => match snapshot.folded() {
+                Some(snapshot) => Reply::ProjectSnapshot(snapshot),
+                None => Reply::Failed { reason: "Could not list Projects. Restart Moonship.".into() },
+            },
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
         }
