@@ -1,5 +1,5 @@
-//! The keys every text on this system answers: a file, a message and a
-//! field edit alike. A Terminal and the menus keep theirs.
+//! The keys every text on this system answers: a file, a task and a field
+//! edit alike. A Terminal and the menus keep theirs.
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -212,10 +212,17 @@ fn start_with(host: &Client, text: &str) -> App {
     std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.scene().contains("explorer-file notes.txt "));
+    app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     until(|| app.scene().contains("files-lines "));
     app
+}
+
+/// Opens the card for a new workspace over the file, where a task is
+/// written in as many lines as it takes.
+fn write_a_task(app: &mut App) {
+    app.ask("command 81");
+    see(app, "new-words field ");
 }
 
 #[test]
@@ -227,14 +234,12 @@ fn a_file_answers_the_keys_text_has_everywhere() {
 }
 
 #[test]
-fn a_message_answers_the_keys_text_has_everywhere() {
+fn a_task_answers_the_keys_text_has_everywhere() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, if cfg!(target_os = "macos") { COMMAND } else { CONTROL }, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    check(&mut app, "in a message", &TEXT, AT, EVERYWHERE);
-    check(&mut app, "in a message", &TEXT, AT, KEYS);
+    write_a_task(&mut app);
+    check(&mut app, "in a task", &TEXT, AT, EVERYWHERE);
+    check(&mut app, "in a task", &TEXT, AT, KEYS);
 }
 
 #[test]
@@ -298,9 +303,9 @@ fn quick_open_answers_the_keys_text_has_everywhere() {
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
 const ESCAPE: Press = (0x35, "\u{1b}");
 
-/// What the window shows, without the Terminals' rows, which say the time.
+/// What the window shows, a line for each thing.
 fn shown(app: &mut App) -> Vec<String> {
-    app.scene().lines().filter(|l| !l.starts_with("row ")).map(str::to_owned).collect()
+    app.scene().lines().map(str::to_owned).collect()
 }
 
 #[test]
@@ -313,11 +318,7 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
     // Each: the command that opens it, then what is clicked in it.
     for (tool, command, clicked) in [
         ("the tree", 0, "explorer find"),
-        ("the board", 76, "board query"),
-        ("Agents", 70, ""),
-        ("a new task", 73, ""),
-        ("Workspaces", 68, ""),
-        ("a new workspace", 68, "workspace new"),
+        ("a new workspace", 81, ""),
         ("a new computer", 62, "add computer"),
         ("Open File", 72, ""),
         ("a review", 67, "change search"),
@@ -328,11 +329,6 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
         if !clicked.is_empty() {
             until(|| app.scene().lines().any(|l| l.starts_with(&format!("{clicked} "))));
             app.click(clicked);
-        }
-        if tool == "a new workspace" {
-            // It suggests a name, all of it selected.
-            until(|| app.scene().contains("workspace-title Workspace 1\n"));
-            press(&mut app, 0, BACKSPACE);
         }
         // Until what it read has arrived.
         let mut empty = Vec::new();
@@ -469,9 +465,7 @@ fn an_undo_takes_back_a_word_or_all_that_delete_took() {
     let host = Client::new();
     let mut app = start(&host);
     a_word_is_one_undo(&mut app);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     a_word_is_one_undo(&mut app);
 }
 
@@ -530,19 +524,15 @@ fn deleting_from_the_edge_of_a_line_joins_it_to_the_next() {
     if cfg!(target_os = "macos") {
         joins(&mut app, "in a file");
     }
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    joins(&mut app, "in a message");
+    write_a_task(&mut app);
+    joins(&mut app, "in a task");
 }
 
 #[test]
-fn a_long_message_is_gone_through_by_the_rows_it_shows() {
+fn a_long_task_is_gone_through_by_the_rows_it_shows() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     let words = "orbit ".repeat(60);
     app.ask("select-all");
     app.ask(&format!("commit {words}end"));
@@ -571,15 +561,13 @@ fn a_long_message_is_gone_through_by_the_rows_it_shows() {
 }
 
 #[test]
-fn three_clicks_select_a_paragraph_of_a_message() {
+fn three_clicks_select_a_paragraph_of_a_task() {
     let host = Client::new();
     let mut app = start(&host);
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
+    write_a_task(&mut app);
     write(&mut app, &TEXT, 0);
     // On its first line, at two pixels to a point.
-    let [x, y, ..] = rect_of(&app.scene(), "composer field ");
+    let [x, y, ..] = rect_of(&app.scene(), "new-words field ");
     let (x, y) = (x + 60, y + 40);
     for clicks in 1..=3 {
         app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
@@ -791,7 +779,7 @@ fn cuts(app: &mut App, place: &str) {
 }
 
 #[test]
-fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_message() {
+fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_task() {
     let host = Client::new();
     let mut app = start(&host);
     cuts(&mut app, "a file");
@@ -811,10 +799,8 @@ fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_message() {
             press(&mut app, 0, ESCAPE);
         }
     }
-    press(&mut app, PRIMARY, RETURN);
-    app.click("file agent 0");
-    until(|| app.scene().contains("composer field "));
-    cuts(&mut app, "a message");
+    write_a_task(&mut app);
+    cuts(&mut app, "a task");
 }
 
 #[test]
