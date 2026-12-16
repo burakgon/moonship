@@ -510,6 +510,7 @@ impl Catalog {
             ["add", folder] => {
                 self.remember(folder)?;
             }
+            ["rename", id, name] => self.rename(id, name)?,
             ["forget", id] => {
                 if opened.values().any(|w| w == id) {
                     return Err("Close this workspace’s Terminals before forgetting it.".into());
@@ -622,6 +623,21 @@ impl Catalog {
             }
         }
         Names { root, taken }
+    }
+
+    fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+        self.stands(id)?;
+        let title = name.trim();
+        if title.is_empty() || !super::valid_label(name, 512) {
+            return Err("Enter a workspace name on one line, up to 512 bytes.".into());
+        }
+        let mut data = self.data.clone();
+        let entry = data.workspaces.iter_mut().find(|w| w.id == id).ok_or(STALE)?;
+        if self.names_in(&entry.folder, Some(id)).taken.contains(&title.to_lowercase()) {
+            return Err(super::NAME_USED.into());
+        }
+        entry.title = title.into();
+        self.save(data)
     }
 
     /// Sharing is always an explicit request. Ordinary shell opens and

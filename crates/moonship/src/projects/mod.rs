@@ -57,6 +57,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   bases ID                              list starting branches and installed agents
   create ID NAME [--base KEY] [--agent PROGRAM] [--task TEXT]
                                         create a worktree and open its first tab
+  rename ID NAME                        change the workspace name, keeping folder and branch
   forget ID                             forget a closed workspace and keep files
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
@@ -149,7 +150,7 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    if route != Route::Remote && matches!(args, ["list" | "add" | "forget", ..]) {
+    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget", ..]) {
         // Only an explicit refusal identifies an older Core. Never
         // repeat a change on a timeout or a lost answer.
         for version in ["with-tasks", "with-titles"] {

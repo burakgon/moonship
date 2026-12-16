@@ -204,3 +204,36 @@ fn simultaneous_workers_choose_different_names_before_starting_their_agents() {
     names.sort();
     assert_eq!(names, ["Improve search", "Improve search 2", "Improve search 3", "Improve search 4"]);
 }
+
+#[test]
+fn rename_wakes_other_viewers_and_only_changes_the_saved_name() {
+    let (here, there) = (Host::new(), Host::new());
+    let repo = there.repo();
+    let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let main = field(&source, "id");
+    there.ok(&["projects", "create", main, "Search work"]);
+    there.ok(&["projects", "share", main, "Notes"]);
+    here.bridge_to(&there);
+    let before = here.ok(&["--on", "studio", "projects", "list"]);
+    let id = field(before.split_once(main).unwrap().1, "id");
+    let notes = field(before.split_once(id).unwrap().1, "id");
+    let mut watcher = here.client(19, &[]);
+    let first = watcher.projects_revision();
+    let after = there.ok(&["projects", "rename", id, "Fix İstanbul search"]);
+    assert_ne!(first, watcher.projects_revision());
+    assert_eq!(after, before.replace("Search work", "Fix İstanbul search"));
+    assert_eq!(after, here.ok(&["--on", "studio", "projects", "list"]));
+    assert!(after.contains(r#""branch":"ms/search-work""#));
+    let both = here.ok(&["--on", "studio", "projects", "rename", notes, "Review"]);
+    assert_eq!(both, after.replace("Notes", "Review"));
+    for name in ["", "  ", "x\ny", "x\u{202e}y", "review", "MAIN", &"ç".repeat(257)] {
+        there.fails(&["projects", "rename", id, name]);
+    }
+    there.ok(&["handoff"]);
+    assert_eq!(both, there.ok(&["projects", "list"]));
+    there.ok(&["close", "1"]);
+    let closed = there.ok(&["projects", "rename", id, "Search work"]);
+    assert_eq!(closed, both.replace("Fix İstanbul search", "Search work").replace("[1]", "[]"));
+    let root = there.ok(&["projects", "rename", main, "My checkout"]);
+    assert_eq!(root, closed.replacen(r#""name":"main""#, r#""name":"My checkout""#, 1));
+}

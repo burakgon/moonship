@@ -137,6 +137,10 @@ one. It uses the first nonblank line, shortened to fit the Sidebar, or
 is taken. The reply includes the chosen `name`. Anyone who can see the
 workspace can read that part of the task.
 
+Use `moonship projects rename WORKSPACE "New name"` for an open or closed
+workspace. Choose one line up to 512 UTF-8 bytes. Everyone viewing that
+computer sees the new name. Its folder and branch stay the same.
+
 Moonship creates a branch such as `ms/improve-search` and a separate worktree
 under `~/Moonship Workspaces` on the selected computer. Your uncommitted edits
 stay in the original checkout. Moonship keeps existing branches, folders and
