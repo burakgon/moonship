@@ -10,8 +10,6 @@ order can change. Tell us in an
 
 - Codex as a chat. It is built and waits for its first real conversations.
 - Choose the model and how hard it thinks when you start an agent.
-- A command of the project that runs when a workspace is made, such as
-  installing its packages.
 - Bring a workspace up to date with the branch it started from.
 - Paste a picture into the task field.
 - Undo in the fields of one line.

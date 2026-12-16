@@ -46,10 +46,70 @@ everything you wrote. Escape closes the card and keeps the words for next time.
 
 Moonship makes the branch, such as `ms/improve-search`, and a folder under
 `~/Moonship Workspaces` on that computer. Files you haven’t committed stay
-where they are. To take ignored files such as `.env` along, list them in
-`.worktreeinclude` at the root of the project, in the form of `.gitignore`.
-Moonship copies only files that Git ignores in both folders, skips links and
-never replaces a file.
+where they are. Ignored files named `.env`, `.env.*` or `.dev.vars` come
+along, at any depth, but never from inside an ignored folder such as
+`node_modules`. `.envrc` stays: direnv would stop at it in every new folder.
+To choose others, list them in `.worktreeinclude` at the root of the project,
+in the form of `.gitignore`: then exactly those come along, and an empty file
+takes none. Moonship copies only files that Git ignores in both folders, skips
+links and never replaces a file.
+
+## Set it up first
+
+A new workspace has what Git tracks: the agent can read the project, but not
+run it until its packages are installed. Where Moonship sees how the project
+is set up, the card has one line under the choices:
+
+    ☐ Run pnpm install first
+
+Press it, or press Space when it has the focus, to tick it. The tick is your
+yes. From then on each new workspace of the project runs the command first,
+also one that an agent, the command line or your phone starts. Press it again
+to stop. **Edit…** at the end of the line, or **⌘E**, shows the whole command
+to change: Return keeps it, Escape leaves it. Empty it to go back to what the
+project proposes. Where Moonship sees nothing, **Setup Command…** in the menu
+of the project’s row opens the same field. With **Work in the Project Folder**
+nothing new is made, and nothing runs.
+
+Moonship proposes the command from the project’s own folder, never from a
+branch, and from the first of these that says one: `.conductor/settings.toml`
+or `conductor.json` (`scripts.setup`), `orca.yaml` (`scripts.setup`),
+`.cursor/worktrees.json` (`setup-worktree-unix`, else `setup-worktree`),
+`t3.json` (the script with `runOnWorktreeCreate`) and
+`.codex/environments/environment.toml` (`script` under `[setup]`). Otherwise
+it proposes what the lockfile asks for: `pnpm install --frozen-lockfile`,
+`bun install --frozen-lockfile`, `npm ci`, `yarn install --immutable` (with
+Yarn 1 `--frozen-lockfile`), `uv sync --frozen`, `bundle install` or
+`composer install`. Lockfiles of two different tools propose nothing. What you
+ticked is what runs. If the file says something else later, the line is
+unticked again and shows the new command.
+
+It runs where the agent will be. In a terminal you see
+`$ pnpm install --frozen-lockfile` and what it prints, and then the agent
+starts in the same tab with your task. What you type meanwhile waits for the
+agent. In a chat it is the first step, and your message waits under it. The
+row says **Setting up: pnpm install**.
+
+If it fails, the row says **Setup failed**. The terminal says what it ended
+with: press Return to start the agent anyway, or R to run it again. Control-C
+stops a setup that hangs and gives the same choice. A chat has **Start
+Anyway** and **Run Again**, and Stop ends the setup. A chat that ended in the
+middle of its setup, because the computer restarted, says that it may have run,
+and runs it again only when you ask.
+
+The command runs in the new folder with your own shell, as a login and
+interactive one, so it finds what your terminal finds: what `.zshrc` or
+`.bash_profile` puts on the PATH, and functions such as `nvm`. What those files
+print is left out. fish runs it as a login and interactive shell too. With
+another shell it runs with `/bin/sh`. These variables tell it where it is, also under the names that the
+other tools’ scripts use: `MOONSHIP_PROJECT_ROOT`, `MOONSHIP_WORKSPACE_PATH`,
+`MOONSHIP_WORKSPACE_NAME`, `CONDUCTOR_ROOT_PATH`, `CONDUCTOR_WORKSPACE_PATH`,
+`CONDUCTOR_WORKSPACE_NAME`, `ORCA_ROOT_PATH`, `ORCA_WORKTREE_PATH`,
+`ROOT_WORKTREE_PATH`, `T3CODE_PROJECT_ROOT` and `T3CODE_WORKTREE_PATH`.
+
+Only you tick or change it. A program in a terminal, an agent too, can read it
+but not change it. [Why it works this
+way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md).
 
 ## Work in it
 
@@ -118,6 +178,10 @@ moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
 moonship projects rename WORKSPACE "New name"
 moonship projects delete WORKSPACE
+moonship projects setup FOLDER
+moonship projects setup FOLDER --on
+moonship projects setup FOLDER --set 'pnpm install && pnpm db:migrate'
+moonship projects setup FOLDER --clear
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -134,6 +198,12 @@ moonship projects delete WORKSPACE
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm.
+- `setup` says the setup of the project that the folder is in:
+  `{"command","on","from"}`, where `from` is the file it was proposed from and
+  empty for your own command, or `{}`. `--on` ticks what is shown, `--off`
+  unticks it, `--set` keeps your own command ticked, and `--clear` goes back to
+  what the project proposes. `list` has the same as `setup` on the row of a
+  project’s own folder, and `"setups":true` where the computer runs them.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -148,7 +218,8 @@ Workspace IDs, receipts and Terminal numbers belong to that host.
 The Core writes private files beside Restore in `$XDG_STATE_HOME/moonship`
 or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
-the workspaces that share a folder.
+the workspaces that share a folder. `restore.setup` holds each project’s setup
+command, whether it is ticked, and the SHA-256 of what it was proposed from.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

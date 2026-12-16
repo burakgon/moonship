@@ -26,6 +26,10 @@ A task’s saved place on one computer: its name, the folder it starts in and it
 What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it.
 _Avoid_: prompt, issue, ticket
 
+**Setup** (of a project)
+The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New workspace card, and only as they saved it.
+_Avoid_: setup script, bootstrap, init, hook
+
 **Next step**
 What the Changes panel offers on its button: commit, push, open a pull request, view it, or delete the workspace.
 _Avoid_: action, workflow

@@ -1,5 +1,16 @@
 # Moonship release notes
 
+## 0.19.0
+
+### A new workspace that can run the project
+
+- Your `.env` files come along: ignored `.env`, `.env.*` and `.dev.vars` files are copied into a new workspace. A `.worktreeinclude` still says exactly which.
+- Where Moonship sees how a project is set up, the New workspace card has one line, such as “Run pnpm install first”. Tick it once, and every new workspace of the project runs it before the agent starts, in the same tab. Edit… or ⌘E changes the command.
+- It runs with your shell the way your terminal does, so pnpm, bun, nvm and mise are found.
+- In a chat it is the first step, and your message waits under it. If it fails, start the agent anyway or run it again.
+- Nothing runs that you didn’t tick. When the project’s file says something else later, the line is unticked again.
+- `moonship projects setup` shows and changes it.
+
 ## 0.18.0 · 2026-12-17
 
 ### Chat with your agents
