@@ -73,8 +73,38 @@ struct Pair {
     here: Client,
     there: Client,
 }
+
+/// Reads one direction of a Bridge and takes out what an earlier Moonship at
+/// its other end would not know: `ask` refuses the requests as that one
+/// would, `tell` keeps silent about what it did not have yet. Every word
+/// stays as long as it was, so that no length has to change.
+const EARLIER: &str = r#"
+use strict; my ($way, $version) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
+sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
+my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks taskAgents deletable);
+if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
+print take(36) if $way eq "tell";
+while (1) {
+    my $head = take(9); my $data = take(unpack "x5V", $head);
+    if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
+    elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
+    elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
+    elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
+    print $head, $data;
+}
+"#;
+
 impl Pair {
     fn new() -> Self {
+        Self::through("", "")
+    }
+    /// A window here, and over there a computer that still runs 0.15 or
+    /// 0.16, as far as the Bridge tells.
+    fn earlier(version: &str) -> Self {
+        let filter = |way: &str| format!("/usr/bin/perl -e '{}' {way} {version}", EARLIER.replace('\'', r"'\''"));
+        Self::through(&format!("{} | ", filter("ask")), &format!(" | {}", filter("tell")))
+    }
+    fn through(ask: &str, tell: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let (here, there) = (Client::new(), Client::new());
         let ssh = here.0.join("ssh");
@@ -82,7 +112,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
