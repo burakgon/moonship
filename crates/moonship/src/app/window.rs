@@ -1228,6 +1228,11 @@ impl Handler for Viewer {
         if let Some(bar) = &self.bar && self.talks.sync(view, &self.connection, bar, wake) {
             view.request_frame();
         }
+        if let Some(bar) = &self.bar {
+            for pane in &mut self.panes {
+                pane.talk = self.talks.covers(&self.connection, bar, pane.id);
+            }
+        }
         if self.talks.take_closed() {
             self.glyphs.empty();
             view.request_frame();
@@ -1367,17 +1372,40 @@ impl Viewer {
             || self.has_dialog() && !self.for_terminal(event) {return false;}
         let Some(bar) = &self.bar else {return false};
         if bar.dragging() || self.held.is_some() {return false;}
+        // A chat's find bar takes the keys, and a press on it; a press
+        // elsewhere closes it, as over a Terminal.
+        if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.talk && pane.finding().is_some()) {
+            match event {
+                Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } => return false,
+                Event::Mouse(m) if self.find_bar().is_some_and(|b| b.inside(m.x, m.y)) => return false,
+                Event::Mouse(m) if m.kind == MouseKind::Down => {
+                    let id = pane.id;
+                    if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                        pane.close_finding(view);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(bar) = &self.bar else {return false};
         if let Some(select) = self.chats.input(view, &self.connection, bar, event, self.glyphs.scale, &self.theme) {
             if let Some(id) = select { self.look_at(view, id); }
             return true;
         }
-        if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale) {
+        let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, id));
+        if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale, files) {
             if let Some(id) = select { self.look_at(view, id); }
             for want in self.talks.take_wants() {
                 match want {
                     super::talk::Want::Open(uri) => self.open(&uri),
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                    super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
+                    super::talk::Want::Choose => {
+                        if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                            eprintln!("moonship: {reason}");
+                        }
+                    }
                     super::talk::Want::Clipboard(_) => {}
                 }
             }
@@ -1488,6 +1516,12 @@ impl Viewer {
             }
             Event::Open(path) => self.open_folder(view, &path),
             Event::Folder(_) => {}
+            Event::Files(paths) => {
+                if let Some(bar) = &self.bar {
+                    self.talks.attach(&self.connection, bar, &paths);
+                    view.request_frame();
+                }
+            }
             Event::FullScreen(full) => {
                 if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
                     self.place();
@@ -1607,6 +1641,7 @@ impl Viewer {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.open_finding(view);
                             }
+                            self.chat_find(view, None);
                         }
                         Command::UseSelectionForFind => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -2612,14 +2647,31 @@ impl Viewer {
         self.start_terminal(view, Request::Open { argv, cwd, env }, None);
     }
 
-    /// Opens a coding agent in a tab of its own, in the workspace in front.
+    /// Opens a coding agent in a tab of its own, in the workspace in front,
+    /// in the form the settings say.
     fn open_agent(&mut self, view: View, agent: agents::Agent) {
-        let Some(bar) = &self.bar else { return };
-        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
-        self.open_agent_in(view, workspace, agent);
+        self.open_agent_as(view, agent, None);
     }
 
-    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent) {
+    /// The same, as a chat or in a Terminal.
+    fn open_agent_as(&mut self, view: View, agent: agents::Agent, chat: Option<bool>) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        self.open_agent_in(view, workspace, agent, chat);
+    }
+
+    /// What an agent is started as, wherever one is started: `chat:NAME`
+    /// where the computer can talk with it in a chat (CONTRACT.md §2,
+    /// "Starting one") and that form is asked for, or the settings say it;
+    /// else its own name, for its own program in a Terminal.
+    pub(super) fn program_for(&self, name: &str, chat: Option<bool>) -> String {
+        let name = name.strip_prefix("chat:").unwrap_or(name);
+        let can = self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.iter().any(|a| a == name));
+        if can && chat.unwrap_or(self.settings.chat) && !name.is_empty() { format!("chat:{name}") } else { name.to_owned() }
+    }
+
+    fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent, chat: Option<bool>) {
+        let program = self.program_for(agent.name(), chat);
         let Some(bar) = &self.bar else { return };
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
         // Another computer of before 0.17 looks for an agent outside its
@@ -2627,7 +2679,10 @@ impl Viewer {
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
         let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
-        if self.connection.remote() {
+        if program.starts_with("chat:") {
+            // The computer makes its own chat program of the one word.
+            argv = vec![program];
+        } else if self.connection.remote() {
             argv.push(agent.name().to_owned());
         }
         let request = match workspace {
@@ -3045,6 +3100,13 @@ impl Viewer {
             view.request_frame();
             return;
         };
+        // A chat's find counts again what streamed in.
+        let open: Vec<u32> = self.panes.iter().filter(|pane| pane.talk && pane.finding().is_some()).map(|pane| pane.id).collect();
+        for (id, found) in self.talks.finds(&self.connection, &open) {
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.found_in_chat(found);
+            }
+        }
         let started = Instant::now();
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
@@ -3091,10 +3153,17 @@ impl Viewer {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
-                self.talks.draw(&self.connection, bar, &self.theme,
-                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
+                let keys = self.key && !self.has_dialog();
+                if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
+                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
+                {
+                    view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
+                }
             }
             over.extend(bar.over(&self.theme));
+            if !waiting {
+                self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
+            }
         }
         if waiting && !self.connection.disconnected() && let Some(bar) = &self.bar {
             let main = bar.main_area();
@@ -3353,11 +3422,29 @@ impl Viewer {
         if key.kind != Some(KeyKind::Down) {
             return;
         }
+        let older = key.modifiers & modifiers::SHIFT == 0;
         match key.code {
             ESCAPE if !key.composing => pane.close_finding(view),
-            RETURN | ENTER if !key.composing => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
-            _ => pane.edit_finding(view, |text| text.edit_key(view, key)),
+            RETURN | ENTER if !key.composing => {
+                pane.find_further(older);
+                self.chat_find(view, Some(older));
+            }
+            _ => {
+                pane.edit_finding(view, |text| text.edit_key(view, key));
+                self.chat_find(view, None);
+            }
         }
+    }
+
+    /// The chat in the Pane keys go to looks for what its find bar says,
+    /// and moves to the match before (`Some(true)`) or after the one shown.
+    pub(super) fn chat_find(&mut self, view: View, older: Option<bool>) {
+        let Some(bar) = &self.bar else { return };
+        let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.talk) else { return };
+        let Some(typed) = pane.finding().map(|finding| finding.text.value.clone()) else { return };
+        let found = self.talks.find(&self.connection, bar, pane.id, &typed, older, self.glyphs.scale);
+        pane.found_in_chat(found);
+        view.request_frame();
     }
 
     /// Sends what the user types to the Pane keys go to, showing its screen

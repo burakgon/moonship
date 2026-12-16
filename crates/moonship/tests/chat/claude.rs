@@ -6,7 +6,7 @@ pub(super) const STAND_IN: &str = include_str!("claude.pl");
 
 /// A Moonship whose `claude` is the stand-in, and a chat with it.
 pub(super) fn claude_chat() -> (Moonship, String, Client) {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
@@ -108,7 +108,8 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
     // The step it is for, so that a window keeps it out of the feed meanwhile.
     assert!(card.contains(r#""step":"toolu_1""#), "{card}");
-    assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
+    // A button's words, plain; the rule whole as Claude has it.
+    assert!(card.contains(r#"{"id":"always","name":"Always allow cargo bench in this chat","about":"Bash(cargo bench:*)","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
     let ask = field(&card, "id").unwrap();
     let mut answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));
@@ -144,7 +145,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#), "{card}");
     assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
     assert!(card.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n"#), "{card}");
-    assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
+    assert!(card.contains(r#""name":"Allow all edits in this chat""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let turn = quiet(&mut client);
@@ -223,7 +224,8 @@ fn a_lost_agent_is_said_and_what_it_may_have_read_is_unsure_and_never_sent_again
     let lost = quiet(&mut client);
     assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure","why":"It may have arrived.""#), "{lost}");
     assert!(lost.contains("Claude Code ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
-    assert!(lost.contains(r#""held":"The last turn failed.""#), "{lost}");
+    // Held is told only while something waits to go.
+    assert!(!lost.contains(r#""held""#), "{lost}");
     assert_eq!(log(&ms).matches("took ").count(), 1);
     // The next message starts it again, resuming the conversation it has.
     client.ask(r#"{"do":"go"}"#);
@@ -244,9 +246,8 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     send(&mut client, "die young");
     quiet(&mut client);
     client.ask(r#"{"do":"go"}"#);
-    // Claude says it has no record of the conversation it has.
-    std::fs::write(ms.dir.join("home/forget"), "").unwrap();
-    write_program(&ms.dir.join("bin/claude"), STAND_IN.replace("if ($resume && !-e $file)", "if ($resume && -e \"$ENV{HOME}/forget\")").as_bytes());
+    // Claude has lost its record of the conversation it had.
+    std::fs::remove_dir_all(ms.dir.join("home/.claude/projects/stand-in")).unwrap();
     send(&mut client, "still there?");
     logged(&ms, "turn still there?");
     let turn = quiet(&mut client);
@@ -262,7 +263,7 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     let limit = quiet(&mut client);
     assert!(limit.contains(r#""limit":{"until":"#) && limit.contains(r#""name":"5-hour limit""#), "{limit}");
     assert!(limit.contains("Your usage limit is used up until ") && limit.contains(r#""action":{"id":"continue-at-reset","name":"Go On at "#), "{limit}");
-    assert!(limit.contains(r#""end":"failed""#) && limit.contains(r#""held""#), "{limit}");
+    assert!(limit.contains(r#""end":"failed""#) && !limit.contains(r#""held""#), "{limit}");
     client.ask(r#"{"do":"go"}"#);
     send(&mut client, "signin");
     let signin = quiet(&mut client);

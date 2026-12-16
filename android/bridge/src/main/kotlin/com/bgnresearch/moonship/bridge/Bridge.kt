@@ -77,6 +77,7 @@ class Bridge private constructor(
     private val queue = Queue<ByteArray>(512)
     private val queued = AtomicInteger()
     private val streams = mutableMapOf<Int, Subscription>()
+    private val chats = mutableMapOf<Int, ChatWire>()
     private var next = if (resumed == null) 1 else 3
     private var pending = 0
     private var listening = false
@@ -155,7 +156,7 @@ class Bridge private constructor(
                     suspendCancellableCoroutine<Greeting> { c ->
                         c.invokeOnCancellation { pipe.close() }
                         Dispatchers.IO.dispatch(c.context) {
-                            if (c.isActive) c.resumeWith(runCatching { Greeting.parse(pipe.readExactly(36)) })
+                            if (c.isActive) c.resumeWith(runCatching { Greeting.read(pipe) })
                         }
                     }
                 } ?: throw LinkException(Failure.Timeout)
@@ -325,6 +326,64 @@ class Bridge private constructor(
         return Closeable { discard(id) }
     }
 
+    /** A chat's own socket on the host, its lines passed through both ways
+     * from the first byte, with no Reply frames (CONTRACT §2). [opening]
+     * goes out with the request, so the hello needs no round trip. A host
+     * before 0.18 ends the stream at once; a Terminal without a chat says
+     * one line `{"error":…}` and ends it. Never blocks recovery or an
+     * upgrade: a chat comes back by itself on the next Bridge. */
+    fun chat(terminal: Int, opening: ByteArray, receive: (ByteArray) -> Unit, end: (LinkException) -> Unit): ChatPipe {
+        verify(active, Failure.Offline)
+        verify(terminal > 0)
+        val id = allocate()
+        val wire = ChatWire(id, receive, end)
+        chats[id] = wire
+        send(Packet.request(Request.chat(terminal), id))
+        // A credit of nothing makes the stream two-way: the host then
+        // credits what it passed on, as it does for a browser's stream.
+        send(Packet.make(4, id, Writer(4).apply { int(0) }.data()))
+        wire.write(opening)
+        return wire
+    }
+
+    /** One chat stream of this Bridge. Writes after its end are refused. */
+    private inner class ChatWire(val id: Int, val receive: (ByteArray) -> Unit, val end: (LinkException) -> Unit) : ChatPipe {
+        var received = 0
+        /** Sent and not yet passed on by the host: at most its window. */
+        private var flying = 0
+        private val held = ArrayDeque<ByteArray>()
+
+        override fun write(bytes: ByteArray): Boolean {
+            if (!active || chats[id] !== this) return false
+            var at = 0
+            while (at < bytes.size) {
+                val n = minOf(Packet.CHUNK, bytes.size - at)
+                held.addLast(bytes.copyOfRange(at, at + n))
+                at += n
+            }
+            flush()
+            return active
+        }
+
+        fun credit(n: Int) {
+            verify(n in 0..flying, Failure.Invalid)
+            flying -= n
+            flush()
+        }
+
+        private fun flush() {
+            while (held.isNotEmpty() && flying + held.first().size <= CHAT_WINDOW) {
+                val piece = held.removeFirst()
+                flying += piece.size
+                send(Packet.make(2, id, piece))
+            }
+        }
+
+        override fun close() {
+            if (chats.remove(id) === this) send(Packet.make(3, id))
+        }
+    }
+
     /** Reopen only an ended or stalled list. Never repeat a mutation or
      * treat malformed input, a service error or a dead link as a slow read. */
     fun watchSidebar(onRetry: () -> Unit, receive: Delivery): Closeable {
@@ -386,6 +445,26 @@ class Bridge private constructor(
 
     private fun receive(packet: Packet) {
         val id = packet.id
+        // Marks and pings carry serials, not stream ids.
+        chats[id]?.takeIf { packet.kind in 2..4 }?.let { chat ->
+            when (packet.kind) {
+                2 -> {
+                    verify(packet.body.isNotEmpty())
+                    chat.receive(packet.body)
+                    chat.received += packet.body.size
+                    if (chat.received >= 128 shl 10 && chats[id] === chat) {
+                        send(Packet.make(4, id, Writer(4).apply { int(chat.received) }.data()))
+                        chat.received = 0
+                    }
+                }
+                3 -> if (chats.remove(id) === chat) chat.end(LinkException(Failure.Ended))
+                4 -> {
+                    verify(packet.body.size == 4)
+                    chat.credit(java.nio.ByteBuffer.wrap(packet.body).order(java.nio.ByteOrder.LITTLE_ENDIAN).int)
+                }
+            }
+            return
+        }
         if (packet.kind == 2) {
             verify(packet.body.isNotEmpty())
             val stream = streams[id] ?: return // reply crossed a close
@@ -648,6 +727,9 @@ class Bridge private constructor(
         pingResult = null
         val remaining = streams.toMap()
         streams.clear()
+        val ended = chats.values.toList()
+        chats.clear()
+        for (chat in ended) chat.end(error)
         pending = 0
         val lost = receipts.clear()
         if (lost.isNotEmpty()) onLostInput(lost)
@@ -659,6 +741,9 @@ class Bridge private constructor(
 
     override fun close() = stop(LinkException(Failure.Offline))
 }
+
+/** What the host takes from a two-way stream before it credits any back. */
+private const val CHAT_WINDOW = 1 shl 20
 
 internal fun Throwable.asLinkError(): LinkException = when (this) {
     is LinkException -> this

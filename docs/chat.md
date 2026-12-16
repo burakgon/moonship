@@ -27,6 +27,19 @@ argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:
 first words of a new workspace become its first message, written into the journal before the agent starts, and are
 sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
 
+Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
+own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
+above it below the home folder, or its repository's main folder (a yes for a repository covers its worktrees; the home
+folder's covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; and Moonship's own record,
+`<state>/trusted`, one folder a line, 0600, whose yes covers the repository with its worktrees, whichever agent works
+there. A `.git` file counts as a worktree's only where the repository names that folder as well. Where none says yes,
+the agent does not start: an ask of allow, with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository's main folder (or the folder), `why` "Claude Code
+can read, change and run files here, and settings kept in the folder can run commands without asking.", choices
+`trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in the
+queue. The yes is kept in Moonship's record (never the agent's) and the words go; the no is a note "Claude Code was
+not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
+once more. People answer it, as any approval.
+
 Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
 from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
 program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
@@ -102,7 +115,7 @@ has no `turn`; a message sent into a running turn has it.
             `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
             `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
             the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
-    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,
+    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
@@ -116,7 +129,8 @@ has no `turn`; a message sent into a running turn has it.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer
-            names every rule and folder it adds; more than three are not offered as one.
+            names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
+            this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
 

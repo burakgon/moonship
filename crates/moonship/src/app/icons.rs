@@ -51,12 +51,15 @@ pub enum Icon {
     Right,
     Up,
     Down,
-    /// In a chat: what an agent thought, Send, a turn
+    /// In a chat: what an agent thought, a picture to send, Send, a turn
     /// that failed, and a step of a plan to come.
     Thought,
+    Picture,
     Send,
     Warn,
     Dot,
+    /// An agent that opens as a chat: a bubble of words.
+    Chat,
 }
 
 /// The side of every icon's box, in points.
@@ -331,9 +334,27 @@ fn shape(icon: Icon) -> Vec<Part> {
             let other: Vec<Point> = lobe.iter().map(|&(x, y)| (16.0 - x, y)).collect();
             vec![stroke(lobe), stroke(other), line([(8.0, 3.9), (8.0, 12.3)])]
         }
+        Icon::Picture => vec![
+            frame((2.2, 3.0), (11.6, 10.0), 2.2),
+            line([(2.6, 11.0), (5.8, 7.8), (8.4, 10.4), (10.2, 8.6), (13.4, 11.6)]),
+            ring((10.6, 6.0), 1.0),
+        ],
         Icon::Send => vec![line([(8.0, 13.0), (8.0, 3.4)]), line([(3.9, 7.4), (8.0, 3.3), (12.1, 7.4)])],
         Icon::Warn => vec![ring((8.0, 8.0), 5.7), line([(8.0, 5.0), (8.0, 8.6)]), disc((8.0, 10.95), 0.75)],
         Icon::Dot => vec![thick(ring((8.0, 8.0), 4.6), 1.4)],
+        Icon::Chat => {
+            // A rounded bubble with its tail at the lower left.
+            let mut edge = curve((5.0, 2.8), (3.3, 2.8), (2.2, 3.9), (2.2, 5.6));
+            edge.extend(curve((2.2, 5.6), (2.2, 6.6), (2.2, 7.4), (2.2, 8.4)));
+            edge.extend(curve((2.2, 8.4), (2.2, 10.0), (3.2, 11.0), (4.6, 11.1)));
+            edge.extend([(4.6, 13.2), (7.4, 11.2)]);
+            edge.extend(curve((7.4, 11.2), (8.6, 11.2), (9.8, 11.2), (11.0, 11.2)));
+            edge.extend(curve((11.0, 11.2), (12.7, 11.2), (13.8, 10.1), (13.8, 8.4)));
+            edge.extend(curve((13.8, 8.4), (13.8, 7.4), (13.8, 6.6), (13.8, 5.6)));
+            edge.extend(curve((13.8, 5.6), (13.8, 3.9), (12.7, 2.8), (11.0, 2.8)));
+            edge.push((5.0, 2.8));
+            vec![stroke(edge)]
+        }
     }
 }
 
@@ -341,7 +362,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 38] = [
+    const ALL: [Icon; 40] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -377,9 +398,11 @@ mod tests {
         Icon::Down,
         Icon::Spinner(9),
         Icon::Thought,
+        Icon::Picture,
         Icon::Send,
         Icon::Warn,
         Icon::Dot,
+        Icon::Chat,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

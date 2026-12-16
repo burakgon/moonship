@@ -145,9 +145,10 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
+    // Claude Code can be a chat here: the form agents open in is under it.
     until(|| {
         app.click("button new-tab");
-        app.menu() == ["Terminal", "Claude Code"]
+        app.menu() == ["Terminal", "Claude Code", "As a Chat", "In a Terminal"]
     });
 }
 

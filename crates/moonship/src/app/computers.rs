@@ -75,7 +75,7 @@ impl Trouble {
     pub fn read(reason: &str, address: &str) -> Self {
         let host = host(address);
         match bridge::absent(reason, host) {
-            Some(Ok(())) => Self { says: format!("Moonship is not on {host} yet. It is one program of 7 MB in ~/.local/bin, for your account there."), absent: true },
+            Some(Ok(())) => Self { says: format!("Moonship is not on {host} yet. It is one program of 8 MB in ~/.local/bin, for your account there."), absent: true },
             Some(Err(says)) => Self { says, absent: false },
             None => Self { says: plain(reason, address), absent: false },
         }
@@ -1590,8 +1590,8 @@ mod tests {
         assert_eq!(row(Link::Failed(mac.clone()), None), ("Try Again", mac.says));
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
-        let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 7 MB.".into()), ..machine("box", Link::Online) };
-        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), ("Update", "There is no room for Moonship on box. It needs 7 MB.".into(), true));
+        let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 8 MB.".into()), ..machine("box", Link::Online) };
+        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), ("Update", "There is no room for Moonship on box. It needs 8 MB.".into(), true));
         assert_eq!(row(Link::Placing(Step::Sending(40)), Some("0.5.0")), ("Cancel", "Installing… 40 %".into()));
     }
 

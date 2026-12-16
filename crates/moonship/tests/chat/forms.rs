@@ -48,7 +48,7 @@ fn going_on_as_a_terminal_and_back_keeps_one_conversation_with_one_agent_at_a_ti
 
 #[test]
 fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let before = ms.open(&["sleep", "300"]);
     let id = ms.open(&["claude"]);

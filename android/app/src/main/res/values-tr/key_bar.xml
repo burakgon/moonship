@@ -35,4 +35,7 @@
     <string name="bar_disabled">Kapalı</string>
     <string name="bar_lock">Değiştirici tuşu kilitle</string>
     <string name="bar_lock_hint">Değiştirici tuşu kilitlemek için iki kez dokunun. Kapatmak için yeniden dokunun.</string>
+    <string name="arrow_keys">Ok tuşları</string>
+    <string name="arrow_keys_open">Ayrı ok tuşlarını göster</string>
+    <string name="arrow_keys_close">Tuş çubuğunu göster</string>
 </resources>

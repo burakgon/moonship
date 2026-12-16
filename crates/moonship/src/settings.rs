@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 8] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder"];
+pub const NAMES: [&str; 9] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder", "agents-open-as"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -59,6 +59,9 @@ pub struct Settings {
     /// Where a new Terminal starts when no Terminal's folder is there to
     /// start in, as written: `~`, a path from it, or a full path.
     pub folder: String,
+    /// Whether an agent that can be a chat opens as one, or as its own
+    /// program in a Terminal, as before 0.18.
+    pub chat: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +75,7 @@ impl Default for Settings {
             option: OptionKey::AltOnUsLayouts,
             command: String::new(),
             folder: "~".into(),
+            chat: false,
         }
     }
 }
@@ -170,6 +174,13 @@ impl Settings {
                 }
                 self.command = value.into();
             }
+            "agents-open-as" => {
+                self.chat = match value {
+                    "chat" => true,
+                    "terminal" => false,
+                    _ => return Err(format!("agents-open-as is chat or terminal, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -193,6 +204,7 @@ impl Settings {
             "option" => self.option = now.option,
             "command" => self.command.clone_from(&now.command),
             "folder" => self.folder.clone_from(&now.folder),
+            "agents-open-as" => self.chat = now.chat,
             _ => {}
         }
     }
@@ -217,7 +229,8 @@ impl fmt::Display for Settings {
         } else {
             writeln!(f, "command = {}", self.command)?;
         }
-        writeln!(f, "folder = {}", self.folder)
+        writeln!(f, "folder = {}", self.folder)?;
+        writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })
     }
 }
 
@@ -568,6 +581,16 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_open_in_terminals_until_one_chooses_chats() {
+        let (settings, problems) = Settings::parse("agents-open-as = chat\n", &Settings::default());
+        assert!(problems.is_empty() && settings.chat, "{problems:?}");
+        // No word of it, and no file: Terminals, as they always were.
+        assert!(!Settings::parse("theme = dark\n", &Settings::default()).0.chat);
+        assert!(!Settings::default().chat);
+        assert!(Settings::parse("agents-open-as = soon\n", &Settings::default()).1.len() == 1);
+    }
 
     #[test]
     fn a_command_is_a_program_and_its_arguments_and_a_folder_one_there_is() {

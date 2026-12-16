@@ -27,6 +27,20 @@ class ProjectDirectoryTest {
         assertEquals("one", snapshot.workspace(14)?.id)
     }
 
+    /** CONTRACT §2, starting one: Chat only for what `chatAgents` names, nothing where the field is missing. */
+    @Test fun aComputerNamesTheAgentsItCanHoldAChatWith() = runBlocking {
+        val tasks = "\"workspaceTasks\":true,\"taskAgents\":[\"claude\",\"agy\"]"
+        val chats = listing.replace("\"bots\":[]", "$tasks,\"chatAgents\":[\"claude\",\"antigravity\"]")
+        assertEquals(listOf("claude", "antigravity"), ProjectDirectory { Reply.Text(chats) }.list()!!.chatAgents)
+        assertEquals(emptyList<String>(), ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", tasks)) }.list()!!.chatAgents)
+        assertEquals("chat:claude", AgentProgram.Claude.chat)
+        assertEquals("chat:antigravity", AgentProgram.Antigravity.chat)
+        assertThrows(LinkException::class.java) {
+            runBlocking { ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", "$tasks,\"chatAgents\":[\"no way\"]")) }.list() }
+        }
+        Unit
+    }
+
     @Test fun anOldComputerCanSendRetiredValuesWithoutHidingAnyWorkspace() = runBlocking {
         val client = ProjectDirectory { Reply.Text(listing.replace("review", "archived").replace("team/isik#42", "old")) }
         assertEquals(listOf("one", "two", "three"), client.list()!!.workspaces.map { it.id })

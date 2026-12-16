@@ -35,4 +35,7 @@
     <string name="bar_disabled">Off</string>
     <string name="bar_lock">Lock modifier</string>
     <string name="bar_lock_hint">Tap a modifier twice to lock it. Tap again to turn it off.</string>
+    <string name="arrow_keys">Arrow keys</string>
+    <string name="arrow_keys_open">Show separate arrow keys</string>
+    <string name="arrow_keys_close">Show key bar</string>
 </resources>

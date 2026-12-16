@@ -23,6 +23,8 @@ class ProjectListing(
     val sharedWorkspaces: Boolean = false,
     val workspaceTasks: Boolean = false,
     val taskAgents: List<String> = emptyList(),
+    /** The agents this computer can talk with in a chat (0.18 on); none where the field is missing. */
+    val chatAgents: List<String> = emptyList(),
 ) {
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -160,7 +162,7 @@ private fun JSONObject.listing(): ProjectListing {
     }
     val tasks = enabled("workspaceTasks")
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
-        if (tasks) programs("taskAgents") else emptyList())
+        if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList())
 }
 
 private fun JSONObject.programs(field: String): List<String> {

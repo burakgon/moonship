@@ -112,13 +112,32 @@ private fun Reader.sidebar(): Sidebar {
     }
     val rows = source.filterNot { it is Pane.Terminal && it.id in parents }
     val focused = int()
+    val inbox = if (remaining > 0) long() else 0
+    // The chats follow both revisions: 0.18 writes them whenever it has a chat.
+    val both = remaining >= 8
+    val projects = if (both) long() else 0
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
-        inboxRevision = if (remaining > 0) long() else 0,
-        projectsRevision = if (remaining >= 8) long() else 0,
+        inboxRevision = inbox,
+        projectsRevision = projects,
+        chats = if (both && remaining >= 4) chats(ids) else emptyMap(),
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
+}
+
+/** After the revisions, 0.18 names the Terminals that hold a chat. Ids
+ * outside this list are refused, a chat id is 1 to 64 letters and digits. */
+private fun Reader.chats(terminals: Set<Int>): Map<Int, String> {
+    val n = count(stride = 8)
+    val chats = HashMap<Int, String>(n)
+    repeat(n) {
+        val terminal = id()
+        val chat = string(64)
+        verify(terminal in terminals && chat.isNotEmpty() && chat.all { it.isLetterOrDigit() && it.code < 128 })
+        chats[terminal] = chat
+    }
+    return chats
 }
 
 private fun Reader.turn(): Turn {

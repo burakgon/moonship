@@ -12,6 +12,7 @@ pub mod js;
 mod play;
 mod show;
 mod talk;
+pub mod trust;
 
 use js::J;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -263,7 +264,9 @@ fn program(start: Start) -> Result<(), String> {
                     // Opening never starts the agent: the next message does,
                     // with the model and effort chosen, and after a reboot in
                     // the mode of the person's own settings (rule 7).
-                    Box::new(drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode))
+                    let mut claude = drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode);
+                    claude.begun(talk.head.str("begun") == Some("yes"));
+                    Box::new(claude)
                 }
                 Some("codex") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();

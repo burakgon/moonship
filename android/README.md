@@ -30,13 +30,17 @@ A computer's name has its own menu: **New workspace…**, **Open folder…**, **
 
 A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below: tap **+** for a terminal, an agent or the browser; touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
 
-The key bar above the keyboard has Escape, Tab, Control, the arrows and more; it scrolls sideways. Its **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
+The key bar above the keyboard has Escape, Tab, Control, Return and more; it scrolls sideways. The arrows are one key beside it that is always in sight: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 
 With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size.
 
 ## Answer an agent
 
 When an agent waits, its row shows an amber question mark and its question. Inside a workspace, the back button shows how many others wait. Tap the row and answer in its terminal. Turn on **Alerts** in Settings to hear a sound when an agent starts waiting while the app is open.
+
+## Chat
+
+An agent that runs as a chat shows its answers as text and its steps as short lines that open on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field, send pictures and files with **+**, let a message wait, or stop it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts. **…** goes on with it as a terminal, or back.
 
 ## Start something
 

@@ -34,6 +34,9 @@ const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.), ..MESS
 const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.), most: crate::projects::TEXT };
 const TITLE: Look = Look { style: Style::Headline, line: 22., inset: (4., 2.), most: 512 };
 const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
+/// What a person writes to an agent in a chat: as it will read, and as much
+/// as a message may hold.
+const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 1 << 20 };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -240,6 +243,10 @@ impl Editor {
     }
     pub fn body(text: String) -> Self {
         Self { look: BODY, ..Self::new(text) }
+    }
+    /// The composer of a chat.
+    pub fn chat(text: String) -> Self {
+        Self { look: CHAT, ..Self::new(text) }
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)

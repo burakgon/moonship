@@ -175,10 +175,18 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
             if (!host.fullScreen) WorkspaceHeader(state, back)
             Status(fleet, host)
             val tree = host.group
+            // A tab whose Terminal holds a chat opens as the chat, in place of the terminal.
+            val chat = active?.takeIf { it.document == null && !it.ended }?.let { host.chat(it.id) }
+            // A chat going on as a Terminal shows the agent's own program; the room still listens for its way back.
+            chat?.let { LaunchedEffect(it, host.bridge, host.connectionId, host.interactive) { it.attach() } }
+            chat?.formQuestion?.let { form -> FormQuestion(chat, form) }
+            val room = chat?.takeIf { it.state?.form != "terminal" }
             Box(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
                 val document = active?.document
                 if (document != null) {
                     key(document) { WorkspaceEditor(fleet, document) }
+                } else if (active != null && room != null) {
+                    key(room) { ChatScreen(state, active, room) }
                 } else if (active != null && tree != null) {
                     TerminalCanvas(state, tree, Modifier.fillMaxSize())
                     if (host.fullScreen) ReturnButton(host)
@@ -193,7 +201,7 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
                     }
                 }
             }
-            if (active != null && active.document == null) {
+            if (active != null && active.document == null && room == null) {
                 val pending = host.pendingClose
                 if (pending != null) Closing(host, pending)
                 val code = active.facts.exitCode

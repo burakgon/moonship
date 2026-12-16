@@ -47,6 +47,7 @@ pub enum Part {
     Option,
     Sounds,
     Updates,
+    OpenAs,
     Agents,
     File,
 }
@@ -98,13 +99,14 @@ enum Row {
     Option,
     Sounds,
     Updates,
+    OpenAs,
     Agents,
 }
 
 const GROUPS: [(&str, &[Row]); 3] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Updates, Row::Agents]),
+    ("Moonship", &[Row::Sounds, Row::Updates, Row::OpenAs, Row::Agents]),
 ];
 
 impl Row {
@@ -121,6 +123,7 @@ impl Row {
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
             Row::Updates => "Updates",
+            Row::OpenAs => "Agents open as",
             Row::Agents => "Agents",
         }
     }
@@ -136,6 +139,7 @@ impl Row {
             "option" => Row::Option,
             "sounds" => Row::Sounds,
             "updates" => Row::Updates,
+            "agents-open-as" => Row::OpenAs,
             _ => return None,
         })
     }
@@ -152,6 +156,7 @@ impl Row {
             Part::Option => Row::Option,
             Part::Sounds => Row::Sounds,
             Part::Updates => Row::Updates,
+            Part::OpenAs => Row::OpenAs,
             Part::Agents => Row::Agents,
             Part::Close | Part::File => return None,
         })
@@ -359,6 +364,10 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|mode| (updates_label(mode).to_owned(), mode == settings.updates, "updates", mode.name().to_owned()))
                 .collect(),
+            Part::OpenAs => [(true, "Chat", "chat"), (false, "Terminal", "terminal")]
+                .into_iter()
+                .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -393,6 +402,7 @@ impl SettingsScreen {
             Part::Font => visible(&settings.font),
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
+            Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
@@ -470,6 +480,7 @@ impl SettingsScreen {
                     Row::Font => controls.push(pop(Part::Font)),
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
+                    Row::OpenAs => controls.push(pop(Part::OpenAs)),
                 }
                 let first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
                 let label = Rect { x: pad, y, width: first - pad - px(12.), height: px(ROW) };
@@ -540,6 +551,7 @@ impl SettingsScreen {
             Part::Option,
             Part::Sounds,
             Part::Updates,
+            Part::OpenAs,
             Part::Agents,
             Part::File,
         ];
@@ -614,7 +626,7 @@ impl SettingsScreen {
         match part {
             Part::Close => Outcome::Close.into(),
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -706,7 +718,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -791,7 +803,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -941,7 +953,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, "Set Up…", Style::Tab, Align::Center, c.label);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
                 p.fill(r, 8., face);
                 let ink = if usable { c.label } else { c.tertiary };
                 let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
@@ -973,6 +985,7 @@ impl SettingsScreen {
                 Part::Option => "option",
                 Part::Sounds => "sounds",
                 Part::Updates => "updates",
+                Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
                 Part::File => "open-file",
                 Part::Close => "close",
@@ -1029,19 +1042,20 @@ mod tests {
         let (card, now) = (SettingsScreen::new(), now(&settings));
         let form = card.form(&now, (1280, 800), 1.);
         // `rest.html`: 620 wide, 18 and 14 points at its ends, three groups
-        // of 40-point rows; nothing to scroll in a window 800 high.
-        assert_eq!(form.card, Rect { x: 330, y: 56, width: 620, height: 632 });
+        // of 40-point rows, and the row of how agents open; nothing to
+        // scroll in a window 800 high.
+        assert_eq!(form.card, Rect { x: 330, y: 42, width: 620, height: 672 });
         assert_eq!(form.most, 0);
-        assert_eq!((form.title.x, form.title.y), (352, 74));
+        assert_eq!((form.title.x, form.title.y), (352, 42 + 18));
         let first = &form.rows[0];
-        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 56 + 78, 40));
+        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 42 + 78, 40));
         let runs = form.rect(Part::Command).unwrap();
-        assert_eq!(runs, Rect { x: 928 - 250, y: 56 + 314 + 6, width: 250, height: 28 });
+        assert_eq!(runs, Rect { x: 928 - 250, y: 42 + 314 + 6, width: 250, height: 28 });
         assert_eq!(form.rect(Part::Larger).unwrap().x + 28, 928);
-        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 56 + 470 + 10, width: 34, height: 20 });
-        assert_eq!(form.file.y, 56 + 600);
+        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 42 + 470 + 10, width: 34, height: 20 });
+        assert_eq!(form.file.y, 42 + 600 + 40);
         assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship"]));
-        assert_eq!(form.heads[1].1.y, 56 + 294);
+        assert_eq!(form.heads[1].1.y, 42 + 294);
     }
 
     #[test]
@@ -1113,7 +1127,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..13 {
+        for _ in 0..14 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1122,8 +1136,8 @@ mod tests {
         }
         // Always dark: no light theme to choose.
         assert_eq!(seen[..4], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller]);
-        assert_eq!(seen[11], Part::File);
-        assert_eq!(seen[12], Part::Look(Look::Dark));
+        assert_eq!(seen[10..13], [Part::OpenAs, Part::Agents, Part::File]);
+        assert_eq!(seen[13], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
@@ -1160,6 +1174,6 @@ mod tests {
         let size = form.rows.iter().find(|laid| laid.row == Row::Size).unwrap();
         assert_eq!(size.says.len(), 1);
         assert!(size.rule.y > size.says[0].1.y && form.end.len() == 1 && form.end[0].1.y > size.rule.y);
-        assert_eq!(form.card.height, 632 + (16 + 2) + (8 + 16));
+        assert_eq!(form.card.height, 672 + (16 + 2) + (8 + 16));
     }
 }

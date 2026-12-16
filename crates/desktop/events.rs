@@ -170,6 +170,9 @@ pub enum Event {
     /// What [`View::choose_folder`] asked for, by its path: none if the user
     /// thought better of it.
     Folder(Option<String>),
+    /// What [`View::choose_files`] asked for: the files chosen, none if the
+    /// user thought better of it.
+    Files(Vec<String>),
     /// The window entered or left native full screen, where its title bar
     /// and traffic lights hide.
     FullScreen(bool),

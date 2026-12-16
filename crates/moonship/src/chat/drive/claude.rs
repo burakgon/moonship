@@ -92,6 +92,11 @@ pub struct Claude {
     notes: u64,
     /// The process ended at its start: a resume that found nothing.
     tried_fresh: bool,
+    /// The same, for a session Claude says it has already.
+    tried_resume: bool,
+    /// Claude has taken a message of this conversation: it keeps a
+    /// transcript of it, wherever its files are, and is resumed from now on.
+    begun: bool,
     /// Begin under the session's id however Claude's files look.
     fresh: bool,
     limit_until: Option<f64>,
@@ -99,6 +104,8 @@ pub struct Claude {
     after: Option<crate::sys::Pid>,
     /// Since when a message waited for it.
     after_since: Option<Instant>,
+    /// Whether Claude may start in its folder, and the card that asks.
+    gate: super::Gate,
     /// Claude runs work in the background: a command or a sub-agent.
     background: bool,
 }
@@ -106,6 +113,7 @@ pub struct Claude {
 impl Claude {
     pub fn new(chat: &str, folder: &str, session: &str, model: Option<String>, effort: Option<String>, mode: Option<String>) -> Claude {
         Claude {
+            gate: super::Gate::new(crate::chat::trust::Agent::Claude, "Claude Code", folder, config_file()),
             chat: chat.to_owned(),
             folder: folder.to_owned(),
             session: session.to_owned(),
@@ -141,11 +149,27 @@ impl Claude {
             used: 0.0,
             notes: 0,
             tried_fresh: false,
+            tried_resume: false,
+            begun: false,
             fresh: false,
             limit_until: None,
             after: None,
             after_since: None,
             background: false,
+        }
+    }
+
+    /// Claude has a transcript of this conversation already: the journal
+    /// says so.
+    pub fn begun(&mut self, begun: bool) {
+        self.begun = begun;
+    }
+
+    /// The conversation has begun at Claude's: kept in the journal's head.
+    fn taken(&mut self) {
+        if !self.begun {
+            self.begun = true;
+            self.events.push(Event::Chosen("begun", "yes".into()));
         }
     }
 
@@ -165,6 +189,15 @@ impl Claude {
         if self.process.is_some() {
             return Ok(());
         }
+        // Not in a folder the person has not trusted: it asks first.
+        if !self.gate.open() {
+            if let Some(card) = self.gate.ask() {
+                self.events.push(Event::Set(card));
+            }
+            if !self.gate.open() {
+                return Ok(());
+            }
+        }
         // One conversation, at most one agent: the Terminal's goes first
         // (`blocked` holds the message meanwhile).
         if let Some(pid) = self.after {
@@ -176,7 +209,9 @@ impl Claude {
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
         // Claude keeps its transcript once a message went: from then on it
         // is resumed, and `--session-id` would collide (orca.md, trap 2).
-        self.resume = !self.fresh && transcript(&self.session).is_some();
+        // Resumed once Claude has taken a message of it, which the journal
+        // knows wherever Claude keeps its files; its files tell the rest.
+        self.resume = !self.fresh && (self.begun || transcript(&self.session).is_some());
         let mut command = crate::agents::command(&path);
         command.args([
             "-p",
@@ -484,6 +519,7 @@ impl Claude {
                 let item = item.clone();
                 self.events.push(Event::Sent(item));
                 self.own_turn(uuid);
+                self.taken();
             }
             "cancelled" | "discarded" | "refused" if !*started => {
                 // Never read: it goes back to the head of the queue.
@@ -508,6 +544,7 @@ impl Claude {
                 let item = item.clone();
                 self.events.push(Event::Sent(item));
                 self.own_turn(&uuid);
+                self.taken();
             }
             return;
         }
@@ -788,7 +825,17 @@ impl Claude {
             }
             let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];
             if let Some((words, kept)) = standing(&tool, &suggestions, &self.folder) {
-                choices.push(J::obj().with("id", "always").with("name", words).with("standing", true));
+                // The rules whole, as Claude has them.
+                let about: Vec<String> = kept
+                    .iter()
+                    .flat_map(|k| {
+                        let rules = k.arr("rules").iter().map(|r| format!("{}({})", r.str("toolName").unwrap_or_default(), r.str("ruleContent").unwrap_or_default())).collect::<Vec<_>>();
+                        let dirs = k.arr("directories").iter().filter_map(J::as_str).map(|d| format!("folder {d}")).collect::<Vec<_>>();
+                        let mode = k.str("mode").map(|m| format!("mode {m}")).into_iter().collect::<Vec<_>>();
+                        [rules, dirs, mode].concat()
+                    })
+                    .collect();
+                choices.push(J::obj().with("id", "always").with("name", words).with("about", about.join(", ")).with("standing", true));
                 chosen = kept;
             }
             choices.push(J::obj().with("id", "deny").with("name", if tool == "ExitPlanMode" { "Keep Planning" } else { "Don’t Allow" }).with("no", true));
@@ -940,6 +987,8 @@ impl Claude {
     /// given is sent again.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        // Whether Claude got as far as reading what it was given.
+        let was_ready = self.ready;
         let said = String::from_utf8_lossy(&process.said).into_owned();
         let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
         self.ready = false;
@@ -948,12 +997,26 @@ impl Claude {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
         let unconfirmed: Vec<(String, String)> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(uuid, (item, _))| (uuid, item)).collect();
-        if last.contains("No conversation found") && !self.tried_fresh {
+        // Claude refused the session as it was named: it is started again
+        // the other way, with what it was given, as it says.
+        let again = if last.contains("No conversation found") && !self.tried_fresh {
             // A resume that found no transcript: begin again under the same
             // id, and say that what came before is not known to Claude.
             self.tried_fresh = true;
             self.fresh = true;
+            self.begun = false;
             self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
+            true
+        } else if last.contains("is already in use") && !self.tried_resume {
+            // Claude has it already: it is resumed.
+            self.tried_resume = true;
+            self.fresh = false;
+            self.taken();
+            true
+        } else {
+            false
+        };
+        if again {
             let held = std::mem::take(&mut self.held);
             if self.start().is_ok() {
                 self.held = held;
@@ -963,24 +1026,33 @@ impl Claude {
                 return;
             }
         }
+        // Before it was ready nothing was written to it: what it was given
+        // was not sent. After, it may have arrived.
+        let started = was_ready;
         for (_, item) in unconfirmed {
-            self.events.push(Event::Unsure(item));
+            self.events.push(if started { Event::Unsure(item) } else { Event::NotSent(item) });
         }
         self.held.clear();
         if self.stopping && self.working {
             self.end("stopped");
             return;
         }
-        if self.working {
+        if !started && process.status.is_some_and(|s| s != 0) {
+            // One failure, one note: what happened, and what to do.
+            let said = if last.is_empty() { String::new() } else { format!(" It said: {last}") };
+            self.note("bad", &format!("Claude Code did not start ({}).{said}\nSend Again to try once more.", process.exit_words()), None);
+            if self.working {
+                self.end("failed");
+            } else {
+                self.events.push(Event::State(J::obj().with("phase", J::Null)));
+            }
+        } else if self.working {
             let mut words = format!("Claude Code ended unexpectedly ({}).", process.exit_words());
             if !last.is_empty() {
                 words = format!("{words} It said: {last}");
             }
-            self.note("bad", &words, None);
+            self.note("bad", &format!("{words}\nWhat it did so far is kept: your next message starts it again."), None);
             self.end("failed");
-        } else if !self.ready && process.status.is_some_and(|s| s != 0) && !last.is_empty() {
-            self.note("bad", &format!("Claude Code did not start: {last}"), None);
-            self.events.push(Event::State(J::obj().with("phase", J::Null)));
         } else {
             self.events.push(Event::State(J::obj().with("phase", J::Null)));
         }
@@ -1069,6 +1141,13 @@ impl Driver for Claude {
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
         let id = ask.str("id").unwrap_or_default();
+        if let Some(yes) = self.gate.answer(id, answer.str("choice").unwrap_or_default()) {
+            if !yes {
+                self.events.push(Event::Set(self.gate.refused()));
+                self.events.push(Event::NotStarted);
+            }
+            return Ok(());
+        }
         let info = self.asks.get(id).ok_or("Claude Code no longer waits for this.")?;
         let words = answer.str("words").filter(|w| !w.trim().is_empty());
         let choice = answer.str("choice").unwrap_or_default();
@@ -1208,6 +1287,9 @@ impl Driver for Claude {
                 if self.working {
                     return Err("Compact once it is quiet.".into());
                 }
+                if !self.gate.open() {
+                    return Err("Claude Code has not started here: its folder is not trusted yet.".into());
+                }
                 self.start()?;
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
@@ -1252,10 +1334,11 @@ impl Driver for Claude {
         self.ready = false;
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
-        match transcript(&self.session) {
-            Some(_) => command.args(["--resume", &self.session]),
-            None => command.args(["--session-id", &self.session]),
-        };
+        if self.begun || transcript(&self.session).is_some() {
+            command.args(["--resume", &self.session]);
+        } else {
+            command.args(["--session-id", &self.session]);
+        }
         if let Some(model) = &self.model {
             command.args(["--model", model]);
         }
@@ -1271,7 +1354,13 @@ impl Driver for Claude {
     fn blocked(&self) -> bool {
         // One conversation, at most one agent: the Terminal's goes first,
         // for ten seconds at most; then the message is told why not.
-        super::process::leaving() || self.after.is_some_and(|pid| crate::sys::process(pid).is_some() && self.after_since.is_none_or(|since| since.elapsed() < Duration::from_secs(10)))
+        super::process::leaving() || !self.gate.open() || self.after.is_some_and(|pid| crate::sys::process(pid).is_some() && self.after_since.is_none_or(|since| since.elapsed() < Duration::from_secs(10)))
+    }
+
+    fn waiting(&mut self) {
+        if let Some(card) = self.gate.ask() {
+            self.events.push(Event::Set(card));
+        }
     }
 
     fn rest(&mut self) -> bool {
@@ -1341,30 +1430,30 @@ fn standing(tool: &str, suggestions: &[J], folder: &str) -> Option<(String, Vec<
     if each.is_empty()
         && let Some(mode) = modes.iter().find(|s| s.str("mode") == Some("acceptEdits"))
     {
-        return Some(("Allow all edits in this conversation".into(), vec![mode.clone()]));
+        return Some(("Allow all edits in this chat".into(), vec![mode.clone()]));
     }
     if !each.is_empty() || !places.is_empty() {
         if each.len() + places.len() > 3 {
             return None;
         }
-        // Commands of Bash by their beginnings in one phrase: "`npm test`
-        // and `rm` commands"; every other rule a phrase of its own.
-        let starts: Vec<String> = each.iter().filter(|(name, c)| name == "Bash" && c.ends_with(":*")).map(|(_, c)| format!("`{}`", c.trim_end_matches(":*").trim())).collect();
-        let mut phrases = Vec::new();
-        if !starts.is_empty() {
-            phrases.push(format!("{} commands", and(&starts)));
-        }
-        for (name, content) in each.iter().filter(|(name, c)| !(name == "Bash" && c.ends_with(":*"))) {
+        // A button's words: plain, short, every rule named; Bash commands by
+        // their beginnings. The rules whole, as Claude has them, are the
+        // choice's `about`.
+        let mut phrases: Vec<String> = Vec::new();
+        for (name, content) in &each {
             phrases.push(match (name.as_str(), content.as_str()) {
-                ("Bash", c) if !c.is_empty() => format!("`{c}`"),
+                ("Bash", c) if c.ends_with(":*") => c.trim_end_matches(":*").trim().to_owned(),
+                ("Bash", c) if !c.is_empty() && c.chars().count() <= 40 => c.to_owned(),
+                ("Bash", c) if !c.is_empty() => "this command".to_owned(),
                 ("WebFetch", c) if c.starts_with("domain:") => format!("fetching from {}", &c[7..]),
                 ("Read", c) if !c.is_empty() => format!("reading {}", c.trim_start_matches('/').trim_end_matches("/**")),
                 (name, "") => tool_name(name),
                 (name, c) => format!("{} for {c}", tool_name(name)),
             });
         }
-        phrases.extend(places.iter().map(|p| format!("work in {p}")));
-        return Some((format!("Always allow {} in this conversation", and(&phrases)), rules.into_iter().chain(folders).collect()));
+        phrases.extend(places.iter().map(|p| format!("changes in {p}")));
+        let words = if each.is_empty() { format!("Allow {} in this chat", and(&phrases)) } else { format!("Always allow {} in this chat", and(&phrases)) };
+        return Some((words, rules.into_iter().chain(folders).collect()));
     }
     None
 }
@@ -1611,8 +1700,32 @@ fn iso_ms(text: &str) -> Option<f64> {
 }
 
 /// Where Claude keeps the transcript of `session`, if it has one.
+/// A variable of the environment Claude Code's program is given: the
+/// login profile's, which may move its files.
+fn claude_env(key: &str) -> Option<PathBuf> {
+    static ENV: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
+    let env = ENV.get_or_init(|| {
+        let Some(path) = crate::agents::Agent::Claude.program() else { return Vec::new() };
+        let command = crate::agents::command(&path);
+        command
+            .get_envs()
+            .filter(|(k, _)| *k == "CLAUDE_CONFIG_DIR" || *k == "HOME")
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), PathBuf::from(v?))))
+            .collect()
+    });
+    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(key).map(PathBuf::from)).filter(|p| p.is_absolute())
+}
+
+/// Claude Code's `.claude.json`, where its program would find it.
+pub fn config_file() -> Option<PathBuf> {
+    match claude_env("CLAUDE_CONFIG_DIR") {
+        Some(dir) => Some(dir.join(".claude.json")),
+        None => Some(claude_env("HOME")?.join(".claude.json")),
+    }
+}
+
 pub fn transcript(session: &str) -> Option<PathBuf> {
-    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))?;
+    let config = claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))?;
     let name = format!("{session}.jsonl");
     std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
 }
@@ -1675,11 +1788,13 @@ mod tests {
         let mode = J::parse(r#"{"type":"setMode","mode":"acceptEdits","destination":"session"}"#).unwrap();
         let dirs = J::parse(r#"{"type":"addDirectories","directories":["/w"],"destination":"session"}"#).unwrap();
         let (words, kept) = standing("Bash", &[rule("cargo bench:*"), dirs.clone(), mode.clone()], "/w").unwrap();
-        assert_eq!(words, "Always allow `cargo bench` commands and work in /w in this conversation");
+        assert_eq!(words, "Always allow cargo bench and changes in /w in this chat");
         // The rule and the folder it names, never a mode the words do not name.
         assert_eq!(kept, vec![rule("cargo bench:*"), dirs.clone()]);
-        assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow `touch moon.txt && ls` in this conversation");
-        assert_eq!(standing("Edit", &[mode.clone(), dirs], "/w"), Some(("Allow all edits in this conversation".into(), vec![mode])));
+        assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow touch moon.txt && ls in this chat");
+        assert_eq!(standing("Bash", &[rule("a very long command that goes on and on past forty letters")], "/w").unwrap().0, "Always allow this command in this chat");
+        assert_eq!(standing("Edit", &[mode.clone(), dirs.clone()], "/w"), Some(("Allow all edits in this chat".into(), vec![mode])));
+        assert_eq!(standing("Edit", &[dirs], "/w").unwrap().0, "Allow changes in /w in this chat");
         assert_eq!(standing("Bash", &[], "/w"), None);
     }
 
@@ -1708,11 +1823,11 @@ mod review_tests {
     fn always_names_every_rule_it_adds_and_offers_no_more_than_three() {
         let two = J::parse(r#"{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test:*"},{"toolName":"Bash","ruleContent":"rm:*"}],"behavior":"allow","destination":"localSettings"}"#).unwrap();
         let (words, kept) = standing("Bash", std::slice::from_ref(&two), "/w").unwrap();
-        assert_eq!(words, "Always allow `npm test` and `rm` commands in this conversation");
+        assert_eq!(words, "Always allow npm test and rm in this chat");
         assert_eq!(kept, vec![two.clone()]);
         let dirs = J::parse(r#"{"type":"addDirectories","directories":["/w/build"],"destination":"session"}"#).unwrap();
         let (words, _) = standing("Bash", &[two.clone(), dirs.clone()], "/w").unwrap();
-        assert_eq!(words, "Always allow `npm test` and `rm` commands and work in build in this conversation");
+        assert_eq!(words, "Always allow npm test, rm and changes in build in this chat");
         let many = J::parse(r#"{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"a:*"},{"toolName":"Bash","ruleContent":"b:*"},{"toolName":"Bash","ruleContent":"c:*"},{"toolName":"Bash","ruleContent":"d:*"}],"behavior":"allow","destination":"localSettings"}"#).unwrap();
         assert_eq!(standing("Bash", &[many], "/w"), None);
     }

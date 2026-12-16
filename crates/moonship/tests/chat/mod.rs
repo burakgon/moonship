@@ -10,6 +10,8 @@ mod codex;
 mod earlier;
 mod forms;
 mod review;
+mod second;
+mod trust;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights. It speaks through `moonship chat connect`, as a
@@ -32,6 +34,26 @@ impl Drop for Client {
         let _ = self.relay.kill();
         let _ = self.relay.wait();
     }
+}
+
+/// A Moonship with the stand-in agents, whose own records trust the folder
+/// its chats work in, as a person's would once they said yes in the agent's
+/// own program.
+fn agents() -> Moonship {
+    let ms = Moonship::with_agents();
+    trust_in_records(&ms, &ms.dir.join("folder"));
+    ms
+}
+
+/// Claude Code's and Antigravity's own records say they trust `folder`.
+fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+    std::fs::write(home.join(".claude.json"), format!(r#"{{"projects":{{"{folder}":{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    std::fs::write(home.join(".gemini/antigravity-cli/settings.json"), format!(r#"{{"trustedWorkspaces":["{folder}"]}}"#)).unwrap();
 }
 
 /// The value of the string member `name` in a line, if it has one.

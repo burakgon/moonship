@@ -7107,7 +7107,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = download",
             "option = automatic",
             "command =",
-            "folder = ~"
+            "folder = ~",
+            "agents-open-as = terminal"
         ]
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
@@ -7129,7 +7130,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = check",
             "option = left-alt",
             "command = tmux new -A -s main",
-            "folder = ~/code"
+            "folder = ~/code",
+            "agents-open-as = terminal"
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
@@ -7153,7 +7155,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "updates = download",
             "option = automatic",
             "command =",
-            "folder = ~"
+            "folder = ~",
+            "agents-open-as = terminal"
         ]
     );
     let problems: Vec<&str> = stderr.lines().collect();
@@ -7547,7 +7550,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.

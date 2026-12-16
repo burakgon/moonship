@@ -90,6 +90,8 @@ pub struct Order {
     /// Whether the agent gets the words as its first message. Otherwise
     /// they name the workspace.
     pub task: bool,
+    /// Whether it opens as a chat, where the agent can be one.
+    pub chat: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,9 @@ pub enum Part {
     Agent,
     Place,
     Start,
+    /// A chat or a Terminal, for an agent that can be both: a press
+    /// switches it.
+    Form,
 }
 
 /// What an item of its menus does.
@@ -125,6 +130,8 @@ pub enum Outcome {
     Close,
     Start,
     Menu(Part, Rect),
+    /// The form was switched: the settings follow it.
+    Form(bool),
 }
 
 enum Known {
@@ -145,6 +152,10 @@ pub struct NewWorkspace {
     /// its Moonship can pass one on.
     agents: Vec<String>,
     tasks: bool,
+    /// The agents that can be a chat on this computer, and whether the one
+    /// chosen opens as one.
+    chat_agents: Vec<String>,
+    chat: bool,
     /// Whether the computer tells work in one folder apart, and which
     /// branch the project starts from.
     names: bool,
@@ -172,9 +183,11 @@ pub fn title(program: &str) -> &str {
 struct Form {
     card: Rect,
     words: Rect,
-    chips: [(Part, Rect); 3],
+    chips: Vec<(Part, Rect)>,
     start: Rect,
     note: Option<Rect>,
+    /// Whether the branch's chip says less, to keep one row.
+    short: bool,
 }
 
 const PAD: f64 = 18.;
@@ -198,6 +211,8 @@ impl NewWorkspace {
             agent,
             agents,
             tasks: bar.projects.tasks,
+            chat_agents: bar.projects.chat_agents.clone(),
+            chat: false,
             names: bar.projects.named_workspaces,
             known: Known::Nothing,
             branches: None,
@@ -213,8 +228,30 @@ impl NewWorkspace {
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
         let mut card = Self::open(view, bar, connection, order.source, false, order.words);
-        (card.agent, card.place, card.says) = (order.agent, order.place, Some(says));
+        (card.agent, card.place, card.says, card.chat) = (order.agent, order.place, Some(says), order.chat);
         card
+    }
+
+    /// Opening agents as chats, as the settings say.
+    pub fn with_form(mut self, chat: bool) -> Self {
+        self.chat = chat;
+        self
+    }
+
+    /// Whether the agent chosen can be a chat here: only then is its form
+    /// a chip.
+    fn can_chat(&self) -> bool {
+        !self.agent.is_empty() && self.chat_agents.contains(&self.agent)
+    }
+
+    /// The chips, in their order.
+    fn parts(&self) -> Vec<Part> {
+        let mut parts = vec![Part::Project, Part::Agent];
+        if self.can_chat() {
+            parts.push(Part::Form);
+        }
+        parts.push(Part::Place);
+        parts
     }
 
     pub fn order(&self) -> Order {
@@ -224,6 +261,7 @@ impl NewWorkspace {
             agent: self.agent.clone(),
             place: if self.branching() { self.place.clone() } else { Place::Folder },
             task: self.takes_task() && !self.words.field.value.trim().is_empty(),
+            chat: self.chat && self.can_chat(),
         }
     }
 
@@ -415,14 +453,37 @@ impl NewWorkspace {
         let px = |n: f64| (n * scale).round() as i32;
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
         let width = px(86.);
-        let mut widths = [Part::Project, Part::Agent, Part::Place].map(|part| {
-            let caret = if self.opens(part) { 18. } else { 0. };
-            px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label(part)) + caret + 11.)
-        });
-        // Where the card is too narrow for one row, where it starts and the
-        // button have the second one to themselves.
+        let parts = self.parts();
+        let widths_of = |short: bool| -> Vec<i32> {
+            parts
+                .iter()
+                .map(|&part| {
+                    let caret = if self.opens(part) { 18. } else { 0. };
+                    px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label_as(part, short)) + caret + 11.)
+                })
+                .collect()
+        };
         let gap = px(GAP);
-        let two = widths.iter().sum::<i32>() + 3 * gap + width > wide;
+        let over = |widths: &[i32]| widths.iter().sum::<i32>() + gap * widths.len() as i32 + width > wide;
+        // One row beside Start, as long as it can be: the branch says less
+        // first, then the project's and the agent's names end short; only
+        // a narrow card takes a second row.
+        let mut short = false;
+        let mut widths = widths_of(false);
+        if over(&widths) {
+            short = true;
+            widths = widths_of(true);
+        }
+        let named: Vec<usize> = parts.iter().enumerate().filter(|(_, p)| matches!(p, Part::Project | Part::Agent)).map(|(i, _)| i).collect();
+        while over(&widths) {
+            let Some(&longest) = named.iter().filter(|&&i| widths[i] > px(90.)).max_by_key(|&&i| widths[i]) else { break };
+            widths[longest] -= 1;
+        }
+        let two = over(&widths);
+        if two {
+            short = false;
+            widths = widths_of(false);
+        }
         let fit = |widths: &mut [i32], room: i32| {
             // The longest gives way first.
             while widths.iter().sum::<i32>() + gap * widths.len() as i32 > room + gap {
@@ -431,7 +492,7 @@ impl NewWorkspace {
             }
         };
         if two {
-            let (first, second) = widths.split_at_mut(2);
+            let (first, second) = widths.split_at_mut(parts.len() - 1);
             fit(first, wide);
             fit(second, wide - width - gap);
         }
@@ -447,22 +508,42 @@ impl NewWorkspace {
         let last = if two { y + row } else { y };
         let start = Rect { x: words.x + wide - width, y: last, width, height: px(CHIP + 2.) };
         let mut x = words.x;
-        let chips = [0, 1, 2].map(|at| {
-            let part = [Part::Project, Part::Agent, Part::Place][at];
-            if two && part == Part::Place {
-                x = words.x;
-            }
-            let top = if part == Part::Place { last } else { y };
-            let rect = Rect { x, y: top + px(1.), width: widths[at], height: px(CHIP) };
-            x += widths[at] + gap;
-            (part, rect)
-        });
+        let chips = parts
+            .iter()
+            .enumerate()
+            .map(|(at, &part)| {
+                if two && part == Part::Place {
+                    x = words.x;
+                }
+                let top = if part == Part::Place { last } else { y };
+                let rect = Rect { x, y: top + px(1.), width: widths[at], height: px(CHIP) };
+                x += widths[at] + gap;
+                (part, rect)
+            })
+            .collect();
         let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: start.y + start.height + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, words, chips, start, note }
+        Form { card, words, chips, start, note, short }
     }
 
+    /// Whether a chip opens a menu. The form's switches, with two to
+    /// choose from.
     fn opens(&self, part: Part) -> bool {
-        part != Part::Place || self.branching()
+        part != Part::Form && (part != Part::Place || self.branching())
+    }
+
+    /// What a chip says; the branch's in fewer words where `short`.
+    fn label_as(&self, part: Part, short: bool) -> String {
+        match part {
+            Part::Place if short => {
+                let whole = self.where_to();
+                match whole.strip_prefix("New branch from ") {
+                    Some(base) => visible(&format!("From {base}")),
+                    None if whole == "In the project folder" => "Project folder".into(),
+                    None => visible(&whole),
+                }
+            }
+            part => self.label(part),
+        }
     }
 
     fn label(&self, part: Part) -> String {
@@ -470,6 +551,8 @@ impl NewWorkspace {
             Part::Project => visible(&self.source.project),
             Part::Agent => title(&self.agent).into(),
             Part::Place => visible(&self.where_to()),
+            Part::Form if self.chat => "Chat".into(),
+            Part::Form => "Terminal".into(),
             Part::Words | Part::Start => String::new(),
         }
     }
@@ -480,7 +563,7 @@ impl NewWorkspace {
 
     /// The part at a pixel. A chip with nothing to choose only says something.
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
-        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
+        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && (self.opens(*part) || *part == Part::Form)).map(|(part, _)| *part);
         chip.or_else(|| form.start.contains(x, y).then_some(Part::Start)).or_else(|| form.words.contains(x, y).then_some(Part::Words))
     }
 
@@ -565,6 +648,11 @@ impl NewWorkspace {
             Part::Words => Outcome::Stay,
             Part::Start if self.ready() => Outcome::Start,
             Part::Start => Outcome::Stay,
+            Part::Form => {
+                self.held = None;
+                self.chat = !self.chat;
+                Outcome::Form(self.chat)
+            }
             part => {
                 self.held = None;
                 let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
@@ -586,7 +674,10 @@ impl NewWorkspace {
                     return Outcome::Stay;
                 }
                 0x30 => {
-                    let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Place, Part::Start].into_iter().filter(|part| self.opens(*part)).collect();
+                    let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Form, Part::Place, Part::Start]
+                        .into_iter()
+                        .filter(|part| self.opens(*part) || *part == Part::Form && self.can_chat())
+                        .collect();
                     let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
                     let by = if key.modifiers & modifiers::SHIFT != 0 { order.len() - 1 } else { 1 };
                     self.focus = order[(at + by) % order.len()];
@@ -648,7 +739,7 @@ impl NewWorkspace {
         let writing = self.focus == Part::Words;
         let caret = self.words.draw_focused(&mut p, form.words, theme, &self.hint(), writing);
         for (part, r) in form.chips {
-            let lit = self.opens(part) && (self.hover == Some(part) || self.held == Some(part));
+            let lit = (self.opens(part) || part == Part::Form) && (self.hover == Some(part) || self.held == Some(part));
             if self.focus == part {
                 card::ring(&mut p, r, 9., theme);
             }
@@ -666,6 +757,8 @@ impl NewWorkspace {
                 let icon = match part {
                     Part::Agent if self.agent.is_empty() => Icon::Prompt,
                     Part::Agent => Icon::Agent,
+                    Part::Form if self.chat => Icon::Chat,
+                    Part::Form => Icon::Prompt,
                     _ if self.branching() && self.place != Place::Folder => Icon::Branch,
                     _ => Icon::Folder,
                 };
@@ -677,7 +770,7 @@ impl NewWorkspace {
                 p.sized(Rect { x: end - p.px(10.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
                 end -= p.px(14.);
             }
-            p.text(Rect { x, width: end - x + 1, ..r }, &self.label(part), Style::Tab, Align::Start, c.label);
+            p.text(Rect { x, width: end - x + 1, ..r }, &self.label_as(part, form.short), Style::Tab, Align::Start, c.label);
         }
         let ready = self.ready();
         let faint = if !ready { 0x50 } else if self.hover == Some(Part::Start) { 0xdd } else { 0xff };
@@ -706,9 +799,13 @@ impl NewWorkspace {
         Some(match part {
             Part::Project => self.source.folder.clone(),
             Part::Agent => return None,
+            Part::Form if self.chat => format!("{} opens as a chat. Press to open it in a Terminal", title(&self.agent)),
+            Part::Form => format!("{} opens in a Terminal. Press to open it as a chat", title(&self.agent)),
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
-            _ if self.place == Place::Folder => "It works on the same files as the project".into(),
+            _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
+            // Its whole words, where the chip says less.
+            _ if form.short => format!("{}. A folder and a branch of its own. What is not committed stays where it is", visible(&self.where_to())),
             _ => "A folder and a branch of its own. What is not committed stays where it is".into(),
         })
     }
@@ -726,9 +823,14 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
         for (part, rect) in form.chips {
-            let name = ["project", "agent", "place"][part as usize - 1];
+            let name = match part {
+                Part::Project => "project",
+                Part::Agent => "agent",
+                Part::Form => "form",
+                _ => "place",
+            };
             let focus = if self.focus == part { " focus" } else { "" };
-            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label(part));
+            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label_as(part, form.short));
         }
         let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
         if let (Some(rect), Some((says, wrong))) = (form.note, self.note()) {
@@ -785,6 +887,8 @@ mod tests {
             place: Place::Fresh,
             agents: vec![],
             tasks: names,
+            chat_agents: vec![],
+            chat: false,
             names,
             known: Known::Nothing,
             lost: false,
@@ -794,6 +898,24 @@ mod tests {
             held: None,
             focus: Part::Words,
         }
+    }
+
+    #[test]
+    fn an_agent_that_can_be_a_chat_has_its_form_as_a_chip_that_switches() {
+        let mut card = card(true, true);
+        card.agents = vec!["claude".into(), "codex".into()];
+        card.chat_agents = vec!["claude".into()];
+        card.agent = "codex".into();
+        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
+        card.agent = "claude".into();
+        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Form, Part::Place]);
+        assert_eq!((card.label(Part::Form), card.order().chat), ("Terminal".to_owned(), false));
+        let form = card.form((1280, 800), 2.);
+        assert!(matches!(card.press(Part::Form, &form), Outcome::Form(true)));
+        assert_eq!((card.label(Part::Form), card.order().chat), ("Chat".to_owned(), true));
+        // A shell is no chat, whatever was chosen for agents.
+        card.agent = String::new();
+        assert!(!card.order().chat);
     }
 
     #[test]

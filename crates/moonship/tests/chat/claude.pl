@@ -24,6 +24,18 @@ if ($resume && !-e $file) {
     print STDERR "No conversation found with session ID: $session\n";
     exit 1;
 }
+# As strict as Claude Code: a session it keeps already is resumed, never
+# named afresh.
+if (!$resume && $session ne '' && -e $file) {
+    print STDERR "Error: Session ID $session is already in use.\n";
+    exit 1;
+}
+# A start that fails once, before anything is written, when told so.
+if (-e "$ENV{HOME}/fail-start") {
+    unlink "$ENV{HOME}/fail-start";
+    print STDERR "Error: could not reach the service.\n";
+    exit 1;
+}
 unless (grep { $_ eq '-p' } @ARGV) {
     # Its own interface in a Terminal: says it runs, tells the Terminal how
     # to resume it, and answers each line until /exit, in its transcript.
@@ -33,7 +45,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     if (defined $ENV{OSC7577_TOKEN}) {
         require Digest::SHA; require MIME::Base64;
         my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
-        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->($ENV{PWD} // '/');
+        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->(do { require Cwd; Cwd::getcwd() });
         my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
         print "\e]7577;$body:mac=$mac\e\\";
     }
@@ -126,6 +138,8 @@ sub turn {
     my $images = grep { ($_->{type} // '') eq 'image' } @{ $in->{message}{content} };
     my ($word) = $text =~ /^(\S+)/;
     $word //= '';
+    # Gone before its first line of the turn was kept.
+    exit 5 if $word eq 'gone';
     mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
     open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n"; close $t;
     logged('turn', $text);

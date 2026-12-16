@@ -15,6 +15,13 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const PROVEN: bool = false;
+
+// Trust, for the day Codex is proven: Codex keeps its own in
+// `~/.codex/config.toml` (`[projects."<folder>"] trust_level = "trusted"`),
+// asked for in its own program, not in `app-server`. Its driver must hold a
+// `Gate` as Claude's and Antigravity's do, with an agent of its own in
+// `trust.rs` that reads that table (only ever reads it), before
+// `thread/start` in a folder it does not trust.
 const BOOT: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
@@ -420,7 +427,11 @@ impl Codex {
                 // Codex keeps a session answer for this exact command only.
                 let choices = vec![
                     J::obj().with("id", "allow").with("name", "Allow").with("main", true),
-                    J::obj().with("id", "always").with("name", format!("Always allow `{command}` in this conversation")).with("standing", true),
+                    J::obj()
+                        .with("id", "always")
+                        .with("name", if command.chars().count() <= 40 { format!("Always allow {command} in this chat") } else { "Always allow this command in this chat".to_owned() })
+                        .with("about", command.as_str())
+                        .with("standing", true),
                     J::obj().with("id", "deny").with("name", "Don’t Allow").with("no", true),
                 ];
                 item.set("choices", J::Arr(choices));
@@ -445,7 +456,7 @@ impl Codex {
                 }
                 let choices = vec![
                     J::obj().with("id", "allow").with("name", "Allow").with("main", true),
-                    J::obj().with("id", "always").with("name", "Allow these edits for the rest of this conversation").with("standing", true),
+                    J::obj().with("id", "always").with("name", "Allow these edits for the rest of this chat").with("standing", true),
                     J::obj().with("id", "deny").with("name", "Don’t Allow").with("no", true),
                 ];
                 item.set("choices", J::Arr(choices));

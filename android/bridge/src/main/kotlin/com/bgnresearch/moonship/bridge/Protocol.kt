@@ -92,6 +92,36 @@ data class Greeting(val installation: String, val keeper: String) {
 
     companion object {
         private val MAGIC = "MOONBR01".encodeToByteArray()
+        /** Words an account's shell may print at its start (a line in ~/.bashrc) that are let go before the Bridge's
+         * first bytes; more than this is no greeting. */
+        private const val WORDS = 64 shl 10
+
+        /** The Bridge's 36 bytes, after whatever the shell said first, as the desktop reads them (`bridge/worker.rs`,
+         * `greeting`): what comes before "MOONBR01" is let go, what may still become it is kept. Nothing after the
+         * 36 bytes is read. */
+        fun read(pipe: BytePipe): Greeting {
+            val hello = ByteArray(36)
+            var got = 0
+            var before = 0
+            while (got < hello.size) {
+                val read = pipe.read(hello, got, hello.size - got)
+                verify(read > 0, Failure.Ended)
+                got += read
+                val skip = words(hello, got)
+                hello.copyInto(hello, 0, skip, got)
+                got -= skip
+                before += skip
+                verify(before <= WORDS, Failure.Incompatible)
+            }
+            return parse(hello)
+        }
+
+        /** How many of the first [size] bytes come before the Bridge's own first ones, or what may become them. */
+        private fun words(bytes: ByteArray, size: Int): Int = (0 until size).firstOrNull { at ->
+            val rest = size - at
+            (0 until minOf(rest, MAGIC.size)).all { bytes[at + it] == MAGIC[it] }
+        } ?: size
+
         fun parse(bytes: ByteArray): Greeting {
             verify(bytes.size == 36 && bytes.copyOfRange(0, 8).contentEquals(MAGIC), Failure.Incompatible)
             return Greeting(bytes.copyOfRange(8, 24).base64(), bytes.copyOfRange(24, 36).base64())
@@ -119,6 +149,8 @@ data class Sidebar(
     val focus: Int? = null,
     val inboxRevision: Long = 0,
     val projectsRevision: Long = 0,
+    /** Terminal id to chat id, for each Terminal whose program is `moonship chat` (0.18 on). */
+    val chats: Map<Int, String> = emptyMap(),
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -261,6 +293,19 @@ class Request private constructor(
         fun pin(id: Int, on: Boolean) = command(16, id) { flag(on) }
         fun focus(id: Int) = command(18, id)
         fun sidebar() = command(19)
+        /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59, the id, and 0: a phone is no
+         * program inside a Terminal). */
+        internal fun chat(terminal: Int) = command(59, terminal, 0)
+        /** A program in a workspace's folder, as a tab of that workspace (tag 58); the host gives its environment. */
+        fun workspaceProgram(workspace: String, args: List<String>, folder: String) = command(58) {
+            string(workspace)
+            int(args.size)
+            args.forEach(::string)
+            string(folder)
+            int(0)
+        }
+        /** Puts a chat in a Claude Code Terminal's place, going on with its conversation (tag 60), answered Opened. */
+        fun asChat(terminal: Int) = command(60, terminal)
         fun divide(id: Int, side: Side, at: Int) = command(20, id, side.ordinal, at)
         fun focused(id: Int, on: Boolean) = command(21, id) { flag(on) }
         fun foreground(id: Int) = command(22, id)

@@ -4,7 +4,7 @@
 //! text if their z is below 0, over it otherwise.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 
 use desktop::graphics::{Buffer, Device, Frame, Pipeline, PixelFormat, Target, Texture, bytes_of};
 use vt::{Attrs, CursorShape, Underline};
@@ -107,6 +107,58 @@ pub enum Mark<'a> {
     /// One of the App's icons in a square of `side` pixels, its top left at
     /// a pixel, in a color.
     Icon { icon: Icon, side: u16, x: i32, y: i32, color: Rgba },
+    /// A picture given by `give_picture`, over a rectangle of pixels, in
+    /// its turn among the marks over the views. Nothing where it is not
+    /// given yet.
+    Picture { key: u64, x: i32, y: i32, width: u16, height: u16 },
+}
+
+/// The window's own pictures, by key: their pixels as a texture takes
+/// them, red, green, blue and alpha multiplied by alpha, read and scaled
+/// beside the window, never in a frame.
+type Given = HashMap<u64, Arc<(usize, usize, Vec<u8>)>>;
+static GIVEN: Mutex<Option<Given>> = Mutex::new(None);
+
+/// Gives a picture's pixels, for `Mark::Picture` to draw.
+pub fn give_picture(key: u64, width: usize, height: usize, pixels: Vec<u8>) {
+    if pixels.len() == width * height * 4 {
+        GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_default().insert(key, Arc::new((width, height, pixels)));
+    }
+}
+
+/// Lets go of pictures given: their pixels, and their textures as soon as
+/// a frame does not draw them.
+pub fn forget_pictures(keys: &[u64]) {
+    if let Some(given) = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        for key in keys {
+            given.remove(key);
+        }
+    }
+}
+
+/// Whether a picture was given.
+pub fn has_picture(key: u64) -> bool {
+    GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|given| given.contains_key(&key))
+}
+
+fn given(key: u64) -> Option<Arc<(usize, usize, Vec<u8>)>> {
+    GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.get(&key).cloned()
+}
+
+/// Where a picture's key is among the images the renderer keeps: apart
+/// from every Terminal's.
+fn own(key: u64) -> Key {
+    (u32::MAX, 0, key)
+}
+
+/// What comes between the quads over the views, at a quad's place.
+#[derive(Debug, Clone, Copy)]
+enum Between {
+    Clip(Option<super::sidebar::Rect>),
+    /// A picture, by its key and where.
+    Picture(u64, [i32; 4]),
+    /// One of the frame's pictures, ready to draw.
+    Drawn(usize, Key),
 }
 
 /// Map the program's cells into this Pane. Only the interacting window
@@ -422,10 +474,10 @@ impl Renderer {
             under_over = quads.len();
             clips.clear();
             for mark in over {
-                if let Mark::Clip(rect) = mark {
-                    clips.push((quads.len(), *rect));
-                } else {
-                    draw_mark(mark, glyphs, &mut quads);
+                match mark {
+                    Mark::Clip(rect) => clips.push((quads.len(), Between::Clip(*rect))),
+                    &Mark::Picture { key, x, y, width, height } => clips.push((quads.len(), Between::Picture(key, [x, y, i32::from(width), i32::from(height)]))),
+                    _ => draw_mark(mark, glyphs, &mut quads),
                 }
             }
         }
@@ -436,6 +488,22 @@ impl Renderer {
         let mut layers: Vec<[Vec<Run>; 2]> = Vec::new();
         for view in views {
             layers.push(self.pictures(view, glyphs.cell, &mut pictures));
+        }
+        // The window's own pictures, after the views', each in its place.
+        for (_, between) in &mut clips {
+            let Between::Picture(key, [x, y, width, height]) = *between else { continue };
+            let (frames, device) = (self.frames, &self.device);
+            let kept = self.kept.entry(own(key)).or_insert_with(|| Kept { texture: None, drawn: frames });
+            if kept.texture.is_none()
+                && let Some(pixels) = given(key)
+            {
+                let (w, h, data) = &*pixels;
+                kept.texture = picture_texture(device, Ok((*w, *h, data.clone())));
+            }
+            kept.drawn = frames;
+            let Some(texture) = &kept.texture else { continue };
+            *between = Between::Drawn(pictures.len(), own(key));
+            pictures.push(Picture { dest: [x as f32, y as f32, width as f32, height as f32], source: [0.0, 0.0, texture.width as f32, texture.height as f32] });
         }
         self.forget_unshown();
         // Emptied atlases put new glyphs where earlier frames, perhaps not
@@ -531,24 +599,42 @@ impl Renderer {
                 draw_ink(e, 0..under_views);
                 draw_views(e);
                 let mut start = under_over;
-                for &(end, rect) in &clips {
-                    if start < end { draw_ink(e, start..end); }
+                // Nothing is drawn in a clip of no room, until the next.
+                let mut hidden = false;
+                for &(end, between) in &clips {
+                    if start < end && !hidden {
+                        draw_ink(e, start..end);
+                    }
                     start = end;
-                    if let Some(r) = rect {
-                        let x = (r.x.max(0) as usize).min(size.0);
-                        let y = (r.y.max(0) as usize).min(size.1);
-                        let right = ((r.x + r.width).max(0) as usize).min(size.0);
-                        let bottom = ((r.y + r.height).max(0) as usize).min(size.1);
-                        if right > x && bottom > y {
-                            e.scissor(x, y, right - x, bottom - y);
-                        } else {
-                            start = quads.len();
+                    match between {
+                        Between::Clip(Some(r)) => {
+                            let x = (r.x.max(0) as usize).min(size.0);
+                            let y = (r.y.max(0) as usize).min(size.1);
+                            let right = ((r.x + r.width).max(0) as usize).min(size.0);
+                            let bottom = ((r.y + r.height).max(0) as usize).min(size.1);
+                            hidden = right <= x || bottom <= y;
+                            if !hidden {
+                                e.scissor(x, y, right - x, bottom - y);
+                            }
                         }
-                    } else {
-                        e.scissor(0, 0, size.0, size.1);
+                        Between::Clip(None) => {
+                            hidden = false;
+                            e.scissor(0, 0, size.0, size.1);
+                        }
+                        Between::Drawn(at, key) if !hidden => {
+                            let Some(texture) = kept.get(&key).and_then(|kept| kept.texture.as_ref()) else { continue };
+                            e.pipeline(images);
+                            e.vertex_bytes(0, bytes_of(&viewport));
+                            e.vertex_buffer(1, slot_pictures, at * PICTURE_BYTES);
+                            e.fragment_texture(0, texture);
+                            e.strips(4, 1);
+                        }
+                        Between::Drawn(..) | Between::Picture(..) => {}
                     }
                 }
-                draw_ink(e, start..quads.len());
+                if !hidden {
+                    draw_ink(e, start..quads.len());
+                }
             })?;
         Ok(slot.frame.insert(frame))
     }
@@ -621,6 +707,8 @@ impl Renderer {
     /// lately drawn first, past what is kept of them.
     fn forget_unshown(&mut self) {
         let frames = self.frames;
+        // The window's own pictures are kept only while on screen.
+        self.kept.retain(|key, kept| key.0 != u32::MAX || kept.drawn == frames);
         let bytes = |kept: &Kept| kept.texture.as_ref().map_or(0, |t| t.width * t.height * 4);
         let mut unshown: Vec<(Key, u64, usize)> = self.kept.iter().filter(|(_, kept)| kept.drawn != frames).map(|(&key, kept)| (key, kept.drawn, bytes(kept))).collect();
         let mut total: usize = unshown.iter().map(|&(_, _, bytes)| bytes).sum();
@@ -837,7 +925,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
                 quads.push(place(&g, x, *y, pack(*color)));
             }
         }
-        Mark::Clip(_) => {}
+        Mark::Clip(_) | Mark::Picture { .. } => {}
         &Mark::Icon { icon, side, x, y, color } => {
             if let Some(g) = glyphs.icon(icon, side) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));

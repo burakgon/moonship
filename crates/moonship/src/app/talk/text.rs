@@ -66,13 +66,15 @@ pub struct Line {
     pub y: f64,
     pub height: f64,
     pub runs: Vec<Run>,
+    /// The table it is in that moves sideways, counted from 1; 0 if none.
+    pub pan: u8,
 }
 
 /// What is drawn under or beside the lines.
 #[derive(Debug, Clone)]
 pub enum Deco {
     /// A box: a code block's, a table's line, a quote's bar.
-    Fill { x: f64, y: f64, width: f64, height: f64, radius: f64, alpha: u8, ink: Ink },
+    Fill { x: f64, y: f64, width: f64, height: f64, radius: f64, alpha: u8, ink: Ink, pan: u8 },
     /// A word that is no text of the message: a list's mark, a code
     /// block's language and its Copy.
     Word { x: f64, y: f64, width: f64, height: f64, text: String, style: Style, ink: Ink, align: Align },
@@ -81,14 +83,35 @@ pub enum Deco {
     Copy { x: f64, y: f64, width: f64, height: f64, text: String },
 }
 
+/// A table wider than its room: where it is, and how wide it and its room
+/// are, in points.
+#[derive(Debug, Clone, Copy)]
+pub struct Pan {
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+    pub width: f64,
+    pub room: f64,
+}
+
+impl Pan {
+    pub fn most(&self) -> f64 {
+        (self.width - self.room).max(0.)
+    }
+}
+
 /// Text laid out to a width.
 #[derive(Debug, Clone, Default)]
 pub struct Laid {
     pub lines: Vec<Line>,
     pub decos: Vec<Deco>,
+    /// The tables wider than their room, which move sideways.
+    pub pans: Vec<Pan>,
     pub height: f64,
     /// The widest line, for what is as wide as its text.
     pub widest: f64,
+    /// Only its size: its words were let go far from the view.
+    pub stub: bool,
 }
 
 thread_local! {
@@ -110,6 +133,217 @@ pub fn wide(style: Style, text: &str) -> f64 {
         }
         *widths.entry((style, text.into())).or_insert_with(|| style.wide(text))
     })
+}
+
+/// Text an agent asks to run or to touch, as it is: a line break, a
+/// control character, a mark that turns the text's direction or is not
+/// seen are shown by name, so that nothing is written to look like
+/// something else. Line breaks still break the line, after their ␊.
+pub fn as_is(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("␊\n"),
+            '\t' => out.push('␉'),
+            '\u{7f}' => out.push('␡'),
+            // ␀ to ␟, as the Control Pictures block names them.
+            c if (c as u32) < 0x20 => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}')),
+            '\u{80}'..='\u{9f}'
+            | '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}' => out.push_str(&format!("‹U+{:04X}›", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Code in rows at most `width` points wide, broken anywhere a row is
+/// full; a row that goes on from the last starts two characters in.
+pub fn wrap_code(text: &str, style: Style, width: f64) -> Vec<String> {
+    let indent = wide(style, "  ");
+    let mut rows = vec![];
+    for line in text.split('\n') {
+        let mut row = String::new();
+        let mut used = 0.;
+        let mut rest = line;
+        let mut goes_on = false;
+        while let Some(c) = rest.chars().next() {
+            // A character named by `as_is` is not broken.
+            let unit = match rest.find('›') {
+                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
+                _ => &rest[..c.len_utf8()],
+            };
+            rest = &rest[unit.len()..];
+            let w = wide(style, unit);
+            if used + w > width && !row.trim().is_empty() {
+                // After the row's last space, where that leaves it two
+                // thirds full; else where it is full.
+                let start = if goes_on { 2 } else { 0 };
+                goes_on = true;
+                let cut = row[start..].rfind(' ').map(|i| start + i + 1).filter(|&i| wide(style, &row[..i]) >= width * 2. / 3. && i < row.len());
+                let tail = cut.map(|i| row.split_off(i)).unwrap_or_default();
+                rows.push(std::mem::take(&mut row));
+                row.push_str("  ");
+                row.push_str(&tail);
+                used = indent + wide(style, &tail);
+            }
+            row.push_str(unit);
+            used += w;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// A row of pieces, each in its colour.
+pub type Pieces = Vec<(String, Ink)>;
+
+/// A line of a file in rows at most `width` points wide, in the colours of
+/// its kind, as `path` names it; a row that goes on starts two characters
+/// in, and at a word where there is one near. What could look like
+/// something else is named, as `as_is` does.
+pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces> {
+    let line = as_is(line).replace("␊\n", "␊");
+    let mut toned: Vec<(&str, Ink)> = vec![];
+    let lexed = syntax::lex(syntax::language(path), &line);
+    if lexed.iter().map(|(r, _)| r.len()).sum::<usize>() == line.len() {
+        for (range, tone) in lexed {
+            toned.push((&line[range], Ink::Tone(tone)));
+        }
+    } else {
+        toned.push((&line, Ink::Label));
+    }
+    let indent = wide(style, "  ");
+    let mut rows = vec![];
+    let mut row: Pieces = vec![];
+    let mut used = 0.;
+    for (piece, ink) in toned {
+        let mut rest = piece;
+        while let Some(c) = rest.chars().next() {
+            let unit = match rest.find('›') {
+                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
+                _ => &rest[..c.len_utf8()],
+            };
+            rest = &rest[unit.len()..];
+            let w = wide(style, unit);
+            if used + w > width && used > indent + 0.1 {
+                let word = last_word(&mut row, if rows.is_empty() { 0 } else { 2 }, style, width);
+                rows.push(std::mem::take(&mut row));
+                row.push(("  ".to_owned(), Ink::Label));
+                used = indent + word.iter().map(|(text, _)| wide(style, text)).sum::<f64>();
+                row.extend(word);
+            }
+            match row.last_mut() {
+                Some((text, last)) if *last == ink => text.push_str(unit),
+                _ => row.push((unit.to_owned(), ink)),
+            }
+            used += w;
+        }
+    }
+    rows.push(row);
+    rows
+}
+
+/// Takes off what stands after the row's last space, where that leaves it
+/// two thirds full. `from` is where the row's own words begin.
+fn last_word(row: &mut Pieces, from: usize, style: Style, width: f64) -> Pieces {
+    let whole: String = row.iter().map(|(text, _)| text.as_str()).collect();
+    let cut = whole[from..].rfind(' ').map(|at| from + at + 1).filter(|&at| at < whole.len() && wide(style, &whole[..at]) >= width * 2. / 3.);
+    let Some(cut) = cut else { return vec![] };
+    let (mut word, mut at) = (vec![], 0);
+    row.retain_mut(|(text, ink)| {
+        let start = at;
+        at += text.len();
+        if at > cut {
+            word.push((text.split_off(cut.saturating_sub(start)), *ink));
+        }
+        !text.is_empty()
+    });
+    word
+}
+
+/// A row of what is asked to run, in colours: the names `as_is` gives
+/// stand out, a line's end is quiet.
+pub fn named_pieces(row: &str) -> Pieces {
+    let mut pieces: Pieces = vec![];
+    let mut push = |text: &str, ink: Ink| match pieces.last_mut() {
+        Some((last, i)) if *i == ink => last.push_str(text),
+        _ => pieces.push((text.to_owned(), ink)),
+    };
+    let mut rest = row;
+    while let Some(c) = rest.chars().next() {
+        match rest.find('›') {
+            Some(end) if c == '‹' => {
+                push(&rest[..end + '›'.len_utf8()], Ink::Amber);
+                rest = &rest[end + '›'.len_utf8()..];
+                continue;
+            }
+            _ => {}
+        }
+        let unit = &rest[..c.len_utf8()];
+        push(unit, if matches!(c, '\u{2400}'..='\u{2426}') { Ink::Tertiary } else { Ink::Label });
+        rest = &rest[unit.len()..];
+    }
+    pieces
+}
+
+/// Draws a row of pieces from `x`, in `r`'s height, clipped at its end.
+pub fn paint_pieces(p: &mut Paint<'_, '_>, t: &Theme, pieces: &Pieces, style: Style, r: Rect) {
+    let mut x = r.x;
+    for (text, ink) in pieces {
+        let w = (wide(style, text) * p.scale).round() as i32;
+        if x >= r.x + r.width {
+            break;
+        }
+        p.text(Rect { x, width: (w + 2).min(r.x + r.width - x), ..r }, text, style, Align::Start, ink.rgb(t));
+        x += w;
+    }
+}
+
+/// Words in lines at most `width` points wide; a word wider than a line
+/// is broken where the line is full.
+pub fn wrap_words(text: &str, style: Style, width: f64) -> Vec<String> {
+    let space = wide(style, " ");
+    let mut lines = vec![];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut used = 0.;
+        for word in para.split(' ') {
+            let w = wide(style, word);
+            if !line.is_empty() && used + space + w > width {
+                lines.push(std::mem::take(&mut line));
+                used = 0.;
+            }
+            if w > width {
+                for c in word.chars() {
+                    let mut buf = [0u8; 4];
+                    let cw = wide(style, c.encode_utf8(&mut buf));
+                    if used + cw > width && !line.is_empty() {
+                        lines.push(std::mem::take(&mut line));
+                        used = 0.;
+                    }
+                    line.push(c);
+                    used += cw;
+                }
+                continue;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+                used += space;
+            }
+            line.push_str(word);
+            used += w;
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 /// The style of a span's flags in a paragraph of `base`.
@@ -180,7 +414,7 @@ const CODE_PAD: f64 = 5.;
 
 /// Breaks spans into lines `room` points wide, from `top`; the lines.
 pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &mut Vec<Line>) -> f64 {
-    let mut line = Line { x, y: top, height: look.line, runs: vec![] };
+    let mut line = Line { x, y: top, height: look.line, runs: vec![], pan: 0 };
     let mut at = 0.;
     let mut y = top;
     let room = room.max(24.);
@@ -207,7 +441,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         let mut needs = pad + wide(atom.style, bare) + if code { CODE_PAD } else { 0. };
         if at > 0. && at + needs > room {
             finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![] };
+            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
             at = 0.;
         }
         let mut text = atom.text;
@@ -218,7 +452,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
             let fits = cut(text, atom.style, room - first_pad - if code { CODE_PAD } else { 0. });
             add(&mut line, &mut at, atom.span, &text[..fits], from, atom.style, look, first_pad);
             finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![] };
+            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
             at = 0.;
             from += fits;
             text = &text[fits..];
@@ -233,7 +467,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         was_code = code;
         if atom.breaks {
             finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![] };
+            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
             at = 0.;
             was_code = false;
         }
@@ -321,7 +555,7 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
             Block::Quote(inner) => {
                 let top = *y;
                 put(inner, room - 15.5, x + 15.5, y, Ink::Secondary, laid);
-                laid.decos.push(Deco::Fill { x, y: top, width: 2.5, height: *y - top, radius: 1., alpha: 0xff, ink: Ink::Tertiary });
+                laid.decos.push(Deco::Fill { x, y: top, width: 2.5, height: *y - top, radius: 1., alpha: 0xff, ink: Ink::Tertiary, pan: 0 });
             }
             Block::List { ordered, start, items } => {
                 for (k, item) in items.iter().enumerate() {
@@ -345,7 +579,7 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                 }
             }
             Block::Rule => {
-                laid.decos.push(Deco::Fill { x, y: *y + 6., width: room, height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary });
+                laid.decos.push(Deco::Fill { x, y: *y + 6., width: room, height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary, pan: 0 });
                 *y += 13.;
             }
             Block::Table { align, head, rows } => table(align, head, rows, room, x, y, ink, laid),
@@ -365,34 +599,56 @@ fn code(lang: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64
     *y += head;
     let lexer = syntax::language(&format!("x.{}", extension(lang)));
     let cell = wide(Style::Diff, "0000000000") / 10.;
+    // A line that wraps goes on two characters in, its words in the colour
+    // the whole line gives them.
+    let indent = 2. * cell;
     for (k, source) in text.split('\n').enumerate() {
         let src = starts.get(k).copied().unwrap_or(0);
         let shown = source.replace('\t', "    ");
-        let mut rest = shown.as_str();
-        let mut offset = 0;
-        loop {
-            let fits = if shown.is_ascii() { ((inner / cell).floor() as usize).max(1).min(rest.len()) } else { cut(rest, Style::Diff, inner).min(rest.len()) };
-            let fits = if fits < rest.len() { fits.max(1) } else { fits };
-            let piece = &rest[..fits];
-            let mut line = Line { x: x + 14., y: *y, height: 19., runs: vec![] };
-            let mut at = 0.;
-            for (range, tone) in syntax::lex(lexer, piece) {
-                let word = &piece[range.clone()];
-                let width = if shown.is_ascii() { cell * word.len() as f64 } else { wide(Style::Diff, word) };
-                line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: src + offset + range.start });
-                at += width;
-            }
-            laid.lines.push(line);
-            *y += 19.;
-            offset += fits;
-            rest = &rest[fits..];
-            if rest.is_empty() {
-                break;
+        let ascii = shown.is_ascii();
+        let measure = |s: &str| if ascii { cell * s.len() as f64 } else { wide(Style::Diff, s) };
+        let mut line = Line { x: x + 14., y: *y, height: 19., runs: vec![], pan: 0 };
+        let mut at = 0.;
+        let mut lines = 1;
+        for (range, tone) in syntax::lex(lexer, &shown) {
+            let mut word = &shown[range.clone()];
+            let mut offset = range.start;
+            while !word.is_empty() {
+                let room = inner - at;
+                let width = measure(word);
+                if width <= room {
+                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: src + offset });
+                    at += width;
+                    break;
+                }
+                let fresh = at <= indent;
+                if !fresh && width <= inner - indent {
+                    // The whole word goes on the next line.
+                    laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., runs: vec![], pan: 0 }));
+                    lines += 1;
+                    at = indent;
+                    continue;
+                }
+                let fits = if ascii { ((room / cell).floor() as usize).min(word.len()) } else { cut(word, Style::Diff, room).min(word.len()) };
+                let first = word.chars().next().map_or(0, char::len_utf8);
+                let fits = if fits == 0 && fresh { first } else { fits };
+                if fits > 0 {
+                    let piece = &word[..fits];
+                    let w = measure(piece);
+                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: src + offset });
+                    offset += fits;
+                    word = &word[fits..];
+                }
+                laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., runs: vec![], pan: 0 }));
+                lines += 1;
+                at = indent;
             }
         }
+        laid.lines.push(line);
+        *y += 19. * lines as f64;
     }
     *y += 12.;
-    laid.decos.push(Deco::Fill { x, y: top, width: room, height: *y - top, radius: 12., alpha: 0x0d, ink: Ink::Label });
+    laid.decos.push(Deco::Fill { x, y: top, width: room, height: *y - top, radius: 12., alpha: 0x0d, ink: Ink::Label, pan: 0 });
 }
 
 /// The name a fence's language is shown by.
@@ -433,54 +689,69 @@ fn extension(lang: &str) -> &str {
     }
 }
 
-/// A table: columns as wide as their words, narrowed where the column is
-/// too small for them, their words broken to fit.
+/// The longest a word keeps a table's column from being narrower, in
+/// points.
+const WORD_MOST: f64 = 220.;
+
+/// A table: no column narrower than its longest word, up to `WORD_MOST`;
+/// what is left goes to the columns by the length of their text. One that
+/// needs more than the room moves sideways alone, as `pans` tells.
 #[allow(clippy::too_many_arguments)]
 fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {
     let columns = head.len().max(1);
     let gap = 18.;
+    let cells = |c: usize| std::iter::once((head.get(c), true)).chain(rows.iter().map(move |r| (r.get(c), false))).filter_map(|(cell, h)| Some((cell?, h)));
+    let style = |s: &Span, head: bool| style_of(s.style | if head { BOLD } else { 0 }, Style::Cell);
     let natural: Vec<f64> = (0..columns)
+        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide(style(s, h), &s.text)).sum::<f64>()).fold(24., f64::max))
+        .collect();
+    let words: Vec<f64> = (0..columns)
         .map(|c| {
-            std::iter::once(head.get(c).map(|h| (h, Style::Cell)))
-                .chain(rows.iter().map(|r| r.get(c).map(|cell| (cell, Style::Cell))))
-                .flatten()
-                .map(|(cell, base)| cell.iter().map(|s| wide(style_of(s.style | if std::ptr::eq(cell, &head[c.min(head.len() - 1)]) { BOLD } else { 0 }, base), &s.text)).sum::<f64>())
+            cells(c)
+                .flat_map(|(cell, h)| cell.iter().flat_map(move |s| s.text.split_whitespace().map(move |w| wide(style(s, h), w))))
                 .fold(24., f64::max)
+                .min(WORD_MOST)
         })
         .collect();
-    let total: f64 = natural.iter().sum::<f64>() + gap * (columns - 1) as f64;
-    let widths: Vec<f64> = if total <= room {
-        natural
+    let gaps = gap * (columns - 1) as f64;
+    let free = room - gaps;
+    let least: f64 = words.iter().sum();
+    let widths: Vec<f64> = if natural.iter().sum::<f64>() <= free {
+        natural.clone()
+    } else if least >= free {
+        words.clone()
     } else {
-        // Each column keeps its longest word, as far as there is room for
-        // it, and shares what is left as its words would fill it.
-        let words: Vec<f64> = (0..columns)
-            .map(|c| {
-                std::iter::once(head.get(c)).chain(rows.iter().map(|r| r.get(c))).flatten().flat_map(|cell| cell.iter()).flat_map(|s| s.text.split_whitespace().map(move |w| wide(style_of(s.style, Style::Cell), w))).fold(24., f64::max)
-            })
-            .collect();
-        let free = (room - gap * (columns - 1) as f64).max(columns as f64 * 40.);
-        let least: f64 = words.iter().sum();
-        if least >= free {
-            words.iter().map(|w| (free * w / least).max(40.)).collect()
-        } else {
-            let more: f64 = natural.iter().zip(&words).map(|(n, w)| n - w).sum::<f64>().max(1.);
-            natural.iter().zip(&words).map(|(n, w)| w + (free - least) * (n - w) / more).collect()
-        }
+        // What is left over goes by the length of the text a column has
+        // beyond its longest word.
+        let more: f64 = natural.iter().zip(&words).map(|(n, w)| (n - w).max(0.)).sum::<f64>().max(1.);
+        natural.iter().zip(&words).map(|(n, w)| (w + (free - least) * (n - w).max(0.) / more).min(n.max(*w))).collect()
+    };
+    let total = widths.iter().sum::<f64>() + gaps;
+    let pan = if total > room + 0.5 {
+        laid.pans.push(Pan { x, y: *y, height: 0., width: total, room });
+        laid.pans.len() as u8
+    } else {
+        0
     };
     let row_of = |cells: &[Vec<Span>], strong: bool, y: &mut f64, laid: &mut Laid| {
         let top = *y;
         let mut bottom = top;
         let mut at = x;
         for (c, width) in widths.iter().enumerate() {
-            let spans: Vec<Span> = cells.get(c).cloned().unwrap_or_default().into_iter().map(|mut s| {
-                if strong {
-                    s.style |= BOLD;
-                }
-                s
-            }).collect();
+            let spans: Vec<Span> = cells
+                .get(c)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|mut s| {
+                    if strong {
+                        s.style |= BOLD;
+                    }
+                    s
+                })
+                .collect();
             let start = laid.lines.len();
-            let height = paragraph(&spans, Look { style: Style::Cell, line: 20., ink }, *width, at, top + 6., &mut laid.lines);
+            let height = paragraph(&spans, Look { style: Style::Cell, line: 20., ink }, width + 0.5, at, top + 6., &mut laid.lines);
             let used = laid.lines[start..].iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
             let shift = match align.get(c) {
                 Some(Column::Right) => *width - used,
@@ -489,96 +760,147 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
             };
             for line in &mut laid.lines[start..] {
                 line.x += shift.max(0.);
+                line.pan = pan;
             }
             bottom = f64::max(bottom, top + 6. + height + 6.);
             at += width + gap;
         }
-        laid.decos.push(Deco::Fill { x, y: bottom - 1., width: (at - gap - x).min(room), height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary });
+        laid.decos.push(Deco::Fill { x, y: bottom - 1., width: at - gap - x, height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary, pan });
         *y = bottom;
     };
+    let top = *y;
     row_of(head, true, y, laid);
     for row in rows {
         row_of(row, false, y, laid);
     }
+    if pan > 0 {
+        laid.pans[usize::from(pan) - 1].height = *y - top;
+    }
 }
 
 /// Draws laid out text with its top left at (`x`, `y`) pixels, only what
-/// lies between `clip`'s top and bottom.
-pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, hover: Option<(f64, f64)>) {
+/// lies between `clip`'s top and bottom; a table that moves sideways moved
+/// by `pans`, its edges fading where more of it lies beyond.
+#[allow(clippy::too_many_arguments)]
+pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, hover: Option<(f64, f64)>, pans: &[f64]) {
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let (top, bottom) = (clip.y, clip.y + clip.height);
-    for deco in &laid.decos {
-        match deco {
-            Deco::Fill { x: dx, y: dy, width, height, radius, alpha, ink } => {
-                let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width).max(1), height: px(*height).max(1) };
-                if r.y + r.height < top || r.y > bottom {
-                    continue;
-                }
-                // A line or a bar is the theme's rule; a box is its alpha of
-                // the label.
-                let color = if *alpha == 0xff && *ink == Ink::Tertiary { t.chrome.edge } else { tint(ink.rgb(t), *alpha) };
-                p.fill(r, *radius, color);
+    let shift = |pan: u8| if pan == 0 { 0 } else { px(pans.get(usize::from(pan) - 1).copied().unwrap_or(0.)) };
+    let visible = |top: i32, height: i32| top + height >= clip.y && top <= clip.y + clip.height;
+    for pan in 0..=laid.pans.len() as u8 {
+        let region = if pan == 0 {
+            None
+        } else {
+            let k = laid.pans[usize::from(pan) - 1];
+            let r = Rect { x: x + px(k.x), y: y + px(k.y), width: px(k.room), height: px(k.height) };
+            if !visible(r.y, r.height) {
+                continue;
             }
-            Deco::Word { x: dx, y: dy, width, height, text, style, ink, align } => {
-                let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
-                if r.y + r.height < top || r.y > bottom {
-                    continue;
+            Some((r, k))
+        };
+        if let Some((r, _)) = region {
+            p.marks.push(Mark::Clip(Some(meet(r, clip))));
+        }
+        let dx = shift(pan);
+        for deco in &laid.decos {
+            match deco {
+                Deco::Fill { x: fx, y: fy, width, height, radius, alpha, ink, pan: at } if *at == pan => {
+                    let r = Rect { x: x + px(*fx) - dx, y: y + px(*fy), width: px(*width).max(1), height: px(*height).max(1) };
+                    if !visible(r.y, r.height) {
+                        continue;
+                    }
+                    // A line or a bar is the theme's rule; a box is its alpha
+                    // of the label.
+                    let color = if *alpha == 0xff && *ink == Ink::Tertiary { t.chrome.edge } else { tint(ink.rgb(t), *alpha) };
+                    p.fill(r, *radius, color);
                 }
-                p.text(r, text, *style, *align, ink.rgb(t));
+                Deco::Word { x: dx, y: dy, width, height, text, style, ink, align } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if visible(r.y, r.height) {
+                        p.text(r, text, *style, *align, ink.rgb(t));
+                    }
+                }
+                Deco::Check { x: dx, y: dy, ticked } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(15.), height: px(15.) };
+                    if !visible(r.y, r.height) {
+                        continue;
+                    }
+                    if *ticked {
+                        p.fill(r, 4., tint(t.accent(), 0xff));
+                        p.sized(r, crate::app::icons::Icon::Check, 12., [0xff; 3]);
+                    } else {
+                        p.fill(r, 4., tint(t.chrome.label, 0x1a));
+                    }
+                }
+                Deco::Copy { x: dx, y: dy, width, height, .. } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if !visible(r.y, r.height) {
+                        continue;
+                    }
+                    let lit = hover.is_some_and(|(hx, hy)| hx >= *dx && hx <= dx + width && hy >= *dy && hy <= dy + height);
+                    let ink = if lit { t.chrome.label } else { t.chrome.secondary };
+                    p.sized(Rect { width: px(16.), ..r }, crate::app::icons::Icon::Copy, 14., ink);
+                    p.text(Rect { x: r.x + px(20.), width: r.width - px(20.), ..r }, "Copy", Style::Note, Align::Start, ink);
+                }
+                _ => {}
             }
-            Deco::Check { x: dx, y: dy, ticked } => {
-                let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(15.), height: px(15.) };
-                if r.y + r.height < top || r.y > bottom {
-                    continue;
+        }
+        for line in laid.lines.iter().filter(|l| l.pan == pan) {
+            let ly = y + px(line.y);
+            let h = px(line.height);
+            if !visible(ly, h) {
+                continue;
+            }
+            for run in &line.runs {
+                let rx = x + px(line.x + run.x) - dx;
+                let w = px(run.width);
+                if run.code {
+                    let pad = px(CODE_PAD);
+                    let inset = px(((line.height - 19.) / 2.).max(1.));
+                    p.fill(Rect { x: rx - pad, y: ly + inset, width: w + 2 * pad, height: h - 2 * inset }, 5., tint(t.chrome.label, 0x17));
                 }
-                p.fill(r, 4., tint(t.chrome.label, if *ticked { 0x00 } else { 0x1a }));
-                if *ticked {
-                    p.fill(r, 4., tint(t.accent(), 0xff));
-                    p.sized(r, crate::app::icons::Icon::Check, 12., [0xff; 3]);
+                p.marks.push(Mark::Label {
+                    text: shown(&run.text).into(),
+                    style: run.style,
+                    x: rx,
+                    y: ly + h / 2 + px(run.style.font().0 * 0.34),
+                    width: (w + px(4.)).max(1) as u16,
+                    align: Align::Start,
+                    color: run.ink.rgb(t),
+                });
+                if run.strike {
+                    p.fill(Rect { x: rx, y: ly + h / 2, width: w, height: px(1.).max(1) }, 0., tint(run.ink.rgb(t), 0xff));
                 }
             }
-            Deco::Copy { x: dx, y: dy, width, height, .. } => {
-                let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
-                if r.y + r.height < top || r.y > bottom {
-                    continue;
+        }
+        if let Some((r, k)) = region {
+            let offset = pans.get(usize::from(pan) - 1).copied().unwrap_or(0.);
+            let fade = |p: &mut Paint<'_, '_>, from_right: bool| {
+                let steps = 8;
+                for s in 0..steps {
+                    let width = px(2.);
+                    let at = if from_right { r.x + r.width - (s + 1) * width } else { r.x + s * width };
+                    let alpha = (255 * (steps - s) / (steps + 1)) as u8;
+                    p.fill(Rect { x: at, width, ..r }, 0., tint(t.background, alpha));
                 }
-                let lit = hover.is_some_and(|(hx, hy)| hx >= *dx && hx <= dx + width && hy >= *dy && hy <= dy + height);
-                let ink = if lit { t.chrome.label } else { t.chrome.secondary };
-                p.sized(Rect { width: px(16.), ..r }, crate::app::icons::Icon::Copy, 14., ink);
-                p.text(Rect { x: r.x + px(20.), width: r.width - px(20.), ..r }, "Copy", Style::Note, Align::Start, ink);
+            };
+            if offset < k.most() - 0.5 {
+                fade(p, true);
             }
+            if offset > 0.5 {
+                fade(p, false);
+            }
+            p.marks.push(Mark::Clip(Some(clip)));
         }
     }
-    for line in &laid.lines {
-        let ly = y + px(line.y);
-        let h = px(line.height);
-        if ly + h < top || ly > bottom {
-            continue;
-        }
-        for run in &line.runs {
-            let rx = x + px(line.x + run.x);
-            let w = px(run.width);
-            if run.code {
-                let pad = px(CODE_PAD);
-                let inset = px(((line.height - 19.) / 2.).max(1.));
-                p.fill(Rect { x: rx - pad, y: ly + inset, width: w + 2 * pad, height: h - 2 * inset }, 5., tint(t.chrome.label, 0x17));
-            }
-            let room = Rect { x: rx, y: ly, width: w + px(4.), height: h };
-            p.marks.push(Mark::Label {
-                text: shown(&run.text).into(),
-                style: run.style,
-                x: rx,
-                y: ly + h / 2 + px(run.style.font().0 * 0.34),
-                width: room.width.max(1) as u16,
-                align: Align::Start,
-                color: run.ink.rgb(t),
-            });
-            if run.strike {
-                p.fill(Rect { x: rx, y: ly + h / 2, width: w, height: px(1.).max(1) }, 0., tint(run.ink.rgb(t), 0xff));
-            }
-        }
-    }
+}
+
+fn meet(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
 }
 
 /// Text as it is safe to draw: what would turn it around or hide it shown
@@ -622,6 +944,34 @@ pub fn x_of(run: &Run, n: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_asked_to_run_is_shown_as_it_is_in_rows_that_go_on_two_in() {
+        assert_eq!(as_is("a\u{202e}b\nc\t\u{0}\u{7f}\u{200b}"), "a‹U+202E›b␊\nc␉␀␡‹U+200B›");
+        let rows = wrap_code("abcdefghij‹U+202E›klm", Style::Diff, wide(Style::Diff, "abcdefghijk"));
+        assert!(rows.len() > 1 && rows.iter().skip(1).all(|r| r.starts_with("  ")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("‹U+202E›")), "{rows:?}");
+        assert_eq!(rows.concat().replace("  ", ""), "abcdefghij‹U+202E›klm");
+        let words = wrap_words("To keep this build's numbers", Style::Entry, wide(Style::Entry, "To keep this"));
+        assert_eq!(words.join(" "), "To keep this build's numbers");
+        assert!(words.len() > 1);
+    }
+
+    #[test]
+    fn a_line_of_a_file_goes_on_at_a_word_where_one_is_near() {
+        let read = |row: &Pieces| row.iter().map(|(text, _)| text.as_str()).collect::<String>();
+        let line = "An orbit is the path one body follows around another under gravity.";
+        let rows: Vec<String> = file_rows(line, "notes.md", Style::Diff, wide(Style::Diff, "An orbit is the path one body follows ar")).iter().map(read).collect();
+        assert_eq!(rows, ["An orbit is the path one body follows ", "  around another under gravity."]);
+        // Nothing to break at: where it is full, and every character is there.
+        let long = "x".repeat(30);
+        let rows: Vec<String> = file_rows(&long, "a.txt", Style::Diff, wide(Style::Diff, "0123456789")).iter().map(read).collect();
+        assert_eq!(rows.iter().map(|row| row.trim()).collect::<String>(), long);
+        // The colours stay with their words.
+        let code = file_rows("let dirty = self.panes.iter().any(Pane::dirty);", "a.rs", Style::Diff, wide(Style::Diff, "let dirty = self.panes.iter().an"));
+        assert!(code[0].iter().any(|(text, ink)| text == "let" && *ink != Ink::Label), "{code:?}");
+        assert_eq!(code.iter().map(read).collect::<String>().replace("  ", ""), "let dirty = self.panes.iter().any(Pane::dirty);");
+    }
 
     #[test]
     fn a_long_turkish_word_breaks_inside_the_column() {

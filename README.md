@@ -48,6 +48,21 @@ Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, P
 
 The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that on the card. A folder without Git works too.
 
+## As a chat or in a terminal
+
+In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like on the card, and change it whenever you want: the conversation goes on.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
+  <img src="docs/images/chat-light.png" alt="A chat with Claude Code. A finished answer with the four files it changed, a second question, two steps, and a card that asks whether a command may run, with Allow, Always allow cargo bench and Don’t Allow.">
+</picture>
+
+- **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
+- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
+
+Claude Code and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
+
 ## See who needs you
 
 Every workspace has one row, under the computer it is on. The row tells you what its agent last said. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. **⌘J** goes to the next one that waits, on whichever computer that is.

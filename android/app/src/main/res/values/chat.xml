@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_to_end">Go to the end</string>
+    <string name="chat_worked">Worked for %1$s</string>
+    <string name="chat_worked_plain">Worked</string>
+    <string name="chat_opened">Open</string>
+    <string name="chat_folded">Folded</string>
+    <string name="chat_seconds">%1$d s</string>
+    <string name="chat_minutes">%1$d m %2$d s</string>
+    <string name="chat_hours">%1$d h %2$d m</string>
+    <string name="chat_thought">Thought</string>
+    <string name="chat_for">for %1$s</string>
+    <string name="chat_exit">exit %1$d</string>
+    <string name="chat_failed">failed</string>
+    <string name="chat_stopped">stopped</string>
+    <string name="chat_refused">refused</string>
+    <plurals name="chat_passed">
+        <item quantity="one">%1$d passed</item>
+        <item quantity="other">%1$d passed</item>
+    </plurals>
+    <string name="chat_earlier">%1$s earlier</string>
+    <string name="chat_plan_of">%1$d of %2$d</string>
+    <string name="chat_unsure">It may have arrived.</string>
+    <string name="chat_send_again">Send Again</string>
+    <string name="chat_not_sent">Not sent.</string>
+    <string name="chat_allowed">Allowed</string>
+    <string name="chat_denied">Not allowed</string>
+    <string name="chat_ask_gone">No longer asked</string>
+    <string name="chat_you">you, %1$s</string>
+    <string name="chat_on_phone">on the phone</string>
+    <string name="chat_on_tablet">on the tablet</string>
+    <string name="chat_lost">%1$s ended in the middle of its work.</string>
+    <string name="chat_lost_more">What it did so far is kept. Your next message starts it again.</string>
+    <plurals name="chat_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="chat_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+    <plurals name="chat_more_lines">
+        <item quantity="one">%1$d more line</item>
+        <item quantity="other">%1$d more lines</item>
+    </plurals>
+    <plurals name="chat_run_read">
+        <item quantity="one">read %1$d file</item>
+        <item quantity="other">read %1$d files</item>
+    </plurals>
+    <plurals name="chat_run_search">
+        <item quantity="one">searched %1$d time</item>
+        <item quantity="other">searched %1$d times</item>
+    </plurals>
+    <plurals name="chat_run_edit">
+        <item quantity="one">edited %1$d file</item>
+        <item quantity="other">edited %1$d files</item>
+    </plurals>
+    <plurals name="chat_run_run">
+        <item quantity="one">ran %1$d command</item>
+        <item quantity="other">ran %1$d commands</item>
+    </plurals>
+    <plurals name="chat_run_fetch">
+        <item quantity="one">read %1$d page</item>
+        <item quantity="other">read %1$d pages</item>
+    </plurals>
+    <plurals name="chat_run_thought">
+        <item quantity="one">thought %1$d time</item>
+        <item quantity="other">thought %1$d times</item>
+    </plurals>
+    <plurals name="chat_run_other">
+        <item quantity="one">%1$d more step</item>
+        <item quantity="other">%1$d more steps</item>
+    </plurals>
+    <string name="chat_agent">the agent</string>
+    <string name="chat_editing">Change the waiting message</string>
+    <string name="chat_hint_instead">Or tell it what to do instead</string>
+    <string name="chat_hint_add">Say something to add</string>
+    <string name="chat_add">Add a picture or a file</string>
+    <string name="chat_camera">Camera</string>
+    <string name="chat_stop">Stop</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_send_now">Send now</string>
+    <string name="chat_queue">Send after this turn</string>
+    <string name="chat_options">Model and mode</string>
+    <string name="chat_locked">It can\'t change while it works.</string>
+    <string name="chat_remove_file">Remove</string>
+    <string name="chat_send_waiting">Send</string>
+    <string name="chat_drop">Don\'t send</string>
+    <string name="chat_try_again">Try Again</string>
+    <string name="chat_let_go">Let It Go</string>
+    <string name="chat_waits">Waits for the connection</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_allow_title">Allow this?</string>
+    <string name="chat_something_else">Something else…</string>
+    <string name="chat_skip">Skip</string>
+    <string name="chat_next">Next</string>
+    <string name="chat_answer">Answer</string>
+    <string name="chat_signin">%1$s is not signed in on this computer.</string>
+    <string name="chat_signin_action">Sign In in Terminal</string>
+    <string name="chat_limit">Your %1$s is used up until %2$s.</string>
+    <string name="chat_as_terminal">Continue as Terminal</string>
+    <string name="chat_as_chat">Continue as Chat</string>
+    <string name="chat_as_terminal_title">Continue as Terminal?</string>
+    <string name="chat_as_chat_title">Continue as Chat?</string>
+    <string name="chat_form_stops_doing">%1$s stops what it does now: %2$s.</string>
+    <string name="chat_form_stops">%1$s stops what it does now.</string>
+    <string name="chat_as">%1$s · Chat</string>
+    <string name="terminal_as">%1$s · Terminal</string>
+    <string name="chat_in_terminal">In the Terminal</string>
+    <string name="chat_continue_chat">Continue as Chat</string>
+    <string name="chat_form_chat">As a Chat</string>
+    <string name="chat_form_terminal">In a Terminal</string>
+    <string name="chat_hint_next">Ask for the next step</string>
+    <string name="chat_cut_whole">Only the first 4 MB are shown.</string>
+</resources>

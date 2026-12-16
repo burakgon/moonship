@@ -23,8 +23,7 @@ use std::time::Instant;
 /// The column's widest, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
-/// The composer: its height, and the room over and under it.
-const COMPOSER: f64 = 105.;
+/// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
 const DOCK_BOTTOM: f64 = 18.;
 /// Further than this from the end, a round button leads there.
@@ -34,6 +33,9 @@ const FAR: f64 = 48.;
 #[derive(Debug, Clone, Copy)]
 pub struct Frame {
     pub area: Rect,
+    /// Where the Terminal's cells would be: the chat's ground covers them
+    /// and leaves the card's own corners to it.
+    pub room: Rect,
     pub feed: Rect,
     pub column: Rect,
     pub dock: Rect,
@@ -41,17 +43,20 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn of(shown: &Shown, scale: f64) -> Frame {
+    /// Where a chat's parts are in its Pane: its dock as high as `dock`
+    /// asks, in points, for a column as wide as there is room for.
+    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
-        let dock_height = px(DOCK_TOP + COMPOSER + DOCK_BOTTOM);
+        let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM;
+        let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
         let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
-        Frame { area, feed, column, dock, scale }
+        Frame { area, room: shown.room, feed, column, dock, scale }
     }
 
     pub fn px(&self, v: f64) -> i32 {
@@ -100,7 +105,43 @@ pub struct Talk {
     follow: bool,
     anchor: Option<(String, u8, f64)>,
     /// Requests asked and not answered, by key.
-    asked: Vec<(String, J)>,
+    pub(super) asked: Vec<(String, J)>,
+    /// Where a person writes, and where its parts were drawn last.
+    pub composer: super::composer::Composer,
+    pub(super) dock: super::composer::Dock,
+    pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
+    pub(super) dock_hover: Option<super::composer::Press>,
+    pub(super) dock_pressed: Option<super::composer::Press>,
+    /// When a key or a word was last typed in it.
+    pub typed: Option<Instant>,
+    /// Where the person is in the card the agent asks with, whether the
+    /// plan is open, and what of them can be pressed.
+    pub(super) asking: Option<super::asking::Asking>,
+    pub(super) plan_open: bool,
+    pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
+    pub(super) card_hover: Option<super::asking::Pick>,
+    pub(super) card_pressed: Option<super::asking::Pick>,
+    pub(super) spin: u8,
+    /// A form asked for while it worked, to ask for once it stopped.
+    pub(super) form_after_stop: Option<&'static str>,
+    /// How high the card may be, where the dock would leave the feed too
+    /// little, and how far its inside is scrolled.
+    pub(super) card_cap: std::cell::Cell<Option<f64>>,
+    pub(super) card_scroll: f64,
+    pub(super) card_rect: Option<Rect>,
+    pub(super) card_full: std::cell::Cell<f64>,
+    pub(super) queue_most: std::cell::Cell<usize>,
+    /// How wide the column was measured, how many rows of an approval's
+    /// command there is room for, and whether the plan gave its place.
+    pub(super) card_width: std::cell::Cell<f64>,
+    pub(super) code_room: std::cell::Cell<Option<usize>>,
+    pub(super) plan_hidden: std::cell::Cell<bool>,
+    /// Where the cards were drawn last: their column and their foot.
+    pub(super) cards_place: Option<(Rect, i32)>,
+    /// The approval asked for whole, having come cut, and the one whose
+    /// whole came: what it still lacks past 4 MB is not to be had.
+    whole_asked: Option<String>,
+    pub(super) whole_got: Option<String>,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -116,12 +157,33 @@ pub struct Talk {
     /// When it was opened, and how long until its first part was read.
     opened_at: Instant,
     ready: Option<std::time::Duration>,
+    /// How far each table that moves sideways was moved, by its row.
+    pans: std::collections::HashMap<(String, u8), Vec<f64>>,
+    /// Where the field's caret was drawn, for the input method.
+    pub caret: Option<Rect>,
+    /// The files of the workspace, for "@", as the window last knew them,
+    /// and their list being read.
+    pub files: Option<std::sync::Arc<crate::review::files::Catalog>>,
+    pub(super) files_coming: Option<std::sync::mpsc::Receiver<crate::review::files::Catalog>>,
+    /// Whether it has the keys: the Pane in front.
+    pub focused: bool,
+    /// What its find bar looks for, and how many matches were drawn last.
+    pub(super) find: Option<super::find::Find>,
+    found_drawn: usize,
+    /// Pictures sent and to be sent, as thumbnails; and how a thread that
+    /// made one wakes the window.
+    pub(super) pictures: super::pictures::Pictures,
+    pub(super) waker: desktop::window::Waker,
 }
 
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
 pub enum Want {
     Open(String),
+    /// Files to choose, for the chat in front.
+    Choose,
+    /// A menu of an option of the chat in a Terminal, under a place.
+    Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
     File(u32, String, usize),
     Changes,
@@ -129,12 +191,36 @@ pub enum Want {
 }
 
 impl Talk {
-    pub fn new(view: View, route: &Connection, terminal: u32) -> Talk {
+    pub fn new(view: View, route: &Connection, terminal: u32, chat: Option<&str>) -> Talk {
         Talk {
             terminal,
             route: route.clone(),
             line: Some(Line::open(view, route, terminal)),
             conv: Conversation::default(),
+            composer: super::composer::Composer::new(chat),
+            dock: Default::default(),
+            dock_hits: vec![],
+            dock_hover: None,
+            dock_pressed: None,
+            typed: None,
+            asking: None,
+            plan_open: false,
+            card_hits: vec![],
+            card_hover: None,
+            card_pressed: None,
+            spin: 0,
+            form_after_stop: None,
+            card_cap: std::cell::Cell::new(None),
+            card_scroll: 0.,
+            card_rect: None,
+            card_full: std::cell::Cell::new(0.),
+            queue_most: std::cell::Cell::new(3),
+            card_width: std::cell::Cell::new(720.),
+            code_room: std::cell::Cell::new(None),
+            plan_hidden: std::cell::Cell::new(false),
+            cards_place: None,
+            whole_asked: None,
+            whole_got: None,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -153,6 +239,15 @@ impl Talk {
             keys: 0,
             opened_at: Instant::now(),
             ready: None,
+            pans: Default::default(),
+            caret: None,
+            focused: false,
+            find: None,
+            found_drawn: 0,
+            pictures: Default::default(),
+            waker: view.waker(),
+            files: None,
+            files_coming: None,
         }
     }
 
@@ -170,11 +265,15 @@ impl Talk {
         self.line = None;
     }
 
+    pub fn dock_pressed_any(&self) -> bool {
+        self.dock_pressed.is_some() || self.card_pressed.is_some()
+    }
+
     pub fn resting(&self) -> bool {
         self.line.is_none()
     }
 
-    fn key(&mut self) -> String {
+    fn new_key(&mut self) -> String {
         self.keys += 1;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         format!("w{:x}-{}-{}", nanos, std::process::id(), self.keys)
@@ -182,7 +281,7 @@ impl Talk {
 
     /// Asks the program; the answer comes back as a line with its key.
     pub fn ask(&mut self, request: J) -> String {
-        let key = self.key();
+        let key = self.new_key();
         let request = request.with("key", key.as_str());
         if let Some(line) = &self.line {
             line.say(&request);
@@ -193,10 +292,12 @@ impl Talk {
 
     /// Takes what the line heard; whether anything changed.
     pub fn poll(&mut self) -> bool {
-        let Some(line) = &self.line else { return false };
+        // A picture made meanwhile is drawn.
+        let made = self.pictures.poll();
+        let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
-            return false;
+            return made;
         }
         let mut changed = Changed::default();
         let mut redraw = false;
@@ -219,13 +320,19 @@ impl Talk {
                 }
                 Heard::Line(value) => {
                     if let Some(key) = value.str("re").map(str::to_owned) {
-                        self.asked.retain(|(k, _)| *k != key);
+                        let asked = self.asked.iter().position(|(k, _)| *k == key).map(|at| self.asked.remove(at).1);
+                        if let Some(request) = &asked {
+                            redraw |= self.answered(request, &value);
+                        }
                         if self.page.as_deref() == Some(key.as_str()) {
                             self.page = None;
                             changed.older = true;
                             let c = self.conv.older(&value);
                             changed.items |= c.items;
-                        } else if value.get("item").is_some() {
+                        } else if let Some(item) = value.get("item") {
+                            if let Some(id) = item.str("id").filter(|id| self.whole_asked.as_deref() == Some(*id)) {
+                                self.whole_got = Some(id.to_owned());
+                            }
                             changed.items |= self.conv.whole(&value).items;
                         }
                     } else {
@@ -245,6 +352,16 @@ impl Talk {
             self.selection = None;
             self.follow = true;
         }
+        self.follow_ask();
+        // An approval past 64 KB came as its beginning: it is fetched whole
+        // before anything can be allowed.
+        if let Some(ask) = self.open_ask().filter(|a| a.j.flag("cut")).map(|a| a.id.clone())
+            && self.whole_asked.as_deref() != Some(ask.as_str())
+        {
+            self.whole_asked = Some(ask.clone());
+            self.ask(J::obj().with("do", "item").with("id", ask));
+        }
+        self.after_stop();
         for id in std::mem::take(&mut self.conv.stale) {
             self.ask(J::obj().with("do", "item").with("id", id));
         }
@@ -265,10 +382,12 @@ impl Talk {
             // Keep the row at the top of the view where it is.
             if !self.follow
                 && let Some((_, built)) = &self.built
-                && let Some(row) = built.rows.iter().rev().find(|r| r.y <= self.top)
+                && let Some(row) = built.rows.iter().find(|r| r.y >= self.top).or_else(|| built.rows.iter().rev().find(|r| r.y <= self.top))
             {
                 self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
             }
+            // Pictures of this computer's chats can be read to be shown.
+            self.cache.thumbs = !self.route.remote();
             let built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
             if !self.follow
                 && let Some((id, part, offset)) = &self.anchor
@@ -297,7 +416,43 @@ impl Talk {
             self.top = end;
         }
         self.top = self.top.clamp(0., end);
+        self.near(room);
         (height, end)
+    }
+
+    /// Lays out again the words of rows near the view, two screens either
+    /// way, and lets go of those of the rest, keeping how high they are.
+    fn near(&mut self, room: f64) {
+        let (from, to) = (self.top - 2. * room, self.top + 3. * room);
+        let Some((_, built)) = &mut self.built else { return };
+        for row in &mut built.rows {
+            let close = row.y + row.height >= from && row.y <= to;
+            Self::ready_row(row, close, &self.conv, &mut self.cache);
+        }
+    }
+
+    fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache) {
+        let Some(how) = row.lay else { return };
+        let (id, part) = (row.id.clone(), row.part);
+        let Some(slot) = feed::laid_slot(&mut row.body) else { return };
+        if close && slot.stub {
+            if let Some(item) = conv.get(&id) {
+                *slot = cache.near(item, part, how);
+            }
+        } else if !close && !slot.stub
+            && let Some(stub) = cache.far(&id, part)
+        {
+            *slot = stub;
+        }
+    }
+
+    /// The words of row `k` laid out, wherever it is.
+    fn materialize(&mut self, k: usize) {
+        if let Some((_, built)) = &mut self.built
+            && let Some(row) = built.rows.get_mut(k)
+        {
+            Self::ready_row(row, true, &self.conv, &mut self.cache);
+        }
     }
 
     /// Scrolls by `dy` points; following again at the end.
@@ -336,6 +491,43 @@ impl Talk {
         self.page = Some(key);
     }
 
+    /// Opens what folds the match shown, its turn, its run of steps or its
+    /// thought, and brings it into view, a third down the feed.
+    pub fn show_found(&mut self, frame: &Frame) {
+        let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
+        let Some(item) = self.conv.get(&id) else { return };
+        let (turn, thought) = (item.turn.clone(), item.kind == "thought");
+        let width = frame.width();
+        if thought && self.opened.thoughts.insert(id.clone()) {
+            self.opened.rev += 1;
+        }
+        let has = |t: &mut Self| t.rows(width).rows.iter().any(|r| r.id == id);
+        if !has(self) && let Some(turn) = turn {
+            if self.opened.turns.insert(turn) {
+                self.opened.rev += 1;
+            }
+            if !has(self) {
+                let runs: Vec<String> = self
+                    .rows(width)
+                    .rows
+                    .iter()
+                    .filter_map(|r| match (&r.act, &r.body) {
+                        (Some(Act::Run(run)), Body::Fold { open: false, .. }) => Some(run.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                for run in runs {
+                    self.opened.runs.insert(run);
+                    self.opened.rev += 1;
+                }
+            }
+        }
+        let Some(y) = self.rows(width).rows.iter().find(|r| r.id == id).map(|r| r.y) else { return };
+        self.follow = false;
+        self.anchor = None;
+        self.top = (y - frame.height() * 0.35).max(0.);
+    }
+
     /// What is at a point, in pixels.
     pub fn hit(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
         if !rect_has(frame.area, x, y) {
@@ -357,11 +549,33 @@ impl Talk {
                 continue;
             }
             let (rx, ry) = (px - row.x, py - row.y);
-            if let Some(found) = inside(row, k, rx, ry) {
+            if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
                 return Some(found);
             }
         }
         None
+    }
+
+    fn pans_of(&self, row: &Row) -> &[f64] {
+        self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Moves the table under a point sideways by `dx` points; whether there
+    /// was one that moves.
+    pub fn pan(&mut self, frame: &Frame, x: f64, y: f64, dx: f64) -> bool {
+        let (height, _) = self.settle(frame);
+        let origin = self.origin(frame, height);
+        let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
+        let Some((_, built)) = &self.built else { return false };
+        let k = built.rows.partition_point(|r| r.y + r.height < py);
+        let Some(row) = built.rows.get(k).filter(|r| py >= r.y) else { return false };
+        let Some(laid) = laid_of(row) else { return false };
+        let (tx, ty) = (px - row.x - text_left(row), py - row.y - text_top(row));
+        let Some((n, pan)) = laid.pans.iter().enumerate().find(|(_, p)| tx >= p.x && tx <= p.x + p.room && ty >= p.y && ty <= p.y + p.height) else { return false };
+        let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
+        offsets.resize(laid.pans.len(), 0.);
+        offsets[n] = (offsets[n] - dx).clamp(0., pan.most());
+        true
     }
 
     fn jump_shown(&self, end: f64) -> bool {
@@ -380,11 +594,29 @@ impl Talk {
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
+                    // What may have arrived goes once more, as a message of
+                    // its own: the person chose to.
+                    Act::SendAgain(id) => {
+                        if let Some(text) = self.conv.get(id).map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()) {
+                            self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(vec![])).with("when", "now"));
+                            self.follow_end();
+                        }
+                    }
                     _ => {}
                 }
             }
             Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
-            Hit::File(path, line) => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
+            Hit::File(path, line) => {
+                // A path written whole: in the chat's folder, Files opens
+                // it; elsewhere on this computer, the computer's own way.
+                let folder = self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
+                match path.strip_prefix(&format!("{folder}/")).filter(|_| !folder.is_empty()) {
+                    Some(inside) => self.wants.push(Want::File(self.terminal, inside.to_owned(), *line)),
+                    None if path.starts_with('/') && !self.route.remote() => self.wants.push(Want::Open(format!("file://{path}"))),
+                    None if path.starts_with('/') => {}
+                    None => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
+                }
+            }
             Hit::Copy(text) => self.wants.push(Want::Clipboard(text.clone())),
             Hit::Jump => self.follow_end(),
             Hit::Text(_) => {}
@@ -449,18 +681,20 @@ impl Talk {
         let row = &built.rows[k];
         let laid = laid_of(row)?;
         let (rx, ry) = (px - row.x - text_left(row), py - row.y - text_top(row));
-        Some(Hit::Text(place(laid, k, rx, ry)))
+        Some(Hit::Text(place(laid, k, rx, ry, self.pans_of(row))))
     }
 
     /// The selection, copied as it was written: the source of what it
     /// covers in each item, whole items whole.
-    pub fn copied(&self) -> Option<String> {
+    pub fn copied(&mut self) -> Option<String> {
         let (a, b) = self.selection.clone()?;
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        for k in a.row..=b.row {
+            self.materialize(k);
+        }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
-        for k in a.row..=b.row.min(built.rows.len().saturating_sub(1)) {
-            let row = &built.rows[k];
+        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row) {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
@@ -507,15 +741,22 @@ impl Talk {
 
     /// Draws the chat over its pane.
     pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
+        self.spin = spin;
         let (height, end) = self.settle(frame);
         let c = &t.chrome;
-        p.fill(frame.area, 0., tint(t.background, 0xff));
+        p.fill(frame.room, 0., tint(t.background, 0xff));
         let origin = self.origin(frame, height);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let column_x = frame.column.x;
         let hover = self.hover.clone();
         let selection = self.selection.clone().map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+        if let Some(find) = &mut self.find {
+            find.refresh(&self.conv);
+        }
+        let query = self.find.as_ref().map(|f| f.query.clone()).filter(|q| !q.is_empty());
+        let current = self.find.as_ref().and_then(|f| f.current().cloned());
+        let mut drawn = 0;
         let Some((_, built)) = &self.built else { return };
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
@@ -530,68 +771,20 @@ impl Talk {
                 (Some(Hit::Act(h)), Some(a)) => h == a,
                 _ => false,
             };
-            paint_row(row, k, p, t, x, y, frame, spin, lit, selection.as_ref());
+            let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
+            let (pictures, waker) = (&mut self.pictures, &self.waker);
+            let mut want = |path: &str, w: i32, h: i32| pictures.want(waker, path, w.max(0) as usize, h.max(0) as usize, feed::THUMB_RADIUS * scale);
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, lit, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
         }
+        self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
         if self.jump_shown(end) {
             let r = jump(frame);
             card::small(r, 17., scale, t, p.marks);
             p.sized(r, Icon::Down, 16., c.label);
         }
-        self.paint_dock(frame, p, t);
-    }
-
-    /// The composer at the foot, and what stands over it.
-    fn paint_dock(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
-        let c = &t.chrome;
-        let px = |v: f64| frame.px(v);
-        let card = Rect { x: frame.column.x, y: frame.dock.y + px(DOCK_TOP), width: frame.column.width, height: px(COMPOSER) };
-        let fresh = self.conv.ready && self.conv.items.is_empty();
-        let card = if fresh { Rect { y: frame.area.y + (frame.area.height - card.height) / 2 + px(20.), ..card } } else { card };
-        if fresh {
-            let folder = self.conv.hello.str("folder").unwrap_or_default();
-            let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let lead = format!("{} in ", self.conv.agent_name());
-            let (a, b) = (text::wide(Style::Body, &lead), text::wide(Style::Strong, &name));
-            let x = card.x + (card.width - px(a + b)) / 2;
-            let line = Rect { x, y: card.y - px(36.), width: px(a) + 2, height: px(22.) };
-            p.text(line, &lead, Style::Body, Align::Start, c.secondary);
-            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, Style::Strong, Align::Start, c.label);
-        }
-        paint_card(card, frame.scale, t, p);
-        let words = Rect { x: card.x + px(16.), y: card.y + px(13.), width: card.width - px(26.), height: px(21.) };
-        let working = self.conv.running().is_some();
-        let placeholder = if fresh { "What should it do?" } else if working { "Say something to add" } else { "Ask for the next step" };
-        p.text(words, placeholder, Style::Body, Align::Start, c.tertiary);
-        let low = Rect { x: card.x + px(10.), y: card.y + px(13. + 42. + 8.), width: card.width - px(20.), height: px(32.) };
-        let mut x = low.x;
-        p.sized(Rect { x, width: px(31.), ..low }, Icon::Plus, 15., c.tertiary);
-        x += px(35.);
-        for option in ["model", "mode"] {
-            let Some(o) = self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(option)) else { continue };
-            let shown = o.str("shown").unwrap_or_default().to_owned();
-            let effort = (option == "model").then(|| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("effort")).and_then(|e| e.str("shown")).map(str::to_owned)).flatten();
-            let w = text::wide(Style::Tab, &shown) + effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
-            p.text(Rect { x: x + px(8.), width: px(w) + 4, ..low }, &shown, Style::Tab, Align::Start, c.secondary);
-            if let Some(effort) = &effort {
-                p.text(Rect { x: x + px(8. + text::wide(Style::Tab, &shown) + 6.), width: px(text::wide(Style::Entry, effort)) + 4, ..low }, effort, Style::Entry, Align::Start, c.tertiary);
-            }
-            p.sized(Rect { x: x + px(8. + w + 6.), width: px(11.), ..low }, Icon::Down, 11., c.tertiary);
-            x += px(8. + w + 6. + 11. + 8. + 4.);
-        }
-        let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
-        let button = c.label;
-        if working {
-            p.fill(send, 16., tint(button, 0xff));
-            p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
-        } else {
-            p.fill(send, 16., tint(button, 0x47));
-            p.sized(send, Icon::Send, 16., t.background);
-        }
-        if let Some(why) = &self.lost {
-            let r = Rect { x: card.x, y: card.y - px(26.), width: card.width, height: px(20.) };
-            p.text(r, why, Style::Message, Align::Center, c.tertiary);
-        }
+        let caret = self.paint_writing(frame, p, t);
+        self.caret = caret;
     }
 
     /// The chat in words, for the control channel.
@@ -599,6 +792,18 @@ impl Talk {
         let (height, end) = self.settle(frame);
         let origin = self.origin(frame, height);
         let _ = writeln!(out, "talk-column {} {} {} {} {}", self.terminal, frame.column.x, frame.column.y, frame.column.width, frame.column.height);
+        let points = |v: i32| (f64::from(v) / frame.scale).round();
+        let _ = writeln!(out, "talk-feed {} {} {} {} {} points {} wide {} high", self.terminal, frame.feed.x, frame.feed.y, frame.feed.width, frame.feed.height, points(frame.column.width), points(frame.feed.height));
+        let (asked, made, failed) = self.pictures.counts();
+        if asked > 0 {
+            let _ = writeln!(out, "talk-pictures {} 0 0 0 0 asked {asked} made {made} failed {failed}", self.terminal);
+        }
+        if let Some(find) = &self.find {
+            let (count, missing) = find.count();
+            let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
+            let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
+            let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
+        }
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
             out,
@@ -614,6 +819,8 @@ impl Talk {
             let r = jump(frame);
             let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
         }
+        self.describe_writing(out);
+        self.describe_cards(out);
         let Some((_, built)) = &self.built else { return };
         let scale = frame.scale;
         for row in &built.rows {
@@ -636,8 +843,8 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } => "answered",
                 Body::Summary { .. } => "changes",
-                Body::Failed { .. } => "failed",
                 Body::Other { .. } => "other",
+                Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
@@ -676,17 +883,6 @@ fn jump(frame: &Frame) -> Rect {
     Rect { x: frame.column.x + (frame.column.width - side) / 2, y: frame.feed.y + frame.feed.height - side - frame.px(10.), width: side, height: side }
 }
 
-/// The composer's card: its ring and shadow, as the drawings have it.
-fn paint_card(r: Rect, scale: f64, t: &Theme, p: &mut Paint<'_, '_>) {
-    let px = |v: f64| (v * scale).round() as i32;
-    let dark = t.is_dark();
-    p.marks.push(Mark::Shadow { x: r.x, y: r.y + px(6.), width: r.width as u16, height: r.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
-    let ring = px(0.5).max(1);
-    p.fill(Rect { x: r.x - ring, y: r.y - ring, width: r.width + 2 * ring, height: r.height + 2 * ring }, 18.5, if dark { t.chrome.edge } else { [0, 0, 0, 0x12] });
-    let face = composer_face(t);
-    p.fill(r, 18., tint(face, 0xff));
-}
-
 /// The face of a card in a chat: the drawings' `--card`.
 pub fn composer_face(t: &Theme) -> [u8; 3] {
     match (t.is_dark(), t.background == [0, 0, 0]) {
@@ -721,14 +917,14 @@ fn text_top(row: &Row) -> f64 {
 }
 
 /// The place in laid out text nearest a point, in points from its top left.
-fn place(laid: &text::Laid, row: usize, x: f64, y: f64) -> Point {
+fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
     if laid.lines.is_empty() {
         return Point { row, line: 0, char: 0 };
     }
     let line = laid.lines.partition_point(|l| l.y + l.height <= y).min(laid.lines.len() - 1);
     let l = &laid.lines[line];
     let mut char = 0;
-    let x = x - l.x;
+    let x = x - l.x + shift(l, pans);
     for run in &l.runs {
         let count = run.text.chars().count();
         if x < run.x {
@@ -760,7 +956,18 @@ fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
 }
 
 /// What a point in a row finds, in points from the row's top left.
-fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
+/// How far a line's table was moved sideways.
+fn shift(line: &text::Line, pans: &[f64]) -> f64 {
+    if line.pan == 0 { 0. } else { pans.get(usize::from(line.pan) - 1).copied().unwrap_or(0.) }
+}
+
+fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
+    // A file sent with a message opens as Files opens it, where the chat's
+    // computer said where it is.
+    if let Body::Files { chips } = &row.body {
+        let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
+        return (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1));
+    }
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
         for deco in &laid.decos {
@@ -774,7 +981,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
             }
         }
         if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
-            && let Some(run) = line.runs.iter().find(|r| tx >= line.x + r.x && tx <= line.x + r.x + r.width)
+            && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)
         {
             if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
                 return Some(match file_of(link) {
@@ -798,7 +1005,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
         {
             return row.act.clone().map(Hit::Act);
         }
-        return Some(Hit::Text(place(laid, k, tx, ty)));
+        return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
     if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
         return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
@@ -810,7 +1017,13 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, selection: Option<&(Point, Point)>) {
+/// A row drawn; how many matches of a find it shows. `marked` is what is
+/// selected, and what is looked for with the match shown, if in this row.
+type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&str, i32, i32) -> Option<u64>) -> usize {
+    let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
     let px = |v: f64| (v * scale).round() as i32;
@@ -823,7 +1036,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
             p.fill(bubble, 16., tint(c.label, 0x14));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
-            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover);
+            shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), scale);
+            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover, pans);
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "It was not sent." };
                 let again = "Send Again";
@@ -836,7 +1050,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
-            text::paint(laid, p, t, x, y, clip, hover);
+            shown += found_in(laid, found, p, t, x, y, scale);
+            text::paint(laid, p, t, x, y, clip, hover, pans);
         }
         Body::Fold { label, open } => {
             let r = Rect { x, y, width: w, height: h };
@@ -872,7 +1087,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             let _ = (opens, open);
         }
-        Body::Box { lines, more, framed, .. } => {
+        Body::Box { lines, more, framed, path } => {
             let r = Rect { x, y, width: w, height: h };
             if *framed {
                 p.fill(r, 11., c.edge);
@@ -885,7 +1100,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                         p.fill(band, 0., tint(ink, 0x24));
                     }
                     p.text(Rect { width: px(32.), ..band }, &line.number, Style::Mono, Align::End, c.tertiary);
-                    p.text(Rect { x: band.x + px(44.), width: band.width - px(48.), ..band }, &line.text, Style::Mono, Align::Start, c.label);
+                    // The sign, then the line in the colours of its file.
+                    let sign: String = line.text.chars().take(4).collect();
+                    let words: String = line.text.chars().skip(4).collect();
+                    p.text(Rect { x: band.x + px(44.), width: px(24.), ..band }, &sign, Style::Mono, Align::Start, c.secondary);
+                    let pieces = text::file_rows(&words, path, Style::Mono, f64::INFINITY).into_iter().next().unwrap_or_default();
+                    let at = band.x + px(44.) + (text::wide(Style::Mono, &sign) * scale).round() as i32;
+                    text::paint_pieces(p, t, &pieces, Style::Mono, Rect { x: at, width: band.x + band.width - px(4.) - at, ..band });
                 }
                 if let Some(more) = more {
                     let band = Rect { x: r.x + 1, y: r.y + 1 + px(lines.len() as f64 * 19.), width: r.width - 2, height: px(26.) };
@@ -937,7 +1158,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 }).collect(),
                 ..(**laid).clone()
             };
-            text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover);
+            text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover, pans);
             if let Some((_, name)) = action {
                 let bw = text::wide(Style::Heading, name) + 26.;
                 let b = Rect { x, y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
@@ -962,6 +1183,33 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
             }
         }
+        Body::Files { chips } => {
+            for chip in chips {
+                let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(chip.height) };
+                if chip.thumb {
+                    // The picture itself, once read; its place till then.
+                    match want(&chip.path, r.width, r.height) {
+                        Some(key) => p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 }),
+                        // Till it is read, or where it cannot be: its
+                        // symbol and its name.
+                        None => {
+                            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                            p.sized(Rect { height: r.height - px(18.), ..r }, Icon::Picture, 18., c.tertiary);
+                            p.text(Rect { x: r.x + px(8.), y: r.y + r.height - px(30.), width: r.width - px(16.), height: px(18.) }, &chip.name, Style::Note, Align::Center, c.secondary);
+                        }
+                    }
+                    continue;
+                }
+                if chip.more > 0 {
+                    p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x14));
+                    p.text(r, &format!("+{}", chip.more), Style::Heading, Align::Center, c.label);
+                    continue;
+                }
+                p.fill(r, 10., tint(c.label, 0x14));
+                p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
+                p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
+            }
+        }
         Body::Summary { files, add, del } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
@@ -974,16 +1222,11 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 at += px(ww + 8.);
             }
         }
-        Body::Failed { title, more } => {
-            p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(15.) }, Icon::Warn, 15., c.status[4]);
-            let line = Rect { x: x + px(24.), y, width: w - px(24.), height: px(20.) };
-            p.text(line, title, Style::Cell, Align::Start, c.label);
-            p.text(Rect { y: y + px(20.), ..line }, more, Style::Cell, Align::Start, c.secondary);
-        }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
         }
     }
+    shown
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {
@@ -992,6 +1235,43 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     let right = (a.x + a.width).min(b.x + b.width);
     let bottom = (a.y + a.height).min(b.y + b.height);
     Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
+}
+
+/// Where `count` characters of a line end, from its start, in points.
+fn x_at(line: &text::Line, count: usize) -> f64 {
+    let mut left = count;
+    for run in &line.runs {
+        let n = run.text.chars().count();
+        if left <= n {
+            return run.x + text::x_of(run, left);
+        }
+        left -= n;
+    }
+    line.runs.last().map_or(0., |r| r.x + r.width)
+}
+
+/// The matches of a find in a row's text, under it, the one shown
+/// brighter; how many.
+fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, scale: f64) -> usize {
+    let Some((query, current)) = found else { return 0 };
+    let px = |v: f64| (v * scale).round() as i32;
+    let dark = t.is_dark();
+    let mut n = 0;
+    for line in &laid.lines {
+        for (a, b) in super::find::places(&feed::line_text(line), query) {
+            let lit = current == Some(n);
+            n += 1;
+            let (x0, x1) = (x_at(line, a), x_at(line, b));
+            let alpha = match (lit, dark) {
+                (true, true) => 0x90,
+                (true, false) => 0xb0,
+                (false, true) => 0x38,
+                (false, false) => 0x4c,
+            };
+            p.fill(Rect { x: x + px(line.x + x0 - 1.), y: y + px(line.y + 1.), width: px(x1 - x0 + 2.).max(1), height: px(line.height - 2.) }, 3., tint(t.chrome.status[2], alpha));
+        }
+    }
+    n
 }
 
 /// The part of a row's text a selection covers, under it.

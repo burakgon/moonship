@@ -269,7 +269,7 @@ fn trouble(said: &str, host: &str) -> String {
     if reached("package") {
         format!("{host} has the whole Moonship. Open it there to update it, then try again.")
     } else if has(&["No space left", "Disk quota", "ENOSPC"]) {
-        format!("There is no room for Moonship on {host}. It needs 7 MB.")
+        format!("There is no room for Moonship on {host}. It needs 8 MB.")
     } else if reached("running") && !reached("placing") {
         if has(&["Permission denied", "cannot execute", "not permitted"]) {
             format!("{host} does not let programs run from ~/.local. Ask whoever looks after it.")
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn what_failed_is_told_by_how_far_it_came() {
         for (said, says) in [
-            ("writing\ngzip: write error: No space left on device\n", "There is no room for Moonship on box. It needs 7 MB."),
+            ("writing\ngzip: write error: No space left on device\n", "There is no room for Moonship on box. It needs 8 MB."),
             ("writing\nmkdir: cannot create directory '/home/ada/.local': Permission denied\n", "~/.local cannot be written on box. Check who owns it there, then try again."),
             ("writing\nrunning\nsh: 1: /home/ada/.local/lib/moonship/bin/new.7: Permission denied\n", "box does not let programs run from ~/.local. Ask whoever looks after it."),
             ("writing\nrunning\nFATAL: kernel too old\n", "Moonship does not run on box. Its system may be too old."),

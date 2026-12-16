@@ -40,9 +40,12 @@ struct Shared {
     alive: AtomicBool,
 }
 
-/// A chat's line, for as long as a window shows the chat.
+/// A chat's line, for as long as a window shows the chat. What it says
+/// goes out from a thread of its own, so that a long part of a file on a
+/// slow Bridge never holds up the window.
 pub struct Line {
     shared: Arc<Shared>,
+    out: std::sync::mpsc::Sender<String>,
 }
 
 impl std::fmt::Debug for Line {
@@ -53,7 +56,8 @@ impl std::fmt::Debug for Line {
 
 /// How the window is named in what it answers.
 pub fn signed() -> String {
-    crate::sys::host_name().unwrap_or_else(|| "this computer".into())
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| crate::sys::host_name().unwrap_or_else(|| "this computer".into())).clone()
 }
 
 impl Line {
@@ -63,6 +67,13 @@ impl Line {
             writer: Mutex::default(),
             since: Mutex::default(),
             alive: AtomicBool::new(true),
+        });
+        let (out, lines) = std::sync::mpsc::channel::<String>();
+        let writer = shared.clone();
+        let _ = std::thread::Builder::new().name("moonship-chat-out".into()).spawn(move || {
+            for line in lines {
+                write(&writer, &line);
+            }
         });
         let (inner, route, waker) = (shared.clone(), route.clone(), view.waker());
         let _ = std::thread::Builder::new().name("moonship-chat".into()).spawn(move || {
@@ -88,7 +99,7 @@ impl Line {
                 delay = (delay * 2).min(Duration::from_secs(2));
             }
         });
-        Line { shared }
+        Line { shared, out }
     }
 
     /// What was heard since last asked.
@@ -96,9 +107,11 @@ impl Line {
         self.shared.heard.lock().map(|mut heard| heard.drain(..).collect()).unwrap_or_default()
     }
 
-    /// Says a line to the program; false while there is no connection.
+    /// Says a line to the program, unless there is no connection: then
+    /// false, and the window says it again once there is one.
     pub fn say(&self, line: &J) -> bool {
-        say(&self.shared, line)
+        let connected = self.shared.writer.lock().is_ok_and(|w| w.is_some());
+        connected && self.out.send(format!("{}\n", line.text())).is_ok()
     }
 
     /// What the window holds now, for the next connection's hello.
@@ -120,10 +133,9 @@ impl Drop for Line {
     }
 }
 
-fn say(shared: &Shared, line: &J) -> bool {
+fn write(shared: &Shared, text: &str) -> bool {
     let Ok(mut writer) = shared.writer.lock() else { return false };
     let Some(stream) = writer.as_mut() else { return false };
-    let text = format!("{}\n", line.text());
     if stream.write_all(text.as_bytes()).is_err() {
         let _ = stream.shutdown(std::net::Shutdown::Both);
         *writer = None;
@@ -170,11 +182,13 @@ fn serve(shared: &Shared, stream: UnixStream, waker: &desktop::window::Waker) ->
     if !since.epoch.is_empty() {
         hello.set("since", J::obj().with("epoch", since.epoch.as_str()).with("n", since.n));
     }
+    // Hello goes first, before anything the window asks.
+    let mut writer = writer;
+    if writer.write_all(format!("{}\n", hello.text()).as_bytes()).is_err() {
+        return "The chat could not be reached.".into();
+    }
     if let Ok(mut held) = shared.writer.lock() {
         *held = Some(writer);
-    }
-    if !say(shared, &hello) {
-        return "The chat could not be reached.".into();
     }
     hear(shared, Heard::Open, waker);
     let mut reader = BufReader::with_capacity(64 << 10, stream);

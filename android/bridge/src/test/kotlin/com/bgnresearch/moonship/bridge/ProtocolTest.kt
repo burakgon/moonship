@@ -135,6 +135,11 @@ class ProtocolTest {
         assertEquals(0, layout.inboxRevision)
         val tail = Writer().apply { long(0x700000002L); int(8) }.data()
         assertEquals(layout.copy(inboxRevision = 0x700000002L), (Reply.decode(frame + tail) as Reply.Layout).sidebar)
+        // 0.18 names the Terminals that hold a chat after both revisions.
+        val chats = Writer().apply { long(7); long(0); int(1); int(4); string("0123456789abcdef0123456789abcdef") }.data()
+        assertEquals(mapOf(4 to "0123456789abcdef0123456789abcdef"), (Reply.decode(frame + chats) as Reply.Layout).sidebar.chats)
+        val stranger = Writer().apply { long(7); long(0); int(1); int(9); string("0123456789abcdef0123456789abcdef") }.data()
+        assertThrows(LinkException::class.java) { Reply.decode(frame + stranger) }
         assertEquals(2, layout.rows.size)
         assertEquals(listOf(3L, 2L), (layout.rows.first() as Pane.Split).weights)
         assertEquals(setOf(4), layout.unseen)
