@@ -202,8 +202,12 @@ impl Viewer {
         let Some((connection, id, way, kept)) = self.shipping.request() else { return };
         self.unveil();
         self.set_aside();
-        self.pull_requests.retain(|card| card.id != id);
-        self.pull_request = Some(PullRequest::open(view, connection, id, project, way, kept));
+        // One closed on its way comes back as it is.
+        let away = self.pull_requests.iter().position(|card| card.id == id);
+        self.pull_request = Some(match away {
+            Some(at) => self.pull_requests.swap_remove(at),
+            None => PullRequest::open(view, connection, id, project, way, kept),
+        });
         self.place();
         view.request_frame();
     }

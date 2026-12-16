@@ -882,6 +882,7 @@ fn a_card_closed_on_its_way_still_opens_its_pull_request() {
     ship.see(" Open pull request…\n");
     ship.app.click("ship next");
     see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit , really");
     std::fs::write(ship.host.0.join("wait"), "").unwrap();
     ship.app.ask(RETURN);
     see(&mut ship.app, " Opening… off\n");
@@ -889,8 +890,14 @@ fn a_card_closed_on_its_way_still_opens_its_pull_request() {
     assert!(!ship.app.scene().contains("\nrequest "));
     ship.app.ask("commit typed-on");
     until(|| ship.host.ok(&["read", "1"]).contains("typed-on"));
+    // Who comes back to it finds the same one, still on its way.
+    ship.app.click("ship next");
+    let card = request(&mut ship.app);
+    assert!(card.contains(&"title focus text Draw less, really".to_owned()) && card.contains(&"open Opening… off".to_owned()), "{card:?}");
+    ship.app.ask(ESCAPE);
     std::fs::remove_file(ship.host.0.join("wait")).unwrap();
     ship.see(" View #128\n");
+    assert!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().contains("Draw less, really"));
 }
 
 #[test]
