@@ -17,6 +17,8 @@ mod handing;
 mod menus;
 #[path = "opening.rs"]
 mod opening;
+#[path = "reading.rs"]
+mod reading;
 #[path = "return_to_work.rs"]
 mod return_to_work;
 #[path = "tabs.rs"]
