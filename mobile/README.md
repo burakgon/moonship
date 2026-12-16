@@ -72,9 +72,11 @@ message wait, or stop it. What you write without a connection waits on the
 phone and is sent once. The computer, the desktop window and the phone show
 the same conversation, and the first answer counts.
 
-Choose **Chat** beside the agent in New workspace, or "… as a Chat" behind
-the tabs' **+**. **…** goes on with the same conversation as a terminal,
-or back.
+A new workspace starts Claude Code as a chat; choose **Terminal** beside
+the agent if you want that, and the phone remembers it. Behind the tabs'
+**+** it is "… as a Chat". The button over a Claude Code tab goes on with
+the same conversation in its other form, also for one typed in a shell. It
+asks first while the agent works.
 
 ## Start something
 

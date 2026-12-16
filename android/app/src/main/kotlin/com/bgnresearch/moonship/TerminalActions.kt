@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
@@ -86,6 +87,11 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
         )
     }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
+    state.asChat?.let { intent ->
+        val facts = intent.target.session.facts
+        val name = AgentProgram.told(facts.app, facts.program)?.label ?: t(R.string.chat_agent)
+        FormQuestion("chat", t(R.string.chat_form_stops, name), intent.problem, intent.stopping, { state.asChat = null }) { state.continueAsChat(intent) }
+    }
     state.clear?.let { target ->
         Confirm(t(R.string.terminal_clear), t(R.string.terminal_clear_warn, target.session.facts.label), t(R.string.clear),
             { state.clear = null }, danger = true) {

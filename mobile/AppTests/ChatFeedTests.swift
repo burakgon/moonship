@@ -30,10 +30,27 @@ import Testing
         #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "files-t1"])
     }
 
+    @Test func aTurnCutByAPageWaitsForItsHead() {
+        // The page began inside t0: its steps and words, without its head.
+        let cut =
+            [
+                item(["id": "r0", "kind": "step", "at": -2, "turn": "t0", "verb": "read", "state": "done"]),
+                item(["id": "w0", "kind": "step", "at": -1, "turn": "t0", "in": "r0", "verb": "run", "state": "done"]),
+                item(["id": "x0", "kind": "text", "at": 0, "turn": "t0", "text": "Done"]),
+            ] + finished
+        #expect(ChatFeed.whole(cut, more: true).map(\.id) == ["u1", "t1", "a", "s", "b"])
+        // Nothing older: it is the chat's beginning.
+        #expect(ChatFeed.whole(cut, more: false).count == cut.count)
+        // A turn longer than all that is held shows as it is.
+        #expect(ChatFeed.whole(Array(finished.dropFirst(2)), more: true).count == 3)
+    }
+
     @Test func aSubAgentsStepsLieUnderItsLineAndItsWordsAreNotTheTurns() {
         let work: (String, Bool) -> [ChatItem] = { state, ended in
             [
-                item(["id": "t", "kind": "turn", "at": 1, "began": 0].merging(ended ? ["ms": 9000, "end": "done"] : [:]) { $1 }),
+                item(
+                    ["id": "t", "kind": "turn", "at": 1, "began": 0].merging(ended ? ["ms": 9000, "end": "done"] : [:])
+                    { $1 }),
                 item(["id": "a", "kind": "step", "at": 2, "turn": "t", "verb": "agent", "state": state]),
                 item(["id": "r", "kind": "step", "at": 3, "turn": "t", "in": "a", "verb": "read", "state": "done"]),
                 item(["id": "x", "kind": "text", "at": 4, "turn": "t", "text": "It runs."]),
@@ -54,7 +71,9 @@ import Testing
         // Back: its line is folded away with the turn, and opens to all it did.
         #expect(shown(ChatFeed.rows(work("done", true), state: nil, opened: [])) == ["turn-t", "x"])
         #expect(
-            shown(ChatFeed.rows(work("done", true), state: nil, opened: ["t", "a"])) == ["turn-t", "a", "r", "q", "y", "x"])
+            shown(ChatFeed.rows(work("done", true), state: nil, opened: ["t", "a"])) == [
+                "turn-t", "a", "r", "q", "y", "x",
+            ])
     }
 
     @Test func aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {
@@ -188,7 +207,7 @@ import Testing
         #expect(words.local("Allow mcp__db__query?") == "mcp__db__query için izin verilsin mi?")
         // The phone carries the same list, in Turkish.
         let bundled = try #require(
-            Bundle(for: ChatHold.self).path(
+            Bundle(for: ChatListLayout.self).path(
                 forResource: "Engine", ofType: "strings", inDirectory: nil, forLocalization: "tr"))
         let table = try #require(NSDictionary(contentsOfFile: bundled) as? [String: String])
         #expect(table.count == rows.count)

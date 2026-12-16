@@ -214,10 +214,12 @@ impl Question {
         let buttons = y + buttons - cut;
         let label = |text: &str| ((Style::Heading.wide(text) * scale).ceil() as i32 + px(28.)).max(px(76.));
         let half = if self.other.is_some() { (wide - 2 * px(8.)) / 3 } else { (wide - px(8.)) / 2 };
-        let accept = label(&self.accept).min(if self.cancel.is_some() { half } else { wide });
+        // Of two, a long answer may take what a short one leaves.
+        let beside = |text: &str| if self.other.is_some() { half } else { half.max(wide - px(8.) - label(text)) };
+        let accept = label(&self.accept).min(self.cancel.as_deref().map_or(wide, beside));
         let accept = Rect { x: card.x + width - px(20.) - accept, y: buttons, width: accept, height: px(30.) };
         let cancel = self.cancel.as_deref().map(|text| {
-            let width = label(text).min(half);
+            let width = label(text).min(beside(&self.accept));
             Rect { x: accept.x - px(8.) - width, width, ..accept }
         });
         let other = self.other.as_ref().map(|(text, _)| Rect { x, width: label(text).min(cancel.map_or(half, |r| r.x - px(8.) - x)), ..accept });
@@ -505,6 +507,13 @@ mod tests {
                     assert!(r.x >= card.x && r.x + r.width <= card.x + card.width && r.y + r.height <= card.y + card.height, "{w}x{h}");
                 }
                 assert!(cancel.x + cancel.width <= layout.accept.x);
+                // A long answer is whole beside a short one, where there is room.
+                let long = Question::new(WORDS, "Not done yet.".into(), vec![], "Stop and Continue as Terminal").lay_out(size, scale);
+                let between = long.cancel.unwrap();
+                assert!(between.x >= long.card.x && between.x + between.width <= long.accept.x, "{w}x{h}");
+                if w > 400. {
+                    assert!(long.accept.width >= ((Style::Heading.wide("Stop and Continue as Terminal") + 28.) * scale) as i32, "{w}x{h}");
+                }
                 // A third answer keeps its distance too.
                 let three = asked(&[(Tone::Plain, "In Orbit.")]).with_other("Don't Save", "discard").lay_out(size, scale);
                 let (other, between) = (three.other.unwrap(), three.cancel.unwrap());

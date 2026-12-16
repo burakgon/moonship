@@ -31,8 +31,6 @@ final class ChatFeed {
     @ObservationIgnored private weak var bridge: Bridge?
     @ObservationIgnored private var retry: Task<Void, Never>?
     private(set) var paging = false
-    /// Older items were just put above: the next growth of the content is theirs.
-    @ObservationIgnored var prepended = false
 
     init(terminal: TerminalID) {
         self.terminal = terminal
@@ -74,7 +72,6 @@ final class ChatFeed {
         Task {
             defer { paging = false }
             try? await session.older()
-            prepended = true
             sync()
         }
     }
@@ -138,6 +135,17 @@ final class ChatFeed {
     /// comes, with steps beyond the last three of a row folded. Messages
     /// waiting in the queue stand above the composer, not here.
     var rows: [Row] { Self.rows(items, state: state, opened: opened) }
+
+    /// What a feed shows of what it holds: while older items may come, a
+    /// turn a page cut in two waits for its head. Shown, its rows would fold
+    /// as the head came, under what is being read. All of it when nothing
+    /// else is held: a turn longer than the pages held.
+    static func whole(_ items: [ChatItem], more: Bool) -> ArraySlice<ChatItem> {
+        guard more, let start = items.firstIndex(where: { $0.turn == nil && $0["in"] == nil }) else {
+            return items[...]
+        }
+        return items[start...]
+    }
 
     static func rows(_ all: [ChatItem], state: ChatState?, opened: Set<String>) -> [Row] {
         var rows = [Row]()

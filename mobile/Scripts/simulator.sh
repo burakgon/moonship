@@ -9,6 +9,7 @@ original_home=$HOME
 original_path=$PATH
 output_script="$PWD/mobile/Scripts/output.py"
 codex_script="$PWD/mobile/Scripts/offline-question.py"
+long_chat="$PWD/mobile/Scripts/long-chat.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -130,6 +131,12 @@ if [[ "${MS_TEST_LONG_LIST:-}" == 1 ]]; then
         child=$("$MS_TEST_BIN" open --parent "$first" -- /bin/cat)
         fixture rename "$child" "Helper $n"
     done
+fi
+# MS_TEST_CHAT_PLAY=1: a long chat whose last turn streams, in a tab of its own.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == 1 ]]; then
+    python3 -I "$long_chat" "$MS_TEST_DIR/long-chat.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/long-chat.jsonl")
+    fixture rename "$played" "Long chat"
 fi
 fixture focus "$first"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

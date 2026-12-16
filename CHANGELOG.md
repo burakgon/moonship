@@ -11,6 +11,22 @@
 - Nothing runs that you didn’t tick. When the project’s file says something else later, the line is unticked again.
 - `moonship projects setup` shows and changes it.
 
+## 0.18.1 · 2026-12-17
+
+### Your conversation as a chat
+
+- Right-click a Claude Code tab and choose Continue as Chat, also when you typed claude in a shell yourself. The menu of 0.18.0 left this out.
+- While the agent works or waits for your answer, Moonship asks before it stops it.
+- The model, effort and permission mode you chose go along, from the terminal to the chat and back.
+
+### On the iPhone, iPad and Android
+
+- A new workspace starts Claude Code as a chat. Choose Terminal beside the agent if you want that.
+- On the iPhone and iPad, a button over a Claude Code tab continues its conversation as a chat, and as a terminal again. On Android the … menu has it.
+- On the iPhone and iPad, a long chat scrolls smoothly and stays where you read while older messages load above.
+- On the iPhone and iPad, the + for a new tab stays in sight, however many tabs are open.
+- On Android, no false message about unreadable data comes after a conversation changed its form.
+
 ## 0.18.0 · 2026-12-17
 
 ### Chat with your agents

@@ -144,5 +144,6 @@ Finding %s	Bulunuyor: %s
 Fetching %s	Getiriliyor: %s
 Searching the web %s	Web'de aranıyor: %s
 Asking a sub-agent %s	Alt ajana soruluyor: %s
+Asking a sub-agent: %s	Alt ajana soruluyor: %s
 Calling %s	Çağrılıyor: %s
 Using %s	Kullanılıyor: %s

@@ -1251,11 +1251,11 @@ impl Bar {
         use std::fmt::Write;
         let mut names = String::from("agents");
         for (&id, facts) in &self.facts {
-            let mut app = facts.app.as_str();
+            let mut app = facts.app();
             let mut at = id;
             while app.is_empty() && let Some(parent) = self.sidebar.helpers.parent(at) {
                 at = parent;
-                app = self.facts.get(&at).map_or("", |f| f.app.as_str());
+                app = self.facts.get(&at).map_or("", Facts::app);
             }
             if app.is_empty() || app.len() > 32 || !app.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
                 continue;
@@ -1954,7 +1954,7 @@ impl Bar {
         let name = |id: u32| {
             let mut at = id;
             loop {
-                match self.facts.get(&at).map(|f| f.app.as_str()).filter(|app| !app.is_empty()) {
+                match self.facts.get(&at).map(Facts::app).filter(|app| !app.is_empty()) {
                     Some(app) => return app.to_owned(),
                     None => match self.sidebar.helpers.parent(at) {
                         Some(parent) => at = parent,

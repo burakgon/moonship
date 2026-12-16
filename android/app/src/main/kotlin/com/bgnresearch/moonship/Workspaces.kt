@@ -469,7 +469,8 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
 /** A Helper an agent opened hangs under its opener in a slim row. */
 @Composable
 private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: ListSize, live: Boolean) {
-    val name = session.latestTurn?.agent?.agentTitle() ?: session.facts.app.ifBlank { session.tabTitle }
+    val name = session.latestTurn?.agent?.agentTitle() ?: AgentProgram.told(session.facts.app, "")?.label
+        ?: session.facts.app.ifBlank { session.tabTitle }
     val line = session.says().takeIf { it != name }.orEmpty()
     Row(Modifier.fillMaxWidth().padding(start = if (size === phoneList) 38.dp else 32.dp, end = 8.dp + size.side)
         .heightIn(min = size.helper).clickable(live) { fleet.show(host, session.id) }.testTag("helper-${session.id}")

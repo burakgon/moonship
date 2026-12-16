@@ -77,6 +77,20 @@ import Testing
         #expect(host.says(7) == "~/code/notes")
     }
 
+    @Test func anAgentIsKnownByWhatItTellsOfItself() {
+        func facts(_ app: String, _ program: String) -> Facts {
+            var facts = Facts(id: 1)
+            facts.app = app
+            facts.program = program
+            return facts
+        }
+        // Typed in a shell, opened by name, and a chat, whose program is Moonship's.
+        for agent in [facts("claude-code", "zsh"), facts("", "claude"), facts("claude", "moonship")] {
+            #expect(AgentName.program(agent) == "claude" && AgentName.title(agent) == "Claude Code")
+        }
+        #expect(AgentName.program(facts("", "zsh")) == "zsh")
+    }
+
     @Test func aNameFromATaskEndsBeforeItsLittleWords() {
         for (task, name) in [
             ("Make the retry test wait for the server instead of sleeping", "Make the retry test wait"),

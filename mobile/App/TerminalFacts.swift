@@ -136,7 +136,7 @@ extension Computer {
     func otherForm(of id: TerminalID) -> ConversationForm? {
         guard let terminal = terminals[id], terminal.facts.exitStatus == nil else { return nil }
         if let form = terminal.chatForm { return form == "chat" ? .terminal : .chat }
-        return terminal.facts.program == "claude" && canChat("claude") ? .chat : nil
+        return AgentName.program(terminal.facts) == "claude" && canChat("claude") ? .chat : nil
     }
 
     /// Whether the agent in a tab works or waits for an answer: a change of
@@ -190,6 +190,11 @@ extension Fleet {
                     for _ in 0..<80 where host.atWork(id) { try await Task.sleep(for: .milliseconds(100)) }
                 }
                 if terminal.chatForm != nil {
+                    // Its program there would be cut in the middle: the computer knows only of a chat's own turn.
+                    guard !host.atWork(id) else {
+                        notice = ChatWords.local("Claude Code is working: stop it first.")
+                        return
+                    }
                     terminal.chatFeed().continueAs("chat")
                     return
                 }
@@ -211,7 +216,9 @@ struct FormButton: View {
 
     var body: some View {
         if let form = host.otherForm(of: terminal.id) {
-            let question = fleet.formQuestion.flatMap { $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil }
+            let question = fleet.formQuestion.flatMap {
+                $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil
+            }
             Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, terminal.id) }
                 .tint(.primary).disabled(!host.canInteract)
                 .accessibilityIdentifier("change-form")
