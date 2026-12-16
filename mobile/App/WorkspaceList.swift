@@ -64,15 +64,30 @@ extension Computer {
         let folder = abbreviate(facts.folder)
         let agent = !facts.status.isEmpty || facts.questions > 0
         if !agent && !facts.conversation {
-            let shell = facts.title.isEmpty || facts.title == facts.program
+            let shell = facts.name.isEmpty && (facts.title.isEmpty || facts.title == facts.program)
             return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
         }
         if facts.exitStatus != nil { return String(localized: "Ended") }
+        let said =
+            switch (facts.attentionKind, facts.questions) {
+            case ("question", 1): String(localized: "There’s a question for you")
+            case ("question", 2...): String(localized: "There are questions for you")
+            // The computer's words for an agent that asks to trust its folder.
+            case _ where facts.message == "Asks whether you trust this folder":
+                String(localized: "Asks whether you trust this folder")
+            default: facts.message
+            }
         let message =
-            facts.message.split(whereSeparator: \.isNewline).lazy
+            said.split(whereSeparator: \.isNewline).lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
-        if !message.isEmpty && !facts.inferred { return message }
+        if !message.isEmpty {
+            // What an agent asks is a sentence, however it writes it.
+            guard state(of: id) == .waiting, let first = message.first else { return message }
+            return first.uppercased() + message.dropFirst()
+        }
         switch (facts.attentionStatus, facts.attentionKind) {
+        // A bell says no more than that.
+        case ("blocked", _) where facts.inferred: return String(localized: "Wants your attention")
         case ("blocked", "auth"): return String(localized: "Sign in to continue")
         case ("blocked", "permission"): return String(localized: "Needs your approval")
         case ("blocked", _): return String(localized: "Needs your answer")
@@ -130,21 +145,8 @@ extension Computer {
                 rows.append(Projects.Row(workspace: nil, folder: profile.name, terminals: projects.ungrouped))
             }
         }
-        // The rows of one project stand together, where it first appears, in
-        // the computer's order; those holding a pinned Terminal come first.
+        rows = Self.grouped(rows, ordered: layout.ordered, pins: layout.pins)
         let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
-        var roots = [String]()
-        var byRoot = [String: [Projects.Row]]()
-        for row in rows {
-            if byRoot[root(row)] == nil { roots.append(root(row)) }
-            byRoot[root(row), default: []].append(row)
-        }
-        rows = roots.flatMap { byRoot[$0] ?? [] }
-        let order = Dictionary(layout.ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let pin = { (row: Projects.Row) in
-            row.terminals.filter(self.layout.pins.contains).compactMap { order[$0] }.min() ?? Int.max
-        }
-        rows = rows.enumerated().sorted { (pin($0.element), $0.offset) < (pin($1.element), $1.offset) }.map(\.element)
         let hues = Self.hues(rows.map { (root($0), $0.project) })
         var entries = rows.map { row in
             let e = entry(row)
@@ -166,6 +168,25 @@ extension Computer {
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
         }
         return entries
+    }
+
+    /// The rows of one project stand together, where it first appears, in
+    /// the computer's order; those holding a pinned Terminal come first, in
+    /// the order of their pins.
+    static func grouped(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [Projects.Row] {
+        let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
+        var roots = [String]()
+        var byRoot = [String: [Projects.Row]]()
+        for row in rows {
+            if byRoot[root(row)] == nil { roots.append(root(row)) }
+            byRoot[root(row), default: []].append(row)
+        }
+        let together = roots.flatMap { byRoot[$0] ?? [] }
+        let order = Dictionary(ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let pin = { (row: Projects.Row) in row.terminals.filter(pins.contains).compactMap { order[$0] }.min() ?? Int.max
+        }
+        return together.enumerated().sorted { (pin($0.element), $0.offset) < (pin($1.element), $1.offset) }
+            .map(\.element)
     }
 
     private func entry(_ row: Projects.Row) -> WorkspaceEntry {

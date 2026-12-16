@@ -166,7 +166,7 @@ struct DiscoverComputers: View {
                     }
                 }.buttonStyle(.borderless).listRowInsets(.init(top: 0, leading: 18, bottom: 0, trailing: 8))
                 if !list.isEmpty && origin != nil {
-                    Toggle("Verified servers only", isOn: $verifiedOnly)
+                    Toggle("Verified servers only", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
                         .accessibilityIdentifier("verified-servers")
                 }
                 if rows.isEmpty {

@@ -64,11 +64,12 @@ struct KeyBarSettings: View {
                 )
             }
             Section {
-                Toggle("Use symbols", isOn: $settings.keyBar.symbols)
+                Toggle("Use symbols", isOn: $settings.keyBar.symbols).toggleStyle(GreenSwitch())
                     .accessibilityIdentifier("bar-symbols")
-                Toggle("Keep keyboard when switching panes", isOn: $settings.keyBar.keepKeyboard)
-                Toggle("Open keyboard manually", isOn: $settings.keyBar.manual)
-                Toggle("Haptic keys", isOn: $settings.haptics)
+                Toggle("Keep keyboard when switching panes", isOn: $settings.keyBar.keepKeyboard).toggleStyle(
+                    GreenSwitch())
+                Toggle("Open keyboard manually", isOn: $settings.keyBar.manual).toggleStyle(GreenSwitch())
+                Toggle("Haptic keys", isOn: $settings.haptics).toggleStyle(GreenSwitch())
             }
             Section {
                 time("Delay before repeating", value: $settings.keyBar.delay, range: 150...800)

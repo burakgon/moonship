@@ -61,7 +61,7 @@ struct Close: View {
             }
             if !helpers.isEmpty {
                 Section {
-                    Toggle("Also close helpers", isOn: $include)
+                    Toggle("Also close helpers", isOn: $include).toggleStyle(GreenSwitch())
                     if include {
                         ForEach(helpers, id: \.self) { child in ClosingTab(host: host, id: child) }
                     }

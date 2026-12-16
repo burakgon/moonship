@@ -190,6 +190,14 @@ struct TypeSettings: Equatable, Codable {
     var bright: Bool { true }
     var improveContrast: Bool { true }
 
+    init() {}
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let size = try? c.decode(Double.self, forKey: .size), (8...28).contains(size) { self.size = size }
+        if let family = try? c.decode(String.self, forKey: .family) { self.family = family }
+    }
+
     var cellAdvance: CGFloat {
         ("M" as NSString).size(withAttributes: [.font: font()]).width
     }
@@ -217,12 +225,33 @@ final class Preferences {
         var lock = false
         var alerts = false
         var draftGeneration: UUID?
+
+        init() {}
+
+        // Each setting on its own: one an older or newer version wrote in
+        // another shape falls back alone, and the others stay.
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+                (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+            }
+            theme = read(.theme, theme)
+            custom = read(.custom, custom)
+            type = read(.type, type)
+            keyBar = read(.keyBar, keyBar)
+            haptics = read(.haptics, haptics)
+            lock = read(.lock, lock)
+            alerts = read(.alerts, alerts)
+            draftGeneration = read(.draftGeneration, draftGeneration)
+        }
     }
     private var values: Values {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: "preferences") }
     }
-    private init() {
-        let data = UserDefaults.standard.data(forKey: "preferences") ?? Data()
+    private convenience init() { self.init(data: UserDefaults.standard.data(forKey: "preferences") ?? Data()) }
+
+    /// The settings as a version of the app saved them.
+    init(data: Data) {
         var state = (try? JSONDecoder().decode(Values.self, from: data)) ?? Values()
         state.keyBar = state.keyBar?.validated()
         values = state

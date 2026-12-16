@@ -699,7 +699,7 @@ struct PullRequestSheet: View {
                     .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
                 Label("into \(ChangesView.plain(preview.base))", systemImage: "arrow.triangle.branch").lineLimit(1)
                     .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
-                Toggle("Draft", isOn: $draft).toggleStyle(.switch).fixedSize()
+                Toggle("Draft", isOn: $draft).toggleStyle(GreenSwitch()).fixedSize()
                     .padding(.horizontal, 11).frame(minHeight: 34).background(Ink.chip, in: .rect(cornerRadius: 10))
             }
             .font(.subheadline).labelStyle(ChipLabel())

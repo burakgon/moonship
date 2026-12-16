@@ -70,7 +70,10 @@ enum WorkspaceTitle {
 
     static func firstLine(_ task: String) -> String {
         let line =
-            task.split(whereSeparator: { "\r\n\u{2028}\u{2029}".contains($0) })
+            // By scalar: "\r\n" is one Character, which no set of single ones holds.
+            task.split(whereSeparator: {
+                $0.unicodeScalars.contains { [0x0A, 0x0D, 0x2028, 0x2029].contains($0.value) }
+            })
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
         let text = String(
             line.unicodeScalars.filter {

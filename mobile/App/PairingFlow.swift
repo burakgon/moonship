@@ -542,7 +542,7 @@ struct PairingFlow: View {
                     ) {
                         Text("Add \(candidate.address) as an alternate address")
                             .fixedSize(horizontal: false, vertical: true)
-                    }.accessibilityIdentifier("pair-add-alternate")
+                    }.toggleStyle(GreenSwitch()).accessibilityIdentifier("pair-add-alternate")
                 } footer: {
                     Text("If the first address is unavailable, Moonship can try this address with the saved host key.")
                 }
