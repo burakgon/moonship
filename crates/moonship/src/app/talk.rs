@@ -368,6 +368,11 @@ impl Talks {
         out
     }
 
+    /// Whether the chat of `id` can do `what` now, as its program says.
+    pub fn can(&self, route: &Connection, id: u32, what: &str) -> bool {
+        self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_some_and(|t| t.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what)))
+    }
+
     /// The options of the chat in Terminal `terminal`: for its menus.
     pub fn options(&self, route: &Connection, terminal: u32) -> Option<crate::chat::js::J> {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| t.conv.state.clone())

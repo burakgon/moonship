@@ -7,7 +7,7 @@ use super::*;
 /// A conversation with one finished turn: steps, a diff and an answer in
 /// Markdown.
 const DONE: &str = r#"{"agent":"claude","name":"Claude Code"}
-{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"state":{"can":["stop","queue","steer","compact","clear"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Skip the frames nothing changed in","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"i3","kind":"step","turn":"i2","verb":"read","title":"Read","what":"src/render.rs","state":"done"},{"id":"i4","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"src/render.rs","state":"done","add":14,"del":3,"diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -114,3 +114,5 @@\n     pub fn draw(&mut self) -> Frame {\n+        let mut dirty = false;\n+        if !dirty { return self.last.clone(); }\n         let frame = self.compose();\n"},{"id":"i5","kind":"text","turn":"i2","text":"Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.\n\nSee [the notes](https://example.com/notes)."}]}
 "#;
 

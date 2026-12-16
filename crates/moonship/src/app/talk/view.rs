@@ -138,8 +138,10 @@ pub struct Talk {
     pub(super) plan_hidden: std::cell::Cell<bool>,
     /// Where the cards were drawn last: their column and their foot.
     pub(super) cards_place: Option<(Rect, i32)>,
-    /// The approval asked for whole, having come cut.
+    /// The approval asked for whole, having come cut, and the one whose
+    /// whole came: what it still lacks past 4 MB is not to be had.
     whole_asked: Option<String>,
+    pub(super) whole_got: Option<String>,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -218,6 +220,7 @@ impl Talk {
             plan_hidden: std::cell::Cell::new(false),
             cards_place: None,
             whole_asked: None,
+            whole_got: None,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -326,7 +329,10 @@ impl Talk {
                             changed.older = true;
                             let c = self.conv.older(&value);
                             changed.items |= c.items;
-                        } else if value.get("item").is_some() {
+                        } else if let Some(item) = value.get("item") {
+                            if let Some(id) = item.str("id").filter(|id| self.whole_asked.as_deref() == Some(*id)) {
+                                self.whole_got = Some(id.to_owned());
+                            }
                             changed.items |= self.conv.whole(&value).items;
                         }
                     } else {

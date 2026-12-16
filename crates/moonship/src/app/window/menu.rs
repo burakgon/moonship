@@ -466,8 +466,13 @@ impl Viewer {
             menu.rule();
             menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", COMMAND);
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
-            menu.add("Compact", Offer::TalkDo(id, TalkDo::Compact));
-            menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
+            // What the program says it can do now.
+            if self.talks.can(&self.connection, id, "compact") {
+                menu.add("Compact", Offer::TalkDo(id, TalkDo::Compact));
+            }
+            if self.talks.can(&self.connection, id, "clear") {
+                menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
+            }
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));

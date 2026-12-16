@@ -568,6 +568,9 @@ impl Talk {
             p.sized(Rect { width: px(17.), height: px(20.), ..inner }, Icon::Question, 17., c.status[2]);
             if allow {
                 let a = Approval::of(&ask, width);
+                // Cut and fetched whole, it is all there is to see.
+                let for_good = a.cut && self.whole_got.as_deref() == Some(ask.id.as_str());
+                let coming = a.cut && !for_good;
                 let shown = a.shown(self.code_room.get());
                 let rows = a.code.len();
                 let most = rows.saturating_sub(shown) as f64;
@@ -575,7 +578,7 @@ impl Talk {
                 if let Some(state) = &mut self.asking {
                     (state.code_top, state.code_rows, state.code_shown) = (top, rows, shown);
                     // What came cut has no end to see until it is whole.
-                    state.seen_end |= top + 0.01 >= most && !a.cut;
+                    state.seen_end |= top + 0.01 >= most && !coming;
                 }
                 for (k, words) in a.title.iter().enumerate() {
                     p.text(line(k, 20.), words, Style::Strong, Align::Start, c.label);
@@ -631,7 +634,8 @@ impl Talk {
                     if shown < rows || a.cut {
                         let below = rows - (top.ceil() as usize + shown).min(rows);
                         let says = match below {
-                            0 if a.cut => "The rest of it is on its way…".to_owned(),
+                            0 if for_good => "Only the first 4 MB are shown.".to_owned(),
+                            0 if coming => "The rest of it is on its way…".to_owned(),
                             0 => String::new(),
                             n => format!("{n} more line{} ↓", if n == 1 { "" } else { "s" }),
                         };
