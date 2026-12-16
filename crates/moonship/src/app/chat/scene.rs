@@ -15,6 +15,9 @@ use std::fmt::Write;
 mod position;
 pub(super) use position::Position;
 
+/// What is written in the field that looks through a conversation.
+pub(super) const FIND: Style = Style::Message;
+
 #[cfg(test)]
 mod tests;
 
@@ -212,15 +215,15 @@ impl Canvas<'_> {
         let c = &self.theme.chrome;
         let scale = self.p.scale;
         let px = |n: f64| (n * scale).round() as i32;
+        // An answer tells by itself that there is one.
         let (status, color) = match turn.state {
-            State::Running => ("Working", 1),
-            State::Answered => ("Answered", 3),
+            State::Running => ("Working…", 1),
+            State::Answered | State::Clarified => ("", 0),
             State::Failed => ("Failed", 4),
             State::Cancelled => ("Stopped", 0),
             State::Queued => ("Queued", 1),
-            State::NeedsInput => ("Needs a reply", 2),
+            State::NeedsInput => ("Waits for your answer", 2),
             State::Paused => ("Paused", 2),
-            State::Clarified => ("Clarified", 0),
             State::Stopping => ("Stopping…", 2),
         };
         let mut end = r.x + r.width;
@@ -284,11 +287,10 @@ impl Canvas<'_> {
         let w = (px(multiline::width(name) * 1.2) + px(6.)).min((end - x).max(0) / 2);
         self.p
             .text(Rect { x, width: w, ..r }, name, Style::Title, Align::Start, c.label);
-        let mode = if q.task { "Edits allowed" } else { "Ask" };
-        let label = if end - x - w > px(210.) {
-            format!("{status}  ·  {mode}")
-        } else {
-            status.into()
+        let label = match (status, q.task && end - x - w > px(210.)) {
+            ("", true) => "Edits allowed".into(),
+            (_, true) => format!("{status}  ·  Edits allowed"),
+            (_, false) => status.into(),
         };
         self.p.text(
             Rect {
@@ -626,7 +628,10 @@ impl Thread {
             }
             if let Some(search) = &self.search {
                 let mut r = rect(x, area.y + px(6.), w, px(31.));
-                canvas.p.fill(r, 7., tint(c.window, 255));
+                canvas.p.fill(r, 8., tint(c.window, 255));
+                let glass = Rect { width: px(32.), ..r };
+                canvas.p.sized(glass, Icon::Search, 14., c.secondary);
+                r = Rect { x: r.x + glass.width, width: r.width - glass.width, ..r };
                 for (a, title) in [(Action::CloseSearch, "×"), (Action::Next, "↓"), (Action::Back, "↑")] {
                     r.width -= px(29.);
                     canvas.button(
@@ -659,7 +664,7 @@ impl Thread {
                     c.secondary,
                 );
                 scene.query = Some(r);
-                scene.cursor = search.paint(&mut canvas.p, theme, r, focused, "Find in chat");
+                scene.cursor = search.paint_in(FIND, &mut canvas.p, theme, r, focused, "Find in this conversation");
             }
             canvas.composer(composer, focused, &mut scene);
         }

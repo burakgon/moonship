@@ -2271,11 +2271,9 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         let paused = layout.consultations.paused(id).count();
         let queued = layout.consultations.pending_for(id).filter(|t| t.state == crate::consult::State::Queued).count();
         if paused > 0 {
-            let state = message.split(" · Turn ").next().unwrap_or_default();
-            message = format!("{state} · {paused} paused");
+            message += &format!(" · {paused} paused");
         } else if queued > 0 && record.status == vt::Status::Working {
-            let activity = message.split(" · ").next().unwrap_or_default();
-            message = format!("{activity} · Working · {queued} queued");
+            message += &format!(" · {queued} queued");
         }
     }
     Some(wire::Agent {

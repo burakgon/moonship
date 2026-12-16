@@ -388,8 +388,10 @@ impl Bar {
         // a press goes there. Of two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        // Those a Helper opened are among its opener's already.
         let helpers = open
             .iter()
+            .filter(|&&id| self.parent(id).is_none_or(|parent| !open.contains(&parent)))
             .flat_map(|&id| self.helpers_of(id))
             .filter(|&id| self.helper_shows(id))
             .map(|id| {
@@ -1119,6 +1121,14 @@ mod tests {
         assert!(helpers(&bar).is_empty());
         bar.look_at(2);
         assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+        // One that a Helper asks is listed once, though both are in the
+        // workspace.
+        layout.add_helper(3, 2);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.projects.workspaces[0].terminals = vec![1, 2, 3];
+        bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
+        agent(&mut bar, 3, "working", "Running the tests");
+        assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
     }
 
     #[test]

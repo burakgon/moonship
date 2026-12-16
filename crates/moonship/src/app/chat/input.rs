@@ -90,7 +90,7 @@ impl Chats {
                     && rect.contains(m.x, m.y)
                     && m.kind == MouseKind::Down
                 {
-                    search.locate(m.x, rect, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                    search.locate_in(scene::FIND, m.x, rect, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
                 } else if t.send.is_none()
                     && t.confirm.is_none()
                     && let Some(rect) = g.field
