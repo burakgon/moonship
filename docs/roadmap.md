@@ -8,6 +8,9 @@ order can change. Tell us in an
 
 ## Next
 
+- A chat with Claude Code and Codex, drawn by Moonship, on the desktop and on
+  phones. A tab is either the chat or the agent’s own terminal, and one goes on
+  as the other.
 - Choose the model and how hard it thinks when you start an agent.
 - A command of the project that runs when a workspace is made, such as
   installing its packages.
