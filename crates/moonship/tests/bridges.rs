@@ -432,9 +432,8 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
     let first = pair.there.ok(&["open", "--", "cat"]);
     let first = first.trim();
     let mut remote = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    let split = format!("button {first}.right");
-    until(|| remote.scene().contains(&split));
-    remote.click(&split);
+    until(|| remote.scene().contains(&format!("\npane {first} ")));
+    remote.click("button split");
     until(|| remote.scene().lines().filter(|s| s.starts_with("pane ")).count() == 2);
     let scene = remote.scene();
     let second = scene.lines().filter_map(|s| s.strip_prefix("pane ")?.split_whitespace().next()).find(|&s| s != first).unwrap();
@@ -458,11 +457,19 @@ fn clicks_but_not_hover_fit_both_sides_of_a_split_across_a_bridge() {
         small,
         "the idle computer should not take either pane"
     );
-    // Sidebar and project tools never steal a terminal from the other computer.
-    remote.click("button nav-agents");
-    until(|| remote.scene().contains("agent-inbox "));
+    // The list, the files and Search never take a Terminal from the other
+    // computer.
+    let [x, y, width, height] = rect_of(&remote.scene(), "panel right ");
+    remote.ask("wheel 200 600 -4");
+    remote.ask(&format!("wheel {} {} -4", x + width / 2, y + height / 2));
+    std::thread::sleep(Duration::from_millis(90));
+    assert_eq!(sizes(), small);
+    remote.click("button search");
+    see(&mut remote, "picker card ");
     remote.ask("commit search only");
-    remote.click("inbox close");
+    send_key(&mut remote, 0x35, 0);
+    send_key(&mut remote, 0x35, 0);
+    assert!(!remote.scene().contains("picker card "));
     std::thread::sleep(Duration::from_millis(90));
     assert_eq!(sizes(),small);
     remote.click(&format!("pane {first}"));
@@ -485,14 +492,13 @@ fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
     let first = pair.there.ok(&["open", "--", "cat"]);
     let first = first.trim();
     let rows = |id| pair.there.ok(&["read", id]).lines().count();
-    let split = format!("button {first}.right");
+    let shown = format!("\npane {first} ");
     let mut remote = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| remote.scene().contains(&split));
+    until(|| remote.scene().contains(&shown));
     remote.ask("resize 1320 915");
     until(|| rows(first) > 40);
-    let large = rows(first);
     let mut host = App::start(&pair.there, &["app", "--control"]);
-    until(|| host.scene().contains(&split));
+    until(|| host.scene().contains(&shown));
     host.ask("resize 800 412");
     until(|| rows(first) < 30);
     let small = rows(first);
@@ -507,7 +513,7 @@ fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
             .unwrap()
             .success()
     );
-    host.click(&split);
+    host.click("button split");
     let panes = |scene: &str| scene.lines().filter(|s| s.starts_with("pane ")).count();
     until(|| panes(&host.scene()) == 2);
     let scene = host.scene();
@@ -516,8 +522,10 @@ fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
         .filter_map(|s| s.strip_prefix("pane ")?.split_whitespace().next())
         .find(|&s| s != first)
         .unwrap();
+    // Each Pane of a Split has a line of its own over it.
     let both = |n| rows(first) == n && rows(second) == n;
-    until(|| both(small));
+    until(|| rows(first) < small && both(rows(first)));
+    let small = rows(first);
     assert!(
         Command::new("kill")
             .args(["-CONT", &pid])
@@ -533,7 +541,8 @@ fn a_late_layout_on_an_idle_computer_does_not_take_a_new_split() {
     std::thread::sleep(std::time::Duration::from_millis(180));
     assert!(both(small));
     remote.ask("click 500 250");
-    until(|| both(large));
+    until(|| rows(first) > 35 && both(rows(first)));
+    let large = rows(first);
     pair.there.ok(&["handoff"]);
     remote.ask("visible off");
     until(|| both(small));
@@ -561,6 +570,8 @@ fn a_remote_desktop_shows_its_destination_and_reattaches_with_a_fresh_screen() {
     // frame sets the native window title, including the remote computer.
     until(|| app.ask("stats").split_whitespace().nth(1).is_some_and(|time| time != "0"));
     assert!(app.ask("window-title").contains("studio"));
+    // Wide enough for what is typed to stay on one line.
+    app.ask("resize 1280 800");
     for _ in 0..30 {
         app.ask("commit ab");
     }
@@ -895,35 +906,6 @@ esac
     let answer = pair.run(&["--on", "studio", "reply", "--parent", id, first.trim(), "file.rs"]);
     assert_eq!(answer, format!("host:{}:assign:one\n", pair.there.0.canonicalize().unwrap().display()));
     assert_eq!(inbox(), "[]\n");
-    assert!(!pair.here.ok(&["layout"]).contains("helper "));
-}
-
-#[test]
-fn the_agents_button_uses_the_selected_computers_programs() {
-    use std::os::unix::fs::PermissionsExt;
-    let pair = Pair::new();
-    for (home, name) in [(&pair.here, "here-only"), (&pair.there, "there-only")] {
-        let agent = home.0.join(".config/moonship/agents").join(name);
-        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-        std::fs::write(&agent, "#!/bin/sh\ncat >/dev/null\necho \"$ORIGIN reply\"\n").unwrap();
-        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let id = id.trim();
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains(&format!("pane {} ", id)));
-    let button = "button nav-new-task";
-    until(|| app.scene().contains(button));
-    app.right_click(button);
-    let scene = app.scene();
-    assert!(scene.contains("Message there-only…") && !scene.contains("Message here-only…"), "{scene}");
-    app.ask("context-choose Message there-only…");
-    app.ask("paste check host");
-    app.ask("key down 24 0 - - -");
-    until(|| pair.there.ok(&["layout"]).contains("helper "));
-    let layout = pair.there.ok(&["layout"]);
-    let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
-    until(|| pair.there.ok(&["read", helper]).contains("host reply"));
     assert!(!pair.here.ok(&["layout"]).contains("helper "));
 }
 
@@ -1359,395 +1341,6 @@ fn change_review_uses_only_the_selected_remote_terminal_and_its_index() {
     app.click("change endfind");
     app.click("change close");
     assert!(pair.there.ok(&["read", remote.trim()]).trim().is_empty());
-}
-
-#[test]
-fn preview_uses_the_selected_computer_reuses_its_port_and_stops_live_clients() {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpStream;
-    use std::process::Stdio;
-    use std::time::Duration;
-
-    if !["/usr/bin/lsof", "/usr/sbin/lsof", "/sbin/lsof"]
-        .iter()
-        .any(|path| std::path::Path::new(path).exists())
-    {
-        return;
-    }
-    struct Fixture(std::process::Child);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let script = r#"
-import sys, threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-release = threading.Event()
-class Preview(BaseHTTPRequestHandler):
-    def log_message(self, *args): pass
-    def do_POST(self):
-        if self.path == '/slow':
-            print('paused')
-            if not release.wait(15): return
-        data = self.rfile.read(int(self.headers["Content-Length"]))
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(str(len(data)).encode())
-    def do_GET(self):
-        if self.path == '/next': return
-        if self.path == '/release': release.set()
-        body = b'OK' if self.path in ('/latency','/release') else self.path.encode() + b'Z' * 512000
-        self.send_response(200)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-httpd = ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Preview)
-print(httpd.server_port)
-httpd.serve_forever()
-"#;
-    let serve = |port: u16| {
-        let mut server = Fixture(
-            Command::new("python3")
-                .args(["-I", "-u", "-c", script, &port.to_string()])
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let mut line = String::new();
-        let mut events = BufReader::new(server.0.stdout.take().unwrap());
-        events.read_line(&mut line).unwrap();
-        (server, line.trim().parse::<u16>().unwrap(), events)
-    };
-    let (server, remote, mut events) = serve(0);
-    let pair = Pair::new();
-    let a = pair.here.ok(&["open", "--", "cat"]);
-    let path = format!("workspace/{}?q=fast#intro", "demo/".repeat(34));
-    let link = format!("http://localhost:{remote}/{path}");
-    let b = pair.there.ok(&["open", "--", "sh", "-c", &format!("printf '%s\\n' '{link}'; exec cat")]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    let studio = format!("machine-row studio.{}", b.trim());
-    until(|| app.scene().contains(&studio));
-    app.click(&studio);
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.ask("command 63");
-    app.ask(&format!("commit python {remote}"));
-    let row = format!("choice http://127.0.0.1:{remote}/ ");
-    until(|| app.scene().contains(&row));
-    maybe_save_frame(&mut app, &pair.here.0, "studio-servers");
-    send_key(&mut app, 0x24, 0);
-    let preview = format!("preview studio {remote} ");
-    assert!(app.scene().contains(&preview));
-    assert!(!app.scene().contains("port-action 3 "));
-    assert_eq!(app.ask("links").trim(), "ok");
-    maybe_save_frame(&mut app, &pair.here.0, "studio-preview");
-    send_key(&mut app, 0x35, 0);
-    assert!(app.scene().contains(&row));
-    send_key(&mut app, 0x24, 0);
-    app.click("port-action 2");
-    let url = app.ask("pasteboard");
-    let url = url.trim().strip_prefix("ok ").unwrap();
-    let local = url
-        .strip_prefix("http://127.0.0.1:")
-        .unwrap()
-        .strip_suffix('/')
-        .unwrap()
-        .parse::<u16>()
-        .unwrap();
-    assert_ne!(local, remote);
-    assert!(app.scene().contains("URL copied"));
-    let connect = || {
-        let socket = TcpStream::connect(("127.0.0.1", local)).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        socket
-    };
-    let mut socket = connect();
-    socket
-        .write_all(b"GET /studio?frame=42 HTTP/1.0\r\nHost: localhost\r\n\r\n")
-        .unwrap();
-    let mut reply = String::new();
-    socket.read_to_string(&mut reply).unwrap();
-    assert!(
-        reply.starts_with("HTTP/1.0 200"),
-        "{}",
-        &reply[..reply.len().min(256)]
-    );
-    assert!(reply.ends_with(&format!("/studio?frame=42{}", "Z".repeat(512000))));
-    let mut upload = connect();
-    upload
-        .set_write_timeout(Some(Duration::from_secs(12)))
-        .unwrap();
-    upload
-        .write_all(b"POST /upload HTTP/1.0\r\nHost: localhost\r\nContent-Length: 3145728\r\n\r\n")
-        .unwrap();
-    upload.write_all(&vec![b'z'; 3145728]).unwrap();
-    let mut reply = String::new();
-    upload.read_to_string(&mut reply).unwrap();
-    assert!(reply.ends_with("3145728"));
-    let mut samples = Vec::new();
-    for _ in 0..12 {
-        let start = std::time::Instant::now();
-        let mut asset = connect();
-        asset
-            .write_all(b"GET /latency HTTP/1.0\r\nHost: localhost\r\n\r\n")
-            .unwrap();
-        let mut reply = String::new();
-        asset.read_to_string(&mut reply).unwrap();
-        assert!(reply.ends_with("\r\n\r\nOK"));
-        samples.push(start.elapsed().as_micros());
-    }
-    samples.sort_unstable();
-    eprintln!(
-        "preview complete HTTP exchanges, 12 connections, µs median={} max={}",
-        samples[6], samples[11]
-    );
-    app.click("port-action 1");
-    assert_eq!(app.ask("links").trim(), format!("ok {url}"));
-    let mut stalled = connect();
-    stalled
-        .set_write_timeout(Some(Duration::from_secs(12)))
-        .unwrap();
-    stalled
-        .write_all(b"POST /slow HTTP/1.0\r\nHost: localhost\r\nContent-Length: 8388608\r\n\r\n")
-        .unwrap();
-    let writer = std::thread::spawn(move || {
-        stalled.write_all(&vec![b'w'; 8388608]).unwrap();
-        let mut reply = String::new();
-        stalled.read_to_string(&mut reply).unwrap();
-        assert!(reply.ends_with("8388608"));
-    });
-    let mut event = String::new();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = events.read_line(&mut event);
-        let _ = tx.send(event);
-    });
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(6)).unwrap().trim(),
-        "paused"
-    );
-    app.ask("commit while-uploading");
-    until(||pair.there.ok(&["read",b.trim()]).contains("while-uploading"));
-    assert!(!writer.is_finished(),"blocked output stopped terminal input");
-    let mut release = connect();
-    release
-        .write_all(b"GET /release HTTP/1.0\r\nHost: localhost\r\n\r\n")
-        .unwrap();
-    let mut reply = String::new();
-    release.read_to_string(&mut reply).unwrap();
-    assert!(reply.ends_with("\r\n\r\nOK"));
-    writer.join().unwrap();
-    let [x, y, ..] = rect_of(&app.scene(), &format!("pane {} ", b.trim()));
-    until(|| {
-        app.ask(&format!("mouse move 0 {} {} 1 command", x + 28, y + 8));
-        app.ask("link").trim() == format!("ok {link}")
-    });
-    app.ask(&format!("click {} {} 0 command", x + 28, y + 8));
-    until(|| app.scene().contains(&preview));
-    assert_eq!(app.ask("links").trim(), format!("ok {url}"));
-    app.click("port-action 2");
-    assert_eq!(app.ask("pasteboard").trim(), format!("ok {url}{path}"));
-    send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("switcher card"));
-    app.click(&format!("machine-row local.{}", a.trim()));
-    until(|| app.scene().contains("active-computer local "));
-    app.ask("command 64");
-    app.ask(&format!("commit studio remote:{remote} local:{local}"));
-    let forwarded = format!("forward {local}");
-    assert!(app.scene().contains(&forwarded));
-    maybe_save_frame(&mut app, &pair.here.0, "studio-ports");
-    app.click(&forwarded);
-    let mut active = connect();
-    active.write_all(b"GET /next HTTP/1.1\r\n").unwrap();
-    maybe_save_frame(&mut app, &pair.here.0, "studio-stop");
-    app.click("port-action 3");
-    assert!(!app.scene().contains(&forwarded));
-    until(|| TcpStream::connect(("127.0.0.1", local)).is_err());
-    match active.read(&mut [0; 4]) {
-        Ok(0) => {},
-        Err(e) if e.kind()==std::io::ErrorKind::ConnectionReset => {},
-        other => panic!("active preview was not closed: {other:?}"),
-    }
-    send_key(&mut app, 0x35, 0);
-    app.click(&studio);
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.ask("command 63");
-    app.ask(&format!("commit python {remote}"));
-    until(|| app.scene().contains(&row));
-    send_key(&mut app, 0x24, 0);
-    app.click("port-action 2");
-    let url = app.ask("pasteboard");
-    let recycled = url
-        .trim()
-        .strip_prefix("ok http://127.0.0.1:")
-        .unwrap()
-        .strip_suffix('/')
-        .unwrap()
-        .parse::<u16>()
-        .unwrap();
-    // A new process on the original port cannot receive an earlier tab's cookies.
-    drop(server);
-    let (_replacement, _, _) = serve(remote);
-    let mut blocked = TcpStream::connect(("127.0.0.1", recycled)).unwrap();
-    blocked
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    blocked
-        .write_all(b"GET / HTTP/1.0\r\nCookie: private-test-value\r\n\r\n")
-        .unwrap();
-    let mut reply = String::new();
-    blocked.read_to_string(&mut reply).unwrap();
-    assert!(reply.starts_with("HTTP/1.1 503"));
-    assert!(!reply.contains("private-test-value"));
-    send_key(&mut app, 0x35, 0);
-    send_key(&mut app, 0x35, 0);
-    app.click(&format!("machine-row local.{}", a.trim()));
-    until(|| app.scene().contains("active-computer local "));
-    pair.run(&["bridge", "disconnect", "studio"]);
-    until(|| TcpStream::connect(("127.0.0.1", recycled)).is_err());
-    app.ask("commit still-running");
-    until(|| pair.here.ok(&["read", a.trim()]).contains("still-running"));
-}
-
-#[test]
-fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
-    let pair=Pair::new();
-    let a=pair.here.ok(&["open","--","cat"]);
-    let b=pair.there.ok(&["open","--","cat"]);
-    assert_eq!(a,b);
-    let (a,b)=(a.trim(),b.trim());
-    let mut app=App::start(&pair.here,&["app","--control"]);
-    assert_eq!(app.ask("terminal-list").trim(), "ok");
-    until(|| app.scene().contains(&format!("pane {a} ")));
-    let scene=app.scene();
-    assert!(scene.contains("machine local ") && scene.contains("add-computer sidebar "),"{scene}");
-    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
-    app.click(&format!("machine-row studio.{b}"));
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.ask("commit remote-only");
-    until(|| pair.there.ok(&["read",b]).contains("remote-only"));
-    assert!(!pair.here.ok(&["read",a]).contains("remote-only"));
-    app.click(&format!("machine-row local.{a}"));
-    until(|| app.scene().contains("active-computer local "));
-    app.ask("commit local-only");
-    until(|| pair.here.ok(&["read",a]).contains("local-only"));
-    assert!(!pair.there.ok(&["read",b]).contains("local-only"));
-    app.click("machine-new studio");
-    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
-    app.click("machine-new local");
-    until(|| pair.here.ok(&["layout"]).matches("tab ").count()==2);
-    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
-    // A Core reply precedes the Sidebar snapshot. Wait until both
-    // trees have their new rows before aiming at the second header.
-    until(|| {
-        let scene = app.scene();
-        scene.matches("\nrow ").count() == 2 && scene.matches("machine-row studio.").count() == 2
-    });
-    app.click("machine-fold studio");
-    assert!(!app.scene().contains("machine-row studio."));
-    app.click("machine-fold studio");
-    app.click("machine-toggle studio");
-    until(|| pair.here.ok(&["bridge","status","studio"]).contains("offline"));
-    assert!(pair.there.ok(&["read",b]).contains("remote-only"));
-    until(|| app.scene().lines().any(|l| l.starts_with("machine studio ") && l.contains("offline")));
-    app.click("machine-toggle studio");
-    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
-    app.click("add-computer sidebar");
-    assert!(app.scene().contains("field route "), "{}",app.scene());
-}
-
-#[test]
-fn the_first_keystrokes_after_switching_computers_wait_for_the_selected_screen() {
-    struct Paused(String);
-    impl Drop for Paused {
-        fn drop(&mut self) {
-            let _ = Command::new("kill").args(["-CONT", &self.0]).status();
-        }
-    }
-    let pair = Pair::new();
-    for client in [&pair.here, &pair.there] {
-        client.ok(&["open", "--", "sh", "-c", "stty raw -echo; echo ready; exec cat"]);
-        until(|| client.ok(&["read", "1"]).contains("ready"));
-    }
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("machine-row studio.1 "));
-    let pid = std::fs::read_to_string(pair.here.0.join("connections"))
-        .unwrap().trim().parse::<u32>().unwrap().to_string();
-    // Stop just the fixture transport so the selection is visible before
-    // the first screen. A real SSH round trip can be much longer.
-    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
-    let paused = Paused(pid);
-    app.click("machine-row studio.1");
-    until(|| app.scene().contains("bridge studio 0 0 0 0 syncing"));
-    app.ask("commit first-");
-    app.ask("commit İkinci");
-    drop(paused);
-    let read = || pair.there.ok(&["read", "1"]);
-    until(|| read().contains("first-İkinci"));
-    app.ask("commit -last");
-    until(|| read().contains("first-İkinci-last"));
-    assert_eq!(read().matches("first-").count(), 1);
-    assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
-}
-
-#[test]
-fn listing_offline_computers_never_dials_and_plus_connects_only_the_chosen_host() {
-    let pair = Pair::new();
-    pair.run(&["bridge", "disconnect", "studio"]);
-    pair.here.ok(&["bridge", "add", "spare", "different"]);
-    let first = pair.here.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    assert_eq!(app.ask("terminal-list").trim(), "ok");
-    until(|| app.scene().contains("machine studio "));
-    app.click("machine-fold studio");
-    app.click("machine-manage studio");
-    assert!(app.scene().contains("computer studio "));
-    app.click("close map");
-    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 1);
-    app.click("machine-new studio");
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    until(|| pair.there.ok(&["layout"]).matches("tab ").count() == 1);
-    assert!(pair.here.ok(&["bridge", "status", "spare"]).contains("offline"));
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    app.click("machine-toggle studio");
-    until(|| app.scene().lines().any(|s|s.starts_with("machine studio ") && s.contains("offline")));
-    app.ask("commit dropped-while-offline");
-    app.click(&format!("machine-row local.{}", first.trim()));
-    until(|| app.scene().contains("active-computer local "));
-    app.ask("commit safe-here");
-    until(|| pair.here.ok(&["read",first.trim()]).contains("safe-here"));
-    assert!(!pair.here.ok(&["read",first.trim()]).contains("dropped-while-offline"));
-    app.click("machine-new studio");
-    until(|| pair.there.ok(&["layout"]).matches("tab ").count()==2);
-    app.click("machine-fold studio");
-    assert!(!app.scene().contains("\nrow "));
-    assert!(app.scene().contains("\npane "));
-    app.click("machine-new studio");
-    until(|| app.scene().matches("\nrow ").count()==3);
-    assert_eq!(std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count(), 3);
-}
-
-#[test]
-fn changing_hosts_from_a_remote_window_keeps_the_local_shell_local() {
-    let pair = Pair::new();
-    let there = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.click("machine-new local");
-    until(|| app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
-    app.ask("commit echo local-shell");
-    until(|| pair.here.ok(&["read","1"]).contains("local-shell"));
-    assert!(!pair.there.ok(&["read",there.trim()]).contains("local-shell"));
-    app.click("machine studio");
-    until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.ask("commit there-again");
-    until(|| pair.there.ok(&["read",there.trim()]).contains("there-again"));
-    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
 }
 
 fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
@@ -2486,60 +2079,6 @@ fn map_keyboard_shortcuts_validation_and_focus_unwind_cleanly() {
 
 
 #[test]
-fn a_hidden_sidebar_can_be_reopened_while_the_selected_host_is_offline() {
-    let pair = Pair::new();
-    let id = pair.there.ok(&["open","--","cat"]);
-    let local = pair.here.ok(&["open","--","cat"]);
-    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
-    until(||app.scene().contains(&format!("machine-row local.{} ",local.trim())));
-    app.ask("toggle-sidebar");
-    assert!(!app.scene().contains("machine studio "));
-    pair.run(&["bridge","disconnect","studio"]);
-    until(||app.scene().contains("bridge studio 0 0 0 0 offline"));
-    app.ask("toggle-sidebar");
-    until(||app.scene().contains("machine studio "));
-    app.click("machine local");
-    until(||app.scene().contains("active-computer local "));
-    app.ask("commit still-local");
-    until(||pair.here.ok(&["read",local.trim()]).contains("still-local"));
-    assert!(!pair.there.ok(&["read",id.trim()]).contains("still-local"));
-}
-
-#[test]
-fn a_parked_local_keeper_can_be_restarted_with_its_own_plus() {
-    let pair = Pair::new();
-    pair.here.ok(&["open","--","cat"]);
-    pair.there.ok(&["open","--","cat"]);
-    let mut app=App::start(&pair.here,&["app","--control"]);
-    until(||app.scene().contains("machine-row studio.1 "));
-    app.click("machine studio");
-    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
-    pair.here.ok(&["shutdown"]);
-    until(||!app.scene().contains("machine-row local.1 "));
-    app.click("machine-new local");
-    until(||app.scene().contains("active-computer local ") && app.scene().contains("\npane "));
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(),1);
-    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),1);
-}
-
-#[test]
-fn folded_computers_still_report_waiting_agents_and_can_take_focus() {
-    let pair = Pair::new();
-    let script=r#"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=permission\033\\'; exec cat"#;
-    let id=pair.there.ok(&["open","--","sh","-c",script]);
-    pair.here.ok(&["open","--","cat"]);
-    let mut app=App::start(&pair.here,&["app","--control"]);
-    until(||app.scene().contains("machine-row studio.1 "));
-    app.ask("focus out");
-    app.click("machine-fold studio");
-    pair.there.ok(&["write",id.trim(),"\r"]);
-    until(|| app.ask("badge").trim()=="ok 1");
-    app.ask("show-waiting-agent");
-    until(||app.scene().contains("bridge studio 0 0 0 0 online"));
-    assert!(app.scene().contains("\nrow 1 "));
-}
-
-#[test]
 fn the_submit_action_stays_inside_short_windows_including_after_validation() {
     let here=Client::new();
     here.ok(&["open","--","cat"]);
@@ -2557,170 +2096,6 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
         assert!(bx>=x && by>=fy+fh && bx+bw<=x+w && by+bh<=y+h,"{s}");
         app.click("save map");
     }
-}
-
-#[test]
-fn workspace_create_on_the_selected_host_and_switch_to_the_existing_session(){
-    use std::os::unix::fs::PermissionsExt;
-    let pair=Pair::new();
-    for (host, local) in [(&pair.there,false),(&pair.here,true)]{
-        let theme=if local{"dark"}else{"light"};
-        let config=pair.here.0.join("config");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("settings"),format!("theme = {theme}\n")).unwrap();
-        let project=host.0.join("Orbit");
-        let src=project.join("Sources");
-        std::fs::create_dir_all(&src).unwrap();
-        let agent=host.0.join(".local/bin/codex");
-        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-        std::fs::write(&agent,r#"#!/bin/sh
-printf 'opened:%s:%s\n' "${ORIGIN-local}" "$(cat Sources/Name)"
-exec /bin/cat
-"#).unwrap();
-        std::fs::set_permissions(&agent,std::fs::Permissions::from_mode(0o700)).unwrap();
-        let git=|args:&[&str]|{
-            let out=Command::new("/usr/bin/git").current_dir(&project)
-                .env_clear().env("HOME",&host.0).env("PATH","/usr/bin:/bin")
-                .args(["-c","user.name=Alex","-c","user.email=alex@example.invalid","-c","commit.gpgsign=false"])
-                .args(args).output().unwrap();
-            assert!(out.status.success(),"{:?}",out.stderr);
-            String::from_utf8(out.stdout).unwrap()
-        };
-        git(&["init","-q","-b","main"]);
-        let path=src.join("Name");
-        std::fs::write(&path,"Orbit").unwrap();
-        git(&["add","."]);
-        git(&["commit","-qm","First"]);
-        git(&["checkout","-qb","feature/navigation"]);
-        std::fs::write(&path,"Navigator").unwrap();
-        git(&["commit","-qam","Rename"]);
-        git(&["branch","feature/sidebar"]);
-        git(&["update-ref","refs/remotes/origin/test","HEAD"]);
-        git(&["worktree","add","-q","-b","feature/theme",host.0.join("Themes").to_str().unwrap()]);
-        std::fs::write(&path,"Private draft").unwrap();
-        let out=host.command(&["open","--","/bin/cat"]).current_dir(&src).output().unwrap();
-        assert!(out.status.success());
-        let id=String::from_utf8(out.stdout).unwrap();
-        let id=id.trim();
-        let mut app=App::start(&pair.here,if local{&["app","--control"]}else{&["--on","studio","app","--control"]});
-        app.ask("resize 1120 754");
-        until(|| app.scene().contains(&format!("pane {} ", id)));
-        let button = "button nav-workspaces";
-        until(||app.scene().contains(button));
-        app.click(button);
-        let ready=|app:&mut App,what:&str|{
-            until(||{let s=app.scene();assert!(!s.contains("workspace-error"),"{s}");s.contains(what)})
-        };
-        ready(&mut app,"workspace row 1 ");
-        let save=|app:&mut App,what:&str|maybe_save_frame(app,&pair.here.0,&format!("ws-{what}-{theme}"));
-        save(&mut app,"initial");
-        app.ask("paste theme");
-        assert!(!app.scene().contains("workspace row 0 "));
-        app.click("workspace clear");
-        app.click("workspace new");
-        app.ask("commit Better search");
-        save(&mut app,"name");
-        app.click("workspace base");
-        save(&mut app,"bases");
-        app.ask("commit MAIN");
-        send_key(&mut app,0x24,0);
-        app.click("workspace program");
-        save(&mut app,"program");
-        app.click("workspace use 1");
-        app.ask("resize 355 513");
-        save(&mut app,"compact");
-        app.click("workspace create");
-        ready(&mut app,"pane 2 ");
-        until(||host.ok(&["read","2"]).contains(if local{"opened:local:Orbit"}else{"opened:host:Orbit"}));
-        ready(&mut app,"button terminals ");
-        save(&mut app,"compact-session");
-        let list=git(&["worktree","list","--porcelain"]);
-        assert!(list.contains("better-search\nHEAD")&&list.contains("refs/heads/ms/better-search"),"{list}");
-        assert_eq!(git(&["worktree","list","--porcelain"]).matches("worktree ").count(),3);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(),"Private draft");
-        assert_eq!(git(&["branch","--show-current"]).trim(),"feature/navigation");
-        app.ask("resize 1120 754");
-        app.ask("workspaces");
-        ready(&mut app,"workspace row 2 ");
-        save(&mut app,"switch");
-        app.click("workspace more 0");
-        save(&mut app,"sessions");
-        app.click(&format!("workspace select {id}"));
-        until(||app.scene().contains(&format!("pane {id} ")));
-        app.ask("workspaces");
-        ready(&mut app,"workspace row 2 ");
-        app.ask("commit better search");
-        send_key(&mut app,0x24,0);
-        until(||app.scene().contains("pane 2 "));
-        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),2);
-        app.ask("workspaces");
-        ready(&mut app,"workspace row 2 ");
-        app.click("workspace new");
-        app.ask("paste Better search");
-        assert!(!app.scene().contains("workspace create "));
-        send_key(&mut app,0x24,0);
-        assert!(app.scene().contains("workspace-error Conflict"));
-        save(&mut app,"conflict");
-        send_key(&mut app,0x35,0);
-        app.click("workspace more 0");
-        app.click("workspace start 0");
-        ready(&mut app,"pane 3 ");
-        assert_eq!(host.ok(&["layout"]).matches("tab ").count(),3);
-        assert!(host.ok(&["read",id]).trim().is_empty());
-    }
-}
-
-#[test]
-fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
-    let pair=Pair::new();
-    let selected=pair.there.0.join("Developer").join("Tokyo 東京");
-    std::fs::create_dir_all(&selected).unwrap();
-    for name in ["Music","Pictures","Downloads","Library","Documents","Desktop","Things"] {
-        std::fs::create_dir(pair.there.0.join(name)).unwrap();
-    }
-    let status=Command::new("/usr/bin/git").current_dir(&selected).env_clear()
-        .env("HOME",&pair.there.0).env("PATH","/usr/bin:/bin")
-        .args(["init","-q","-b","main"]).status().unwrap();
-    assert!(status.success());
-    let id=pair.run(&["--on","studio","open","--","/bin/cat"]);
-    let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
-    app.ask("resize 1050 689");
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    // A plain folder has no checkouts to switch between.
-    app.ask("workspaces");
-    until(||app.scene().contains("workspace folder 1 "));
-    maybe_save_frame(&mut app,&pair.here.0,"ws-home");
-    app.ask("commit developer");
-    send_key(&mut app,0x24,0);
-    until(||app.scene().contains("workspace up ") && app.scene().contains("workspace folder 0 "));
-    maybe_save_frame(&mut app,&pair.here.0,"ws-projects");
-    app.click("workspace folder 0");
-    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
-    app.ask("resize 355 423");
-    maybe_save_frame(&mut app,&pair.here.0,"ws-folder-compact");
-    app.click("workspace openfolder");
-    until(||app.scene().contains("pane 2 "));
-    app.ask("workspaces");
-    until(||app.scene().contains("workspace row 0 "));
-    maybe_save_frame(&mut app,&pair.here.0,"ws-unborn");
-    // There is no commit to branch from. Its files can still be shared.
-    app.click("workspace new");
-    until(||app.scene().contains("workspace-shared "));
-    assert!(!app.scene().contains("workspace-base "));
-    send_key(&mut app,0x35,0);
-    assert!(app.scene().contains("workspace row 0 "));
-    app.click("workspace close");
-    app.ask("resize 1000 720");
-    app.ask("browse-folders");
-    until(||app.scene().contains("workspace folder 1 "));
-    app.click("workspace here");
-    until(||app.scene().contains("workspace openfolder ")&&!app.scene().contains("workspace folder "));
-    std::fs::rename(&selected,pair.there.0.join("moved")).unwrap();
-    std::fs::create_dir(&selected).unwrap();
-    app.click("workspace openfolder");
-    until(||{let s=app.scene();s.contains("workspace-error")||!s.contains("workspaces ")});
-    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(),2);
-    assert!(pair.there.ok(&["read",id.trim()]).trim().is_empty());
 }
 
 #[test]

@@ -203,8 +203,8 @@ impl Command {
         matches!(
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | Direct | PairPhone | GoToTerminal | Commands
-                | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6 | Terminal7
-                | Terminal8 | LastTerminal
+                | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | Terminal7 | Terminal8 | LastTerminal
         )
     }
 
