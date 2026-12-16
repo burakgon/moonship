@@ -1,16 +1,17 @@
 //! A question before something happens that cannot be taken back: what it
-//! is, what goes with it, and two answers. Every question of the window
-//! looks and answers alike.
+//! is, what goes with it, and two answers; or what was done, and one. Every
+//! question of the window looks and answers alike.
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
-    multiline, picker,
+    picker,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
 };
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, modifiers};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -19,6 +20,8 @@ pub enum Tone {
     Busy,
     /// It cannot be had back.
     Lost,
+    /// It could not be done.
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,39 +43,118 @@ pub struct Question {
     words: Words,
     pub title: String,
     pub lines: Vec<(Tone, String)>,
+    /// Files or commands as they are typed, in a quiet block under the
+    /// lines; and what is said under it.
+    pub block: Vec<String>,
+    pub after: Vec<(Tone, String)>,
     /// A box to tick, and whether it is.
     pub check: Option<(String, bool)>,
     accept: String,
+    /// What the other answer says; none where there is only one.
+    cancel: Option<String>,
     /// What to do is not known yet, or is being done.
     pub waits: bool,
-    focus: Part,
+    /// The answer Return gives: none for a question that came unasked.
+    focus: Option<Part>,
     hover: Option<Part>,
     held: Option<Part>,
 }
 
+/// A line laid out: its tone, its text, its place, and whether it goes on
+/// with what the line before it says.
+type Line = (Tone, String, Rect, bool);
+
 struct Layout {
     card: Rect,
-    lines: Vec<(Tone, String, Rect)>,
+    lines: Vec<Line>,
+    block: Option<Rect>,
+    code: Vec<(String, Rect)>,
+    after: Vec<Line>,
     check: Option<Rect>,
-    cancel: Rect,
+    cancel: Option<Rect>,
     accept: Rect,
+}
+
+/// Words in lines, each with every word that fits in `room` points: a
+/// path is never cut. A word wider than the room has a line of its own.
+fn filled(text: &str, room: f64) -> Vec<Range<usize>> {
+    let (mut rows, mut start, mut end, mut at) = (Vec::new(), 0, 0, 0);
+    for word in text.split(' ') {
+        let after = at + word.len();
+        if end > start && Style::Entry.wide(&text[start..after]) > room {
+            rows.push(start..end);
+            start = at;
+        }
+        (end, at) = (after, after + 1);
+    }
+    rows.push(start..end);
+    rows
+}
+
+/// A paragraph in lines no wider than `room` points, as even as that many
+/// lines can be, so that none ends in a word alone.
+fn even(text: &str, room: f64) -> Vec<Range<usize>> {
+    let rows = filled(text, room);
+    if rows.len() < 2 {
+        return rows;
+    }
+    // Never much narrower than the card: a paragraph is not a column.
+    let (mut less, mut enough) = (room * 0.8, room);
+    while enough - less > 2. {
+        let middle = (less + enough) / 2.;
+        if filled(text, middle).len() == rows.len() { enough = middle } else { less = middle }
+    }
+    filled(text, enough)
 }
 
 impl Question {
     pub fn new(words: Words, title: String, lines: Vec<(Tone, String)>, accept: &str) -> Self {
-        let mut this = Self { words, title, lines, check: None, accept: accept.into(), waits: false, focus: Part::Accept, hover: None, held: None };
+        let mut this = Self {
+            words,
+            title,
+            lines,
+            block: Vec::new(),
+            after: Vec::new(),
+            check: None,
+            accept: accept.into(),
+            cancel: Some("Cancel".into()),
+            waits: false,
+            focus: None,
+            hover: None,
+            held: None,
+        };
         this.settle();
         this
     }
 
+    /// What was done, and one answer to put it away.
+    pub fn told(words: Words, title: String, lines: Vec<(Tone, String)>, accept: &str) -> Self {
+        let mut this = Self::new(words, title, lines, accept);
+        this.cancel = None;
+        this.settle();
+        this
+    }
+
+    /// The other answer, in the question's own words.
+    pub fn declining(mut self, cancel: &str) -> Self {
+        self.cancel = Some(cancel.into());
+        self
+    }
+
     /// Return must not lose anything by itself.
     pub fn settle(&mut self) {
-        self.focus = if self.danger() { Part::Cancel } else { Part::Accept };
+        self.focus = Some(if self.danger() && self.cancel.is_some() { Part::Cancel } else { Part::Accept });
     }
 
     /// An answer that is only typed by habit is no.
     pub fn hesitate(&mut self) {
-        self.focus = Part::Cancel;
+        self.focus = Some(Part::Cancel);
+    }
+
+    /// A question that comes by itself takes no answer typed by habit:
+    /// Return gives none until Tab leads to one.
+    pub fn unasked(&mut self) {
+        self.focus = None;
     }
 
     fn danger(&self) -> bool {
@@ -81,17 +163,29 @@ impl Question {
 
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
-        let width = px(400.).min(size.0 as i32 - 2 * px(12.)).max(0);
+        // Wider for a command that would not fit, as far as is readable.
+        let code = self.block.iter().map(|line| Style::Code.wide(line)).fold(0., f64::max);
+        let width = px((code + 60.).clamp(400., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
         let wide = width - 2 * px(20.);
         let mut high = px(20. + 24. + 8.);
-        let mut lines = Vec::new();
-        for (tone, text) in &self.lines {
-            for row in multiline::display_lines(text, f64::from(wide) / scale) {
-                lines.push((*tone, text[row].trim_end().to_owned(), high));
-                high += px(18.);
+        let said = |lines: &[(Tone, String)], high: &mut i32| {
+            let mut laid = Vec::new();
+            for (tone, text) in lines {
+                for (i, row) in even(text, f64::from(wide) / scale).into_iter().enumerate() {
+                    laid.push((*tone, text[row].trim_end().to_owned(), *high, i > 0));
+                    *high += px(18.);
+                }
+                *high += px(5.);
             }
-            high += px(5.);
-        }
+            laid
+        };
+        let lines = said(&self.lines, &mut high);
+        let block = (!self.block.is_empty()).then(|| {
+            let at = high + px(3.);
+            high = at + px(16. + 18. * self.block.len() as f64) + px(10.);
+            at
+        });
+        let after = said(&self.after, &mut high);
         let check = self.check.is_some().then_some(high + px(2.));
         if check.is_some() {
             high += px(26.);
@@ -107,25 +201,45 @@ impl Question {
         let (x, y) = (card.x + px(20.), card.y);
         let buttons = y + buttons - cut;
         let label = |text: &str| ((Style::Heading.wide(text) * scale).ceil() as i32 + px(28.)).max(px(76.));
-        let accept = label(&self.accept).min((wide - px(8.)) / 2);
-        let cancel = label("Cancel").min((wide - px(8.)) / 2);
+        let half = (wide - px(8.)) / 2;
+        let accept = label(&self.accept).min(if self.cancel.is_some() { half } else { wide });
         let accept = Rect { x: card.x + width - px(20.) - accept, y: buttons, width: accept, height: px(30.) };
+        let cancel = self.cancel.as_deref().map(|text| {
+            let width = label(text).min(half);
+            Rect { x: accept.x - px(8.) - width, width, ..accept }
+        });
+        let fits = |r: &Rect| r.y + r.height <= buttons;
+        let place = |laid: Vec<(Tone, String, i32, bool)>| -> Vec<Line> {
+            laid.into_iter().map(|(tone, text, at, more)| (tone, text, Rect { x, y: y + at, width: wide, height: px(18.) }, more)).filter(|(_, _, r, _)| fits(r)).collect()
+        };
+        let block = block.map(|at| Rect { x, y: y + at, width: wide, height: px(16. + 18. * self.block.len() as f64) });
+        let code = block
+            .iter()
+            .flat_map(|r| self.block.iter().enumerate().map(move |(i, text)| (text.clone(), Rect { x: r.x + px(10.), y: r.y + px(8. + 18. * i as f64), width: r.width - px(20.), height: px(18.) })))
+            .filter(|(_, r)| fits(r))
+            .collect();
         Layout {
             card,
-            lines: lines
-                .into_iter()
-                .map(|(tone, text, at)| (tone, text, Rect { x, y: y + at, width: wide, height: px(18.) }))
-                .filter(|(.., r)| r.y + r.height <= buttons)
-                .collect(),
+            lines: place(lines),
+            // In a low window, as much of it as there is room for.
+            block: block.map(|r| Rect { height: r.height.min(buttons - px(6.) - r.y), ..r }).filter(|r| r.height > px(18.)),
+            code,
+            after: place(after),
             check: check.map(|at| Rect { x, y: y + at - cut, width: wide, height: px(22.) }).filter(|r| r.y > y + px(30.)),
-            cancel: Rect { x: accept.x - px(8.) - cancel, width: cancel, ..accept },
+            cancel,
             accept,
         }
     }
 
     fn at(&self, layout: &Layout, x: f64, y: f64) -> Option<Part> {
         let check = layout.check.map(|r| (Part::Check, r));
-        [(Part::Cancel, layout.cancel), (Part::Accept, layout.accept)].into_iter().chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+        let cancel = layout.cancel.map(|r| (Part::Cancel, r));
+        cancel.into_iter().chain([(Part::Accept, layout.accept)]).chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+    }
+
+    /// Whether a pixel of the window is the card's.
+    pub fn inside(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> bool {
+        self.lay_out(size, scale).card.contains(x, y)
     }
 
     fn press(&mut self, part: Part) -> Option<Part> {
@@ -147,16 +261,28 @@ impl Question {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.repeat && !key.composing => {
                 self.held = None;
                 let back = key.modifiers & modifiers::SHIFT != 0;
-                let order: &[Part] = if self.check.is_some() { &[Part::Check, Part::Cancel, Part::Accept] } else { &[Part::Cancel, Part::Accept] };
-                let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
+                let mut order = vec![Part::Accept];
+                if self.cancel.is_some() {
+                    order.insert(0, Part::Cancel);
+                }
+                if self.check.is_some() {
+                    order.insert(0, Part::Check);
+                }
+                let at = self.focus.and_then(|focus| order.iter().position(|part| *part == focus));
                 match key.code {
                     0x35 => return Some(Part::Cancel),
                     0x30 | 0x7b | 0x7c => {
-                        let by = if back || key.code == 0x7b { order.len() - 1 } else { 1 };
-                        self.focus = order[(at + by) % order.len()];
+                        let next = match at {
+                            Some(at) if back || key.code == 0x7b => (at + order.len() - 1) % order.len(),
+                            Some(at) => (at + 1) % order.len(),
+                            None => 0,
+                        };
+                        self.focus = Some(order[next]);
                     }
-                    0x24 | 0x4c if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => return self.press(if self.focus == Part::Check { Part::Accept } else { self.focus }),
-                    0x31 => return self.press(self.focus),
+                    0x24 | 0x4c if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => {
+                        return self.focus.and_then(|focus| self.press(if focus == Part::Check { Part::Accept } else { focus }));
+                    }
+                    0x31 => return self.focus.and_then(|focus| self.press(focus)),
                     _ => {}
                 }
             }
@@ -192,18 +318,24 @@ impl Question {
         let mut p = Paint { marks, scale };
         let title = Rect { x: layout.card.x + p.px(20.), y: layout.card.y + p.px(18.), width: layout.card.width - p.px(40.), height: p.px(24.) };
         p.text(title, &self.title, Style::Dialog, Align::Start, c.label);
-        for (tone, text, r) in &layout.lines {
+        if let Some(block) = layout.block {
+            p.fill(block, 8., tint(c.label, 0x0c));
+        }
+        for (text, r) in &layout.code {
+            p.text(*r, text, Style::Code, Align::Start, c.secondary);
+        }
+        for (tone, text, r, _) in layout.lines.iter().chain(&layout.after) {
             let ink = match tone {
                 Tone::Plain => c.secondary,
                 Tone::Busy => theme.status_label("blocked"),
-                Tone::Lost => theme.status_label("error"),
+                Tone::Lost | Tone::Failed => theme.status_label("error"),
             };
             p.text(*r, text, Style::Entry, Align::Start, ink);
         }
         if let (Some(r), Some((label, ticked))) = (layout.check, &self.check) {
             let side = p.px(16.);
             let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
-            if self.focus == Part::Check {
+            if self.focus == Some(Part::Check) {
                 let edge = p.px(2.);
                 p.fill(Rect { x: square.x - edge, y: square.y - edge, width: side + 2 * edge, height: side + 2 * edge }, 6.5, tint(theme.accent(), 0x70));
             }
@@ -213,9 +345,10 @@ impl Question {
             }
             p.text(Rect { x: r.x + p.px(24.), width: r.width - p.px(24.), ..r }, label, Style::Entry, Align::Start, c.label);
         }
-        for (part, r, label) in [(Part::Cancel, layout.cancel, "Cancel"), (Part::Accept, layout.accept, self.accept.as_str())] {
+        let answers = layout.cancel.zip(self.cancel.as_deref()).map(|(r, label)| (Part::Cancel, r, label));
+        for (part, r, label) in answers.into_iter().chain([(Part::Accept, layout.accept, self.accept.as_str())]) {
             let over = self.hover == Some(part);
-            if self.focus == part {
+            if self.focus == Some(part) {
                 let edge = p.px(2.);
                 p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 11., tint(theme.accent(), 0xa0));
                 p.fill(r, 9., tint(c.card, 255));
@@ -232,23 +365,57 @@ impl Question {
         }
     }
 
-    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+    /// Where its card and its answers are, as the window's tests read them.
+    pub fn places(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
         let Words { card, cancel, accept } = self.words;
         let focus = match self.focus {
-            Part::Cancel => cancel,
-            Part::Accept => accept,
-            Part::Check => "check",
+            Some(Part::Cancel) => cancel,
+            Some(Part::Accept) => accept,
+            Some(Part::Check) => "check",
+            None => "none",
         };
         let name = card.split(' ').next().unwrap_or(card);
         let mut out = format!("{card} {} {focus} {}\n", layout.card, self.title);
-        for (tone, text) in &self.lines {
-            out.push_str(&format!("{name}-says {tone:?} {text}\n"));
+        if let Some(r) = layout.cancel {
+            out.push_str(&format!("{name} {cancel} {r}\n"));
         }
-        out.push_str(&format!("{name} {cancel} {}\n", layout.cancel));
         out.push_str(&format!("{name} {accept} {}{}\n", layout.accept, if self.waits { " off" } else { "" }));
         if let (Some(r), Some((_, ticked))) = (layout.check, &self.check) {
             out.push_str(&format!("{name} helpers-{} {r}\n", if *ticked { "on" } else { "off" }));
+        }
+        out
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+        let name = self.words.card.split(' ').next().unwrap_or(self.words.card);
+        let mut out = self.places(size, scale);
+        for (tone, text) in &self.lines {
+            out.push_str(&format!("{name}-says {tone:?} {text}\n"));
+        }
+        out
+    }
+
+    /// Every line it shows, from its title to its answers: what each says
+    /// first after `says`, `failed` or `note`, and after a plus where it goes
+    /// on from the line before; its block's lines after `file`.
+    pub fn read(&self, size: (usize, usize), scale: f64) -> String {
+        let layout = self.lay_out(size, scale);
+        let mut out = format!("title {}", self.title);
+        let line = |(tone, text, _, more): &Line, quiet: &str| {
+            let kind = match (more, tone) {
+                (true, _) => "+",
+                (false, Tone::Failed | Tone::Lost) => "failed",
+                (false, _) => quiet,
+            };
+            format!("\n{kind} {text}")
+        };
+        out.extend(layout.lines.iter().map(|laid| line(laid, "says")));
+        out.extend(layout.code.iter().map(|(text, _)| format!("\nfile {text}")));
+        out.extend(layout.after.iter().map(|laid| line(laid, "note")));
+        out.push_str(&format!("\nbutton {}", self.accept));
+        if let Some(cancel) = &self.cancel {
+            out.push_str(&format!("\nbutton {cancel}"));
         }
         out
     }
@@ -283,6 +450,18 @@ mod tests {
         let mut waiting = asked(&[]);
         waiting.waits = true;
         assert_eq!(waiting.input(&key(0x24), size, 1.), None);
+        // What could not be done is red, and loses nothing: Return puts it
+        // away.
+        let mut told = Question::told(WORDS, "Not done".into(), vec![(Tone::Failed, "Cannot change it".into())], "OK");
+        assert_eq!(told.input(&key(0x24), size, 1.), Some(Part::Accept));
+        // One that came by itself takes no Return, until Tab leads to an
+        // answer.
+        let mut unasked = asked(&[(Tone::Plain, "Add the hook?")]);
+        unasked.unasked();
+        assert_eq!(unasked.input(&key(0x24), size, 1.), None);
+        assert_eq!(unasked.input(&key(0x31), size, 1.), None);
+        unasked.input(&key(0x30), size, 1.);
+        assert_eq!(unasked.input(&key(0x24), size, 1.), Some(Part::Cancel));
     }
 
     #[test]
@@ -290,18 +469,38 @@ mod tests {
         let long = "Lost for good: ".to_owned() + &"a-file-that-git-ignores.txt, ".repeat(12);
         let mut question = asked(&[(Tone::Plain, "The folder goes."), (Tone::Lost, &long)]);
         question.check = Some(("Close its 2 helpers too".into(), true));
+        question.block = vec!["~/.claude/settings.json".into(); 3];
+        question.after = vec![(Tone::Plain, "To take it away later: moonship hooks remove".into())];
         for scale in [1., 1.5, 2.] {
             for (w, h) in [(230., 150.), (320., 220.), (1280., 800.)] {
                 let size = ((w * scale) as usize, (h * scale) as usize);
                 let layout = question.lay_out(size, scale);
                 let card = layout.card;
                 assert!(card.x >= 0 && card.y >= 0 && card.x + card.width <= size.0 as i32 && card.y + card.height <= size.1 as i32, "{w}x{h}");
-                for r in [layout.cancel, layout.accept] {
+                let cancel = layout.cancel.unwrap();
+                for r in [cancel, layout.accept] {
                     assert!(r.x >= card.x && r.x + r.width <= card.x + card.width && r.y + r.height <= card.y + card.height, "{w}x{h}");
                 }
-                assert!(layout.cancel.x + layout.cancel.width <= layout.accept.x);
-                assert!(layout.lines.iter().all(|(.., r)| r.y + r.height <= layout.cancel.y));
+                assert!(cancel.x + cancel.width <= layout.accept.x);
+                let above = layout.lines.iter().chain(&layout.after).map(|(_, _, r, _)| *r).chain(layout.code.iter().map(|(_, r)| *r)).chain(layout.block);
+                assert!(above.into_iter().all(|r| r.y + r.height <= cancel.y), "{w}x{h}");
             }
         }
+    }
+
+    #[test]
+    fn what_is_said_is_read_in_even_lines_and_the_block_in_its_own() {
+        let words = "Claude Code's hook also tells Moonship how to bring each conversation back after a restart of this computer.";
+        let mut question = Question::told(WORDS, "Set up".into(), vec![(Tone::Plain, words.into()), (Tone::Failed, "Cannot change ~/.codex/hooks.json".into())], "OK");
+        question.block = vec!["hook   ~/.claude/settings.json".into()];
+        question.after = vec![(Tone::Plain, "To take them away later: moonship skill remove".into())];
+        let read = question.read((1280, 800), 2.);
+        let lines: Vec<&str> = read.lines().collect();
+        assert_eq!(lines[0], "title Set up");
+        assert!(lines[1].starts_with("says Claude Code's hook") && lines[2].starts_with("+ "), "{lines:#?}");
+        let (first, second) = (lines[1].len() - 5, lines[2].len() - 2);
+        assert!(first.max(second) < 2 * first.min(second), "{lines:#?}");
+        assert_eq!(lines[3..], ["failed Cannot change ~/.codex/hooks.json", "file hook   ~/.claude/settings.json", "note To take them away later: moonship skill remove", "button OK"]);
+        assert!(!question.places((1280, 800), 2.).contains("close cancel"), "one answer");
     }
 }

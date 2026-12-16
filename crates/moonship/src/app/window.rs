@@ -27,6 +27,7 @@ mod quit;
 mod notes;
 mod typing;
 mod setting_card;
+mod hooking;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -52,7 +53,7 @@ use super::changes::{Changes, Notebooks, Outcome};
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
-use super::hook_card::{HookCard, HookControl};
+use super::hook_card::HookCard;
 use super::icons;
 use super::settings_screen::SettingsScreen;
 use super::sounds::Player;
@@ -928,12 +929,6 @@ enum Pressed {
     /// Where the window has nothing but its title bar would: a press there
     /// moves the window.
     Chrome,
-    /// The window around a card, which puts it away when let go of.
-    Backdrop,
-    /// The card that asks before a Terminal closes, at a control or not.
-    /// The card that asks about Claude Code's hook, or about setting up
-    /// the agents, at a control or not.
-    Hook(Option<HookControl>),
 }
 
 /// The escape key's code (`kVK_Escape`).
@@ -1328,7 +1323,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1741,22 +1736,6 @@ impl Viewer {
                 {
                     self.hover(view, x, y, key.modifiers);
                 }
-                // The card that asks about Claude Code's hook, or about the
-                // agents, takes every key: escape puts it away, and return
-                // presses its first button; but return does not add the hook
-                // alone, as that card comes unasked.
-                if let Some(card) = &self.hooking {
-                    let pressed = if matches!(key.code, RETURN | ENTER) { card.on_return() } else { None };
-                    if key.kind == Some(KeyKind::Down) {
-                        match pressed {
-                            Some(HookControl::Add) => self.add_hook(view),
-                            Some(_) => self.put_away_hook(view),
-                            None if key.code == ESCAPE => self.put_away_hook(view),
-                            None => {}
-                        }
-                    }
-                    return;
-                }
                 if key.kind == Some(KeyKind::Down) && self.shortcut(view, &key) {
                     return;
                 }
@@ -1790,7 +1769,6 @@ impl Viewer {
             }
             // Nothing typed or pasted goes past a card that asks, nor past
             // a field in front.
-            Event::Text(_) | Event::Paste(_) if self.hooking.is_some() => {}
             Event::Text(ref text) if self.enter(view, text, false) => {}
             Event::Paste(ref text) if self.enter(view, text, true) => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
@@ -1937,20 +1915,6 @@ impl Viewer {
                             self.move_window(view, mouse.clicks);
                         }
                     }
-                    Some(Pressed::Backdrop) => {
-                        if mouse.kind == MouseKind::Up && self.hooking.is_some() {
-                            self.put_away_hook(view);
-                        }
-                    }
-                    Some(Pressed::Hook(None)) => {}
-                    Some(Pressed::Hook(Some(control))) => {
-                        if mouse.kind == MouseKind::Up && self.hooking.as_ref().and_then(|card| card.control_at(mouse.x, mouse.y)) == Some(control) {
-                            match control {
-                                HookControl::Add => self.add_hook(view),
-                                HookControl::Decline | HookControl::Done => self.put_away_hook(view),
-                            }
-                        }
-                    }
                     Some(Pressed::BrowserDivider(slot)) => {
                         let reset = mouse.kind == MouseKind::Down && mouse.clicks > 1;
                         if reset { self.pressed = None; }
@@ -2034,8 +1998,7 @@ impl Viewer {
             }
             Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
-                if self.hooking.is_none()
-                    && let Some(bar) = &mut self.bar && bar.owns(scroll.x)
+                if let Some(bar) = &mut self.bar && bar.owns(scroll.x)
                 {
                     if bar.scroll_list(scroll.dy, scroll.precise) {
                         self.forget_pointer(view);
@@ -2078,8 +2041,7 @@ impl Viewer {
                 }
             }
             // Nothing dropped goes past the settings screen or a card either.
-            Event::Drop { .. } if self.hooking.is_some()
-                || self.renaming.is_some() => {}
+            Event::Drop { .. } if self.renaming.is_some() => {}
             // What is dropped is pasted into the Pane it was dropped on, as
             // Ghostty pastes it: a file by its path, escaped for a shell.
             Event::Drop { items, x, y } => {
@@ -2180,66 +2142,6 @@ impl Viewer {
             view.request_frame();
         }
         in_front
-    }
-
-    /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
-    /// when Claude Code is there without the hook and no other card shows:
-    /// once the Core has told the Sidebar, which only the App's own window
-    /// has. A hook seen there needs no asking ever after.
-    fn ask_about_hook(&mut self) {
-        if self.confirmation.is_some() || self.screen.is_some() || self.hooking.is_some() || claude::asked() {
-            return;
-        }
-        match claude::state() {
-            Some((claude::State::NotInstalled | claude::State::Unreadable, path)) => self.hooking = Some(HookCard::new(from_home(&path), claude::COMMAND)),
-            Some((claude::State::Installed, _)) => claude::answered("installed"),
-            _ => {}
-        }
-    }
-
-    /// Asks whether to set up the agents on this Mac, as the user asked to
-    /// from the menu: showing what `moonship skill setup` would change. With
-    /// nothing to change, the card tells so, and what is in the way.
-    fn ask_about_agents(&mut self, view: View) {
-        self.hooking = Some(match agents::carry_out(&[], true, true, false) {
-            Ok(report) if report.rows.iter().any(|row| row.changes) => {
-                let files = report.rows.iter().filter(|row| row.changes).map(|row| (row.hook, from_home(&row.path))).collect();
-                HookCard::agents(files, report.found)
-            }
-            done => set_up(done),
-        });
-        self.place();
-        view.request_frame();
-    }
-
-    /// Does what the card asks about, as the user said to. Adds Claude
-    /// Code's hook and puts the card away; or keeps it, telling why the
-    /// hook could not be added. Sets up the agents, and tells what that
-    /// did.
-    fn add_hook(&mut self, view: View) {
-        let Some(card) = &mut self.hooking else { return };
-        if card.of_agents() {
-            *card = set_up(agents::carry_out(&[], true, false, false));
-        } else {
-            claude::answered("yes");
-            match claude::change(true) {
-                Ok(()) => self.hooking = None,
-                Err(why) => card.fail(why),
-            }
-        }
-        self.place();
-        view.request_frame();
-    }
-
-    /// Puts away the card that asks about Claude Code's hook, or about the
-    /// agents: the hook answered no, unless the user said to add it.
-    fn put_away_hook(&mut self, view: View) {
-        if let Some(card) = self.hooking.take() {
-            if card.unanswered() {
-                claude::answered("no");
-            }
-            view.request_frame();
-        }
     }
 
     /// Reads the settings again, as they were saved: a line not understood
@@ -2532,12 +2434,6 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
-        if let Some(card) = &self.hooking {
-            return Some(match card.control_at(x, y) {
-                None if !card.inside(x, y) => Pressed::Backdrop,
-                control => Pressed::Hook(control),
-            });
-        }
         if self.find_bar().is_some_and(|bar| bar.inside(x, y)) {
             return Some(Pressed::Find);
         }
@@ -3007,9 +2903,6 @@ impl Viewer {
         if let Some(screen) = &mut self.screen {
             screen.problems(&self.problems);
         }
-        if let Some(card) = &mut self.hooking {
-            card.lay_out(self.size, scale, &mut self.glyphs);
-        }
         let Some(bar) = &mut self.bar else {
             for pane in &mut self.panes {
                 pane.at = (0, 0);
@@ -3070,7 +2963,7 @@ impl Viewer {
             .map(|(id, thumb)| format!("scroller {id} {} {} {} {}\n", thumb.x, thumb.y, thumb.width, thumb.height))
             .collect();
         let screen = self.describe_settings();
-        let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
+        let hooking = self.hooking.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default();
         let finding = self.panes.get(self.focused).and_then(|pane| {
             let bar = self.find_bar()?;
             pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
@@ -3306,7 +3199,7 @@ impl Viewer {
         }
         self.draw_settings(view, &mut over);
         if let Some(card) = &self.hooking {
-            card.marks(&self.theme, &mut over);
+            card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
@@ -3678,11 +3571,11 @@ impl Viewer {
             // What the card that asks about Claude Code's hook tells, or
             // the one about setting up the agents.
             ["hook"] => match self.hooking.as_ref().filter(|card| !card.of_agents()) {
-                Some(card) => reply_text(&card.told()),
+                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
                 None => reply(Err("no card asks about Claude Code's hook".into())),
             },
             ["agents"] => match self.hooking.as_ref().filter(|card| card.of_agents()) {
-                Some(card) => reply_text(&card.told()),
+                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
                 None => reply(Err("no card asks about the agents".into())),
             },
             // What the Find, Clear Scrollback and View menu items do, for
@@ -3956,29 +3849,6 @@ fn parsed_key(kind: &str, code: &str, held: &str, [characters, base, shifted]: [
     let code = u16::try_from(hex(code)?).map_err(|_| format!("not a key code: {code}"))?;
     let (characters, base, shifted) = (text(characters)?, text(base)?, text(shifted)?);
     Ok(native::Key { kind: Some(kind), code, modifiers: hex(held)? as usize, characters, base, shifted, repeat, ..native::Key::default() })
-}
-
-/// The card that tells what setting up the agents did, or with nothing
-/// to change what stands: why what could not be done could not be, the
-/// file as the user would write it; then what the user is to know.
-fn set_up(done: Result<agents::Report, String>) -> HookCard {
-    match done {
-        Ok(report) => {
-            let failed = report.rows.iter().filter_map(|row| Some(format!("cannot change {}: {}", from_home(&row.path), row.problem.as_ref()?)));
-            let hooks = report.rows.iter().any(|row| row.hook);
-            HookCard::set_up(failed.collect(), report.notes, report.found, hooks)
-        }
-        Err(why) => HookCard::set_up(vec![why], Vec::new(), true, true),
-    }
-}
-
-/// A path as the user would write it: from `~` in their home folder.
-fn from_home(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute() && home.parent().is_some());
-    match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
-        _ => path.display().to_string(),
-    }
 }
 
 fn wheel_control(view: View, x: &str, y: &str, lines: &str) -> Result<(), String> {

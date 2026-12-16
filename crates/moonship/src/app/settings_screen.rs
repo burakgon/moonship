@@ -691,7 +691,8 @@ impl SettingsScreen {
                 // Elsewhere, a field typed in keeps what it says.
                 let Ok(kept) = self.keep(now, Leave::Go) else { return Answer::default() };
                 let mut answer = Answer { writes: kept.into_iter().collect(), then: Outcome::Stay };
-                self.focus = part;
+                // A click shows no ring: that is for the keyboard.
+                self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
                     Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates)) => {

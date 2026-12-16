@@ -11966,7 +11966,7 @@ fn each_agent_is_found_and_set_up_where_its_own_variable_says_and_an_empty_one_s
 /// Claude Code's hook.
 fn app_told(ms: &Moonship) -> (AppWindow, Described) {
     let mut app = AppWindow::open_app(ms);
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     (app, shown)
 }
 
@@ -11989,11 +11989,12 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
     let (mut app, shown) = app_told(&ms);
     assert!(shown.find("hook", "card").is_some());
     assert_eq!(app.ask("hook"), format!("ok settings ~/.claude/settings.json\\ncommand {CLAUDE_HOOK}"));
-    // Drawn, its Add button in the theme's blue.
+    // Drawn as every question's main answer: in the colour of its words,
+    // not in a blue of its own.
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("hook", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!(b > r + 100 && b > g + 50, "the Add button is {r} {g} {b}");
+    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Add button is {r} {g} {b}");
     // Nothing typed or pasted goes past it, and return does not add the
     // hook: the card comes unasked.
     assert_eq!(app.ask("paste pasted"), "ok");
@@ -12068,7 +12069,7 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
 fn app_for_agents(ms: &Moonship) -> (AppWindow, Described) {
     // The Finder's PATH also looks in Homebrew and MacPorts.
     let mut app = AppWindow::open_app_from(ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin".to_owned())]);
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     (app, shown)
 }
 
@@ -12100,15 +12101,11 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     // Under Settings, with it: what the App itself is set up by, and what
     // it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    let direct = usize::from(cfg!(target_os = "macos"));
-    if direct == 1 {
-        assert!(app_menu[at - 1].starts_with("item Moonship Direct…\tcommand:\t\t0\t"), "{app_menu:#?}");
-    }
-    assert!(app_menu[at - 1 - direct].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
-const CARD_ASKS: &str = "title Teach your agents to use Moonship?";
+const CARD_ASKS: &str = "title Set up Claude Code and Codex?";
 const CARD_UNDO: &str = "note To take them away later: moonship skill remove";
 
 #[test]
@@ -12121,8 +12118,8 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     assert!(shown.find("agents", "card").is_none() && app.ask("agents") == "error no card asks about the agents");
     let set_up = set_up_agents(&mut app);
     let asks_for_none = [
-        CARD_ASKS,
-        "says No agent was found on this computer. Moonship can leave its skill where Codex, OpenCode and Pi read skills, for one that comes:",
+        "title Set up Moonship's skill?",
+        "says No agent was found on this computer. Moonship leaves its skill where Codex, OpenCode and Pi read skills, for one that comes:",
         "file skill  ~/.agents/skills/moonship/SKILL.md",
         "note To take it away later: moonship skill remove",
         "button Set Up",
@@ -12181,8 +12178,8 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     assert_eq!(
         agents_card(&mut app),
         [
-            CARD_ASKS,
-            "says Moonship can give the agents on this computer its skill, so that they know how to use it from the Terminals they run in:",
+            "title Set up Pi?",
+            "says Moonship adds its skill, which tells it how to use Moonship from a Terminal:",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -12219,7 +12216,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this computer its skill, and a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship adds its skill, which tells them how to use Moonship from a Terminal, and a hook, which tells each conversation the Terminal it runs in:",
             "file skill  ~/.claude/skills/moonship/SKILL.md",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "file hook   ~/.claude/settings.json",
@@ -12231,11 +12228,11 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     );
     let written = || [".claude/skills", ".claude/settings.json", ".agents", ".codex/hooks.json"].map(|file| home.join(file).exists());
     assert_eq!(written(), [false; 4]);
-    // Drawn, its Set Up button in the theme's blue.
+    // Drawn as every question's main answer.
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("agents", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!(b > r + 100 && b > g + 50, "the Set Up button is {r} {g} {b}");
+    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Set Up button is {r} {g} {b}");
     // Nothing typed or pasted goes past it; return sets up, as the card
     // was asked for.
     assert_eq!(app.ask("paste pasted"), "ok");
@@ -12261,10 +12258,10 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let lines = agents_card_lines(&mut app);
     let at = lines.iter().position(|line| line.starts_with("says Claude Code's hook also")).unwrap();
     assert!(lines[at + 1].starts_with("+ ") && lines[at + 2] == "button OK", "{lines:#?}");
-    // Pango can wrap the approval notice too, depending on the desktop font.
+    // The approval notice can go on in a second line too, as a question's
+    // card is 400 points wide.
     let wraps = lines.iter().filter(|line| line.starts_with("+ ")).count();
-    let max_wraps = if cfg!(target_os = "linux") { 2 } else { 1 };
-    assert!((1..=max_wraps).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    assert!((1..=2).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
     if wraps == 2 {
         assert!(lines[at-2].starts_with("says Codex runs") && lines[at-1].starts_with("+ "), "{lines:#?}");
     }
@@ -12294,7 +12291,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this computer a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship adds a hook, which tells each conversation the Terminal it runs in:",
             "file hook   ~/.claude/settings.json",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -12367,9 +12364,10 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     });
     assert_eq!(app.ask(&set_up), "ok");
     wakes.join().unwrap();
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     assert!(shown.find("agents", "card").is_some() && shown.find("hook", "card").is_none(), "{:?}", shown.0);
-    assert_eq!(agents_card(&mut app)[0], CARD_ASKS);
+    // With the Finder's PATH, agents of this computer's Homebrew may be named too.
+    assert!(agents_card(&mut app)[0].starts_with("title Set up Claude Code"));
 }
 
 #[test]

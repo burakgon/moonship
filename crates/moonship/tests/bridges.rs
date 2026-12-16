@@ -2895,6 +2895,28 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
 }
 
 #[test]
+fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
+    let c = Client::new();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings");
+    app.click("setting agents");
+    see(&mut app, "agents card ");
+    assert!(app.scene().contains("setting card "));
+    // Nothing typed goes past either card.
+    app.ask("commit typed");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("agents card "));
+    assert!(app.scene().contains("setting card "));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("setting card "));
+    app.ask("commit after");
+    until(|| c.ok(&["read", id.trim()]).contains("after"));
+    assert!(!c.ok(&["read", id.trim()]).contains("typed"));
+}
+
+#[test]
 fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() {
     let c = Client::new();
     let id = c.ok(&["open", "--", "cat"]);
