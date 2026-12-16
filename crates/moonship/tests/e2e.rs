@@ -3771,8 +3771,9 @@ fn benchmark() {
     for _ in 1..20 {
         ids.push(ms.open(&["sh"]));
     }
-    let last = ids.last().unwrap().clone();
-    app.describe_until(|d| d.find("row", &last).is_some());
+    // The strip has no room for the last of them: nothing moves any more
+    // once the App knows them all.
+    app.settles();
     at_rest(&mut app, 20);
     let pids = moonship_processes(&ms, &app);
     let busy = |pids: &[u32]| pids.iter().map(|&pid| usage(pid).1).sum::<u64>();
