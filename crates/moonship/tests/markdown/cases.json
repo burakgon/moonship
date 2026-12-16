@@ -12,6 +12,7 @@
     "Quote: lines that start with >, one space after it going; what is inside is read again as blocks. A line without > ends it.",
     "List item: - * + or 1 to 9 digits and . or ), then a space or the end. Its content starts after the mark and 1 to 4 spaces (more: 1). Lines indented to that column are its own, dedented; a list mark indented further than its own mark nests; a plain line right after a line of text goes on with it; anything else ends it. A mark as far in or less ends the item; the list goes on, past blank lines too, while the next mark is of the same kind (numbered or not; - * + alike). [ ], [x] or [X] then a space or the end make a box. Items hold blocks.",
     "Table: a line with a pipe, then a line of as many cells of :?-+:? (outer pipes may be left out; \\| is a pipe; cells are trimmed). Rows are the lines after it that have a pipe, padded or cut to the head; a blank line or a line without a pipe ends it.",
+    "Quotes and lists nest at most 8 deep together, and spans at most 8 deep: a mark deeper than that is text.",
     "Spans: \\ before ASCII punctuation is that character; \\ before a line break goes. Code: a run of n ` up to the next run of exactly n; its line breaks become spaces, one space at each end goes when both are there and it is not all spaces, nothing inside is read; unclosed, the run is text.",
     "Emphasis: a run of 1, 2 or 3 * or _ (italic, bold, both), or exactly 2 ~ (struck; one ~ is text). It opens when the next character is no space (for _, also when the one before is no letter or digit), and closes at the first later run of as many that follows no space (for _, and is followed by no letter or digit), else at the first longer such run, whose last marks it takes. Code spans are skipped while looking; the inside is read again. Else the marks are text.",
     "Links: [label](target) or (<target>); a title in quotes after it goes; the label is read again, with no links inside. ![alt](src) is a link to src with its alt text, or src when it has none. <scheme:...> without spaces is a link. A bare http:// or https:// address not inside a word is a link up to a space or <, without a last . , : ; ! ? ' \" * _ ~ and without a ) it did not open. Raw HTML, entities and references stay as written.",
@@ -52,7 +53,7 @@
     {"name": "emphasis over lines", "md": "**one\ntwo**", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "one\ntwo", "bold": true}]}
     ]},
-    {"name": "underscores inside words stay", "md": "snake_case_name, file_name_ and __init__", "blocks": [
+    {"name": "underscores inside words stay; around a word they mark it, as elsewhere", "md": "snake_case_name, file_name_ and __init__", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "snake_case_name, file_name_ and "}, {"text": "init", "bold": true}]}
     ]},
     {"name": "a mark between spaces stays", "md": "2 * 3 * 4 = 24 and a _ b", "blocks": [
@@ -288,6 +289,12 @@
     ]},
     {"name": "Turkish and wide letters", "md": "**Değişiklikleri** _kaydedemiyoruz_: ğüşiöç İı 你好 🚀", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "Değişiklikleri", "bold": true}, {"text": " "}, {"text": "kaydedemiyoruz", "italic": true}, {"text": ": ğüşiöç İı 你好 🚀"}]}
+    ]},
+    {"name": "quotes nest at most 8 deep; deeper marks are text", "md": ">>>>>>>>>> deep", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": ">> deep"}]}]}]}]}]}]}]}]}]}
+    ]},
+    {"name": "lists nest at most 8 deep; deeper marks are text", "md": "- 0\n  - 1\n    - 2\n      - 3\n        - 4\n          - 5\n            - 6\n              - 7\n                - 8\n                  - 9\n", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "0"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "1"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "2"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "3"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "4"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "5"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "6"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "7\n- 8\n- 9"}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}
     ]},
     {"name": "streaming: an unclosed bold is bold", "md": "The result is **fast", "open": true, "blocks": [
       {"kind": "paragraph", "spans": [{"text": "The result is "}, {"text": "fast", "bold": true}]}
