@@ -209,7 +209,8 @@ impl Snapshot {
             if tasks {
                 let names = available.iter().filter(|name| crate::agents::interactive(name))
                     .map(|name| quoted(name)).collect::<Vec<_>>().join(",");
-                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}]"#);
+                let chats = crate::chat::agents().into_iter().map(quoted).collect::<Vec<_>>().join(",");
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}]"#);
             }
         }
         whole.push('}');

@@ -17,6 +17,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place.
 
+Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
+and proven by a real turn (`"chatAgents":["claude","antigravity"]`); a computer without the field has none. Wherever a
+client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
+argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. The
+first words of a new workspace become its first message, written into the journal before the agent starts, and are
+sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
+
 Who may do what: a client whose process descends from the Keeper is a program in one of the person's Terminals, and so
 is one that does not run Moonship's own program (`moonship`, as windows, phones through the Bridge and `moonship chat`
 commands do). It may read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing

@@ -18,11 +18,76 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message -]
+const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|-]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID";
+
+/// The agents a chat can be held with, by the names clients use.
+const AGENTS: [&str; 5] = ["claude", "antigravity", "codex", "opencode", "pi"];
+
+/// `chat:claude` and the like, wherever a client names the agent to start:
+/// the agent named, as a chat. The one place such a name is read.
+pub fn named(word: &str) -> Option<&'static str> {
+    let name = word.strip_prefix("chat:")?;
+    AGENTS.into_iter().find(|agent| *agent == name)
+}
+
+/// Whether a real turn with an approval has run through this agent's
+/// driver: only then is a chat with it offered.
+fn proven(agent: &str) -> bool {
+    match agent {
+        "claude" => true,
+        "codex" => drive::codex::PROVEN,
+        "pi" => drive::pi::PROVEN,
+        _ => drive::acp::PROVEN.contains(&agent),
+    }
+}
+
+fn installed(agent: &str) -> bool {
+    crate::directory::program(if agent == "antigravity" { crate::directory::ANTIGRAVITY } else { agent }).is_some()
+}
+
+/// The agents this computer can talk with in a chat: installed here and
+/// proven (`chatAgents` of `projects list`).
+pub fn agents() -> Vec<&'static str> {
+    AGENTS.into_iter().filter(|agent| proven(agent) && installed(agent)).collect()
+}
+
+/// Why a chat with `agent` is not started here, in plain words.
+pub fn refused(agent: &str) -> String {
+    let name = match agent {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "pi" => "Pi",
+        agent => drive::acp::Acp::name(agent),
+    };
+    if !installed(agent) {
+        format!("{name} is not installed on this computer, so it cannot start as a chat.")
+    } else {
+        format!("{name} cannot start as a chat on this computer yet. Start it as a Terminal.")
+    }
+}
+
+/// The program of a Terminal a client named as `chat:AGENT`, alone or with
+/// its first words (`--message TEXT`): `moonship chat --agent AGENT`. None
+/// for any other program.
+pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
+    let agent = named(argv.first()?)?;
+    if !agents().contains(&agent) {
+        return Some(Err(refused(agent)));
+    }
+    let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
+    match &argv[1..] {
+        [] => {}
+        [flag, text] if flag == "--message" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
+            program.extend([flag.clone(), text.clone()]);
+        }
+        _ => return Some(Err(format!("Name {} alone, or with --message and the first words.", argv[0]))),
+    }
+    Some(Ok(program))
+}
 
 /// A random id, for what has no id of its own.
 pub(crate) fn journal_id() -> String {
@@ -54,6 +119,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                         std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
                         new.message = Some(text);
                     }
+                    "--message" => new.message = Some(value),
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -184,10 +250,12 @@ fn program(start: Start) -> Result<(), String> {
                 .with("created", js::now_ms());
             let talk = talk::Talk::create(&chat, head)?;
             let mut codex = drive::codex::Codex::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
-            if let Err(why) = codex.start() {
+            first = new.message.filter(|m| !m.trim().is_empty());
+            if first.is_none()
+                && let Err(why) = codex.start()
+            {
                 eprintln!("moonship: {why}");
             }
-            first = new.message.filter(|m| !m.trim().is_empty());
             (talk, Box::new(codex))
         }
         Start::New(new) if new.agent == "pi" => {
@@ -225,10 +293,12 @@ fn program(start: Start) -> Result<(), String> {
                 .with("created", js::now_ms());
             let talk = talk::Talk::create(&chat, head)?;
             let mut acp = drive::acp::Acp::new(new.agent, &chat, &folder, &session, new.model.clone(), new.mode.clone());
-            if let Err(why) = acp.start() {
+            first = new.message.filter(|m| !m.trim().is_empty());
+            if first.is_none()
+                && let Err(why) = acp.start()
+            {
                 eprintln!("moonship: {why}");
             }
-            first = new.message.filter(|m| !m.trim().is_empty());
             (talk, Box::new(acp))
         }
         Start::New(new) => {
@@ -259,11 +329,17 @@ fn program(start: Start) -> Result<(), String> {
                 // from Claude's own transcript. Its agent starts with the
                 // next message, once the Terminal's is gone.
                 talk.import(drive::claude::said_since(&session, None, &folder));
-            } else if let Err(why) = claude.start() {
-                // A new chat asks Claude what it offers at once; no turn runs.
-                eprintln!("moonship: {why}");
             }
             first = new.message.filter(|m| !m.trim().is_empty());
+            // A new chat asks Claude what it offers at once; no turn runs.
+            // Its first words, if any, start it instead, once they are in
+            // the journal.
+            if new.resume.is_none()
+                && first.is_none()
+                && let Err(why) = claude.start()
+            {
+                eprintln!("moonship: {why}");
+            }
             (talk, Box::new(claude))
         }
     };
