@@ -227,7 +227,7 @@ fn quitting_does_not_drop_an_unsent_chat_reply_or_send_keys_behind_the_warning()
     app.ask("command 7"); // Close Terminal
     until(|| app.scene().contains("close confirm ") || !c.ok(&["layout"]).contains("tab 2"));
     let close = app.scene();
-    assert!(close.contains("close unsent "), "{close}");
+    assert!(close.contains("close-says Lost The reply you did not send is lost."), "{close}");
     app.click("close cancel");
     see(&mut app, "chat 2.draft ");
     app.click("chat 2.send");

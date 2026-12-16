@@ -630,7 +630,7 @@ impl Viewer {
         self.bar.is_none()
             || self.screen.is_some()
             || self.hooking.is_some()
-            || self.closing.is_some()
+            || self.confirmation.is_some()
             || self.switching.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()

@@ -375,6 +375,7 @@ impl Bar {
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = ws.main() || ws.name == ws.project;
+        let leaving = self.leaving.contains(&ws.id);
         Entry {
             workspace: ws.id.clone(),
             terminal: if state == State::Quiet { last } else { speaks },
@@ -384,8 +385,12 @@ impl Bar {
             shared: if main { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),
-            line: speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder)),
-            state,
+            line: if leaving {
+                "Deleting…".into()
+            } else {
+                speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder))
+            },
+            state: if leaving { State::Working } else { state },
             inferred: speaks.is_some_and(|id| self.guessed(id)),
             helpers,
             waiting,
@@ -768,6 +773,30 @@ impl Bar {
         p.text(Rect { y: r.y + p.px(27.), height: p.px(15.), ..upper }, &entry.line, Style::Note, Align::Start, ink);
     }
 
+    /// The agents at work in a workspace, by name.
+    pub fn working_in(&self, workspace: &str) -> Vec<String> {
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return vec![] };
+        let all = ws.terminals.iter().flat_map(|&id| std::iter::once(id).chain(self.helpers_of(id)));
+        all.filter(|&id| matches!(self.state(id), State::Working | State::Waiting)).map(|id| self.worker(id)).collect()
+    }
+
+    /// The agent in a Terminal by its own name, not by its tab's.
+    fn worker(&self, id: u32) -> String {
+        match self.facts.get(&id) {
+            Some(facts) if crate::agents::interactive(&facts.program) => crate::app::new_workspace::title(&facts.program).to_owned(),
+            _ => self.name(id).into_owned(),
+        }
+    }
+
+    /// Where the name of a workspace of the computer in front stands.
+    pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
+        let place = self.list.places.iter().find(|place| {
+            matches!(place.kind, Kind::Entry(..)) && self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && entry.workspace == id)
+        })?;
+        let x = place.rect.x + self.px(46.);
+        Some(Rect { x, y: place.rect.y + self.px(7.), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
+    }
+
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale: self.scale };
@@ -905,6 +934,7 @@ mod tests {
                 branch: branch.into(),
                 git: !branch.is_empty(),
                 own: true,
+                deletable: false,
                 terminals: terminals.to_vec(),
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));

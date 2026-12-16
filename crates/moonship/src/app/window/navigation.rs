@@ -78,7 +78,6 @@ impl Viewer {
             || self.switching.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
-            || self.closing.is_some()
             || self.notes.is_some()
             || self.confirmation.is_some()
     }

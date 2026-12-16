@@ -26,6 +26,9 @@ enum Offer {
     Connect(String, bool),
     Manage(String),
     Rename(u32),
+    RenameWorkspace(String),
+    /// Its folder and branch go with it, or it only leaves the list.
+    Delete(String),
     Beside(u32, u32),
     /// A Pane, a Helper or a browser page gets a tab of its own.
     Detach(u32),
@@ -327,6 +330,10 @@ impl Viewer {
                     menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
                 }
                 menu.rule();
+                // A project's own folder goes by the project's name.
+                if bar.projects.ready && !ws.main() {
+                    menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
+                }
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
                 let pinned: Vec<_> = open.iter().copied().filter(|&id| bar.pinned(id)).collect();
                 if !pinned.is_empty() {
@@ -336,6 +343,10 @@ impl Viewer {
                 }
                 if !self.connection.remote() && !ws.folder.is_empty() {
                     menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
+                }
+                if bar.projects.ready {
+                    menu.rule();
+                    menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
                 }
             }
             Action::Starting(id) => {
@@ -459,6 +470,8 @@ impl Viewer {
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, id),
+            Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
+            Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::Detach(id) if there(&id) => {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));

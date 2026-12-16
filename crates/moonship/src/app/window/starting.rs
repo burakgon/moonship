@@ -398,7 +398,7 @@ impl Viewer {
         }
     }
 
-    fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
+    pub(super) fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
         if self.connection.same(route) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
     }
 

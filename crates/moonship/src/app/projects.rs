@@ -20,6 +20,9 @@ pub struct Workspace {
     pub git: bool,
     /// The folder's own workspace: not one that shares it with another.
     pub own: bool,
+    /// It has a folder and a branch that Moonship made for it, or shares
+    /// another's. What the user made only leaves the list.
+    pub deletable: bool,
     pub terminals: Vec<u32>,
 }
 
@@ -199,6 +202,7 @@ fn decode(body: &str) -> Option<Directory> {
                 branch,
                 git,
                 own: true,
+                deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -308,6 +312,7 @@ impl Projects {
                     branch: String::new(),
                     git: false,
                     own: true,
+                    deletable: false,
                     terminals: vec![],
                 });
                 rows.len() - 1
