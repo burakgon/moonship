@@ -182,10 +182,10 @@ to return to the list and its commit action.
    If the checkout or index changed, refresh and inspect the new snapshot.
    If the connection drops before you receive the result, check **History**
    before trying again.
-4. The commit stays on that computer. To publish from the local desktop,
-   use **Push…**. Verify the branch and destination and confirm separately.
-   With no upstream, check the proposed branch on `origin`. For a connected
-   computer, push from its Terminal.
+4. The commit stays on that computer. Use `moonship projects ship WORKSPACE`
+   to see what comes next. [Push and open a pull request](shipping.md)
+   on the same computer, including over a Bridge. Review the destination
+   before confirming each action.
 
 Update the computer to Moonship 0.15.0 or later to commit through a bridge.
 An older host can still show the features it supports. If the preview
