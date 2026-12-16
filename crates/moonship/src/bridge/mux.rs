@@ -234,7 +234,7 @@ impl RequestTags {
                 self.used = 0;
                 if !std::mem::replace(&mut self.seen, true)
                     && (self.remaining == 21 && bytes[0] == Request::PREVIEW_TAG
-                        || self.remaining == 5 && bytes[0] == Request::CHAT_TAG)
+                        || self.remaining == 9 && bytes[0] == Request::CHAT_TAG)
                 {
                     // The browser's payload, or a chat's lines, are never a
                     // terminal request.
@@ -262,6 +262,9 @@ struct Channel {
     // relays requests transparently and cannot receive reverse credits.
     duplex: bool,
     outgoing: RequestTags,
+    /// A client here that speaks for a program in one of this computer's
+    /// Terminals: a chat it opens on the other computer is told so.
+    inside: bool,
     bulk: bool,
     socket: UnixStream,
     read: bool,
@@ -453,6 +456,7 @@ impl Link<'_> {
                 preview: false,
                 duplex: false,
                 outgoing: RequestTags::default(),
+                inside: false,
                 socket,
                 read,
                 bulk: false,
@@ -508,6 +512,17 @@ impl Link<'_> {
         }
         match ch.socket.read(&mut buffer[..self.flight.quantum().min(ch.available)]) {
             Ok(n @ 1..) => {
+                // A chat opened from here says whether its caller is inside,
+                // whatever the caller wrote there.
+                let chat = |b: &[u8]| b.len() >= 5 && b[..4] == 9u32.to_le_bytes() && b[4] == Request::CHAT_TAG;
+                if self.local.is_some() && !ch.outgoing.seen && chat(&buffer[..n]) {
+                    if n < 13 {
+                        self.remove(id, true);
+                        return Ok(());
+                    }
+                    let inside = ch.inside || buffer[9..13] != [0; 4];
+                    buffer[9..13].copy_from_slice(&u32::from(inside).to_le_bytes());
+                }
                 if self.local.is_none() || ch.duplex {
                     ch.available -= n;
                 } else if ch.outgoing.includes_write(&buffer[..n]) {
@@ -552,7 +567,12 @@ impl Link<'_> {
         }
         let id = self.next;
         self.next = self.next.checked_add(1).ok_or_else(invalid)?;
+        // Who speaks is known here, at the first hop, and nowhere after.
+        let inside = crate::chat::inside_peer(socket.as_raw_fd());
         self.add(id, socket)?;
+        if let Some(ch) = self.channels.get_mut(&id) {
+            ch.inside = inside;
+        }
         self.packet(OPEN, id, &[]);
         Ok(())
     }
@@ -658,8 +678,8 @@ impl Link<'_> {
                                 // A chat's own socket, its lines passed through.
                                 // A client may say its first line without waiting:
                                 // what came after the request goes to the chat.
-                                if first && frame.len() == 5
-                                    && let Some(Request::Chat { id: terminal }) = Request::decode(&frame)
+                                if first && frame.len() == 9
+                                    && let Some(Request::Chat { id: terminal, inside }) = Request::decode(&frame)
                                 {
                                     let rest = ch.partial.as_slice().to_vec();
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
@@ -677,7 +697,7 @@ impl Link<'_> {
                                         ch.ready.push(&rest);
                                     }
                                     self.pending += rest.len();
-                                    crate::chat::bridge(write, terminal);
+                                    crate::chat::bridge(write, terminal, inside);
                                     if !rest.is_empty() {
                                         self.deliver(id)?;
                                     }

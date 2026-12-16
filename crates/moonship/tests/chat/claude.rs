@@ -106,6 +106,8 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
+    // The step it is for, so that a window keeps it out of the feed meanwhile.
+    assert!(card.contains(r#""step":"toolu_1""#), "{card}");
     assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
     let ask = field(&card, "id").unwrap();
@@ -141,6 +143,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#), "{card}");
     assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
+    assert!(card.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n"#), "{card}");
     assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
@@ -200,9 +203,17 @@ fn an_agent_that_takes_no_notice_of_a_stop_is_ended_hard_ten_seconds_later() {
     assert!(stuck.contains(r#""phase":"stopping""#), "{stuck}");
     let ended = client.ask_lines(r#"{"do":"stop","hard":true}"#).join("\n");
     assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""phase":"quiet""#), "{ended}");
-    // Nothing of it goes on running.
-    let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
-    assert!(left.stdout.is_empty(), "{left:?}");
+    // Nothing of it goes on running, once its grace is over; the chat
+    // answered meanwhile.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
+        if left.stdout.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{left:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -330,4 +341,28 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A request of work in the background, still open when the main turn is
+/// done, keeps its card: the chat says it waits, and the answer goes to
+/// Claude like any other (review F14).
+#[test]
+fn a_request_still_open_when_the_turn_is_done_keeps_its_card_and_is_answered() {
+    let (ms, terminal, mut client) = claude_chat();
+    send(&mut client, "behind the scenes");
+    let lines = client.until(|l| l.contains(r#""end":"done""#));
+    let all = lines.join("\n") + &client.until(|l| l.contains(r#""phase":"asking""#)).join("\n");
+    let card = all.lines().find(|l| l.contains(r#""kind":"ask""#)).unwrap().to_owned();
+    let ask = field(&card, "id").unwrap();
+    // Done, and still asking: the row says what is asked.
+    let row = format!("{terminal}\tblocked\tpermission\tclaude\tRun npm run lint?");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains(&row) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let answered = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    assert!(answered.contains(r#""ok":true"#), "{answered}");
+    let log = logged(&ms, "answer behind ");
+    assert!(log.contains(r#""behavior":"allow""#), "{log}");
 }

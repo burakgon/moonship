@@ -39,6 +39,7 @@ fn a_message_to_codex_streams_back_and_its_approvals_questions_edits_and_stop_ar
     send(&mut client, "approve the bench");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""code":"cargo bench""#) && card.contains("Always allow `cargo bench` in this conversation"), "{card}");
+    assert!(card.contains(r#""step":"cmd1""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));
     let turn = quiet(&mut client);

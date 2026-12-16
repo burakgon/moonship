@@ -141,7 +141,7 @@ pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, V
             if !valid_task(agent, text) {
                 return Err(Issue::Unavailable);
             }
-            argv.extend(["--message".to_owned(), text.to_owned()]);
+            argv.extend(["--first".to_owned(), text.to_owned()]);
         }
         return Ok((argv, env));
     }

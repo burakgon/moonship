@@ -164,7 +164,22 @@ impl Codex {
     }
 
     fn line(&mut self, line: &str) {
-        let Some(message) = J::parse(line) else { return };
+        let Some(message) = J::parse_agent(line) else {
+            // A request that still cannot be read is answered, so that the
+            // agent does not wait for it for ever.
+            if line.contains("\"method\"")
+                && let Some(id) = super::scanned(line, "id")
+            {
+                let error = J::obj().with("code", -32700.0).with("message", "Moonship could not read this request.");
+                let mut answer = J::obj();
+                answer.set("id", id);
+                answer.set("error", error);
+                if let Some(p) = self.process.as_mut() {
+                    p.say(&answer.text());
+                }
+            }
+            return;
+        };
         match (message.get("id"), message.str("method")) {
             (Some(id), Some(method)) => {
                 let id = id.clone();
@@ -386,6 +401,9 @@ impl Codex {
     fn asked(&mut self, id: &J, method: &str, params: J) {
         let key = format!("ask-{}", match id { J::Num(n) => n.to_string(), J::Str(s) => s.clone(), _ => "0".into() });
         let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open");
+        if let Some(step) = params.str("itemId") {
+            item.set("step", step);
+        }
         match method {
             "item/commandExecution/requestApproval" => {
                 let command = params.str("command").unwrap_or_default().to_owned();
@@ -415,7 +433,10 @@ impl Codex {
                     item.set("what", what);
                 }
                 match change.str("diff").filter(|d| !d.is_empty()) {
-                    Some(diff) => item.set("code", diff),
+                    Some(diff) => {
+                        item.set("code", diff);
+                        item.set("diff", diff);
+                    }
                     // Codex names the change by its item only.
                     None => item.set("partial", super::PARTIAL),
                 }
@@ -469,8 +490,14 @@ impl Codex {
         self.working = false;
         self.stopping = false;
         self.turn = None;
-        for (_, ask) in std::mem::take(&mut self.asks) {
-            self.events.push(Event::Set(ask.item.with("state", "gone")));
+        // A request open when the turn is done stays, for work in the
+        // background; a turn stopped or failed declines what it asked, so
+        // that nothing waits.
+        if how != "done" {
+            for (_, ask) in std::mem::take(&mut self.asks) {
+                self.reply(&ask.request, J::obj().with("decision", "decline"));
+                self.events.push(Event::Set(ask.item.with("state", "gone")));
+            }
         }
         self.events.push(Event::Ended(how));
     }
