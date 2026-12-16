@@ -72,3 +72,8 @@
 "Thinking" = "Düşünüyor";
 "Trusted %@" = "%@ klasörüne güvenildi";
 "Not trusted: %@" = "Güvenilmedi: %@";
+"It works now: stop it first." = "Şu an çalışıyor: önce durdur.";
+"It changes form now: a moment." = "Şu an biçim değiştiriyor: bir an bekle.";
+"Claude Code is working: stop it first." = "Claude Code çalışıyor: önce durdur.";
+"Claude Code asks something: answer it first." = "Claude Code bir şey soruyor: önce yanıtla.";
+"This Terminal tells of no Claude Code conversation to go on with." = "Bu Terminal sürdürülecek bir Claude Code konuşması bildirmiyor.";

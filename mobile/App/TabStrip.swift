@@ -5,14 +5,17 @@ import SwiftUI
 enum AgentName {
     static func title(_ program: String) -> String {
         switch program {
-        case "claude": "Claude Code"
+        case "claude", "claude-code": "Claude Code"
         case "codex": "Codex"
         case "opencode": "OpenCode"
         case "pi": "Pi"
-        case "agy": "Antigravity"
+        case "agy", "antigravity": "Antigravity"
         default: program
         }
     }
+    /// The agent in a tab, by the name it tells of itself: a chat's program
+    /// is Moonship's own.
+    static func title(_ facts: Facts) -> String { title(facts.app.isEmpty ? facts.program : facts.app) }
     static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
     /// The name a chat knows an agent by: Antigravity's program is agy.
     static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }
@@ -100,8 +103,10 @@ struct TabStrip: View {
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                 .scrollEdgeEffectHidden(true, for: .all)
                 .accessibilityIdentifier("workspace-tabs")
-                .onChange(of: host.selected, initial: true) { _, id in
-                    if let id, let tab = tabs.first(where: { $0.target == id }) { reader.scrollTo(tab.id) }
+                // The tab in front, also when it joins the strip after it is chosen.
+                .onChange(of: tabs.first { $0.target == host.selected }?.id, initial: true) { _, id in
+                    // In the middle: its width changes with what goes on there.
+                    if let id { reader.scrollTo(id, anchor: .center) }
                 }
             }
             // Always in sight, however many tabs there are.

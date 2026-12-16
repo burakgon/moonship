@@ -3679,9 +3679,15 @@ final class Flows: XCTestCase {
             ).waitForExistence(timeout: 20), app.debugDescription)
 
         // On as the agent's own program in a Terminal, and back.
+        // At work, it asks first, by the agent's name.
+        write("wait for it", in: message)
+        XCTAssertTrue(element("chat-stop").waitForExistence(timeout: 10), app.debugDescription)
         let other = button("change-form")
         XCTAssertEqual(other.label, "Continue as Terminal")
         other.tap()
+        XCTAssertTrue(said("Claude Code is not done yet.").waitForExistence(timeout: 5), app.debugDescription)
+        capture("A chat not done yet", fold: false)
+        button("Stop and Continue as Terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -3737,7 +3743,7 @@ final class Flows: XCTestCase {
         if no.exists && no.isHittable {
             no.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
         }
         XCTAssertTrue(yes.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(grid.exists && button("change-form").label == "Continue as Chat", app.debugDescription)
