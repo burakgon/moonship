@@ -5609,41 +5609,6 @@ fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
 }
 
 #[test]
-fn the_ring_round_an_agents_dot_takes_its_color_while_it_waits_for_the_user_unless_guessed() {
-    let ms = Moonship::new();
-    let shell = ms.open(&["sh", "-c", "exec cat"]);
-    // Before anyone looked: an Agent that reports it is done, and a program
-    // that asked for attention, guessed to wait for the user.
-    let agent = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent\033\\'; exec cat"]);
-    let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Ready\033\\'; exec cat"]);
-    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent} {guessed}\n")));
-    ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    // In the ring round a dot, out from its left; their rows lie on the
-    // window, keys going to the shell.
-    let ring = |app: &mut AppWindow, id: &str| -> [u8; 3] {
-        app.describe_until(|d| d.find("status", id).is_some() && d.find("pane", &shell).is_some());
-        app.settles();
-        let [x, y, _, h] = app.describe().find("status", id).unwrap();
-        let (width, _, pixels) = app.frame(&ms);
-        let scale = width / 1100;
-        <[u8; 3]>::try_from(&pixels[((y + h / 2) * width + x - 3 * scale / 2) * 4..][..3]).unwrap()
-    };
-    // The dark theme's window, and its color for Done, of which the ring
-    // takes 40%.
-    let (window, done) = ([0x23, 0x24, 0x29], [0x30, 0xd1, 0x58]);
-    let tinted = ring(&mut app, &agent);
-    let near = |i: usize| (f64::from(tinted[i]) - (0.6 * f64::from(window[i]) + 0.4 * f64::from(done[i]))).abs() <= 3.0;
-    assert!((0..3).all(near), "waiting, its ring is tinted: {tinted:?}");
-    assert_eq!(ring(&mut app, &guessed), window, "a guessed Status's ring is not");
-    // Looked at, it waits no more.
-    ms.ok(&["focus", &agent]);
-    ms.ok(&["focus", &shell]);
-    wait_for_layout(&ms, |l| l.contains(&format!("unseen {guessed}\n")));
-    assert_eq!(ring(&mut app, &agent), window, "seen, its ring is not");
-}
-
-#[test]
 fn an_image_in_a_pane_keys_do_not_go_to_is_dimmed_with_it() {
     let ms = Moonship::new();
     // A white image over the text of the Pane on the right, which keys do
@@ -6217,6 +6182,7 @@ fn the_pointer_shows_what_it_is_over() {
     let mut app = AppWindow::open_app(&ms);
     let (across, down) = (format!("{a}.right"), format!("{b}.down"));
     let described = app.describe_until(|d| d.find("divider", &down).is_some());
+    let row = described.0.iter().find(|(kind, ..)| kind == "workspace").unwrap().1.clone();
     let pointer = |app: &mut AppWindow| app.ask("pointer").strip_prefix("ok ").map(str::to_owned).unwrap_or_default();
     let mut over = |(x, y): (usize, usize)| {
         assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
@@ -6225,7 +6191,8 @@ fn the_pointer_shows_what_it_is_over() {
     assert_eq!(over(described.center("pane", &a)), "text", "over a Terminal's text");
     assert_eq!(over(described.center("divider", &across)), "resize-across");
     assert_eq!(over(described.center("divider", &down)), "resize-down");
-    assert_eq!(over(described.center("row", &a)), "arrow");
+    assert_eq!(over(described.center("workspace", &row)), "link");
+    assert_eq!(over(described.center("button", "split")), "link");
     assert_eq!(over(described.center("pane", &c)), "arrow", "over a program that takes the mouse");
     // Dragged, a divider keeps its pointer, off it too.
     let [x, y, w, h] = described.find("divider", &across).unwrap();
@@ -6529,8 +6496,7 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
     assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Moonship Direct…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 4].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -6570,10 +6536,12 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
         menus.lines().skip_while(|line| line.split('\t').next() != Some(&format!("menu {title}"))).skip(1).take_while(|line| !line.starts_with("menu ")).map(str::to_owned).collect()
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
-    assert!(has("View", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("View"));
-    assert!(has("Project", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("Project"));
-    assert!(has("Agents", "item New Task…\tcommand:\tn\t120000\t"), "{:#?}", menu("Agents"));
-    assert!(has("Agents", "item Agent Inbox…\tcommand:\ti\t180000\t"));
+    // What is made first in File, what is gone to in Go.
+    assert!(has("File", "item New Workspace…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("File", "item New Tab\tcommand:\tt\t100000\t") && has("File", "item Close Tab\tcommand:\tw\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("Go", "item Search…\tcommand:\tp\t100000\t") && has("Go", "item Next Waiting Agent\tcommand:\tj\t100000\t"), "{:#?}", menu("Go"));
+    assert!(has("Go", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("Go"));
+    assert!(has("View", "item Changes\tcommand:\tg\t180000\t"), "{:#?}", menu("View"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
@@ -6983,17 +6951,18 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     // Opened with no Terminal, the App opens one: with no Terminal to
     // start in the folder of, in the settings' folder.
     let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1600 900"), "ok");
     let first = opened(&ms, None);
     ran_in(&first, &start);
     // From a Terminal that works in a folder, a new one starts there, and
     // one beside it too.
     let elsewhere = open_in(&other);
     ms.ok(&["focus", &elsewhere]);
-    app.describe_until(|d| d.find("pane", &elsewhere).is_some() && d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == elsewhere));
+    app.describe_until(|d| d.find("pane", &elsewhere).is_some() && d.find("workspace", "local.other").is_some());
     assert_eq!(app.ask("new-terminal"), "ok");
     let second = opened(&ms, Some(elsewhere.clone()));
     ran_in(&second, &other);
-    let beside = menu_command(&mut app, "File", "New Pane to the Right");
+    let beside = menu_command(&mut app, "File", "Split Right");
     assert_eq!(app.ask(&format!("command {beside}")), "ok");
     let third = opened(&ms, Some(second.clone()));
     ran_in(&third, &other);
@@ -7004,8 +6973,8 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     ran_in(&fourth, &given);
     // After a reboot, each comes back running it in its folder; one whose
     // folder is gone, in the settings' folder.
-    let lost = open_in(&gone);
-    app.describe_until(|d| d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == lost));
+    open_in(&gone);
+    app.describe_until(|d| d.find("workspace", "local.gone").is_some());
     drop(app);
     ms.reboot();
     std::fs::remove_dir(&gone).unwrap();
@@ -7035,6 +7004,7 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     ms.reboot();
     std::fs::remove_dir(&other).unwrap();
     let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1600 900"), "ok");
     let deadline = Instant::now() + Duration::from_secs(5);
     let ids = loop {
         // Every Terminal the layout places, in tabs and Splits.
@@ -7250,7 +7220,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    let (dark, light, oled) = ([0x18, 0x19, 0x1c], [0xff; 3], [0; 3]);
     background_until(&mut app, dark);
     let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
     let path = ms.dir.join("config").join("settings");
@@ -7298,7 +7268,7 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    let (dark, light, oled) = (([0x1c, 0x1c, 0x1e], [0x23, 0x24, 0x29]), ([0xff; 3], [0xf4, 0xf5, 0xf8]), ([0; 3], [0; 3]));
+    let (dark, light, oled) = (([0x18, 0x19, 0x1c], [0x1f, 0x20, 0x24]), ([0xff; 3], [0xf3, 0xf4, 0xf7]), ([0; 3], [0; 3]));
     // In control mode the App's appearance stands in for the system's,
     // dark until told otherwise.
     background_until(&mut app, oled);
@@ -7346,7 +7316,7 @@ fn a_program_asking_the_background_hears_the_one_its_window_draws() {
         }
     };
     // Dark until told otherwise, in control mode: the dark theme's.
-    answered(&ms, "]11;rgb:1c1c/1c1c/1e1e");
+    answered(&ms, "]11;rgb:1818/1919/1c1c");
     assert_eq!(app.ask("appearance light"), "ok");
     answered(&ms, "]11;rgb:ffff/ffff/ffff");
 }
@@ -8327,12 +8297,14 @@ fn rows(described: &Described) -> Vec<String> {
 fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
+    // Wide enough for the folder's path to stay on one line.
+    assert_eq!(app.ask("resize 1440 900"), "ok");
     // Opened with no Terminal, the App opens a shell and shows it.
     let shown = app.describe_until(|d| !tabs(d).is_empty());
     let first = tabs(&shown);
     assert_eq!(first.len(), 1, "{:?}", shown.0);
     assert!(shown.find("pane", &first[0]).is_some(), "{:?}", shown.0);
-    assert!(shown.find("hint", "new-terminal").is_none());
+    assert!(shown.find("button", "start-folder").is_none());
     // The user's shell, in the home folder.
     assert_eq!(app.ask("commit pwd"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
@@ -8343,11 +8315,11 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
     assert_eq!(tabs(&shown)[0], first[0]);
-    // With none left, the Main area says how to open one.
+    // With none left, the card has what to start with.
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    app.describe_until(|d| d.find("hint", "new-terminal").is_some() && tabs(d).is_empty());
+    app.describe_until(|d| d.find("button", "start-folder").is_some() && d.find("button", "start-workspace").is_some() && tabs(d).is_empty());
 }
 
 #[test]
@@ -9316,65 +9288,6 @@ fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
         assert!(!whole.is_empty() && !hollow(&whole) && groups(&whole) == 1, "{kind}: a reported Status is one whole dot: {whole:?}");
         assert!(!ring.is_empty() && hollow(&ring) && groups(&ring) >= 4, "{kind}: a guessed one, a ring of dots: {ring:?}");
     }
-}
-
-/// Where the Sidebar shows the folder Terminal `id` works in, beside its
-/// title, and what it shows: `folder <id> <x> <y> <width> <height> <text>`.
-fn folder_shown(app: &mut AppWindow, id: &str) -> Option<([usize; 4], String)> {
-    let described = app.ask("describe");
-    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
-    let line = text.lines().find(|line| line.starts_with(&format!("folder {id} ")))?;
-    let words: Vec<&str> = line.splitn(7, ' ').collect();
-    Some(([2, 3, 4, 5].map(|i| words[i].parse().unwrap()), words[6].to_owned()))
-}
-
-#[test]
-fn the_sidebar_shows_beside_each_title_the_folder_its_terminal_works_in() {
-    let ms = Moonship::new();
-    let home = ms.dir.join("home");
-    let folder = home.join("projects").join("moonship");
-    std::fs::create_dir_all(&folder).unwrap();
-    let open_in = |at: &std::path::Path, command: &[&str]| {
-        let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
-        let out = ms.command(&args).current_dir(at).output().unwrap();
-        assert!(out.status.success());
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    // A shell in a project's folder, and programs in the home folder: one
-    // with a title that needs all of its row.
-    let shell = open_in(&folder, &["sh", "-i"]);
-    let other = open_in(&home, &["sh", "-c", "exec cat"]);
-    let long = open_in(&home, &["sh", "-c", r"printf '\033]0;a title long enough to need the whole of its row\007'; exec cat"]);
-    ms.wait_for_screen(&shell, at_prompt);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match folder_shown(app, id) {
-                Some((rect, text)) if text == wanted => return rect,
-                shown => assert!(Instant::now() < deadline, "terminal {id} shows {shown:?}, not {wanted}"),
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let chip = until(&mut app, &shell, "moonship");
-    // The home folder is called as a shell calls it.
-    until(&mut app, &other, "~");
-    // On the title's line, at the row's end.
-    let [x, y, w, h] = app.describe().find("row", &shell).unwrap();
-    assert_eq!(chip[1], y + 19, "on the title's line");
-    assert_eq!(chip[3], 34);
-    assert_eq!(chip[0] + chip[2], x + w - 20, "at the row's end");
-    assert!(chip[2] > 40 && chip[2] < w / 2, "as wide as its name: {chip:?}");
-    assert!(h > 0);
-    // A title that needs the room keeps it: the folder is left out.
-    app.describe_until(|d| d.find("row", &long).is_some());
-    assert_eq!(folder_shown(&mut app, &long), None);
-    // A shell that moves to another folder shows that one.
-    ms.ok(&["write", &shell, "cd ..\r"]);
-    until(&mut app, &shell, "projects");
-    ms.ok(&["write", &shell, "cd\r"]);
-    until(&mut app, &shell, "~");
 }
 
 #[test]
@@ -12257,6 +12170,8 @@ fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click
     let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
     let [x, y, ..] = described.find("pane", &a).unwrap();
     let at = format!("{} {}", x + cw / 2, y + ch / 2);
+    // Over the same Pane before too: its cross shows with the pointer.
+    assert_eq!(app.ask(&format!("mouse move 0 {} {}", x + 20 * cw, y + 10 * ch)), "ok");
     // The initial project directory arrives independently of pointer input.
     app.settles();
     let (width, _, plain) = app.frame(&ms);
@@ -13288,9 +13203,11 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     key(&mut app, "down", 0x0e, 0, ["e"; 3]);
     find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     let corner = |pixels: &[u8], row: usize, col: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    // But for the shade the bar casts on the rows under it.
+    let alike = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 24);
     let highlighted = |pixels: &[u8], row: usize, first: usize| {
         let highlight = corner(pixels, row, first);
-        highlight != corner(&before, row, first) && (0..20).all(|c| (corner(pixels, row, c) == highlight) == (first..first + 5).contains(&c))
+        !alike(&highlight, &corner(&before, row, first)) && (0..20).all(|c| alike(&corner(pixels, row, c), &highlight) == (first..first + 5).contains(&c))
     };
     app.frame_until(&ms, |pixels| highlighted(pixels, 10, tart.1));
     // Return finds the one before, scrolled back to the middle of the
@@ -14115,8 +14032,8 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     let id = opened(&mut app, &format!("serve-folder {}", served.display()));
     pwd(&id, &served);
     // The Dock's menu opens a Terminal too.
-    assert_eq!(app.ask("dock-menu"), "ok New Terminal");
-    opened(&mut app, "dock-choose New Terminal");
+    assert_eq!(app.ask("dock-menu"), "ok New Workspace…\\nNew Tab");
+    opened(&mut app, "dock-choose New Tab");
     // What is not there opens nothing.
     assert_eq!(app.ask(&format!("open-with {}", home.join("missing").display())), "ok");
     assert_eq!(app.ask("new-terminal"), "ok");
@@ -14125,51 +14042,22 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
 }
 
 #[test]
-fn the_terminal_list_opens_a_terminal_in_the_folder_of_the_one_with_keys() {
+fn a_new_tab_in_a_workspace_whose_folder_is_gone_opens_nowhere_else_and_says_so() {
     let ms = Moonship::new();
-    let home = ms.dir.join("home");
-    let work = home.join("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let opened = |app: &mut AppWindow, count: usize| {
-        assert_eq!(app.ask("new-terminal"), "ok");
-        let id = newly_focused(&ms, count);
-        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
-        app.describe_until(|d| d.find("pane", &id).is_some());
-        id
-    };
-    // As given, or with its links resolved, as the Core finds a folder.
-    let pwd = |id: &str, folder: &std::path::Path| check_pwd(&ms, id, folder);
-    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while folder_shown(app, id).is_none_or(|(_, text)| text != wanted) {
-            assert!(Instant::now() < deadline, "terminal {id} shows {:?}, not {wanted} in {}", folder_shown(app, id), app.ask("describe"));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    // The App opens the first Terminal itself, in the home folder.
-    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
-    let first = layout.lines().next().unwrap().strip_prefix("tab ").unwrap().to_owned();
-    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| !row.is_empty()));
-    app.describe_until(|d| d.find("pane", &first).is_some());
-    // A login profile may put user@machine:directory in the window
-    // title, leaving no room for a separate folder in a narrow row.
-    #[cfg(target_os = "linux")]
-    ms.ok(&["rename", &first, "one"]);
-    pwd(&first, &home);
-    // In a project's folder, ⌘T opens the next one there, as Terminal.app,
-    // Ghostty and Rex open a new tab where the one in front works.
-    ms.ok(&["write", &first, "cd ~/work\r"]);
-    until(&mut app, &first, "work");
-    let second = opened(&mut app, 2);
-    #[cfg(target_os = "linux")]
-    ms.ok(&["rename", &second, "two"]);
-    pwd(&second, &work);
-    // A folder that is gone gives the home folder.
-    ms.ok(&["write", &second, "mkdir ~/gone && cd ~/gone && rmdir ~/gone\r"]);
-    until(&mut app, &second, "gone");
-    let third = opened(&mut app, 3);
-    pwd(&third, &home);
+    let first = open_in(&ms, "gone", &["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some() && d.find("workspace", "local.gone").is_some());
+    std::fs::remove_dir(ms.dir.join("home/gone")).unwrap();
+    for way in ["new-terminal", "new-pane-right"] {
+        assert_eq!(app.ask(way), "ok");
+        app.describe_until(|d| d.find("opening", "failed").is_some());
+        key(&mut app, "down", 0x35, 0, ESCAPE);
+        app.describe_until(|d| d.find("opening", "failed").is_none());
+    }
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\n"));
+    // The Terminal in front goes on.
+    assert_eq!(app.ask("commit still here"), "ok");
+    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| row.contains("still here")));
 }
 
 #[test]
@@ -15931,8 +15819,8 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     assert!(stderr.contains("theme is light, dark, oled, Morning Paper, Night Ink, or two"), "{stderr}");
 
     // Settings `theme = Morning Paper/Night Ink` reaches the App in both
-    // appearances, the window around the Terminals tinted with each: 7.5%
-    // of the way from a dark background to its text, 5.75% on light.
+    // appearances, the window around the Terminals tinted with each: 3.3%
+    // of the way from a dark background to its text, 4.8% on light.
     write_settings(&ms, "theme = Morning Paper/Night Ink\n");
     let shell = ms.open(&["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &shell]);
@@ -15943,17 +15831,17 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+    background_until(&mut app, ([0x12, 0x24, 0x36], [25, 43, 61]));
     assert_eq!(app.ask("appearance light"), "ok");
-    background_until(&mut app, ([240, 232, 216], [0xe4, 0xdc, 0xcd]));
+    background_until(&mut app, ([240, 232, 216], [230, 222, 207]));
     assert_eq!(app.ask("appearance dark"), "ok");
-    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+    background_until(&mut app, ([0x12, 0x24, 0x36], [25, 43, 61]));
 
     // Replacing an imported theme updates the running App at once without
     // touching the settings file.
     std::fs::write(&ghostty_src, "background = #362412\nforeground = #ffe0c0\n").unwrap();
     assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
-    background_until(&mut app, ([0x36, 0x24, 0x12], [69, 50, 31]));
+    background_until(&mut app, ([0x36, 0x24, 0x12], [61, 42, 24]));
 
     // Removing a theme the settings name shows a problem in the running App at
     // once; importing it again clears the problem and applies its new colors.
@@ -15965,7 +15853,7 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
     app.describe_until(|d| d.find("problem", "1").is_none());
     assert_eq!(app.ask("settings"), "ok");
-    background_until(&mut app, ([0x1a, 0x2b, 0x3c], [41, 58, 75]));
+    background_until(&mut app, ([0x1a, 0x2b, 0x3c], [32, 49, 66]));
     drop(app);
 
     // `render --theme` takes an imported theme name too: cell (0, 0) shows the
