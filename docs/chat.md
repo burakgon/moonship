@@ -8,9 +8,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - On the computer that runs the chat: the Unix socket `<runtime>/chat/<terminal>.sock`, in the private runtime folder
   (`MOONSHIP_RUNTIME_DIR`, else `$TMPDIR/moonship` on macOS and `$XDG_RUNTIME_DIR/moonship` on Linux), only for the same
   user.
-- Over a Bridge (SSH or Moonship Direct): a fresh stream whose first frame is the request `Chat { id }`, tag 59, the
-  Terminal's id as a little-endian u32. From then on the stream carries the chat's lines from byte one, both ways,
-  exactly as the socket does, and the client may say hello without waiting. A Terminal without a chat answers one line
+- Over a Bridge (SSH or Moonship Direct): a fresh stream whose first frame is the request `Chat { id, inside }`, tag
+  59, the Terminal's id and then 1 or 0 as little-endian u32s. `inside` is 1 when the caller speaks for a program in one
+  of its computer's Terminals; the first hop (the Bridge on the caller's computer) sets it from what it knows of the
+  caller, whatever the caller wrote, and the host's end says `{"inside":true}` to the chat before anything the caller
+  says. A phone over Moonship Direct is a person. From then on the stream carries the chat's lines from byte one, both
+  ways, exactly as the socket does, and the client may say hello without waiting. A Terminal without a chat answers one line
   `{"error":"Terminal 4 holds no chat."}` and the stream ends; a host before 0.18 ends it at once, with nothing.
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
@@ -18,20 +21,23 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `Opened { id }` with the new Tab, which takes the old one's place.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
-and proven by a real turn (`"chatAgents":["claude","antigravity"]`); a computer without the field has none. Wherever a
+and proven by a real turn (`"chatAgents":["claude","antigravity"]`; `codex` once its own turn has run); a computer without the field has none. Wherever a
 client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
 argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. The
 first words of a new workspace become its first message, written into the journal before the agent starts, and are
 sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
 
-Who may do what: a client whose process descends from the Keeper is a program in one of the person's Terminals, and so
-is one that does not run Moonship's own program (`moonship`, as windows, phones through the Bridge and `moonship chat`
-commands do). It may read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing
-else; its messages carry `"by":"Terminal 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps
-an agent from allowing itself by accident or by a simple trick; it is no wall against a program that runs as the same
-user and is out to deceive. `moonship chat connect ID` speaks the lines on standard input and output; run in a
-Terminal it says `{"inside":true}` first. `moonship chat answer` and `form` refuse to run where the environment carries
-`MOONSHIP_TERMINAL` or `MOONSHIP_CHAT`, which every program started there inherits.
+Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
+from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
+program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
+through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
+time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL` or `MOONSHIP_CHAT` is set
+says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
+`commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
+4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
+accident or by a simple trick; it is no wall against a program that runs as the same user and is out to deceive (one
+that strips its environment and starts a session of its own with `setsid` gets past it). `moonship chat connect ID`
+speaks the lines on standard input and output.
 
 ## Lines between a client and the program
 
@@ -74,7 +80,8 @@ STATE:
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
      "asks":["i40"],                      items that wait for an answer, oldest first
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
-     "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop
+     "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop;
+                                          no compact or clear while the form is terminal
      "context":{"used":84000,"of":1000000}?,
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
      "form":"chat|terminal"}
@@ -106,6 +113,10 @@ has no `turn`; a message sent into a running turn has it.
             for the row of the list only.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
+            An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
+            other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
+            in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer
+            names every rule and folder it adds; more than three are not offered as one.
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
 
@@ -124,8 +135,11 @@ request changed is told before its answer.
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
     {"key","do":"edit","id":"i44","text"} {"do":"drop","id":"i44"} {"do":"go"}        the queue; go: send the held ones
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
-                                                                     at most 200
-    {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole
+                                                                     at most 200, and at most about 1 MB of them, the
+                                                                     newest: `more` says what is left
+
+    {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
+                                                                     longest parts cut, and `cut` says so
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]}
@@ -133,14 +147,19 @@ request changed is told before its answer.
     {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;
                                                                      `send` takes a file once all its bytes are in
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
-    {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}
+    {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
+                                                                     terminal: bring the chat back first
 
 ## Rules that keep trust
 
 1. Nothing is sent twice. `user` items are written before they go out, carry the key as the agent's own message id where it
-   has one, and are `sent` only when the agent echoes or starts them. Lost in between: `unsure`, with "Send Again".
+   has one, and are `sent` only when the agent echoes or starts them. Lost in between: `unsure`, with "Send Again". One
+   the disk did not take never goes: it fails, "Could not keep it on disk." A message waits until the agent before is
+   proven gone.
 2. An answer counts once, whoever gives it. Cards stay as a line: "Allowed cargo bench · you, on the iPhone".
-3. However a turn ends (done, stopped, failed, lost), every open step, card and stream in it ends with it.
+3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, and so does every
+   card of a turn that did not end done. A card still open when the turn is done belongs to work in the background: it
+   stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends.
 4. After a failed turn the queue is held.
 5. An "always" answer is given only where the agent itself offers one, in its words, and for this conversation where it
    has that: never written to the person's settings files unless the choice says so.
