@@ -115,6 +115,16 @@ class Moonship:
         )
         return self.run("open", *place, "--", "/bin/sh", "-c", script, cwd=folder)
 
+    def open(self, look):
+        self.window = subprocess.Popen([self.exe, "app", "--control"], env=self.env, cwd=self.home, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        for line in (f"appearance {look}", f"theme {look}", "resize 1280 800"):
+            self.ask(line)
+
+    def close(self):
+        self.window.terminate()
+        self.window.wait()
+        self.window = None
+
     def ask(self, line):
         self.window.stdin.write(line + "\n")
         self.window.stdin.flush()
@@ -172,8 +182,6 @@ try:
     here.write(f"{idle}/src/pane.rs", lines("pane", 40).replace("pane 7\n", lines("dirty", 5)).replace("pane 9\n", lines("flag", 3)))
     here.write(f"{idle}/src/dirty.rs", lines("flag", 3))
     here.write(f"{idle}/CHANGELOG.md", "# Changes\n\n- Idle frames cost nothing\n")
-    first = here.agent(idle, "claude", "working", "Claude Code", "Measuring frame times", TALK)
-    here.agent(idle, "codex", "working", "codex", "Reviewing render.rs", place=("--parent", first))
     here.run("open", "--tab", "--", "/bin/zsh", "-i", cwd=idle)
     here.agent(flaky, "claude", "blocked", "Claude Code", "Allow edit to tests/retry.rs?")
     here.write(f"{uploads}/src/upload.rs", lines("upload", 60))
@@ -185,10 +193,11 @@ try:
     here.run("bridge", "add", "studio", "dev@studio")
     here.run("bridge", "connect", "studio")
     for look in ("dark", "light"):
+        first = here.agent(idle, "claude", "working", "Claude Code", "Measuring frame times", TALK)
+        second = here.agent(idle, "codex", "working", "codex", "Reviewing render.rs", place=("--parent", first))
+        here.run("move", first, "1")
         here.run("focus", first)
-        here.window = subprocess.Popen([here.exe, "app", "--control"], env=here.env, cwd=here.home, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        for line in (f"appearance {look}", f"theme {look}", "resize 1280 800"):
-            here.ask(line)
+        here.open(look)
         here.find("workspace studio.ingest ")
         here.find("ship-file 3 ")
         here.picture("hero", look)
@@ -203,8 +212,22 @@ try:
         here.key(0x24, "0d")
         here.find("change-note 0 ")
         here.picture("changes", look)
-        here.window.terminate()
-        here.window.wait()
+        here.close()
+        # What was written would be there again for the next look.
+        shutil.rmtree(f"{here.home}/config/notes", ignore_errors=True)
+        for tab in (second, first):
+            here.run("close", tab)
+        # The same work as a chat: a conversation from a script, which a
+        # window shows as it shows a real one.
+        chat = here.run("open", "--tab", "--", here.exe, "chat", "--play", f"{HERE}/chat.jsonl", cwd=idle)
+        here.run("move", chat, "1")
+        here.run("focus", chat)
+        here.open(look)
+        here.find("ship-file 3 ")
+        here.find("talk-card choice-allow")
+        here.picture("chat", look)
+        here.close()
+        here.run("close", chat)
 finally:
     here.end()
     there.end()

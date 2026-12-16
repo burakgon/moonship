@@ -1,5 +1,22 @@
 # Moonship release notes
 
+## 0.18.0 · 2026-12-17
+
+### Chat with your agents
+
+- Claude Code and Antigravity now work as a chat as well as in a terminal. Press Terminal beside the agent on the New workspace card to change it to Chat, or choose it behind +.
+- You read the agent’s answers as text and what it does as short lines. Press a line for the change or the output. A finished answer folds its steps away.
+- When the agent asks, a card shows the whole command or change. Allow it, don’t, or write what it should do instead. Nothing is hidden from a card.
+- Write on while it works: Return adds to what it is doing, ⌘Return waits its turn, Esc stops it. Drop pictures and files on the field, type @ for a file and / for a command.
+- The chat goes on when you close the window, update Moonship or lose the connection. It is there on your other computers and on your phone.
+- Right-click a tab and choose Continue as Chat or Continue as Terminal. The conversation stays the same.
+
+### On the iPhone, iPad and Android
+
+- The same chats, with the same cards, made for a phone. Answer an agent, send a photo, or start a new chat from the New workspace sheet.
+- A message you write without a connection waits on the phone and is sent once.
+- On Android, too, the arrows are one key above the keyboard that is always in sight.
+
 ## 0.17.2 · 2026-12-16
 
 ### Another computer with one press

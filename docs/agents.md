@@ -18,6 +18,30 @@ Press **⌘J** on Mac or **Ctrl+Shift+J** on Linux to go to the next agent that 
 
 Claude Code, Codex, OpenCode, Pi and Antigravity report this by themselves. Any program can: print `OSC 7501`, the protocol they use.
 
+## As a chat or in a terminal
+
+Claude Code and Antigravity have two forms. In a **terminal** you work with their own program. As a **chat** Moonship talks with them for you and shows the conversation as text, steps and cards. Both use your own account, your settings and your agent’s permissions.
+
+Choose the form beside the agent on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. To change a conversation, right-click its tab and choose **Continue as Chat** or **Continue as Terminal**.
+
+| To | Do this |
+|---|---|
+| Send | Return. Shift+Return makes a new line |
+| Add to what it is doing | Return while it works: it reads your words at its next step |
+| Let a message wait | ⌘Return, or Ctrl+Return on Linux. Press the waiting one to change it |
+| Stop it | Esc with an empty field, or the button |
+| Send pictures and files | **+**, or drop them on the field |
+| Name a file or use a command | **@** or **/** |
+| Choose model, effort or mode | Under the field |
+| See what a step did | Press it: a change shows its diff, a command its output |
+| Find something said | ⌘F, or Ctrl+Shift+F on Linux |
+
+A card asks before an edit or a command, as your agent’s mode wants it. It shows everything that would happen, and **Allow** counts only once you have seen its end. Return alone never allows anything: use **⌘Return**. You can also write what it should do instead. An answer counts once, whether you give it here or on your phone. Another agent can read a chat, write to it and stop it, but it can’t allow anything.
+
+The conversation belongs to its tab, not to the window. It goes on while Moonship is closed, through an update, and over a lost connection, and it is there again after a restart. Moonship keeps it on that computer, for your account alone, until 30 days after its tab is closed.
+
+For programs: [what is said with a chat](chat.md).
+
 ## Set your agents up
 
 **Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away.
