@@ -48,6 +48,12 @@ If you also edited a file, saving the file leaves the reply unsent.
   reading, even if more output arrived. Typing returns to live output.
   The position lasts for that Terminal and depends on the rows the host
   still has. A program that took over the screen opens live.
+- On desktop, a file or review stays in its tab while you use Settings, the
+  Board, Agents or another tool. It comes back when you leave the tool.
+  Choose a Terminal, tab or project and it waits in its tab instead. While
+  it covers the Terminal, Clear Scrollback and the commands that change a
+  split do nothing. With only a tool in front of a split, such a command
+  closes the tool first, so you see what it changes.
 - A launch anywhere inside a Git checkout uses that checkout's root.
   [Linked worktrees](https://git-scm.com/docs/git-worktree) have separate
   workspace IDs and cards under one project. Moonship reads
