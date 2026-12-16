@@ -1,0 +1,1314 @@
+//! Claude Code over its own pipes, without its interface: `claude -p` with
+//! stream-json both ways and control requests, as Claude's SDK speaks to
+//! it (t3.md 2.1, orca.md 2.1, probe/rec). Item ids are Claude's own: a
+//! block is `<message>.<index>`, a step its tool call's id, a card its
+//! request's; so a frame heard twice changes the same item.
+
+use super::process::Process;
+use super::{Driver, Event, Message};
+use crate::chat::js::{self, J};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long `initialize` may take before the agent is taken for lost: a
+/// busy computer and many MCP servers can make it a minute or more.
+const BOOT: Duration = Duration::from_secs(300);
+/// Claude's context window until it tells its own.
+const WINDOW: f64 = 200_000.0;
+
+#[derive(Debug)]
+struct Block {
+    id: String,
+    kind: &'static str,
+    text: String,
+    began: Instant,
+}
+
+#[derive(Debug)]
+struct Tool {
+    id: String,
+    name: String,
+    input: J,
+    began: Instant,
+    item: J,
+}
+
+#[derive(Debug)]
+struct Ask {
+    request: String,
+    tool: String,
+    input: J,
+    tool_use: J,
+    suggestions: Vec<J>,
+    item: J,
+}
+
+#[derive(Debug)]
+pub struct Claude {
+    chat: String,
+    folder: String,
+    session: String,
+    /// Claude has a transcript of this conversation: it is resumed.
+    resume: bool,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+    process: Option<Process>,
+    /// `initialize` was answered: lines may go.
+    ready: bool,
+    booted: Option<Instant>,
+    held: Vec<String>,
+    events: Vec<Event>,
+    requests: u64,
+    /// A turn of the agent runs, and whether a stop was asked.
+    working: bool,
+    stopping: bool,
+    result: bool,
+    /// Claude said it runs since this turn's message went: an idle before
+    /// that belongs to the turn before.
+    running: bool,
+    /// The uuids of the messages this turn was given: a result for another
+    /// is a turn of Claude's own, which ends nothing of ours.
+    ours: Vec<String>,
+    compacting: bool,
+    message: String,
+    blocks: HashMap<String, Block>,
+    streamed: HashMap<String, Vec<String>>,
+    snapshots: HashMap<String, usize>,
+    tools: HashMap<String, Tool>,
+    asks: HashMap<String, Ask>,
+    /// Each message written, by its uuid: its item, and whether Claude
+    /// started it.
+    sent: HashMap<String, (String, bool)>,
+    models: Vec<J>,
+    commands: Vec<J>,
+    current_mode: String,
+    before_plan: Option<String>,
+    window: f64,
+    used: f64,
+    notes: u64,
+    /// The process ended at its start: a resume that found nothing.
+    tried_fresh: bool,
+    /// Begin under the session's id however Claude's files look.
+    fresh: bool,
+    limit_until: Option<f64>,
+}
+
+impl Claude {
+    pub fn new(chat: &str, folder: &str, session: &str, model: Option<String>, effort: Option<String>, mode: Option<String>) -> Claude {
+        Claude {
+            chat: chat.to_owned(),
+            folder: folder.to_owned(),
+            session: session.to_owned(),
+            resume: transcript(session).is_some(),
+            model,
+            effort,
+            mode,
+            process: None,
+            ready: false,
+            booted: None,
+            held: Vec::new(),
+            events: Vec::new(),
+            requests: 0,
+            working: false,
+            stopping: false,
+            result: false,
+            running: false,
+            ours: Vec::new(),
+            compacting: false,
+            message: String::new(),
+            blocks: HashMap::new(),
+            streamed: HashMap::new(),
+            snapshots: HashMap::new(),
+            tools: HashMap::new(),
+            asks: HashMap::new(),
+            sent: HashMap::new(),
+            models: Vec::new(),
+            commands: Vec::new(),
+            current_mode: String::new(),
+            before_plan: None,
+            window: WINDOW,
+            used: 0.0,
+            notes: 0,
+            tried_fresh: false,
+            fresh: false,
+            limit_until: None,
+        }
+    }
+
+    /// What every chat with Claude can do.
+    pub fn can() -> J {
+        J::Arr(["images", "steer", "queue", "compact", "stop"].map(J::from).to_vec())
+    }
+
+    /// Starts `claude` without its interface, and asks it what it is.
+    pub fn start(&mut self) -> Result<(), String> {
+        if self.process.is_some() {
+            return Ok(());
+        }
+        let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
+        // Claude keeps its transcript once a message went: from then on it
+        // is resumed, and `--session-id` would collide (orca.md, trap 2).
+        self.resume = !self.fresh && transcript(&self.session).is_some();
+        let mut command = crate::agents::command(&path);
+        command.args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--thinking-display",
+            "summarized",
+        ]);
+        if let Some(model) = &self.model {
+            command.args(["--model", model]);
+        }
+        if let Some(effort) = &self.effort {
+            command.args(["--effort", effort]);
+        }
+        if let Some(mode) = &self.mode {
+            command.args(["--permission-mode", mode]);
+        }
+        if self.resume {
+            // Without CLAUDE_CODE_RESUME_INTERRUPTED_TURN: with it, a turn
+            // that was lost is taken up again by itself before the next
+            // message (tried on 2.1.348): nothing is to run twice unasked.
+            command.args(["--resume", &self.session]).env_remove("CLAUDE_CODE_RESUME_INTERRUPTED_TURN").env_remove("CLAUDE_CODE_RESUME_REASON");
+        } else {
+            command.args(["--session-id", &self.session]);
+        }
+        command
+            .current_dir(&self.folder)
+            .env("PWD", &self.folder)
+            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+            .env("CLAUDE_CODE_ENTRYPOINT", "moonship")
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_SSE_PORT");
+        let process = Process::start(command, &self.chat).map_err(|e| format!("Claude Code did not start ({e})."))?;
+        self.process = Some(process);
+        self.ready = false;
+        self.booted = Some(Instant::now());
+        self.events.push(Event::State(J::obj().with("phase", "starting")));
+        let initialize = J::obj().with("type", "control_request").with("request_id", "initialize").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null));
+        if let Some(process) = self.process.as_mut() {
+            process.say(&initialize.text());
+        }
+        Ok(())
+    }
+
+    fn say(&mut self, line: J) {
+        let text = line.text();
+        match (&mut self.process, self.ready) {
+            (Some(process), true) => {
+                process.say(&text);
+            }
+            _ => self.held.push(text),
+        }
+    }
+
+    fn control(&mut self, subtype: &str, more: J) {
+        self.requests += 1;
+        let mut request = J::obj().with("subtype", subtype);
+        for (key, value) in more.members() {
+            request.set(key, value.clone());
+        }
+        let id = format!("m{}", self.requests);
+        self.say(J::obj().with("type", "control_request").with("request_id", id).with("request", request));
+    }
+
+    fn note(&mut self, tone: &str, text: &str, action: Option<(&str, &str)>) {
+        self.notes += 1;
+        let id = format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text);
+        if let Some((id, name)) = action {
+            note.set("action", J::obj().with("id", id).with("name", name));
+        }
+        self.events.push(Event::Set(note));
+    }
+
+    fn relative(&self, path: &str) -> String {
+        shown_path(path, &self.folder)
+    }
+
+    /// A line Claude said.
+    fn frame(&mut self, line: &str) {
+        let Some(frame) = J::parse(line) else { return };
+        match frame.str("type").unwrap_or_default() {
+            "control_response" => self.answered(&frame),
+            "control_request" => self.asked(&frame),
+            "control_cancel_request" => {
+                let request = frame.str("request_id").unwrap_or_default().to_owned();
+                if let Some(id) = self.asks.iter().find(|(_, a)| a.request == request).map(|(id, _)| id.clone()) {
+                    let ask = self.asks.remove(&id).unwrap();
+                    self.events.push(Event::Set(ask.item.with("state", "gone")));
+                }
+            }
+            "system" => self.system(&frame),
+            "command_lifecycle" => self.lifecycle(&frame),
+            "user" => self.user(&frame),
+            "assistant" => self.assistant(&frame),
+            "stream_event" if frame.get("parent_tool_use_id").is_none_or(|p| matches!(p, J::Null)) => self.stream(&frame),
+            "result" => self.result(&frame),
+            "rate_limit_event" => self.limit(&frame),
+            // Frames of later versions, and the rest: unread.
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, frame: &J) {
+        let response = frame.get("response").cloned().unwrap_or_default();
+        if response.str("request_id") != Some("initialize") {
+            return;
+        }
+        self.ready = true;
+        self.booted = None;
+        let answer = response.get("response").cloned().unwrap_or_default();
+        self.models = answer.arr("models").to_vec();
+        self.commands = answer.arr("commands").to_vec();
+        if let Some(mode) = answer.str("current_permission_mode") {
+            self.current_mode = mode.to_owned();
+        }
+        self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
+        let held = std::mem::take(&mut self.held);
+        if let Some(process) = self.process.as_mut() {
+            for line in held {
+                process.say(&line);
+            }
+        }
+    }
+
+    /// The model, its effort and the mode, as Claude lists them.
+    fn options(&self) -> J {
+        let model = self.model.clone().unwrap_or_else(|| "default".into());
+        let found = self.models.iter().find(|m| m.str("value") == Some(model.as_str()));
+        let shown = found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned();
+        let choices: Vec<J> = self
+            .models
+            .iter()
+            .map(|m| {
+                let mut choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
+                if let Some(about) = m.str("description") {
+                    choice.set("about", about);
+                }
+                choice
+            })
+            .collect();
+        let mut options = vec![J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("choices", J::Arr(choices))];
+        let levels = found.map(|m| m.arr("supportedEffortLevels").to_vec()).unwrap_or_default();
+        if !levels.is_empty() {
+            let name = |level: &str| match level {
+                "xhigh" => "Extra High".to_owned(),
+                level => level[..1].to_uppercase() + &level[1..],
+            };
+            let value = self.effort.clone().unwrap_or_default();
+            let shown = if value.is_empty() { "Default".to_owned() } else { name(&value) };
+            let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
+            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
+        }
+        let mut modes = vec![("default", "Ask before edits"), ("acceptEdits", "Edit automatically"), ("plan", "Plan first")];
+        if found.is_none_or(|m| m.flag("supportsAutoMode")) {
+            modes.push(("auto", "Auto"));
+        }
+        let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
+        // The person's settings may start it in a mode Moonship offers no
+        // way into: it is shown as what it is.
+        match mode.as_str() {
+            "bypassPermissions" => modes.push(("bypassPermissions", "Bypass permissions")),
+            "dontAsk" => modes.push(("dontAsk", "Don’t ask")),
+            _ => {}
+        }
+        let shown = modes.iter().find(|(id, _)| *id == mode).map_or(mode.as_str(), |(_, name)| name).to_owned();
+        let choices: Vec<J> = modes.iter().map(|(id, name)| J::obj().with("id", *id).with("name", *name)).collect();
+        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+        J::Arr(options)
+    }
+
+    fn system(&mut self, frame: &J) {
+        match frame.str("subtype").unwrap_or_default() {
+            "init" => {
+                if let Some(session) = frame.str("session_id").filter(|s| *s != self.session) {
+                    self.session = session.to_owned();
+                    self.events.push(Event::Session(self.session.clone()));
+                }
+                if let Some(mode) = frame.str("permissionMode") {
+                    self.current_mode = mode.to_owned();
+                }
+            }
+            "status" => match frame.str("status") {
+                Some("compacting") => {
+                    self.compacting = true;
+                    self.events.push(Event::State(J::obj().with("phase", "compacting")));
+                }
+                _ => {
+                    self.compacting = false;
+                    self.events.push(Event::State(J::obj().with("phase", J::Null).with("doing", J::Null)));
+                }
+            },
+            "compact_boundary" => {
+                let meta = frame.get("compact_metadata").cloned().unwrap_or_default();
+                let text = match (meta.num("pre_tokens"), meta.num("post_tokens")) {
+                    (Some(pre), Some(post)) => format!("Context compacted: {} → {} tokens.", thousands(pre), thousands(post)),
+                    _ => "Context compacted.".to_owned(),
+                };
+                self.note("plain", &text, None);
+            }
+            "api_retry" => {
+                let doing = match (frame.num("attempt"), frame.num("max_retries")) {
+                    (Some(a), Some(m)) => format!("Retrying ({a} of {m})"),
+                    _ => "Retrying".to_owned(),
+                };
+                self.events.push(Event::State(J::obj().with("doing", doing)));
+            }
+            "session_state_changed" => match frame.str("state") {
+                Some("running") if self.working => self.running = true,
+                // Idle ends a turn even when no result came (orca.md 2.1);
+                // the idle of the turn before, which can come after the next
+                // message went, ends nothing.
+                Some("idle") if self.working && self.running && !self.result => self.end(if self.stopping { "stopped" } else { "done" }),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn lifecycle(&mut self, frame: &J) {
+        let uuid = frame.str("command_uuid").unwrap_or_default();
+        let Some((item, started)) = self.sent.get_mut(uuid) else { return };
+        match frame.str("state").unwrap_or_default() {
+            "started" if !*started => {
+                *started = true;
+                let item = item.clone();
+                self.events.push(Event::Sent(item));
+                self.own_turn(uuid);
+            }
+            "cancelled" | "discarded" | "refused" if !*started => {
+                // Never read: it goes back to the head of the queue.
+                let item = item.clone();
+                self.sent.remove(uuid);
+                self.events.push(Event::Unread(item));
+            }
+            "completed" | "cancelled" | "discarded" => {
+                self.sent.remove(uuid);
+            }
+            _ => {}
+        }
+    }
+
+    fn user(&mut self, frame: &J) {
+        if frame.flag("isReplay") {
+            let uuid = frame.str("uuid").unwrap_or_default().to_owned();
+            if let Some((item, started)) = self.sent.get_mut(&uuid)
+                && !*started
+            {
+                *started = true;
+                let item = item.clone();
+                self.events.push(Event::Sent(item));
+                self.own_turn(&uuid);
+            }
+            return;
+        }
+        let message = frame.get("message").cloned().unwrap_or_default();
+        for block in message.arr("content") {
+            if block.str("type") != Some("tool_result") {
+                continue;
+            }
+            let id = block.str("tool_use_id").unwrap_or_default().to_owned();
+            let Some(tool) = self.tools.remove(&id) else { continue };
+            let result = frame.get("tool_use_result").cloned().unwrap_or_default();
+            self.tool_done(tool, block, &result, frame);
+        }
+    }
+
+    fn tool_done(&mut self, tool: Tool, block: &J, result: &J, frame: &J) {
+        let mut item = tool.item;
+        let content = match block.get("content") {
+            Some(J::Str(text)) => text.clone(),
+            Some(J::Arr(parts)) => parts.iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n"),
+            _ => String::new(),
+        };
+        let refused = frame.arr("tool_result_meta").iter().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject")))
+            || content.starts_with("The user doesn't want to proceed");
+        let failed = block.flag("is_error");
+        item.set("state", if refused { "refused" } else if failed { "failed" } else { "done" });
+        item.set("ms", tool.began.elapsed().as_millis() as f64);
+        let (_, _, done, _) = describe(&tool.name, &tool.input, &self.folder);
+        item.set("title", done);
+        match tool.name.as_str() {
+            "Bash" => {
+                let out = match (result.str("stdout"), result.str("stderr")) {
+                    (Some(out), Some(err)) if !err.is_empty() => format!("{out}\n{err}"),
+                    (Some(out), _) => out.to_owned(),
+                    _ => content.clone(),
+                };
+                item.set("out", out);
+                if let Some(code) = content.strip_prefix("Exit code ").and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<f64>().ok()) {
+                    item.set("exit", code);
+                } else if !failed {
+                    item.set("exit", 0.0);
+                }
+            }
+            "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+                if let Some(diff) = patch(result, &self.relative(tool.input.str("file_path").unwrap_or_default())) {
+                    item.set("add", diff.1 as f64);
+                    item.set("del", diff.2 as f64);
+                    item.set("diff", diff.0);
+                }
+                if result.str("type") == Some("create") {
+                    item.set("title", "Created");
+                }
+                if failed {
+                    item.set("out", content);
+                }
+            }
+            "Read" if !failed => {}
+            _ => {
+                item.set("out", content);
+            }
+        }
+        self.events.push(Event::Set(item));
+    }
+
+    fn stream(&mut self, frame: &J) {
+        let event = frame.get("event").cloned().unwrap_or_default();
+        match event.str("type").unwrap_or_default() {
+            "message_start" => {
+                let message = event.get("message").cloned().unwrap_or_default();
+                self.message = message.str("id").unwrap_or_default().to_owned();
+                self.usage(message.get("usage"));
+            }
+            "content_block_start" => {
+                let block = event.get("content_block").cloned().unwrap_or_default();
+                let kind = match block.str("type") {
+                    Some("text") => "text",
+                    Some("thinking") => "thought",
+                    _ => return,
+                };
+                let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
+                self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", kind).with("text", "").with("open", true)));
+                self.blocks.insert(id.clone(), Block { id, kind, text: String::new(), began: Instant::now() });
+            }
+            "content_block_delta" => {
+                let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
+                let delta = event.get("delta").cloned().unwrap_or_default();
+                let text = delta.str("text").or_else(|| delta.str("thinking")).unwrap_or_default();
+                if let Some(block) = self.blocks.get_mut(&id).filter(|_| !text.is_empty()) {
+                    block.text.push_str(text);
+                    self.events.push(Event::Grow { id, field: "text", text: text.to_owned() });
+                }
+            }
+            "content_block_stop" => {
+                let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
+                if let Some(block) = self.blocks.remove(&id) {
+                    let mut item = J::obj().with("id", block.id.as_str()).with("kind", block.kind).with("text", block.text.as_str());
+                    if block.kind == "thought" {
+                        item.set("ms", block.began.elapsed().as_millis() as f64);
+                    }
+                    self.streamed.entry(self.message.clone()).or_default().push(block.text);
+                    self.events.push(Event::Set(item));
+                }
+            }
+            "message_delta" => self.usage(event.get("usage")),
+            _ => {}
+        }
+    }
+
+    fn usage(&mut self, usage: Option<&J>) {
+        let Some(usage) = usage else { return };
+        let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| usage.num(k)).sum::<f64>();
+        if used > 0.0 && used != self.used {
+            self.used = used;
+            self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", self.window))));
+        }
+    }
+
+    fn assistant(&mut self, frame: &J) {
+        let message = frame.get("message").cloned().unwrap_or_default();
+        let parent = frame.str("parent_tool_use_id").map(str::to_owned);
+        let inside = parent.as_ref().and_then(|p| self.tools.get(p)).map(|t| t.id.clone());
+        if let Some(error) = frame.str("error") {
+            let text: String = message.arr("content").iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
+            return self.failure(error, &text);
+        }
+        let id = message.str("id").unwrap_or_default().to_owned();
+        for block in message.arr("content") {
+            match block.str("type").unwrap_or_default() {
+                kind @ ("text" | "thinking") => {
+                    let text = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
+                    // A snapshot repeats what streamed, or streams still: it
+                    // may come before the block's end (t3.md, trap 4).
+                    let open = self.blocks.values().any(|b| b.id.starts_with(&format!("{id}.")) && b.text == text);
+                    let streamed = open || self.streamed.get(&id).is_some_and(|texts| texts.iter().any(|t| t == text));
+                    if streamed || text.trim().is_empty() {
+                        continue;
+                    }
+                    let n = self.snapshots.entry(id.clone()).or_default();
+                    *n += 1;
+                    let mut item = J::obj().with("id", format!("{id}.s{n}")).with("kind", if kind == "text" { "text" } else { "thought" }).with("text", text);
+                    if let Some(inside) = &inside {
+                        item.set("in", inside.as_str());
+                    }
+                    self.events.push(Event::Set(item));
+                }
+                "tool_use" => self.tool_use(block, inside.clone()),
+                _ => {}
+            }
+        }
+    }
+
+    fn tool_use(&mut self, block: &J, inside: Option<String>) {
+        let id = block.str("id").unwrap_or_default().to_owned();
+        let name = block.str("name").unwrap_or_default().to_owned();
+        let input = block.get("input").cloned().unwrap_or_default();
+        if self.tools.contains_key(&id) {
+            return;
+        }
+        match name.as_str() {
+            // Questions and plans arrive as cards.
+            "AskUserQuestion" | "ExitPlanMode" => return,
+            "TodoWrite" => {
+                let steps: Vec<J> = input
+                    .arr("todos")
+                    .iter()
+                    .map(|t| {
+                        let state = match t.str("status") {
+                            Some("completed") => "done",
+                            Some("in_progress") => "doing",
+                            _ => "next",
+                        };
+                        J::obj().with("text", t.str("content").unwrap_or_default()).with("state", state)
+                    })
+                    .collect();
+                let plan = format!("plan-{}", &self.session[..8.min(self.session.len())]);
+                self.events.push(Event::Set(J::obj().with("id", plan).with("kind", "plan").with("steps", J::Arr(steps))));
+                return;
+            }
+            _ => {}
+        }
+        let (verb, doing, _, what) = describe(&name, &input, &self.folder);
+        let mut item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", verb).with("title", doing).with("what", what).with("state", "doing");
+        if let Some(inside) = &inside {
+            item.set("in", inside.as_str());
+        }
+        self.events.push(Event::Set(item.clone()));
+        self.tools.insert(id.clone(), Tool { id, name, input, began: Instant::now(), item });
+    }
+
+    /// Claude asks to use a tool: a card for the person.
+    fn asked(&mut self, frame: &J) {
+        let request = frame.get("request").cloned().unwrap_or_default();
+        let request_id = frame.str("request_id").unwrap_or_default().to_owned();
+        if request.str("subtype") != Some("can_use_tool") {
+            // A request this version does not answer is told so, never
+            // left waiting (t3.md, trap 9).
+            let error = format!("Unsupported control request subtype: {}", request.str("subtype").unwrap_or_default());
+            self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "error").with("request_id", request_id).with("error", error)));
+            return;
+        }
+        let tool = request.str("tool_name").unwrap_or_default().to_owned();
+        let input = request.get("input").cloned().unwrap_or_default();
+        let suggestions = request.arr("permission_suggestions").to_vec();
+        let mut chosen = Vec::new();
+        let id: String = format!("ask-{request_id}").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+        let mut item = J::obj().with("id", id.as_str()).with("kind", "ask").with("state", "open");
+        if tool == "AskUserQuestion" {
+            let questions: Vec<J> = input
+                .arr("questions")
+                .iter()
+                .enumerate()
+                .map(|(n, q)| {
+                    let choices: Vec<J> = q
+                        .arr("options")
+                        .iter()
+                        .enumerate()
+                        .map(|(k, o)| {
+                            let mut c = J::obj().with("id", (k + 1).to_string()).with("name", o.str("label").unwrap_or_default());
+                            if let Some(about) = o.str("description") {
+                                c.set("about", about);
+                            }
+                            c
+                        })
+                        .collect();
+                    let mut question = J::obj().with("id", format!("q{}", n + 1)).with("title", q.str("question").unwrap_or_default()).with("own", true).with("choices", J::Arr(choices));
+                    if q.flag("multiSelect") {
+                        question.set("many", true);
+                    }
+                    question
+                })
+                .collect();
+            let title = input.arr("questions").first().and_then(|q| q.str("question")).unwrap_or("A question").to_owned();
+            item.set("of", "choose");
+            item.set("title", title);
+            item.set("questions", J::Arr(questions));
+        } else {
+            item.set("of", "allow");
+            let (title, code, what) = match tool.as_str() {
+                "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
+                "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
+                "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), edit_preview(&input), input.str("file_path").map(|p| self.relative(p))),
+                "Write" => ("Write this file?".to_owned(), None, input.str("file_path").map(|p| self.relative(p))),
+                "NotebookEdit" => ("Edit this notebook?".to_owned(), None, input.str("notebook_path").map(|p| self.relative(p))),
+                "WebFetch" => ("Fetch this page?".to_owned(), None, input.str("url").map(str::to_owned)),
+                "WebSearch" => ("Search the web?".to_owned(), None, input.str("query").map(str::to_owned)),
+                _ => {
+                    let name = request.str("display_name").unwrap_or(&tool).to_owned();
+                    let mut shown = input.text();
+                    if shown.len() > 2000 {
+                        let mut end = 2000;
+                        while !shown.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        shown.truncate(end);
+                        shown.push('…');
+                    }
+                    (format!("Allow {name}?"), Some(shown), None)
+                }
+            };
+            item.set("title", title);
+            if let Some(code) = code {
+                item.set("code", code);
+            }
+            if let Some(what) = what {
+                item.set("what", what);
+            }
+            let why = if tool == "ExitPlanMode" { input.str("plan") } else { request.str("description").or_else(|| input.str("description")) };
+            // Claude names a file as the reason for editing it: no reason.
+            if let Some(why) = why.filter(|w| item.str("what") != Some(&self.relative(w)) && *w != item.str("what").unwrap_or_default()) {
+                item.set("why", why);
+            }
+            let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];
+            if let Some((words, kept)) = standing(&tool, &suggestions, &self.folder) {
+                choices.push(J::obj().with("id", "always").with("name", words).with("standing", true));
+                chosen = kept;
+            }
+            choices.push(J::obj().with("id", "deny").with("name", if tool == "ExitPlanMode" { "Keep Planning" } else { "Don’t Allow" }).with("no", true));
+            item.set("choices", J::Arr(choices));
+        }
+        let tool_use = request.get("tool_use_id").cloned().unwrap_or_default();
+        self.asks.insert(id, Ask { request: request_id, tool, input, tool_use, suggestions: chosen, item: item.clone() });
+        self.events.push(Event::Set(item));
+    }
+
+    fn result(&mut self, frame: &J) {
+        if let Some(window) = frame.get("modelUsage").and_then(|u| u.members().first().and_then(|(_, m)| m.num("contextWindow"))) {
+            self.window = window;
+        }
+        if !self.working {
+            // A background task's notice starts and ends a turn of its own.
+            return;
+        }
+        // A result for messages this turn was not given is Claude's own: a
+        // turn it took up again on resuming, or a notice (t3.md, trap 3).
+        let uuids: Vec<&str> = frame.arr("user_message_uuids").iter().filter_map(J::as_str).chain(frame.str("user_message_uuid")).collect();
+        if !uuids.is_empty() && !uuids.iter().any(|u| self.ours.iter().any(|o| o == u)) {
+            return;
+        }
+        let ok = frame.str("subtype") == Some("success") && !frame.flag("is_error");
+        // A message sent into the turn cuts what streams and goes on in the
+        // same turn: the cut part's result ends nothing.
+        let more = self.ours.iter().any(|o| !uuids.contains(&o.as_str()));
+        if !ok && !self.stopping && frame.str("terminal_reason") == Some("aborted_streaming") && more {
+            return;
+        }
+        self.result = true;
+        if ok {
+            return self.end("done");
+        }
+        if self.stopping || frame.str("terminal_reason") == Some("aborted_streaming") {
+            return self.end("stopped");
+        }
+        let status = frame.num("api_error_status");
+        let text = frame.str("result").unwrap_or_default().to_owned();
+        match status {
+            Some(429.0) => self.failure("rate_limit", &text),
+            Some(529.0) => self.note("bad", "Claude is overloaded right now. Try again in a moment.", None),
+            _ => {
+                let mut words = String::from("The turn failed");
+                if let Some(status) = status {
+                    words += &format!(" (the API answered {status})");
+                }
+                if !text.trim().is_empty() {
+                    words += &format!(": {}", text.trim());
+                }
+                self.note("bad", &format!("{words}."), None);
+            }
+        }
+        self.end("failed");
+    }
+
+    fn failure(&mut self, error: &str, text: &str) {
+        match error {
+            "rate_limit" => {
+                let until = self.limit_until;
+                let words = match until {
+                    Some(until) => format!("Your usage limit is used up until {}.", clock(until)),
+                    None => "Your usage limit is used up.".to_owned(),
+                };
+                let action = until.map(|until| format!("Go On at {}", clock(until)));
+                self.note("warn", &words, action.as_deref().map(|name| ("continue-at-reset", name)));
+            }
+            "authentication_failed" => {
+                self.note("bad", "Claude Code is not signed in on this computer.", Some(("signin", "Sign In in Terminal")));
+                self.events.push(Event::State(J::obj().with("signin", true)));
+            }
+            _ => {
+                let text = if text.trim().is_empty() { format!("Claude Code reported {error}.") } else { text.trim().to_owned() };
+                self.note("bad", &text, None);
+            }
+        }
+    }
+
+    fn limit(&mut self, frame: &J) {
+        let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
+        let name = match info.str("rateLimitType") {
+            Some("five_hour") => "5-hour limit",
+            Some("seven_day") => "weekly limit",
+            Some("seven_day_opus") => "weekly Opus limit",
+            Some("seven_day_sonnet") => "weekly Sonnet limit",
+            _ => "usage limit",
+        };
+        match info.str("status") {
+            Some("allowed" | "allowed_warning") | None => {
+                if self.limit_until.take().is_some() {
+                    self.events.push(Event::State(J::obj().with("limit", J::Null)));
+                }
+            }
+            Some(_) => {
+                if let Some(resets) = info.num("resetsAt") {
+                    self.limit_until = Some(resets * 1000.0);
+                    self.events.push(Event::State(J::obj().with("limit", J::obj().with("until", resets * 1000.0).with("name", name))));
+                }
+            }
+        }
+    }
+
+    /// A message Claude kept for later starts once the turn it was sent
+    /// into has ended: it is a turn of its own.
+    fn own_turn(&mut self, uuid: &str) {
+        if self.working {
+            return;
+        }
+        self.working = true;
+        self.running = true;
+        self.result = false;
+        self.ours = vec![uuid.to_owned()];
+        self.events.push(Event::Set(J::obj().with("id", format!("t-{uuid}")).with("kind", "turn").with("began", js::now_ms())));
+    }
+
+    /// The turn that runs ends: everything in it with it.
+    fn end(&mut self, how: &'static str) {
+        self.working = false;
+        self.stopping = false;
+        self.result = false;
+        for (_, tool) in std::mem::take(&mut self.tools) {
+            let mut item = tool.item;
+            item.set("state", if how == "failed" { "failed" } else { "stopped" });
+            self.events.push(Event::Set(item));
+        }
+        self.blocks.clear();
+        self.streamed.clear();
+        self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
+        self.events.push(Event::Ended(how));
+    }
+
+    /// The process is gone: what it was doing is said, and nothing it was
+    /// given is sent again.
+    fn lost(&mut self) {
+        let Some(process) = self.process.take() else { return };
+        let said = String::from_utf8_lossy(&process.said).into_owned();
+        let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
+        self.ready = false;
+        self.booted = None;
+        for (_, ask) in std::mem::take(&mut self.asks) {
+            self.events.push(Event::Set(ask.item.with("state", "gone")));
+        }
+        let unconfirmed: Vec<String> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(_, (item, _))| item).collect();
+        if last.contains("No conversation found") && !self.tried_fresh {
+            // A resume that found no transcript: begin again under the same
+            // id, and say that what came before is not known to Claude.
+            self.tried_fresh = true;
+            self.fresh = true;
+            self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
+            let held = std::mem::take(&mut self.held);
+            if self.start().is_ok() {
+                self.held = held;
+                for item in unconfirmed {
+                    self.sent.insert(item.clone(), (item, false));
+                }
+                return;
+            }
+        }
+        for item in unconfirmed {
+            self.events.push(Event::Unsure(item));
+        }
+        self.held.clear();
+        if self.stopping && self.working {
+            self.end("stopped");
+            return;
+        }
+        if self.working {
+            let mut words = format!("Claude Code ended unexpectedly ({}).", process.exit_words());
+            if !last.is_empty() {
+                words = format!("{words} It said: {last}");
+            }
+            self.note("bad", &words, None);
+            self.end("failed");
+        } else if !self.ready && process.status.is_some_and(|s| s != 0) && !last.is_empty() {
+            self.note("bad", &format!("Claude Code did not start: {last}"), None);
+            self.events.push(Event::State(J::obj().with("phase", J::Null)));
+        } else {
+            self.events.push(Event::State(J::obj().with("phase", J::Null)));
+        }
+    }
+}
+
+impl Driver for Claude {
+    fn fds(&self) -> Vec<std::os::fd::RawFd> {
+        self.process.as_ref().map(Process::fds).unwrap_or_default()
+    }
+
+    fn ready(&mut self, fd: std::os::fd::RawFd) {
+        let Some(process) = self.process.as_mut() else { return };
+        for line in process.read(fd) {
+            self.frame(&line);
+        }
+        self.tick(Instant::now());
+    }
+
+    fn wake(&self) -> Option<Instant> {
+        let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
+        let boot = self.booted.map(|at| at + BOOT);
+        closed.into_iter().chain(boot).min()
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.process.as_mut().is_some_and(Process::gone) {
+            self.lost();
+        } else if self.booted.is_some_and(|at| now >= at + BOOT) {
+            if let Some(process) = self.process.as_mut() {
+                process.end();
+            }
+            self.lost();
+        }
+    }
+
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn send(&mut self, message: &Message) -> Result<bool, String> {
+        self.start()?;
+        let uuid = uuid_of(message.key);
+        let mut content: Vec<J> = Vec::new();
+        let mut text = message.text.to_owned();
+        for file in message.files {
+            let path = file.str("path").unwrap_or_default();
+            let kind = file.str("type").unwrap_or_default();
+            match std::fs::read(path) {
+                Ok(bytes) if kind.starts_with("image/") && bytes.len() <= 5 << 20 => {
+                    let data = crate::resume::encoded(&bytes);
+                    content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
+                }
+                _ => text += &format!("\n\n[Attached file: {path}]"),
+            }
+        }
+        // Claude reads only the last text block: images first, then all the
+        // words in one (orca.md, trap 1).
+        content.push(J::obj().with("type", "text").with("text", text.trim_start_matches('\n')));
+        let mut line = J::obj()
+            .with("type", "user")
+            .with("uuid", uuid.as_str())
+            .with("message", J::obj().with("role", "user").with("content", J::Arr(content)))
+            .with("parent_tool_use_id", J::Null)
+            .with("session_id", self.session.as_str());
+        if message.steer {
+            // Read at its next step; while it compacts, after, as `now`
+            // would start the compaction over (orca.md, trap 6).
+            line.set("priority", if self.compacting { "next" } else { "now" });
+            self.ours.push(uuid.clone());
+        } else {
+            self.ours = vec![uuid.clone()];
+        }
+        self.sent.insert(uuid, (message.id.to_owned(), false));
+        self.say(line);
+        if !message.steer {
+            self.working = true;
+            self.result = false;
+            self.running = false;
+        }
+        Ok(!message.steer)
+    }
+
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+        let id = ask.str("id").unwrap_or_default();
+        let info = self.asks.get(id).ok_or("Claude Code no longer waits for this.")?;
+        let words = answer.str("words").filter(|w| !w.trim().is_empty());
+        let choice = answer.str("choice").unwrap_or_default();
+        let mut response = J::obj();
+        if info.tool == "AskUserQuestion" {
+            let mut answers = J::obj();
+            for (n, question) in info.input.arr("questions").iter().enumerate() {
+                let given = answer.get("answers").and_then(|a| a.get(&format!("q{}", n + 1)));
+                let Some(given) = given else { continue };
+                let labels: Vec<String> = given
+                    .as_arr()
+                    .iter()
+                    .filter_map(J::as_str)
+                    .map(|value| {
+                        value
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|k| question.arr("options").get(k.wrapping_sub(1)))
+                            .and_then(|o| o.str("label"))
+                            .map_or_else(|| value.to_owned(), str::to_owned)
+                    })
+                    .collect();
+                if !labels.is_empty() {
+                    answers.set(question.str("question").unwrap_or_default(), labels.join(", "));
+                }
+            }
+            let input = info.input.clone().with("answers", answers);
+            response = response.with("behavior", "allow").with("updatedInput", input);
+        } else if choice == "deny" {
+            let message = match (info.tool.as_str(), words) {
+                ("ExitPlanMode", Some(w)) => format!("The user asked you to keep planning and said:\n{w}"),
+                ("ExitPlanMode", None) => "The user asked you to keep planning.".to_owned(),
+                (_, Some(w)) => format!("The user declined this tool call and said:\n{w}"),
+                (_, None) => "The user declined this tool call.".to_owned(),
+            };
+            response = response.with("behavior", "deny").with("message", message);
+        } else {
+            response = response.with("behavior", "allow").with("updatedInput", info.input.clone());
+            if choice == "always" {
+                // For this conversation only, never into a settings file
+                // (rule 5): Claude's own suggestions, kept in the session.
+                let kept: Vec<J> = info.suggestions.iter().map(|s| s.clone().with("destination", "session")).collect();
+                response.set("updatedPermissions", J::Arr(kept));
+            }
+        }
+        if !matches!(info.tool_use, J::Null) {
+            response.set("toolUseID", info.tool_use.clone());
+        }
+        let request = info.request.clone();
+        if info.tool == "ExitPlanMode" && choice != "deny" {
+            // Claude stays in plan mode after an approved plan until told
+            // (orca.md, trap 4).
+            let back = self.before_plan.clone().unwrap_or_else(|| "default".into());
+            self.control("set_permission_mode", J::obj().with("mode", back.as_str()));
+            self.current_mode = back;
+            self.mode = None;
+            self.events.push(Event::State(J::obj().with("options", self.options())));
+        }
+        self.asks.remove(id);
+        self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "success").with("request_id", request).with("response", response)));
+        Ok(())
+    }
+
+    fn stop(&mut self, hard: bool) -> Result<(), String> {
+        if !self.working {
+            return Ok(());
+        }
+        self.stopping = true;
+        if hard {
+            if let Some(process) = self.process.as_mut() {
+                process.end();
+            }
+            self.lost();
+        } else {
+            self.control("interrupt", J::obj());
+        }
+        Ok(())
+    }
+
+    fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
+        let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
+        let live = self.process.is_some() && self.ready;
+        match id {
+            "model" => {
+                if live {
+                    self.control("set_model", J::obj().with("model", value.as_str()));
+                }
+                self.model = Some(value);
+            }
+            "effort" => {
+                if live {
+                    self.control("apply_flag_settings", J::obj().with("settings", J::obj().with("effortLevel", value.as_str())));
+                }
+                self.effort = Some(value);
+            }
+            "mode" => {
+                if value == "plan" && self.current_mode != "plan" {
+                    self.before_plan = Some(self.current_mode.clone());
+                }
+                if live {
+                    self.control("set_permission_mode", J::obj().with("mode", value.as_str()));
+                }
+                self.current_mode = value.clone();
+                self.mode = Some(value);
+            }
+            _ => return Err("Claude Code has no such option.".into()),
+        }
+        self.events.push(Event::State(J::obj().with("options", self.options())));
+        Ok(())
+    }
+
+    fn act(&mut self, _item: &J, action: &str) -> Result<(), String> {
+        match action {
+            "continue-at-reset" => Err("Send a message once the limit resets.".into()),
+            _ => Err("Sign in with claude in a Terminal, then send again.".into()),
+        }
+    }
+
+    fn commands(&mut self) -> J {
+        J::Arr(
+            self.commands
+                .iter()
+                .map(|c| {
+                    let about: String = c.str("description").unwrap_or_default().chars().take(200).collect();
+                    J::obj().with("name", format!("/{}", c.str("name").unwrap_or_default())).with("about", about).with("hint", c.str("argumentHint").unwrap_or_default())
+                })
+                .collect(),
+        )
+    }
+
+    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+        match what {
+            "compact" => {
+                if self.working {
+                    return Err("Compact once it is quiet.".into());
+                }
+                self.start()?;
+                let uuid = uuid_of(&crate::chat::journal_id());
+                let turn = format!("t-{uuid}");
+                self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
+                let content = J::Arr(vec![J::obj().with("type", "text").with("text", "/compact")]);
+                self.running = false;
+                self.result = false;
+                self.ours = vec![uuid.clone()];
+                self.say(
+                    J::obj()
+                        .with("type", "user")
+                        .with("uuid", uuid)
+                        .with("message", J::obj().with("role", "user").with("content", content))
+                        .with("parent_tool_use_id", J::Null)
+                        .with("session_id", self.session.as_str()),
+                );
+                self.working = true;
+                Ok(())
+            }
+            _ => Err("Claude Code does not do that here yet.".into()),
+        }
+    }
+
+    fn end(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            process.end();
+        }
+    }
+}
+
+/// What a tool call is, in words: its verb, its title while it runs and
+/// once done, and what it works on.
+/// A path as a person reads it: in the folder, from there; in the home
+/// folder, from `~`; else whole.
+fn shown_path(path: &str, folder: &str) -> String {
+    if let Some(inside) = path.strip_prefix(folder).and_then(|p| p.strip_prefix('/')) {
+        return inside.to_owned();
+    }
+    match std::env::var("HOME").ok().filter(|h| h.len() > 1).and_then(|home| path.strip_prefix(&home).map(str::to_owned)) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+fn describe(name: &str, input: &J, folder: &str) -> (&'static str, String, String, String) {
+    let rel = |key: &str| shown_path(input.str(key).unwrap_or_default(), folder);
+    let s = |key: &str| input.str(key).unwrap_or_default().to_owned();
+    let (verb, doing, done, what) = match name {
+        "Bash" => ("run", "Running", "Ran", s("command")),
+        "Read" => ("read", "Reading", "Read", rel("file_path")),
+        "Edit" | "MultiEdit" => ("edit", "Editing", "Edited", rel("file_path")),
+        "Write" => ("edit", "Writing", "Wrote", rel("file_path")),
+        "NotebookEdit" => ("edit", "Editing", "Edited", rel("notebook_path")),
+        "Grep" => ("search", "Searching", "Searched", s("pattern")),
+        "Glob" => ("search", "Finding", "Found", s("pattern")),
+        "WebFetch" => ("fetch", "Fetching", "Fetched", s("url")),
+        "WebSearch" => ("fetch", "Searching the web", "Searched the web", s("query")),
+        "Task" | "Agent" => ("agent", "Asking a sub-agent", "Asked a sub-agent", s("description")),
+        _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+            Some((server, tool)) => ("tool", "Calling", "Called", format!("{server} · {tool}")),
+            None => ("tool", "Using", "Used", name.to_owned()),
+        },
+    };
+    (verb, doing.to_owned(), done.to_owned(), what)
+}
+
+/// The standing answer Claude offers, in a person's words, and the part of
+/// its suggestions those words say, or none: a rule and the folders it
+/// needs; else all edits; else a folder. Never more than the words say.
+fn standing(tool: &str, suggestions: &[J], folder: &str) -> Option<(String, Vec<J>)> {
+    if suggestions.is_empty() || tool == "ExitPlanMode" {
+        return None;
+    }
+    let of = |kind: &str| suggestions.iter().filter(|s| s.str("type") == Some(kind)).cloned().collect::<Vec<J>>();
+    let (rules, folders, modes) = (of("addRules"), of("addDirectories"), of("setMode"));
+    if let Some(rule) = rules.iter().flat_map(|s| s.arr("rules")).next() {
+        let content = rule.str("ruleContent").unwrap_or_default();
+        let name = rule.str("toolName").unwrap_or(tool);
+        let words = match (name, content) {
+            ("Bash", c) if c.ends_with(":*") => format!("Always allow `{}` commands", c.trim_end_matches(":*").trim()),
+            ("Bash", c) if !c.is_empty() => format!("Always allow `{c}`"),
+            ("WebFetch", c) if c.starts_with("domain:") => format!("Always allow fetching from {}", &c[7..]),
+            ("Read", c) if !c.is_empty() => format!("Always allow reading {}", c.trim_start_matches('/').trim_end_matches("/**")),
+            (name, "") => format!("Always allow {name}"),
+            (name, c) => format!("Always allow {name} for {c}"),
+        };
+        return Some((format!("{words} in this conversation"), rules.into_iter().chain(folders).collect()));
+    }
+    if let Some(mode) = modes.into_iter().find(|s| s.str("mode") == Some("acceptEdits")) {
+        return Some(("Allow all edits in this conversation".into(), vec![mode]));
+    }
+    if let Some(dir) = folders.first() {
+        let shown = dir.arr("directories").first().and_then(J::as_str).unwrap_or(folder).to_owned();
+        return Some((format!("Always allow work in {shown} in this conversation"), folders));
+    }
+    None
+}
+
+/// An edit's change, as the card shows it.
+fn edit_preview(input: &J) -> Option<String> {
+    let mut lines = Vec::new();
+    let pairs: Vec<(String, String)> = match input.get("edits") {
+        Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("old_string").unwrap_or_default().to_owned(), e.str("new_string").unwrap_or_default().to_owned())).collect(),
+        _ => vec![(input.str("old_string")?.to_owned(), input.str("new_string").unwrap_or_default().to_owned())],
+    };
+    for (old, new) in pairs {
+        lines.extend(old.lines().map(|l| format!("-{l}")));
+        lines.extend(new.lines().map(|l| format!("+{l}")));
+    }
+    let total = lines.len();
+    lines.truncate(40);
+    if total > 40 {
+        lines.push(format!("… {} more lines", total - 40));
+    }
+    Some(lines.join("\n"))
+}
+
+/// A unified diff from an edit's result, and the lines it adds and takes.
+fn patch(result: &J, path: &str) -> Option<(String, usize, usize)> {
+    let hunks = result.arr("structuredPatch");
+    if hunks.is_empty() {
+        let content = result.str("content")?;
+        let lines: Vec<String> = content.lines().map(|l| format!("+{l}")).collect();
+        let n = lines.len();
+        let new = if path.starts_with(['/', '~']) { path.to_owned() } else { format!("b/{path}") };
+        return Some((format!("--- /dev/null\n+++ {new}\n@@ -0,0 +1,{n} @@\n{}\n", lines.join("\n")), n, 0));
+    }
+    let (old, new) = if path.starts_with(['/', '~']) { (path.to_owned(), path.to_owned()) } else { (format!("a/{path}"), format!("b/{path}")) };
+    let mut diff = format!("--- {old}\n+++ {new}\n");
+    let (mut add, mut del) = (0, 0);
+    for h in hunks {
+        let n = |k: &str| h.num(k).unwrap_or(0.0) as u64;
+        diff += &format!("@@ -{},{} +{},{} @@\n", n("oldStart"), n("oldLines"), n("newStart"), n("newLines"));
+        for line in h.arr("lines").iter().filter_map(J::as_str) {
+            add += usize::from(line.starts_with('+'));
+            del += usize::from(line.starts_with('-'));
+            diff += line;
+            diff.push('\n');
+        }
+    }
+    Some((diff, add, del))
+}
+
+/// A UUID for a client's key: the key itself if it is one, else one made
+/// from it, so that the same key always names the same message to Claude.
+pub fn uuid_of(key: &str) -> String {
+    if crate::resume::uuid(key) {
+        return key.to_ascii_lowercase();
+    }
+    let h = crate::sys::sha256(format!("moonship-chat:{key}").as_bytes());
+    let mut b: [u8; 16] = h[..16].try_into().unwrap();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// Where Claude keeps the transcript of `session`, if it has one.
+pub fn transcript(session: &str) -> Option<PathBuf> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))?;
+    let name = format!("{session}.jsonl");
+    std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+}
+
+fn thousands(n: f64) -> String {
+    let digits = (n as u64).to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A time as this computer's clock shows it: 18:00.
+fn clock(ms: f64) -> String {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    let offset = *OFFSET.get_or_init(|| {
+        let out = std::process::Command::new("date").arg("+%z").output().ok();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+        let sign = if text.starts_with('-') { -1 } else { 1 };
+        let digits = text.trim_start_matches(['+', '-']);
+        match (digits.get(..2).and_then(|h| h.parse::<i64>().ok()), digits.get(2..4).and_then(|m| m.parse::<i64>().ok())) {
+            (Some(h), Some(m)) => sign * (h * 3600 + m * 60),
+            _ => 0,
+        }
+    });
+    let seconds = (ms / 1000.0) as i64 + offset;
+    let day = seconds.rem_euclid(86_400);
+    format!("{:02}:{:02}", day / 3600, day / 60 % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_becomes_the_same_uuid_each_time_and_a_uuid_stays_itself() {
+        let key = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+        assert_eq!(uuid_of(key), key);
+        let made = uuid_of("phone-7");
+        assert!(crate::resume::uuid(&made), "{made}");
+        assert_eq!(made, uuid_of("phone-7"));
+        assert_ne!(made, uuid_of("phone-8"));
+    }
+
+    #[test]
+    fn standing_answers_are_said_in_words_and_do_no_more_than_they_say() {
+        let rule = |content: &str| J::parse(&format!(r#"{{"type":"addRules","rules":[{{"toolName":"Bash","ruleContent":"{content}"}}],"behavior":"allow","destination":"localSettings"}}"#)).unwrap();
+        let mode = J::parse(r#"{"type":"setMode","mode":"acceptEdits","destination":"session"}"#).unwrap();
+        let dirs = J::parse(r#"{"type":"addDirectories","directories":["/w"],"destination":"session"}"#).unwrap();
+        let (words, kept) = standing("Bash", &[rule("cargo bench:*"), dirs.clone(), mode.clone()], "/w").unwrap();
+        assert_eq!(words, "Always allow `cargo bench` commands in this conversation");
+        // The rule and the folder it needs, never a mode the words do not name.
+        assert_eq!(kept, vec![rule("cargo bench:*"), dirs.clone()]);
+        assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow `touch moon.txt && ls` in this conversation");
+        assert_eq!(standing("Edit", &[mode.clone(), dirs], "/w"), Some(("Allow all edits in this conversation".into(), vec![mode])));
+        assert_eq!(standing("Bash", &[], "/w"), None);
+    }
+
+    #[test]
+    fn an_edit_result_becomes_a_unified_diff_with_its_counts() {
+        let result = J::parse(r#"{"structuredPatch":[{"oldStart":3,"oldLines":2,"newStart":3,"newLines":3,"lines":[" a","-b","+c","+d"]}]}"#).unwrap();
+        let (diff, add, del) = patch(&result, "src/x.rs").unwrap();
+        assert_eq!(diff, "--- a/src/x.rs\n+++ b/src/x.rs\n@@ -3,2 +3,3 @@\n a\n-b\n+c\n+d\n");
+        assert_eq!((add, del), (2, 1));
+    }
+}

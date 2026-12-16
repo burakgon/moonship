@@ -23,11 +23,35 @@ const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mo
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE";
 
+/// A random id, for what has no id of its own.
+pub(crate) fn journal_id() -> String {
+    journal::new_id().unwrap_or_else(|_| format!("{:032x}", std::process::id()))
+}
+
 pub fn run(args: &[&str]) -> Result<u8, String> {
     match args {
         ["--play", file] => program(Start::Play(file)).map(|()| 0),
         ["--open", chat] => program(Start::Open(chat)).map(|()| 0),
-        ["--agent", ..] => Err("chat with an agent comes with its driver; play a script with --play".into()),
+        ["--agent", agent, rest @ ..] => {
+            let mut new = New { agent, ..New::default() };
+            let mut rest = rest.iter();
+            while let Some(&flag) = rest.next() {
+                let value = rest.next().map(|v| v.to_string()).ok_or_else(|| format!("{flag} takes a value"))?;
+                match flag {
+                    "--model" => new.model = Some(value),
+                    "--effort" => new.effort = Some(value),
+                    "--mode" => new.mode = Some(value),
+                    "--resume" if crate::resume::uuid(&value) => new.resume = Some(value),
+                    "--message" if value == "-" => {
+                        let mut text = String::new();
+                        std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
+                        new.message = Some(text);
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            program(Start::New(new)).map(|()| 0)
+        }
         ["list"] => list().map(|()| 0),
         ["read", id] => read(id, false).map(|()| 0),
         ["read", id, "--json"] => read(id, true).map(|()| 0),
@@ -41,12 +65,24 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
 enum Start<'a> {
     Play(&'a str),
     Open(&'a str),
+    New(New<'a>),
+}
+
+#[derive(Default)]
+struct New<'a> {
+    agent: &'a str,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+    resume: Option<String>,
+    message: Option<String>,
 }
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
     crate::sys::helper_hangup();
     let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let mut first = None;
     let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
         Start::Play(file) => {
             let (head, player) = play::load(file)?;
@@ -75,11 +111,48 @@ fn program(start: Start) -> Result<(), String> {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
             }
             let talk = talk::Talk::open(chat)?;
-            if !talk.head.flag("play") {
-                return Err("chat with an agent comes with its driver".into());
+            let driver: Box<dyn drive::Driver> = match talk.head.str("agent") {
+                _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
+                Some("claude") => {
+                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
+                    let session = talk.head.str("session").unwrap_or_default().to_owned();
+                    // Opening never starts the agent: the next message does,
+                    // in the mode of the person's own settings (rule 7).
+                    Box::new(drive::claude::Claude::new(&talk.chat, &place, &session, talk.head.str("model").map(str::to_owned), None, None))
+                }
+                Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
+                None => return Err("this conversation names no agent".into()),
+            };
+            (talk, driver)
+        }
+        Start::New(new) => {
+            if new.agent != "claude" {
+                return Err(format!("a chat with {} is not here yet: claude is", new.agent));
             }
-            let (_, player) = play::load("/dev/null")?;
-            (talk, Box::new(player))
+            let chat = journal::new_id()?;
+            let session = match &new.resume {
+                Some(session) => session.clone(),
+                None => drive::claude::uuid_of(&journal::new_id()?),
+            };
+            let mut head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", "claude")
+                .with("name", "Claude Code")
+                .with("folder", folder.as_str())
+                .with("session", session.as_str())
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms());
+            if let Some(model) = &new.model {
+                head.set("model", model.as_str());
+            }
+            let talk = talk::Talk::create(&chat, head)?;
+            let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
+            // A new chat asks Claude what it offers at once; no turn runs.
+            if let Err(why) = claude.start() {
+                eprintln!("moonship: {why}");
+            }
+            first = new.message.filter(|m| !m.trim().is_empty());
+            (talk, Box::new(claude))
         }
     };
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
@@ -99,7 +172,11 @@ fn program(start: Start) -> Result<(), String> {
     if !interactive {
         eprintln!("chat {} at {}", talk.chat, path.display());
     }
-    host::Host::new(talk, driver, show, listener, path, interactive)?.run()
+    let mut host = host::Host::new(talk, driver, show, listener, path, interactive)?;
+    if let Some(text) = first {
+        host.say(&text);
+    }
+    host.run()
 }
 
 /// Whether `argv` is how a chat opens again: `moonship chat --open CHAT`,

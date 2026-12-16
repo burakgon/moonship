@@ -219,10 +219,16 @@ impl Host {
 
     fn read(&mut self, fd: RawFd) {
         let mut buffer = [0u8; 64 << 10];
+        // A client gone after its last line is still heard: a window that
+        // sent and died at once sent.
+        let mut ended = false;
         loop {
             let Some(client) = self.clients.get_mut(&fd) else { return };
             match client.stream.read(&mut buffer) {
-                Ok(0) => return self.drop_client(fd),
+                Ok(0) => {
+                    ended = true;
+                    break;
+                }
                 Ok(n) => client.inbox.extend_from_slice(&buffer[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -235,7 +241,12 @@ impl Host {
         loop {
             let (line, ready, who) = {
                 let Some(client) = self.clients.get_mut(&fd) else { return };
-                let Some(end) = client.inbox.iter().position(|&b| b == b'\n') else { return };
+                let Some(end) = client.inbox.iter().position(|&b| b == b'\n') else {
+                    if ended {
+                        self.drop_client(fd);
+                    }
+                    return;
+                };
                 let mut line: Vec<u8> = client.inbox.drain(..=end).collect();
                 line.pop();
                 (line, client.ready, client.who.clone())
@@ -307,6 +318,18 @@ impl Host {
         }
     }
 
+    /// Sends a message as the Terminal's line does.
+    pub fn say(&mut self, text: &str) {
+        let key = super::journal::new_id().unwrap_or_default();
+        let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
+        let who = Who { inside: true, by: String::new() };
+        let answer = self.talk.request(&who, &request, self.driver.as_mut());
+        if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
+            self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
+        }
+        self.settle();
+    }
+
     /// Keys typed in the Terminal: a line sends a message, as a program in
     /// a Terminal may.
     fn keys(&mut self) {
@@ -319,14 +342,7 @@ impl Host {
             }
             Ok(n) => {
                 for text in self.show.keys(&buffer[..n]) {
-                    let key = super::journal::new_id().unwrap_or_default();
-                    let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
-                    let who = Who { inside: true, by: String::new() };
-                    let answer = self.talk.request(&who, &request, self.driver.as_mut());
-                    if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
-                        self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
-                    }
-                    self.settle();
+                    self.say(&text);
                 }
             }
         }

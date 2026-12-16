@@ -1,0 +1,301 @@
+//! A chat with Claude Code, through a stand-in that speaks its protocol as
+//! the recordings in probe/rec have it (`claude.pl`).
+use super::*;
+
+const STAND_IN: &str = include_str!("claude.pl");
+
+/// A Moonship whose `claude` is the stand-in, and a chat with it.
+fn claude_chat() -> (Moonship, String, Client) {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Burak's iPhone","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    (ms, id, client)
+}
+
+fn log(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/claude.log")).unwrap_or_default()
+}
+
+/// Waits until the stand-in's log says something.
+fn logged(ms: &Moonship, wanted: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let log = log(ms);
+        if log.contains(wanted) {
+            return log;
+        }
+        assert!(Instant::now() < deadline, "the stand-in never logged {wanted}:\n{log}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn send(client: &mut Client, text: &str) -> String {
+    let answer = client.ask(&format!(r#"{{"do":"send","text":{text:?},"when":"now"}}"#));
+    field(&answer, "id").unwrap_or_else(|| panic!("not sent: {answer}"))
+}
+
+fn quiet(client: &mut Client) -> String {
+    client.until(|l| l.contains(r#""phase":"quiet""#)).join("\n")
+}
+
+#[test]
+fn a_message_streams_back_as_items_and_its_turn_ends_done() {
+    let (ms, _, mut client) = claude_chat();
+    let id = send(&mut client, "hello there 🌙");
+    let turn = quiet(&mut client);
+    assert!(turn.contains(&format!(r#""id":"{id}","kind":"user""#)) && turn.contains(r#""state":"sent""#), "{turn}");
+    assert!(turn.contains(r#""grow":{"id":"msg_4.1","from":0,"text":"You "#), "{turn}");
+    // What streamed is not told again from Claude's snapshot of it.
+    assert!(!turn.contains(".s1\""), "{turn}");
+    assert!(turn.contains(r#""kind":"text","at":"#) && turn.contains(r#""text":"You said: hello there 🌙""#), "{turn}");
+    assert!(turn.contains(r#""kind":"thought""#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains(r#""context":{"used":40002,"of":200000}"#), "{turn}");
+    let log = log(&ms);
+    assert!(log.contains("--permission-prompt-tool stdio") && log.contains("--replay-user-messages") && log.contains("--session-id "), "{log}");
+    // The agent carries the chat's mark, and never the Terminal's secret.
+    assert!(log.lines().any(|l| l.starts_with("mark ") && l.len() > 40 && l.ends_with("token no")), "{log}");
+    // The next message goes to the same conversation, which Claude now has.
+    send(&mut client, "and again");
+    let again = quiet(&mut client);
+    assert!(again.contains("You said: and again"), "{again}");
+}
+
+#[test]
+fn the_idle_of_the_turn_before_does_not_end_the_next_one() {
+    let (_ms, _, mut client) = claude_chat();
+    send(&mut client, "late");
+    quiet(&mut client);
+    send(&mut client, "next one");
+    let next = quiet(&mut client);
+    assert!(next.contains("You said: next one") && next.contains(r#""end":"done""#), "{next}");
+    let before = next.find("You said: next one").unwrap();
+    assert!(before < next.find(r#""end":"done""#).unwrap(), "the turn ended before its words: {next}");
+}
+
+#[test]
+fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_conversation_only() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "approve the bench");
+    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
+    assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
+    assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
+    let ask = field(&card, "id").unwrap();
+    let mut answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));
+    assert!(answered.last().unwrap().contains(r#""ok":true"#));
+    let log = logged(&ms, "answer ");
+    let answer = log.lines().find(|l| l.starts_with("answer ")).unwrap();
+    assert!(answer.contains(r#""behavior":"allow""#) && answer.contains(r#""toolUseID":"toolu_1""#), "{answer}");
+    // Claude suggested a rule for its settings file: kept in this conversation.
+    assert!(answer.contains(r#""destination":"session""#) && !answer.contains("localSettings") && !answer.contains("setMode"), "{answer}");
+    answered.push(quiet(&mut client));
+    let turn = answered.join("\n");
+    assert!(turn.contains(r#""id":"toolu_1","kind":"step""#) && turn.contains(r#""title":"Ran""#) && turn.contains("bench ok"), "{turn}");
+    assert!(turn.contains(r#""answer":{"by":"Burak's iPhone","choice":"always""#), "{turn}");
+}
+
+#[test]
+fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_path() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "approve");
+    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    let ask = field(&card, "id").unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny","words":"use cargo test instead"}}"#));
+    let log = logged(&ms, "answer ");
+    assert!(log.contains(r#""behavior":"deny","message":"The user declined this tool call and said:\nuse cargo test instead""#), "{log}");
+    let turn = quiet(&mut client);
+    assert!(turn.contains(r#""state":"refused""#), "{turn}");
+    send(&mut client, "edit it");
+    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#) && card.contains(r#""code":"-a\n-b\n+a\n+c\n+d""#), "{card}");
+    assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
+    let ask = field(&card, "id").unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    let turn = quiet(&mut client);
+    assert!(turn.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n""#) && turn.contains(r#""add":2,"del":1"#), "{turn}");
+}
+
+#[test]
+fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_mode() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "question");
+    let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
+    assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"1","name":"Small"},{"id":"2","name":"Large"}],"many":true}"#), "{card}");
+    let ask = field(&card, "id").unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["2"],"q2":["1","Medium, please"]}}}}"#));
+    let turn = quiet(&mut client);
+    assert!(turn.contains(r#"Answers: {\"Which color?\":\"Blue\",\"Which sizes?\":\"Small, Medium, please\"}"#), "{turn}");
+    // Plan first, then an approved plan: Claude is told to leave plan mode.
+    assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
+    logged(&ms, r#""mode":"plan""#);
+    send(&mut client, "plan it");
+    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(card.contains(r#""title":"Start on this plan?""#) && card.contains(r#""why":"1. Measure\n2. Compare""#) && !card.contains("standing"), "{card}");
+    let ask = field(&card, "id").unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    let log = logged(&ms, r#""toolUseID":"toolu_p""#);
+    let back = log.rfind(r#""mode":"default""#).expect("leaves plan mode");
+    assert!(back < log.rfind("answer ").unwrap(), "{log}");
+    quiet(&mut client);
+}
+
+#[test]
+fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_and_all_in_it() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "wait for me");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let steer = send(&mut client, "also this");
+    let turn = quiet(&mut client);
+    assert!(logged(&ms, "steer ").contains("steer now also this"));
+    // One turn: the message read in it, never unsure, the turn done.
+    assert!(turn.contains(&format!(r#""id":"{steer}","kind":"user""#)) && turn.contains(r#""state":"sent""#) && !turn.contains("unsure"), "{turn}");
+    assert!(turn.contains("Steered: also this") && turn.matches(r#""kind":"turn""#).count() == 1 && turn.contains(r#""end":"done""#), "{turn}");
+    send(&mut client, "wait again");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    let ended = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
+    assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""text":"Working"}"#), "{ended}");
+    assert!(log(&ms).contains("request interrupt"));
+}
+
+#[test]
+fn an_agent_that_takes_no_notice_of_a_stop_is_ended_hard_ten_seconds_later() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "hang on");
+    logged(&ms, "took ");
+    client.ask(r#"{"do":"stop"}"#);
+    let stuck = client.until(|l| l.contains(r#""hard""#)).pop().unwrap();
+    assert!(stuck.contains(r#""phase":"stopping""#), "{stuck}");
+    let ended = client.ask_lines(r#"{"do":"stop","hard":true}"#).join("\n");
+    assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""phase":"quiet""#), "{ended}");
+    // Nothing of it goes on running.
+    let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
+    assert!(left.stdout.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_lost_agent_is_said_and_what_it_may_have_read_is_unsure_and_never_sent_again() {
+    let (ms, _, mut client) = claude_chat();
+    let id = send(&mut client, "unsure of this");
+    let lost = quiet(&mut client);
+    assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure","why":"It may have arrived.""#), "{lost}");
+    assert!(lost.contains("Claude Code ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
+    assert!(lost.contains(r#""held":"The last turn failed.""#), "{lost}");
+    assert_eq!(log(&ms).matches("took ").count(), 1);
+    // The next message starts it again, resuming the conversation it has.
+    client.ask(r#"{"do":"go"}"#);
+    send(&mut client, "die now");
+    let died = quiet(&mut client);
+    assert!(died.contains(r#""state":"sent""#) && died.contains(r#""end":"failed""#), "{died}");
+    send(&mut client, "after that");
+    let back = quiet(&mut client);
+    assert!(back.contains("You said: after that"), "{back}");
+    let log = log(&ms);
+    assert_eq!(log.matches("took ").count(), 1, "{log}");
+    assert!(log.lines().rfind(|l| l.starts_with("argv ")).unwrap().contains("--resume "), "{log}");
+}
+
+#[test]
+fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "die young");
+    quiet(&mut client);
+    client.ask(r#"{"do":"go"}"#);
+    // Claude says it has no record of the conversation it has.
+    std::fs::write(ms.dir.join("home/forget"), "").unwrap();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.replace("if ($resume && !-e $file)", "if ($resume && -e \"$ENV{HOME}/forget\")").as_bytes());
+    send(&mut client, "still there?");
+    let turn = quiet(&mut client);
+    assert!(turn.contains("Claude Code has no record of this conversation") && turn.contains("You said: still there?"), "{turn}");
+}
+
+#[test]
+fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
+    let (_ms, _, mut client) = claude_chat();
+    send(&mut client, "limit");
+    let limit = quiet(&mut client);
+    assert!(limit.contains(r#""limit":{"until":"#) && limit.contains(r#""name":"5-hour limit""#), "{limit}");
+    assert!(limit.contains("Your usage limit is used up until ") && limit.contains(r#""action":{"id":"continue-at-reset","name":"Go On at "#), "{limit}");
+    assert!(limit.contains(r#""end":"failed""#) && limit.contains(r#""held""#), "{limit}");
+    client.ask(r#"{"do":"go"}"#);
+    send(&mut client, "signin");
+    let signin = quiet(&mut client);
+    assert!(signin.contains("Claude Code is not signed in on this computer.") && signin.contains(r#""signin":true"#), "{signin}");
+    client.ask(r#"{"do":"go"}"#);
+    assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
+    let compacted = quiet(&mut client);
+    assert!(compacted.contains("Context compacted: 812,000 → 41,000 tokens."), "{compacted}");
+    assert!(compacted.contains(r#""phase":"compacting""#), "{compacted}");
+}
+
+#[test]
+fn long_lines_broken_bytes_frames_it_never_heard_of_and_sub_agents_go_through() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "big");
+    let big = quiet(&mut client);
+    assert!(big.contains(&"x".repeat(262144)), "a 256 KB line was lost");
+    send(&mut client, "broken");
+    let broken = quiet(&mut client);
+    assert!(broken.contains("bad \u{fffd}\u{fffd} bytes"), "{broken}");
+    send(&mut client, "strange");
+    let strange = quiet(&mut client);
+    assert!(strange.contains("Still here."), "{strange}");
+    assert!(logged(&ms, "odd ").contains(r#""subtype":"error""#));
+    send(&mut client, "agent");
+    let agent = quiet(&mut client);
+    assert!(agent.contains(r#""id":"toolu_task","kind":"step""#) && agent.contains(r#""verb":"agent""#), "{agent}");
+    let grep = agent.lines().rfind(|l| l.contains(r#""id":"toolu_grep""#)).unwrap();
+    assert!(grep.contains(r#""verb":"search""#) && grep.contains(r#""in":"toolu_task""#) && grep.contains(r#""state":"done""#), "{grep}");
+    assert!(agent.contains(r#""text":"Found 2 callers.","in":"toolu_task""#), "{agent}");
+    send(&mut client, "stream");
+    let stream = quiet(&mut client);
+    let step = stream.lines().rfind(|l| l.contains(r#""id":"toolu_run""#)).unwrap();
+    assert!(step.contains(r#""state":"done""#) && step.contains(r#""cut":"#) && step.contains("test case_400 ... ok"), "{step}");
+    let whole = client.ask(r#"{"do":"item","id":"toolu_run"}"#);
+    assert!(whole.contains("test case_1 ... ok"), "{whole}");
+    // The plain transcript in the Terminal tells the same.
+    let screen = ms.ok(&["read", &id, "--all"]);
+    assert!(screen.contains("› agent") && screen.contains("Asked a sub-agent Find the callers"), "{screen}");
+}
+
+#[test]
+fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_sends_nothing_twice() {
+    let (ms, id, mut client) = claude_chat();
+    // A window sends, and dies before it hears the answer.
+    let key = format!("window-{}", std::process::id());
+    client.say(&format!(r#"{{"key":"{key}","do":"send","text":"wait for the window","when":"now"}}"#));
+    drop(client);
+    logged(&ms, "turn wait for the window");
+    let (mut window, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains("wait for the window"));
+    // Sent again with the same key, it is the same message, not a second.
+    window.say(&format!(r#"{{"key":"{key}","do":"send","text":"wait for the window","when":"now"}}"#));
+    let again = window.until(|l| l.contains(&format!(r#""re":"{key}""#))).pop().unwrap();
+    assert!(again.contains(r#""id":"i1""#), "{again}");
+    // The Core dies meanwhile: the chat goes on under the Keeper.
+    let core = ms.core_pid();
+    Command::new("kill").args(["-9", core.trim()]).status().unwrap();
+    if !first.contains(r#""text":"Working""#) {
+        window.until(|l| l.contains(r#""text":"Working""#));
+    }
+    // The agent is killed in the middle of the turn.
+    let pid = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    let lost = quiet(&mut window);
+    assert!(lost.contains("Claude Code ended unexpectedly (signal 9).") && lost.contains(r#""end":"failed""#), "{lost}");
+    assert!(lost.contains(r#""text":"Working"}"#), "what it said before it died stays: {lost}");
+    let read = ms.ok(&["chat", "read", &id, "--json"]);
+    assert_eq!(read.matches("wait for the window").count(), 1, "{read}");
+    assert_eq!(log(&ms).matches("turn wait for the window").count(), 1);
+    // The Core came back, and knows the chat again.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ms.ok(&["layout"]).contains(&format!("chat {id} ")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

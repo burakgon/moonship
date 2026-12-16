@@ -3,6 +3,9 @@
 //! tells the conversation, as events, what the agent did. An agent is one
 //! file beside this one.
 
+pub mod claude;
+pub mod process;
+
 use super::js::J;
 use std::os::fd::RawFd;
 use std::time::Instant;

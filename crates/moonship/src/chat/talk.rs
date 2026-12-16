@@ -95,6 +95,8 @@ pub struct Talk {
     told: J,
     state_text: String,
     stopping: Option<Instant>,
+    /// The stop asked has not ended the turn in `STOP_GRACE`.
+    stuck: bool,
     keys: VecDeque<(String, String)>,
     /// Each send's key, by the user item it made.
     sends: HashMap<String, String>,
@@ -146,6 +148,7 @@ impl Talk {
             told: J::obj(),
             state_text: String::new(),
             stopping: None,
+            stuck: false,
             keys: VecDeque::new(),
             sends: HashMap::new(),
             uploads: Vec::new(),
@@ -378,6 +381,7 @@ impl Talk {
             None if self.running.as_deref() != Some(&id) => {
                 self.running = Some(id.clone());
                 self.stopping = None;
+                self.stuck = false;
             }
             Some(end) if self.running.as_deref() == Some(&id) => {
                 let end = end.to_owned();
@@ -407,6 +411,7 @@ impl Talk {
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
         self.stopping = None;
+        self.stuck = false;
         // The turn itself last: what was open in it closes first.
         let mut open: Vec<J> = self
             .entries
@@ -429,7 +434,10 @@ impl Talk {
                     item.set("state", "gone");
                     true
                 }
-                Some("user") if item.str("state") == Some("sending") => {
+                // A turn that ended by itself leaves the agent what it was
+                // given meanwhile: it may read it next. Any other end may
+                // have lost it.
+                Some("user") if item.str("state") == Some("sending") && end != "done" => {
                     item.set("state", "unsure");
                     item.set("why", "It may have arrived.");
                     true
@@ -633,13 +641,16 @@ impl Talk {
     /// When `tick` is next due.
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
-        let stop = self.stopping.map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop.filter(|at| *at > Instant::now())).min()
+        let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
+        grow.into_iter().chain(stop).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
+        }
+        if self.stopping.is_some_and(|at| now >= at + STOP_GRACE) {
+            self.stuck = true;
         }
     }
 
@@ -648,7 +659,7 @@ impl Talk {
     pub fn state(&self) -> J {
         let asks = self.asks();
         let queue = self.queue();
-        let stuck = self.stopping.is_some_and(|at| at.elapsed() >= STOP_GRACE);
+        let stuck = self.stuck && self.stopping.is_some();
         let phase = match self.told.str("phase") {
             Some(phase @ ("starting" | "compacting" | "ended")) => phase,
             _ if !asks.is_empty() => "asking",
