@@ -506,6 +506,9 @@ fn search_finds_an_agent_as_a_chat_and_in_a_terminal() {
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
 }
 
+// On Linux the menus' keys are GTK's accelerators, which the control
+// channel's keys do not pass through.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_windows_keys_work_while_the_composer_has_the_keys() {
     let host = Client::new();
