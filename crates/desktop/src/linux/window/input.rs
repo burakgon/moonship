@@ -962,7 +962,7 @@ fn item_target(item: &MenuItem, strict_linux: bool, browser: bool) -> Option<(&'
             }
             Some((key, flags, MatchTarget::Action(bytes)))
         }
-        MenuItem::Separator | MenuItem::Services | MenuItem::Choice(..) => None,
+        MenuItem::Separator | MenuItem::Services | MenuItem::Choice(..) | MenuItem::Chosen(..) | MenuItem::Heading(_) => None,
     }
 }
 

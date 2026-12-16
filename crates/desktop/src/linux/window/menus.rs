@@ -22,6 +22,12 @@ library!(c"libgtk-4.so.1",
     gtk_window_set_destroy_with_parent(win:Ptr,setting:i32);
     gtk_actionable_set_action_name(widget:Ptr,name:*const c_char);
     gtk_widget_set_visible(widget:Ptr,visible:i32);
+    gtk_file_dialog_new() -> Ptr;
+    gtk_file_dialog_set_title(dialog:Ptr,title:*const c_char);
+    gtk_file_dialog_set_accept_label(dialog:Ptr,label:*const c_char);
+    gtk_file_dialog_select_folder(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
+    gtk_file_dialog_select_folder_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
+    g_file_get_path(file:Ptr) -> *mut c_char;
 );
 
 const ACT_COPY: usize = 1;
@@ -802,7 +808,7 @@ impl View {
                         text.push_str("separator\n");
                         continue;
                     }
-                    MenuItem::Services | MenuItem::Choice(..) => continue,
+                    MenuItem::Services | MenuItem::Choice(..) | MenuItem::Chosen(..) | MenuItem::Heading(_) => continue,
                 };
                 let mut label = String::new();
                 for c in key.chars() {
@@ -859,18 +865,26 @@ impl View {
         state().checked.borrow().contains(&tag)
     }
     pub fn pop_up_menu(self, items: Vec<MenuItem>) {
+        let (x, y) = state().pointer.get();
+        self.pop_up_menu_at(items, x, y);
+    }
+    pub fn pop_up_menu_at(self, items: Vec<MenuItem>, x: f64, y: f64) {
         let s = state();
-        let (x, y) = s.pointer.get();
         let scale = self.size().2;
-        let mut sections: Vec<Vec<Entry>> = vec![Vec::new()];
+        let mut sections: Vec<(Option<String>, Vec<Entry>)> = vec![(None, Vec::new())];
         for item in items {
+            let checked = matches!(item, MenuItem::Chosen(..));
             let (title, target) = match item {
                 MenuItem::Separator => {
-                    sections.push(Vec::new());
+                    sections.push((None, Vec::new()));
+                    continue;
+                }
+                MenuItem::Heading(title) => {
+                    sections.push((Some(title), Vec::new()));
                     continue;
                 }
                 MenuItem::Command(title, tag, ..) => (title, Target::Command(tag)),
-                MenuItem::Choice(ref title, tag) => (title.as_str(), Target::Command(tag)),
+                MenuItem::Choice(ref title, tag) | MenuItem::Chosen(ref title, tag) => (title.as_str(), Target::Command(tag)),
                 MenuItem::Action(title, action, ..) => match action_spec(action.to_bytes()) {
                     Some((id, _)) => (title, Target::Action(id)),
                     None => continue,
@@ -893,11 +907,11 @@ impl View {
                 label,
                 target,
                 accel,
-                checked: false,
+                checked,
             };
-            sections.last_mut().unwrap().push(entry);
+            sections.last_mut().unwrap().1.push(entry);
         }
-        sections.retain(|section| !section.is_empty());
+        sections.retain(|(_, section)| !section.is_empty());
         // SAFETY: GTK owns the popover through its parent (`s.overlay`), and
         // the popover owns its "ctx" action group.
         unsafe {
@@ -911,12 +925,13 @@ impl View {
             let group = g_simple_action_group_new();
             let menu = g_menu_new();
             let mut added = HashSet::new();
-            for entries in &sections {
+            for (title, entries) in &sections {
                 let section = g_menu_new();
                 for entry in entries {
                     append(section, group, &mut added, "ctx", entry);
                 }
-                g_menu_append_section(menu, ptr::null(), section);
+                let title = title.as_deref().map(|title| name(&escape_label(title)));
+                g_menu_append_section(menu, title.as_ref().map_or(ptr::null(), |title| title.as_ptr()), section);
                 g_object_unref(section);
             }
             let popup = gtk_popover_menu_new_from_model_full(menu, GTK_POPOVER_MENU_NESTED);
@@ -931,6 +946,43 @@ impl View {
             gtk_popover_set_pointing_to(popup, &[(x / scale) as i32, (y / scale) as i32, 1, 1]);
             gtk_popover_popup(popup);
         }
+    }
+}
+
+/// Where the folder chosen in the desktop's own dialog is told.
+extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
+    // SAFETY: GTK calls this once with the dialog and the result of the
+    // request it was passed to. The file and its path are owned here.
+    let path = unsafe {
+        let file = gtk_file_dialog_select_folder_finish(dialog, result, ptr::null_mut());
+        if file.is_null() {
+            None
+        } else {
+            let path = g_file_get_path(file);
+            g_object_unref(file);
+            (!path.is_null()).then(|| {
+                let text = CStr::from_ptr(path).to_string_lossy().into_owned();
+                g_free(path.cast());
+                text
+            })
+        }
+    };
+    emit(Event::Folder(path));
+}
+
+impl View {
+    /// Asks for a folder of this computer in the desktop's own dialog.
+    /// [`Event::Folder`] tells the answer.
+    pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {
+        // SAFETY: the dialog lives as long as its request, which holds it.
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            gtk_file_dialog_set_title(dialog, name(says).as_ptr());
+            gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
+            gtk_file_dialog_select_folder(dialog, state().native, ptr::null_mut(), folder_chosen as *const (), ptr::null_mut());
+            g_object_unref(dialog);
+        }
+        Ok(())
     }
 }
 

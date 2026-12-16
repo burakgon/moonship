@@ -18,6 +18,7 @@ mod files;
 mod documents;
 mod explorer;
 mod projects;
+mod starting;
 mod confirm;
 mod quit;
 mod notes;
@@ -46,7 +47,6 @@ use super::find_bar::FindBar;
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
-use super::workspaces::{Workspaces, Outcome as WorkspaceOutcome};
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
@@ -477,7 +477,7 @@ fn open(
         editors: Default::default(),
         recent_files: Default::default(),
         changes: None,
-        workspaces: None,
+        starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
         foregrounds: Arc::default(),
@@ -1078,7 +1078,7 @@ struct Viewer {
     editors: documents::Editors,
     recent_files: super::files::Recent,
     changes: Option<Changes>,
-    workspaces: Option<Workspaces>,
+    starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
     foregrounds: pane::Foregrounds,
@@ -1217,84 +1217,6 @@ impl Viewer {
         }
     }
 
-    fn open_workspaces(&mut self, view: View, id: u32, browse: bool) {
-        let Some(bar) = &self.bar else { return };
-        let folder = bar.works_in(id).unwrap_or_default().to_owned();
-        if let Some(w) = &mut self.workspaces
-            && w.connection.same(&self.connection) && (w.starting() || !browse && w.id == id && w.folder == folder) {
-            w.visible = true;
-        } else {
-            self.workspaces = Some(Workspaces::open(view, id, folder, self.connection.clone(), browse));
-        }
-        self.pressed = None;
-        view.request_frame();
-    }
-
-    fn workspace_input(&mut self, view: View, event: &Event) -> bool {
-        let Some(w) = &mut self.workspaces else { return false };
-        let current = self.connection.same(&w.connection) && !self.connection.retired()
-            && self.bar.as_ref().is_some_and(|bar| w.current(bar));
-        let interactive = matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. }
-            | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Command(_) | Event::Left);
-        if !current || self.connection.disconnected() {
-            let visible = w.visible;
-            self.workspaces = None;
-            view.request_frame();
-            return visible && interactive;
-        }
-        let mut handled = false;
-        let result = match event {
-            Event::Wake => w.wake(view, self.bar.as_ref().unwrap()),
-            _ if !w.visible => return false,
-            // It is open already, with what was written in it.
-            Event::Command(n) if w.creating() && Command::numbered(*n) == Some(Command::NewWorkspace) => return true,
-            Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Find | Command::SelectAll | Command::CloseTerminal)) => WorkspaceOutcome::Close,
-            _ if interactive => {
-                handled = true;
-                w.input(view, event, self.bar.as_ref().unwrap(), self.size, self.glyphs.scale, &self.theme)
-            }
-            _ => return false,
-        };
-        match result {
-            WorkspaceOutcome::Stay => return handled,
-            WorkspaceOutcome::Reload => {
-                if let Some(bar) = &mut self.bar {
-                    bar.projects.refresh();
-                }
-                view.waker().wake();
-                return handled;
-            }
-            WorkspaceOutcome::Close if w.starting() => w.visible = false,
-            WorkspaceOutcome::Close => self.workspaces = None,
-            WorkspaceOutcome::Made => {
-                self.workspaces = None;
-                if let Some(bar) = &mut self.bar {
-                    bar.projects.refresh();
-                }
-                view.waker().wake();
-            }
-            WorkspaceOutcome::Files(id) => {
-                self.workspaces = None;
-                self.open_file(view, id, None);
-            }
-            WorkspaceOutcome::Show(id) => {
-                self.workspaces = None;
-                self.look_at(view, id);
-            }
-            WorkspaceOutcome::Opened(id) => {
-                let label = w.opened();
-                self.workspaces = None;
-                self.park_editor();
-                self.leave_document();
-                if let Some(bar)=&mut self.bar {bar.projects.refresh();}
-                self.go_to_opened(view, label, id);
-            }
-        }
-        native::set_pointer(Pointer::Arrow);
-        view.request_frame();
-        handled
-    }
-
     fn open_changes(&mut self, view: View, id: u32) {
         let Some(bar) = &self.bar else { return };
         let folder = bar.works_in(id).unwrap_or_default().to_owned();
@@ -1397,7 +1319,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) {
@@ -1413,7 +1335,6 @@ impl Viewer {
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
-            || self.workspace_input(view, &event)
             || self.changes_input(view, &event)
         {
             // Only a visible sidebar or tool can receive the same press
@@ -1542,6 +1463,7 @@ impl Viewer {
                     // Update PTY geometry when the project layout changes.
                     self.place();
                 }
+                self.tend_starts(view);
                 self.settle_startup(view);
                 self.sync_explorer(view);
             }
@@ -1651,6 +1573,7 @@ impl Viewer {
                 }
             }
             Event::Open(path) => self.open_folder(view, &path),
+            Event::Folder(_) => {}
             Event::FullScreen(full) => {
                 if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
                     self.place();
@@ -1737,10 +1660,7 @@ impl Viewer {
                             }
                         }
                         Command::NewWorkspace => self.new_selected_workspace(view),
-                        Command::OpenFolder => {
-                            let id = self.bar.as_ref().and_then(Bar::focus);
-                            self.open_workspaces(view, id.unwrap_or(0), true);
-                        }
+                        Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::Review => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.open_changes(view, id);
@@ -3523,9 +3443,11 @@ impl Viewer {
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
             MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
+            MenuItem::Chosen(title, _) => Some(format!("context {i} 0 0 0 0 {title}\ncontext-holds {i} 0 0 0 0 {title}\n")),
+            MenuItem::Heading(title) => Some(format!("context-heading {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
-        if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) { rows.push_str(&w.describe(bar, self.size, self.glyphs.scale, &self.theme)); }
+        rows.push_str(&self.describe_starting());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
         if let Some(map)=&self.computers {rows.push_str(&map.scene(self.size,self.glyphs.scale).describe());}
@@ -3902,10 +3824,6 @@ impl Viewer {
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         let reviewing = self.reviewing();
         if let Some(bar) = &mut self.bar {
-            let making = self.workspaces.as_ref().and_then(Workspaces::making);
-            if std::mem::replace(&mut bar.making, making) != making {
-                bar.lay_out(self.size, self.glyphs.scale);
-            }
             bar.spin(step);
             bar.measure(&mut self.glyphs);
         }
@@ -4018,9 +3936,6 @@ impl Viewer {
                 align: Align::Center,
             });
         }
-        if let (Some(w), Some(bar)) = (&self.workspaces, &self.bar) {
-            w.draw(view, bar, self.size, self.glyphs.scale, &self.theme, &mut over);
-        }
         if let Some(changes) = &mut self.changes {
             changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
         }
@@ -4032,6 +3947,7 @@ impl Viewer {
             map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
         }
         self.draw_opening(&mut over);
+        self.draw_starting(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(prompt) = &self.confirmation {
             prompt.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -4265,7 +4181,7 @@ impl Viewer {
                 let title = title.join(" ");
                 let chosen = self.context.take().into_iter().flatten().find_map(|item| match item {
                     MenuItem::Command(shown, command, ..) if shown == title => Some(command),
-                    MenuItem::Choice(shown, command) if shown == title => Some(command),
+                    MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command) if shown == title => Some(command),
                     _ => None,
                 });
                 match chosen {

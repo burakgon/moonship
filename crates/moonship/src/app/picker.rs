@@ -1,0 +1,352 @@
+//! A field, and under it the rows it narrows: a branch to start from, a
+//! folder of another computer. It knows how a list is moved in and drawn,
+//! not what is in it.
+use super::{
+    card::{self, Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    text_field::{TextField, visible},
+    theme::Theme,
+};
+use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::borrow::Cow;
+
+/// Sizes, in points.
+pub const WIDTH: f64 = 620.;
+const FIELD: f64 = 54.;
+const ROW: f64 = 36.;
+const PAD: f64 = 8.;
+const FOOT: f64 = 46.;
+const ROWS: usize = 10;
+
+/// Where a card of `height` points goes in a window: in the middle, a little
+/// below its top, and never over its edges.
+pub fn place(size: (usize, usize), scale: f64, height: i32) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    let (wide, high) = (size.0 as i32, size.1 as i32);
+    let margin = px(if wide < px(460.) { 8. } else { 24. });
+    let width = px(WIDTH).min(wide - 2 * margin).max(0);
+    let height = height.min(high - 2 * px(8.));
+    let y = px(120.).min((high - height) / 3).max(px(8.));
+    Rect { x: (wide - width) / 2, y, width, height }
+}
+
+/// What lies behind a card: the window, a little out of reach.
+pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    let color = if theme.is_dark() { [0, 0, 0, 0x4d] } else { [0x1a, 0x26, 0x40, 0x22] };
+    marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., color));
+}
+
+pub struct Item<'a> {
+    pub icon: Icon,
+    pub name: Cow<'a, str>,
+    /// Beside the name, and at the row's end.
+    pub aside: Cow<'a, str>,
+    pub end: Cow<'a, str>,
+}
+
+/// What the user did with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Nothing that matters to anyone else.
+    Stay,
+    /// Another text: other rows are found.
+    Typed,
+    Take(usize),
+    /// The button at its foot.
+    Done,
+    Back,
+    Close,
+}
+
+#[derive(Default)]
+pub struct Picker {
+    pub text: TextField,
+    at: usize,
+    top: f64,
+    hover: Option<usize>,
+    over_button: bool,
+}
+
+pub struct Layout {
+    pub card: Rect,
+    field: Rect,
+    list: Rect,
+    rows: Vec<(usize, Rect)>,
+    button: Option<Rect>,
+    /// How many rows there are, and fit.
+    count: usize,
+    room: usize,
+    scale: f64,
+}
+
+impl Picker {
+    /// Starts on one of its rows: what holds now.
+    pub fn on(at: usize) -> Self {
+        Self { at, top: at.saturating_sub(2) as f64, ..Self::default() }
+    }
+
+    /// Shows other rows: the first is chosen.
+    pub fn reset(&mut self) {
+        (self.at, self.top, self.hover) = (0, 0., None);
+    }
+
+    /// Where everything goes for the `count` rows found of `all` there are.
+    pub fn lay_out(&self, size: (usize, usize), scale: f64, (count, all): (usize, usize), button: Option<&str>) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let foot = if button.is_some() { px(FOOT) } else { 0 };
+        let full = px(FIELD) + 2 * px(PAD) + foot;
+        // The card keeps its height while something is typed and the rows
+        // get fewer, and shows no half rows.
+        let room = ((size.1 as i32 - 2 * px(8.) - full) / px(ROW)).clamp(1, ROWS as i32) as usize;
+        let most = all.clamp(room.min(4), room);
+        let card = place(size, scale, full + px(ROW) * most as i32);
+        let field = Rect { height: px(FIELD), ..card };
+        let list = Rect { x: card.x + px(PAD), y: field.y + field.height + px(PAD), width: card.width - 2 * px(PAD), height: px(ROW) * most as i32 };
+        let top = (self.top.clamp(0., count.saturating_sub(most) as f64)).round() as usize;
+        let rows = (top..count.min(top + most))
+            .map(|at| (at, Rect { y: list.y + (at - top) as i32 * px(ROW), height: px(ROW), ..list }))
+            .collect();
+        let button = button.map(|label| {
+            let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
+            Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
+        });
+        Layout { card, field, list, rows, button, count, room: most, scale }
+    }
+
+    fn go(&mut self, to: usize, layout: &Layout) {
+        self.at = to.min(layout.count.saturating_sub(1));
+        self.top = self.top.clamp((self.at + 1).saturating_sub(layout.room) as f64, self.at as f64);
+        self.hover = None;
+    }
+
+    fn step(&mut self, by: isize, layout: &Layout) -> Pick {
+        self.go(self.at.saturating_add_signed(by), layout);
+        Pick::Stay
+    }
+
+    pub fn chosen(&self, layout: &Layout) -> Option<usize> {
+        (layout.count > 0).then(|| self.at.min(layout.count - 1))
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, layout: &Layout) -> Pick {
+        let text = Rect { x: layout.text().x, width: layout.text().width, ..layout.field };
+        match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => {
+                let page = layout.room as isize;
+                let primary = key.modifiers & modifiers::COMMAND != 0
+                    || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
+                if !key.composing {
+                    match key.code {
+                        0x35 if key.repeat => return Pick::Stay,
+                        0x35 if self.text.value.is_empty() => return Pick::Back,
+                        0x35 => {
+                            self.text = TextField::default();
+                            self.reset();
+                            return Pick::Typed;
+                        }
+                        0x24 | 0x4c if key.repeat => return Pick::Stay,
+                        0x24 | 0x4c if primary && layout.button.is_some() => return Pick::Done,
+                        0x24 | 0x4c => return if layout.count > 0 { Pick::Take(self.at.min(layout.count - 1)) } else { Pick::Stay },
+                        0x7e if !primary => return self.step(-1, layout),
+                        0x7d if !primary => return self.step(1, layout),
+                        0x74 => return self.step(-page, layout),
+                        0x79 => return self.step(page, layout),
+                        // There is one field: Tab goes on in the list.
+                        0x30 => return self.step(if key.modifiers & modifiers::SHIFT != 0 { -1 } else { 1 }, layout),
+                        0x33 | 0x7b if self.text.value.is_empty() => return Pick::Back,
+                        _ => {}
+                    }
+                }
+                if self.text.edit_key(view, key) {
+                    self.reset();
+                    return Pick::Typed;
+                }
+                return Pick::Stay;
+            }
+            Event::Text(words) | Event::Paste(words) => {
+                self.text.clear_composing();
+                if self.text.insert(words, matches!(event, Event::Paste(_))) {
+                    self.reset();
+                    return Pick::Typed;
+                }
+            }
+            Event::Marked { text, selected } => {
+                self.text.composing.clone_from(text);
+                self.text.composing_cursor = *selected;
+            }
+            Event::Copy => {
+                if let Some(words) = self.text.selected_text() {
+                    let _ = view.set_pasteboard_text(words);
+                }
+            }
+            Event::Scroll(scroll) if layout.card.contains(scroll.x, scroll.y) => {
+                let rows = if scroll.precise { scroll.dy / ROW } else { scroll.dy };
+                self.top = (self.top - rows).clamp(0., layout.count.saturating_sub(layout.room) as f64);
+                self.hover = None;
+            }
+            Event::Left => (self.hover, self.over_button) = (None, false),
+            Event::Mouse(mouse) => {
+                let row = layout.rows.iter().find(|(_, rect)| rect.contains(mouse.x, mouse.y)).map(|&(at, _)| at);
+                let button = layout.button.is_some_and(|rect| rect.contains(mouse.x, mouse.y));
+                match mouse.kind {
+                    MouseKind::Moved => {
+                        window::set_pointer(if text.contains(mouse.x, mouse.y) {
+                            Pointer::Text
+                        } else if row.is_some() || button {
+                            Pointer::Link
+                        } else {
+                            Pointer::Arrow
+                        });
+                        (self.hover, self.over_button) = (row, button);
+                    }
+                    MouseKind::Down if mouse.button == 0 => {
+                        if !layout.card.contains(mouse.x, mouse.y) {
+                            return Pick::Close;
+                        }
+                        if button {
+                            return Pick::Done;
+                        }
+                        if let Some(at) = row {
+                            return Pick::Take(at);
+                        }
+                        if text.contains(mouse.x, mouse.y) {
+                            let shift = mouse.modifiers & modifiers::SHIFT != 0;
+                            self.text.locate_in(Style::Task, mouse.x, layout.text(), layout.scale, shift, mouse.clicks);
+                            self.text.dragging = true;
+                        }
+                    }
+                    MouseKind::Dragged if self.text.dragging => {
+                        self.text.locate_in(Style::Task, mouse.x, layout.text(), layout.scale, true, 1);
+                    }
+                    MouseKind::Up => self.text.dragging = false,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Pick::Stay
+    }
+
+    /// Draws it, and tells where the caret is. `note` stands at its foot, or
+    /// in place of the rows while there are none.
+    pub fn draw<'a>(
+        &self, layout: &Layout, theme: &Theme, hint: &str, note: &str, button: Option<&str>,
+        item: impl Fn(usize) -> Item<'a>, marks: &mut Vec<Mark<'_>>,
+    ) -> Rect {
+        let c = &theme.chrome;
+        card::frame(layout.card, layout.scale, theme, marks);
+        let mut p = Paint { marks, scale: layout.scale };
+        let lead = Rect { x: layout.card.x + p.px(18.), width: p.px(18.), ..layout.field };
+        p.sized(lead, Icon::Search, 16., c.secondary);
+        let caret = self.text.paint_in(Style::Task, &mut p, theme, layout.text(), true, hint).unwrap_or(layout.field);
+        let rule = p.px(0.5).max(1);
+        p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., c.rule);
+        let chosen = self.at.min(layout.count.saturating_sub(1));
+        for &(at, r) in &layout.rows {
+            if at == chosen {
+                p.fill(r, 9., c.focus_on_card());
+            } else if self.hover == Some(at) {
+                p.fill(r, 9., c.hover);
+            }
+            let item = item(at);
+            p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, item.icon, if at == chosen { c.label } else { c.secondary });
+            let (mut x, mut end) = (r.x + p.px(36.), r.x + r.width - p.px(10.));
+            let wide = |style: Style, text: &str| (style.wide(text) * layout.scale).ceil() as i32 + 1;
+            if !item.end.is_empty() {
+                let width = wide(Style::Message, &item.end).min((end - x) / 2);
+                p.text(Rect { x: end - width, width, ..r }, &item.end, Style::Message, Align::End, c.secondary);
+                end -= width + p.px(12.);
+            }
+            let name = visible(&item.name);
+            let width = wide(Style::Title, &name).min(end - x);
+            p.text(Rect { x, width, ..r }, &name, Style::Title, Align::Start, c.label);
+            x += width + p.px(8.);
+            if end - x > p.px(30.) {
+                p.text(Rect { x, width: end - x, ..r }, &item.aside, Style::Note, Align::Start, c.secondary);
+            }
+        }
+        if layout.count > layout.room {
+            let track = layout.list;
+            let height = (track.height * layout.room as i32 / layout.count as i32).max(p.px(24.));
+            let most = layout.count.saturating_sub(layout.room) as f64;
+            let y = track.y + ((track.height - height) as f64 * (self.top / most).clamp(0., 1.)) as i32;
+            p.fill(Rect { x: layout.card.x + layout.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+        }
+        if layout.rows.is_empty() {
+            let row = Rect { height: p.px(ROW), ..layout.list };
+            p.text(row, note, Style::Title, Align::Center, c.secondary);
+        }
+        if let (Some(r), Some(label)) = (layout.button, button) {
+            let x = layout.card.x + p.px(18.);
+            if !layout.rows.is_empty() {
+                p.text(Rect { x, width: r.x - x - p.px(10.), ..r }, note, Style::Note, Align::Start, c.secondary);
+            }
+            p.fill(r, 9., tint(c.label, if self.over_button { 0xdd } else { 0xff }));
+            p.text(r, label, Style::Heading, Align::Center, c.card);
+        }
+        caret
+    }
+
+    /// The rows in sight, as the window's tests read them.
+    pub fn describe<'a>(&self, layout: &Layout, item: impl Fn(usize) -> Item<'a>) -> String {
+        let mut out = format!("picker card {}{} text {}\n", layout.card, self.text.describe(), self.text.value);
+        let chosen = self.at.min(layout.count.saturating_sub(1));
+        for &(at, rect) in &layout.rows {
+            let item = item(at);
+            let mark = if at == chosen { " chosen" } else { "" };
+            let aside = [&item.aside, &item.end].into_iter().filter(|text| !text.is_empty()).map(|text| format!(" | {text}")).collect::<String>();
+            out.push_str(&format!("pick {at} {rect}{mark} {}{aside}\n", visible(&item.name)));
+        }
+        if let Some(rect) = layout.button {
+            out.push_str(&format!("button pick-done {rect}\n"));
+        }
+        out
+    }
+}
+
+impl Layout {
+    fn text(&self) -> Rect {
+        let px = |n: f64| (n * self.scale).round() as i32;
+        Rect { x: self.card.x + px(46.), width: self.card.width - px(64.), ..self.field }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_stays_in_the_window_and_keeps_the_chosen_row_in_sight() {
+        for scale in [1., 1.5, 2.] {
+            for (w, h) in [(320., 220.), (560., 380.), (1280., 800.)] {
+                let size = ((w * scale) as usize, (h * scale) as usize);
+                let mut picker = Picker::default();
+                for to in [0, 7, 39, 12, 0] {
+                    let layout = picker.lay_out(size, scale, (40, 40), Some("Open"));
+                    picker.go(to, &layout);
+                    let layout = picker.lay_out(size, scale, (40, 40), Some("Open"));
+                    let card = layout.card;
+                    assert!(card.x >= 0 && card.x + card.width <= size.0 as i32, "{w}x{h}");
+                    assert!(card.y >= 0 && card.y + card.height <= size.1 as i32, "{w}x{h}");
+                    assert!(layout.rows.iter().any(|&(at, _)| at == to), "{to} at {w}x{h}");
+                    let button = layout.button.unwrap();
+                    assert!(layout.rows.iter().all(|(_, row)| row.y + row.height <= button.y), "{w}x{h}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_rows_than_before_never_leave_the_list_empty() {
+        let mut picker = Picker::on(39);
+        let layout = picker.lay_out((1280, 800), 1., (40, 40), None);
+        assert!(layout.rows.iter().any(|&(at, _)| at == 39));
+        let layout = picker.lay_out((1280, 800), 1., (2, 40), None);
+        assert_eq!(layout.rows.iter().map(|&(at, _)| at).collect::<Vec<_>>(), [0, 1]);
+        picker.reset();
+        assert_eq!(picker.lay_out((1280, 800), 1., (40, 40), None).rows[0].0, 0);
+    }
+}

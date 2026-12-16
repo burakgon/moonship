@@ -72,7 +72,7 @@ impl Viewer {
     /// Whether something is in front that goes away again: a card,
     /// a question. A file or a review is a place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
-        self.workspaces.as_ref().is_some_and(|w| w.visible)
+        self.starting.in_front()
             || self.computers.is_some()
             || self.screen.is_some()
             || self.switching.is_some()
@@ -84,22 +84,15 @@ impl Viewer {
     }
 
     pub(super) fn has_dialog(&self) -> bool {
-        self.confirmation.is_some()
-            || self.notes.is_some()
-            || self.closing.is_some()
-            || self.hooking.is_some()
-            || self.renaming.is_some()
-            || self.screen.is_some()
-            || self.switching.is_some()
-            || self.computers.is_some()
-            || self.workspaces.as_ref().is_some_and(|w| w.visible)
-            || self.changes.is_some()
-            || self.files.is_some()
+        self.tool_in_front() || self.changes.is_some() || self.files.is_some()
     }
 
+    /// Whether the list and the strip are out of reach: behind a card, or
+    /// while a document has something to be decided first.
     pub(super) fn blocking_dialog(&self) -> bool {
-        self.has_dialog() && self.files.as_ref().is_none_or(|file| !file.can_switch())
-            && self.changes.as_ref().is_none_or(|changes| !changes.can_switch())
+        self.tool_in_front()
+            || self.files.as_ref().is_some_and(|file| !file.can_switch())
+            || self.changes.as_ref().is_some_and(|changes| !changes.can_switch())
     }
 
     /// Whether an event is for the window rather than for what a Terminal
@@ -241,14 +234,14 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// What the line above the list's foot says in full: how a new
-    /// workspace comes along, an update, or what is new.
+    /// What the line above the list's foot says in full: an update, or what
+    /// is new. A word about the last workspace was read.
     pub(super) fn open_notice(&mut self, view: View) {
         use crate::app::sidebar::Notice;
         match self.bar.as_ref().and_then(Bar::notice).map(|(.., notice)| notice) {
-            Some(Notice::Creation) => {
-                if let Some(form) = &mut self.workspaces {
-                    form.visible = true;
+            Some(Notice::Word) => {
+                if let Some(bar) = &mut self.bar {
+                    bar.word = None;
                 }
             }
             Some(Notice::Update) => self.open_version(view),

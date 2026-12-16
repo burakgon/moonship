@@ -71,7 +71,9 @@ pub fn read(body: &str) -> Option<Value> {
 struct Directory {
     workspaces: Vec<Workspace>,
     named_workspaces: bool,
+    tasks: bool,
     agents: Vec<String>,
+    task_agents: Vec<String>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -207,17 +209,21 @@ fn decode(body: &str) -> Option<Directory> {
         ws.own = own;
     }
     distinguish_projects(&mut workspaces);
-    let agents = array(&root, "agents")?
-        .iter()
-        .map(|v| {
+    let names = |key: &str| {
+        let name = |v: &Value| {
             let name = v.as_str()?;
             (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
-        })
-        .collect::<Option<Vec<_>>>()?;
+        };
+        array(&root, key)?.iter().map(name).collect::<Option<Vec<_>>>()
+    };
+    let agents = names("agents")?;
+    let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
-        named_workspaces: root.get("sharedWorkspaces")
-            .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+        named_workspaces: says("sharedWorkspaces"),
+        tasks: says("workspaceTasks"),
+        // Before 0.17 a computer did not tell which of them take a task.
+        task_agents: names("taskAgents").unwrap_or_else(|| agents.iter().filter(|name| crate::agents::interactive(name)).cloned().collect()),
         agents,
     })
 }
@@ -244,6 +250,10 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
     pub named_workspaces: bool,
+    /// The computer passes a first message on to an agent it starts, and
+    /// the programs there that take one.
+    pub tasks: bool,
+    pub task_agents: Vec<String>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -411,6 +421,8 @@ impl Projects {
                     Ok(rows) => {
                         self.generation = self.generation.wrapping_add(1);
                         self.agents = rows.agents;
+                        self.task_agents = rows.task_agents;
+                        self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;
                         self.error = None;
