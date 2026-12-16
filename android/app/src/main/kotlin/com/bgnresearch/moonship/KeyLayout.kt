@@ -96,8 +96,10 @@ internal data class KeyLayout(
         val lhs = check(left)
         val rhs = check(right)
         val fallback = lhs.isEmpty() || rhs.isEmpty()
+        // The old default row, saved with the bar's other settings, was nobody's arrangement: the arrows leave it.
+        val untouched = lhs == before && rhs == secondary
         return copy(
-            left = if (fallback) primary else lhs,
+            left = if (fallback || untouched) primary else lhs,
             right = if (fallback) secondary else rhs,
             // Repeat speeds, symbols and a manual keyboard left in 0.17: saved values give way to the defaults.
             delay = 330, horizontal = 70, vertical = 70, symbols = false, manual = false,
@@ -108,8 +110,11 @@ internal data class KeyLayout(
         symbols, manual).joinToString(":")
 
     companion object {
-        // esc, tab, ctrl and the arrows first, as the mock-up draws them.
-        private val primary = listOf(
+        // esc, tab, ctrl and return first. The arrows have a key of their own beside the row, always in sight
+        // (DirectionKey); one that is wanted in the row can be added.
+        private val primary = listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14")
+        /** The row before the direction key: kept by nobody's choice, so it becomes the new one. */
+        private val before = listOf(
             "key-1", "key-3", "mod-4", "key-9", "key-10", "key-7", "key-8",
             "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14",
         )

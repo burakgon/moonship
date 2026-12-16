@@ -3,6 +3,12 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.up
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.click
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -533,6 +539,51 @@ internal class ShotsTest : ProjectClient() {
         } finally {
             instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0").close()
         }
+    }
+
+    /** A question asked with a list, answered with the direction key: a drag is one step at once, a tap on an edge one
+     * more, a held finger shows the way above it, the middle opens the full-size arrows, and Return answers. */
+    @Test fun directionKey() {
+        home()
+        open("Pick a build")
+        val terminal = { ui.runOnUiThread { fleet.selected?.selectedSession?.screen?.text.orEmpty() } }
+        waitFor("the question", 20_000) { "Which build goes out?" in terminal() && "> one" in terminal() }
+        Thread.sleep(800)
+        capture("direction-key-$theme")
+        // TalkBack: one key, "Arrow keys", with the four ways as actions.
+        val pad = ui.onNodeWithTag("arrow-pad").fetchSemanticsNode().config
+        assertEquals(listOf("Arrow keys"), pad[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription])
+        val actions = pad[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+        assertEquals(listOf("Left arrow", "Right arrow", "Up arrow", "Down arrow"), actions.map { it.label })
+        ui.runOnUiThread { actions.first { it.label == "Down arrow" }.action() }
+        waitFor("down by TalkBack", 10_000) { "> two" in terminal() }
+        ui.runOnUiThread { actions.first { it.label == "Up arrow" }.action() }
+        waitFor("up by TalkBack", 10_000) { "> one" in terminal() }
+        // A drag down: that way at once; let go before the delay, one step.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(center); moveBy(Offset(0f, 30.dp.toPx())); up() }
+        waitFor("one down", 10_000) { "> two" in terminal() }
+        // A tap on the lower edge: one more.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(Offset(centerX, height * .88f)) }
+        waitFor("two down", 10_000) { "> three" in terminal() }
+        // Held to the right: the way is shown above the finger (the program takes no notice of right).
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(center); moveBy(Offset(28.dp.toPx(), 4.dp.toPx())) }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-callout").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(500)
+        capture("direction-held-$theme")
+        ui.onNodeWithTag("arrow-pad").performTouchInput { up() }
+        assertTrue(terminal(), "> three" in terminal())
+        // The middle opens the full-size keys, with Return.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(center) }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-key-9").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(500)
+        capture("direction-row-$theme")
+        ui.onNodeWithTag("arrow-key-9").performClick()
+        waitFor("one up", 10_000) { "> two" in terminal() }
+        ui.onNodeWithTag("arrow-key-2").performClick()
+        waitFor("answered", 10_000) { "Chose two" in terminal() }
+        // And back to the bar.
+        ui.onNodeWithTag("close-arrow-keys").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-pad").fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */

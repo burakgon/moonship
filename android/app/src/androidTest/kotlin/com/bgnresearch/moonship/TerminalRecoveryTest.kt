@@ -27,11 +27,18 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    /** The arrows and Enter are keys of the bar under the terminal. */
+    /** Enter is a key of the bar under the terminal; the arrows are the direction key's, here its full-size keys. */
     private fun key(direction: String) {
-        val id = mapOf("up" to "key-9", "down" to "key-10", "left" to "key-7", "right" to "key-8", "enter" to "key-2").getValue(direction)
-        ui.onNodeWithTag("strip-all").performScrollToKey(id)
-        press("strip-$id")
+        if (direction == "enter") {
+            ui.onNodeWithTag("strip-all").performScrollToKey("key-2")
+            press("strip-key-2")
+            return
+        }
+        val code = mapOf("up" to 9, "down" to 10, "left" to 7, "right" to 8).getValue(direction)
+        if (ui.onAllNodesWithTag("arrow-key-$code").fetchSemanticsNodes().isEmpty()) press("arrow-pad")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-key-$code").fetchSemanticsNodes().isNotEmpty() }
+        press("arrow-key-$code")
+        press("close-arrow-keys")
     }
 
     private fun open(direct: Boolean): Session {
