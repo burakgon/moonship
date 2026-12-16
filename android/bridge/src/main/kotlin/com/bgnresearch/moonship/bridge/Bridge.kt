@@ -156,7 +156,7 @@ class Bridge private constructor(
                     suspendCancellableCoroutine<Greeting> { c ->
                         c.invokeOnCancellation { pipe.close() }
                         Dispatchers.IO.dispatch(c.context) {
-                            if (c.isActive) c.resumeWith(runCatching { Greeting.parse(pipe.readExactly(36)) })
+                            if (c.isActive) c.resumeWith(runCatching { Greeting.read(pipe) })
                         }
                     }
                 } ?: throw LinkException(Failure.Timeout)

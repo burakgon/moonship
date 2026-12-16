@@ -92,6 +92,36 @@ data class Greeting(val installation: String, val keeper: String) {
 
     companion object {
         private val MAGIC = "MOONBR01".encodeToByteArray()
+        /** Words an account's shell may print at its start (a line in ~/.bashrc) that are let go before the Bridge's
+         * first bytes; more than this is no greeting. */
+        private const val WORDS = 64 shl 10
+
+        /** The Bridge's 36 bytes, after whatever the shell said first, as the desktop reads them (`bridge/worker.rs`,
+         * `greeting`): what comes before "MOONBR01" is let go, what may still become it is kept. Nothing after the
+         * 36 bytes is read. */
+        fun read(pipe: BytePipe): Greeting {
+            val hello = ByteArray(36)
+            var got = 0
+            var before = 0
+            while (got < hello.size) {
+                val read = pipe.read(hello, got, hello.size - got)
+                verify(read > 0, Failure.Ended)
+                got += read
+                val skip = words(hello, got)
+                hello.copyInto(hello, 0, skip, got)
+                got -= skip
+                before += skip
+                verify(before <= WORDS, Failure.Incompatible)
+            }
+            return parse(hello)
+        }
+
+        /** How many of the first [size] bytes come before the Bridge's own first ones, or what may become them. */
+        private fun words(bytes: ByteArray, size: Int): Int = (0 until size).firstOrNull { at ->
+            val rest = size - at
+            (0 until minOf(rest, MAGIC.size)).all { bytes[at + it] == MAGIC[it] }
+        } ?: size
+
         fun parse(bytes: ByteArray): Greeting {
             verify(bytes.size == 36 && bytes.copyOfRange(0, 8).contentEquals(MAGIC), Failure.Incompatible)
             return Greeting(bytes.copyOfRange(8, 24).base64(), bytes.copyOfRange(24, 36).base64())
