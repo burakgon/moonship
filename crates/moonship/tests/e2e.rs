@@ -8292,6 +8292,22 @@ fn open_in(ms: &Moonship, folder: &str, command: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// What the line over the list's foot says, if there is one: an update, or
+/// what is new.
+fn notice(app: &mut AppWindow) -> Option<String> {
+    described_text(app).lines().find_map(|line| line.strip_prefix("button notice ")).map(|line| line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
+}
+
+/// Waits for that line to say `wanted`, and returns what the App shows.
+fn notice_until(app: &mut AppWindow, wanted: &str) -> Described {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while notice(app).as_deref() != Some(wanted) {
+        assert!(Instant::now() < deadline, "it says {:?}, not {wanted}: {}", notice(app), described_text(app));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.describe()
+}
+
 /// The tabs of the strip, by their first Terminal, in their order.
 fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
@@ -14218,10 +14234,22 @@ impl AppWindow {
 fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf ready; exec cat -v"]);
+    // Whoever begins with this version has nothing to catch up on; whoever
+    // had another one is told.
+    let news = concat!("What’s new in ", env!("CARGO_PKG_VERSION"));
+    let read = ms.dir.join("state/release-read");
     let mut app = AppWindow::open_app(&ms);
-    let shown = app.describe_until(|d| d.find("pane", &id).is_some());
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    app.settles();
+    assert_eq!(notice(&mut app), None);
+    drop(app);
+    assert_eq!(std::fs::read_to_string(&read).unwrap(), env!("CARGO_PKG_VERSION"));
+    std::fs::write(&read, "0.1.0").unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    let shown = notice_until(&mut app, news);
     assert!(app.ask("menus").contains("What’s New"));
-    app.click_at(shown.center("whats-new", "unread"));
+    app.click_at(shown.center("button", "notice"));
     let notes = app.describe_until(|d| d.find("notes", "installed").is_some());
     assert!(notes.find("release", env!("CARGO_PKG_VERSION")).is_some());
     assert!(notes.find("notes", "install").is_none());
@@ -14251,8 +14279,9 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     drop(app);
     let mut app = AppWindow::open_app(&ms);
     let shown = app.describe_until(|d| d.find("pane", &id).is_some());
-    assert!(shown.find("whats-new", "read").is_some());
     assert!(shown.find("notes", "installed").is_none());
+    app.settles();
+    assert_eq!(notice(&mut app), None);
     assert_eq!(app.ask("command 80"), "ok");
     let card = app.describe();
     app.click_at(card.center("notes", "close"));
@@ -14305,7 +14334,7 @@ fn an_external_update_explains_both_versions_without_interrupting_a_draft() {
     let changed = app.describe_until(|d| d.find("notes", "replaced").is_some());
     assert_eq!(app.ask("relaunched").trim(), "ok");
     app.click_at(changed.center("notes", "restart"));
-    app.describe_until(|d| d.find("update", "installed").is_some());
+    notice_until(&mut app, "Restart to finish");
     assert!(app.ask("relaunched").contains("Applications/Moonship.app"));
     ms.wait_for_screen(&id, |rows| rows.contains(&"readydraft-kept"));
 }
@@ -14325,14 +14354,14 @@ fn the_cli_handoff_retires_a_pending_offer_without_a_focus_change_and_restart_re
     ];
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
     app.ask("focus in");
-    app.describe_until(|d| d.find("update", "ready").is_some());
+    notice_until(&mut app, "Update 99.0.0");
     publish_release(&release, "100.0.0", "100.0.0", BUNDLE_ID);
     let out = ms.command_from(&binary, &["update"]).envs(env).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(bundle_version(&installed), "100.0.0");
-    let status = app.describe_until(|d| d.find("update", "replaced").is_some());
+    let status = notice_until(&mut app, "Restart · 100.0.0");
     assert!(status.find("notes", "replaced").is_none());
-    app.click_at(status.center("update", "replaced"));
+    app.click_at(status.center("button", "notice"));
     let changed = app.describe_until(|d| d.find("notes", "restart").is_some());
     assert!(changed.find("notes", "install").is_none());
     assert_eq!(app.ask("relaunched").trim(), "ok");
@@ -14359,7 +14388,8 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
         ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
     ];
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
-    app.describe_until(|d| d.find("update", "ready").is_some());
+    // Fetched, and waiting.
+    notice_until(&mut app, "Update 99.0.0");
     // A Finder replacement can happen after the download, before quit.
     std::fs::rename(&installed, ms.dir.join("previous.app")).unwrap();
     make_bundle(&installed, "100.0.0", BUNDLE_ID);
@@ -14416,17 +14446,18 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     let opened = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 60"]).output().unwrap();
     let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
-    let stage = |app: &mut AppWindow, word: &str| app.describe_until(|d| d.find("update", word).is_some());
+    // Asked for, the notes open and say where it stands; the line over the
+    // list's foot says it too.
+    let stage = |app: &mut AppWindow, word: &str| app.describe_until(|d| d.find("notes", word).is_some());
 
     // Told only, the settings say: the App tells of the update and fetches
     // nothing until clicked; asked, with nothing newer, it is up to date.
     write_settings(&ms, "updates = check\n");
     publish_release(&release, current, current, BUNDLE_ID);
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
-    app.describe_until(|d| d.find("row", &id).is_some());
+    app.describe_until(|d| d.find("tab", &id).is_some());
     assert_eq!(app.ask("check-updates"), "ok");
     let shown = stage(&mut app, "newest");
-    assert!(shown.find("button", "update").is_none());
     app.click_at(shown.center("notes", "close"));
     publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
     let notes = release.join("release-notes.md");
@@ -14442,16 +14473,16 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     let preview = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     assert!(!fetched.exists());
     assert_eq!(bundle_version(&installed), current);
-    // An offer never takes the navigation or computer controls away.
-    assert!(preview.find("button", "nav-back").is_some());
-    assert!(preview.find("button", "computers").is_some());
+    // An offer takes nothing of the list away.
+    assert!(preview.find("button", "new-workspace").is_some() && preview.find("button", "settings").is_some());
     // Cancel is the safe keyboard default.
     key(&mut app, "down", 0x24, 0, ["\r", "\r", "\r"]);
     let shown = app.describe();
     assert!(preview.find("notes", "install").is_some());
     assert!(shown.find("notes", "install").is_none());
     assert!(!fetched.exists());
-    app.click_at(shown.center("update", "available"));
+    assert_eq!(notice(&mut app).as_deref(), Some("Update 99.0.0"));
+    app.click_at(shown.center("button", "notice"));
     let again = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     app.click_at(again.center("notes", "install"));
     let canonical = std::fs::canonicalize(&installed).unwrap().display().to_string();
@@ -14487,7 +14518,7 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     assert!(fetched.exists());
     assert_eq!(bundle_version(&installed), current);
     app.click_at(shown.center("notes", "close"));
-    app.click_at(shown.center("update", "ready"));
+    app.click_at(shown.center("button", "notice"));
     let preview = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     assert_eq!(bundle_version(&installed), current);
     app.click_at(preview.center("notes", "install"));
@@ -14497,7 +14528,7 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     // …or as it quits.
     make_bundle(&installed, current, BUNDLE_ID);
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
-    stage(&mut app, "ready");
+    notice_until(&mut app, "Update 99.0.0");
     assert!(fetched.exists());
     // The App quits as it is told, with no answer.
     assert_eq!(app.ask("quit"), "");
@@ -14508,7 +14539,7 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     // A build BGN Research did not sign, told no feed, says when asked that
     // it is updated by hand.
     let mut app = AppWindow::open_app_from(&ms, &binary, &[]);
-    app.describe_until(|d| d.find("row", &id).is_some());
+    app.describe_until(|d| d.find("tab", &id).is_some());
     assert_eq!(app.ask("check-updates"), "ok");
     let manual = stage(&mut app, "manual");
     assert!(manual.find("notes", "check").is_none());

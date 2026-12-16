@@ -668,60 +668,6 @@ esac
 }
 
 #[test]
-fn agents_button_opens_installed_and_custom_providers_without_a_right_click() {
-    use std::os::unix::fs::PermissionsExt;
-    let ms = Moonship::with_agents();
-    let extra = ms.dir.join("home/.config/moonship/agents/local-review");
-    std::fs::create_dir_all(extra.parent().unwrap()).unwrap();
-    for p in [&extra, &ms.dir.join("bin/agy")] {
-        std::fs::write(p, "#!/bin/sh\ncat >/dev/null\necho 'Local reply'\n").unwrap();
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let parent = ms.open(&["cat"]);
-    let mut app = AppWindow::open_app(&ms);
-    let button = "nav-new-task";
-    let shown = app.describe_until(|d| d.find("button", &format!("{parent}.new-helper")).is_some());
-    assert!(shown.find("button", button).is_some(), "agent discovery requires a right click");
-    app.click_at(shown.center("button", button));
-    for provider in ["codex", "claude", "local-review", "agy"] {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let text=described_text(&mut app);
-            if text.contains(&format!("inbox provider {provider} ")) { break; }
-            assert!(Instant::now()<deadline,"missing {provider} in {text}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-    key(&mut app,"down",0x35,0,["\u{1b}";3]);
-    key(&mut app,"down",0x35,0,["\u{1b}";3]);
-    // A quick-action menu still works from the same rail control.
-    right_click(&mut app, shown.center("button", button), "");
-    let menu = context_shown(&mut app);
-    for label in ["Message Codex…", "Message local-review…", "Message Gemini · Antigravity…", "Message Claude Code…"] {
-        assert!(menu.contains(&label.to_owned()), "{menu:?}");
-    }
-    assert_eq!(app.ask("context-choose Message local-review…"), "ok");
-    assert!(described_text(&mut app).contains("ask card"));
-    assert_eq!(app.ask("paste Try it"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    let shown = app.describe_until(|d| tabs(d).len() == 2);
-    let helper = tabs(&shown)[1].clone();
-    ms.wait_for_screen(&helper, |lines| lines.iter().any(|line| line.contains("Local reply")));
-    assert!(ms.ok(&["read", &helper]).contains("Runs with your account permissions"));
-    let hide = format!("{helper}.hide");
-    let visible = app.describe_until(|d| d.find("button", &hide).is_some());
-    app.click_at(visible.center("button", &hide));
-    let shown = app.describe_until(|d| d.find("button", button).is_some() && d.find("popup", &helper).is_none());
-    right_click(&mut app, shown.center("button", button), "");
-    let resume = format!("Continue local-review @{helper}");
-    let items = context_shown(&mut app);
-    assert!(items.contains(&resume), "{items:?}");
-    assert_eq!(app.ask(&format!("context-choose {resume}")), "ok");
-    app.describe_until(|d| d.find("popup", &helper).is_some());
-    assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 1);
-}
-
-#[test]
 fn helper_reports_its_draft_mode_and_stops_with_ctrl_c_without_losing_the_conversation() {
     let (ms, _, id, helper) = delayed();
     ms.ok(&["write", &helper, "\tconsider edits"]);
@@ -863,7 +809,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Review res
     let (cw, ch) = Picture::render(&ms, a, 80, 24).cell;
     ms.ok(&["focus", a]);
     let mut app = AppWindow::open_app(&ms);
-    let shown = app.describe_until(|d| d.find("popup", a).is_some());
+    let shown = app.describe_until(|d| d.find("pane", a).is_some());
     let [x, y, ..] = shown.find("pane", a).unwrap();
     assert_eq!(app.ask("paste keep my draft"), "ok");
     ms.wait_for_screen(a, |lines| lines.iter().any(|row| row.contains("keep my draft")));
@@ -871,7 +817,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Review res
     let (row, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Asked ")).unwrap();
     let col = line.chars().position(|c| c == '@').unwrap();
     app.click_at((x + col * cw + cw / 2, y + row * ch + ch / 2));
-    app.describe_until(|d| d.find("popup", b).is_some());
+    app.describe_until(|d| d.find("pane", b).is_some());
     assert!(ms.ok(&["read", a]).contains("keep my draft"));
     assert!(!ms.ok(&["read", b]).contains("keep my draft"));
 }
