@@ -97,7 +97,12 @@ STATE:
                                           no compact or clear while the form is terminal
      "context":{"used":84000,"of":1000000}?,
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
+     "background":3?,                     sub-agents still at work in the background; absent when none
      "form":"chat|terminal"}
+
+`turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
+("Asking a sub-agent: Survey the repository"). With `background` the phase may be quiet: a message can go, and the
+Terminal's Status stays working, in the words of the newest of those steps. It ends with the agent's process at the latest.
 
 ### Items
 
@@ -115,6 +120,12 @@ has no `turn`; a message sent into a running turn has it.
             `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
             `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
             the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
+            `"background":true,"began"` for a step that goes on by itself (a sub-agent or a command started in the
+            background, or moved there later): it stays `doing`, its turn ended or not, until the agent says how it
+            ended; `ms` counts from `began`. A command's `out` and `exit` are then the end of what it printed. A
+            sub-agent's `out` is its report alone, and none when the report is an item inside its step already. When
+            the process goes, they end `stopped`. What such a step does and says may come after later turns, `at`
+            and all: it belongs under its step (`in`), in the turn that started it.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
@@ -133,6 +144,8 @@ has no `turn`; a message sent into a running turn has it.
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
+            A turn with no message before it is one the agent began by itself (Claude Code once work in the background
+            is back): stopped, joined and waited for like any other.
 
 ### What a client asks
 
@@ -173,7 +186,8 @@ request changed is told before its answer.
 2. An answer counts once, whoever gives it. Cards stay as a line: "Allowed cargo bench · you, on the iPhone".
 3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, and so does every
    card of a turn that did not end done. A card still open when the turn is done belongs to work in the background: it
-   stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends.
+   stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends. Steps in
+   the background and what is inside them go on past their turn: they end when the agent says how, or with its process.
 4. After a failed turn the queue is held.
 5. An "always" answer is given only where the agent itself offers one, in its words, and for this conversation where it
    has that: never written to the person's settings files unless the choice says so.

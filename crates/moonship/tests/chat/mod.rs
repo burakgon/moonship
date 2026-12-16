@@ -4,6 +4,7 @@ use super::*;
 use std::os::unix::net::UnixStream;
 
 mod acp;
+mod behind;
 mod care;
 mod claude;
 mod codex;
@@ -164,7 +165,7 @@ const CARD: &str = r#"{"agent":"claude","name":"Claude Code"}
 fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_once() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
-    let (mut phone, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"iphone 0.18.0","by":"Burak's iPhone","last":40}"#);
+    let (mut phone, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"iphone 0.18.0","by":"Ada's iPhone","last":40}"#);
     let hello = &first[0];
     let chat = field(hello, "chat").unwrap();
     assert!(chat.len() == 32 && chat.bytes().all(|b| b.is_ascii_hexdigit()), "{hello}");
@@ -182,10 +183,10 @@ fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_onc
     let mut answered = phone.ask_lines(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
     assert!(answered.last().unwrap().contains(r#""ok":true"#));
     let late = desk.ask(r#"{"do":"answer","ask":"i4","choice":"deny"}"#);
-    assert!(late.contains("Burak's iPhone answered it already"), "{late}");
+    assert!(late.contains("Ada's iPhone answered it already"), "{late}");
     answered.extend(phone.until(|l| l.contains(r#""phase":"quiet""#)));
     let ended = answered.join("\n");
-    assert!(ended.contains(r#""state":"answered","answer":{"by":"Burak's iPhone","choice":"allow""#), "{ended}");
+    assert!(ended.contains(r#""state":"answered","answer":{"by":"Ada's iPhone","choice":"allow""#), "{ended}");
     assert!(ended.contains(r#""end":"done""#) && ended.contains(r#""text":"Done.""#), "{ended}");
     // One that comes back in the same epoch hears what changed since, only.
     let epoch = field(hello, "epoch").unwrap();

@@ -14,6 +14,8 @@ enum AgentName {
         }
     }
     static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
+    /// The name a chat knows an agent by: Antigravity's program is agy.
+    static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }
 }
 
 extension Computer {
@@ -21,6 +23,11 @@ extension Computer {
     var installedAgents: [String] {
         guard let catalog = projects.catalog else { return [] }
         return catalog.workspaceTasks ? catalog.taskAgents : catalog.agents.filter(AgentName.interactive.contains)
+    }
+
+    /// Whether this computer can talk with the agent in a chat (`chatAgents`).
+    func canChat(_ agent: String) -> Bool {
+        !agent.isEmpty && (projects.catalog?.chatAgents ?? []).contains(AgentName.chatName(agent))
     }
 
     /// The tabs of the workspace in front: its Terminals in the computer's
@@ -117,6 +124,8 @@ struct TabStrip: View {
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .leading)
                 }
                 .font(.subheadline.weight(selected ? .medium : .regular))
+                // The row is 44 high: past xxxLarge a press and hold shows the name large.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(selected ? Color.primary : Ink.secondary)
                 .padding(.horizontal, 12).frame(height: 34)
                 .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
@@ -124,6 +133,9 @@ struct TabStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("workspace-tab-\(item.id)")
+            .accessibilityShowsLargeContentViewer {
+                Text(verbatim: item.panes > 1 ? "\(terminal.facts.displayName) +\(item.panes - 1)" : title(terminal))
+            }
             .accessibilityValue(Text(verbatim: terminal.facts.subtitle))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { TerminalMenu(host: host, id: terminal.id) }
@@ -171,6 +183,14 @@ struct TabStrip: View {
                 if host.profile.mode == .moonship {
                     ForEach(host.installedAgents, id: \.self) { agent in
                         Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
+                        // Where the computer can, the same agent as a chat too.
+                        if host.canChat(agent) {
+                            Button(
+                                "\(AgentName.title(agent)) as a Chat", systemImage: "bubble.left.and.text.bubble.right"
+                            ) {
+                                host.openAgent("chat:" + AgentName.chatName(agent))
+                            }
+                        }
                     }
                     Divider()
                     Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }

@@ -396,7 +396,7 @@ impl<'a> Builder<'a> {
             };
             // A turn that did nothing but answer folds to nothing; one that
             // was stopped, failed or was lost says so, steps or not.
-            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user"));
+            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
             }
@@ -405,7 +405,7 @@ impl<'a> Builder<'a> {
             } else {
                 // Folded: what the person said into it, its last words, and
                 // what asks for a hand.
-                let last = inside.iter().rposition(|i| i.kind == "text");
+                let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
                         "user" => true,
@@ -416,6 +416,11 @@ impl<'a> Builder<'a> {
                     if shown && item.inside.is_none() {
                         self.item(item, 0);
                     }
+                }
+                // What the turn left running in the background is in sight
+                // until it ends.
+                for item in inside.iter().filter(|i| i.kind == "step" && i.inside.is_none() && doing(i)) {
+                    self.item(item, 0);
                 }
             }
             // A turn that failed or was lost is told once: by the program's
@@ -439,7 +444,7 @@ impl<'a> Builder<'a> {
         // line of its own; the live one is.
         let kept: Vec<&'a Item>;
         let inside = if live {
-            kept = inside.iter().copied().filter(|i| !(i.kind == "thought" && !i.open() && i.j.num("ms").unwrap_or(0.) < 5000.)).collect();
+            kept = inside.iter().copied().filter(|i| !brief(i)).collect();
             &kept[..]
         } else {
             inside
@@ -740,19 +745,25 @@ impl<'a> Builder<'a> {
         }
         if let Some(exit) = j.num("exit").filter(|e| *e != 0.) {
             right.push((format!("exit {exit}"), Ink::Red));
-        } else if !spins && verb == "agent" {
-            let mut said = format!("{} steps", kids.len());
-            if let Some(ms) = j.num("ms").filter(|ms| *ms >= 1000.) {
-                said += &format!(" · {}", took(ms));
+        } else if verb == "agent" {
+            // How much it did, and for how long: so far, while it works.
+            let steps = match kids.iter().filter(|k| k.kind == "step").count() {
+                0 => None,
+                1 => Some("1 step".to_owned()),
+                n => Some(format!("{n} steps")),
+            };
+            let time = if spins { right.pop().map(|(said, _)| said) } else { j.num("ms").filter(|ms| *ms >= 1000.).map(took) };
+            let said: Vec<String> = steps.into_iter().chain(time).collect();
+            if !said.is_empty() {
+                right.insert(0, (said.join(" · "), Ink::Tertiary));
             }
-            right.push((said, Ink::Tertiary));
         } else if !spins && verb == "run" && let Some(ms) = j.num("ms").filter(|ms| *ms >= 1000.) {
             right.push((took(ms), Ink::Tertiary));
         } else if !spins && verb == "search" && !item.str("out").is_empty() {
             right.push((found(item.str("out")), Ink::Tertiary));
         }
         let has = |k: &str| !item.str(k).is_empty();
-        let opens = has("diff") || has("out");
+        let opens = has("diff") || has("out") || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
         let shown = item.id == crate::chat::SETUP_STEP && matches!(state, "doing" | "failed");
@@ -779,7 +790,7 @@ impl<'a> Builder<'a> {
                 self.y += 5.;
                 self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned() }, Some(Act::More(item.id.clone())));
                 self.y += 7.;
-            } else {
+            } else if has("out") && !kids.iter().any(|k| k.kind == "text") {
                 let out = item.str("out");
                 let all: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
                 let fit = 12;
@@ -796,8 +807,14 @@ impl<'a> Builder<'a> {
                 self.y += 7.;
             }
         }
-        for kid in kids {
-            self.item(kid, depth + 1);
+        // What a sub-agent does lies under its line once that is opened.
+        // While it works, its last step is there: one sees that it does.
+        if open {
+            for kid in kids {
+                self.item(kid, depth + 1);
+            }
+        } else if spins && let Some(last) = kids.iter().rev().find(|k| k.kind == "step" && self.asked.as_deref() != Some(k.id.as_str())) {
+            self.item(last, depth + 1);
         }
     }
 }
@@ -819,6 +836,11 @@ fn is_step(item: &Item) -> bool {
 
 fn doing(item: &Item) -> bool {
     item.str("state") == "doing" || item.open()
+}
+
+/// A finished thought of under five seconds: no work of its own.
+fn brief(item: &Item) -> bool {
+    item.kind == "thought" && !item.open() && item.j.num("ms").unwrap_or(0.) < 5000.
 }
 
 /// What a run of steps did, in words: "Read 6 files, searched 2 times".
@@ -1094,6 +1116,61 @@ mod tests {
         let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":5000,"end":"done"},{"id":"s1","kind":"step","turn":"t","at":2,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"w","kind":"user","at":3,"text":"Later","state":"waiting"},{"id":"s2","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"b.rs","state":"done"},{"id":"x","kind":"text","turn":"t","at":5,"text":"Done."}]}"#]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
         assert_eq!(kinds(&built), ["fold Worked for 5 s", "text"]);
+    }
+
+    #[test]
+    fn a_sub_agents_steps_lie_under_its_line_and_open_with_it() {
+        let set = |state: &str, title: &str, rest: &str| {
+            format!(
+                r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{{"id":"a","kind":"step","turn":"t","at":2,"verb":"agent","title":"{title}","what":"Find the callers","state":"{state}"{rest}}},{{"id":"s1","kind":"step","in":"a","at":3,"verb":"run","title":"Ran","what":"ls","state":"done"}},{{"id":"m","kind":"step","turn":"t","at":4,"verb":"run","title":"Running","what":"make","state":"doing"}},{{"id":"s2","kind":"step","in":"a","at":5,"verb":"read","title":"Read","what":"a.rs","state":"done"}},{{"id":"x","kind":"text","in":"a","at":6,"text":"Two callers."}}]}}"#
+            )
+        };
+        let right = |built: &Built| match &built.rows[0].body {
+            Body::Step { right, .. } => right.iter().map(|(said, _)| said.clone()).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let mut opened = Opened::default();
+        let working = conversation(&[&set("doing", "Asking a sub-agent", "")]);
+        let built = build(&working, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["step Asking a sub-agent Find the callers", "step Read a.rs", "step Running make"]);
+        assert_eq!(right(&built), ["2 steps"]);
+        // Its report is told once: as its own words.
+        let done = conversation(&[&set("done", "Asked a sub-agent", r#","ms":72000,"out":"Two callers.""#)]);
+        let built = build(&done, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["step Asked a sub-agent Find the callers", "step Running make"]);
+        assert_eq!(right(&built), ["2 steps · 1 m 12 s"]);
+        opened.toggle(&Act::Step("a".into()));
+        let built = build(&done, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["step Asked a sub-agent Find the callers", "step Ran ls", "step Read a.rs", "text", "step Running make"]);
+    }
+
+    #[test]
+    fn what_goes_on_in_the_background_stays_in_sight_under_a_folded_turn() {
+        let line = |state: &str| {
+            format!(
+                r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0,"ms":11000,"end":"done"}},{{"id":"a","kind":"step","turn":"t","at":2,"verb":"agent","title":"Asking a sub-agent","what":"Look around","state":"{state}"}},{{"id":"r","kind":"step","turn":"t","at":3,"verb":"run","title":"Ran","what":"ls","state":"done"}},{{"id":"x","kind":"text","turn":"t","at":4,"text":"It runs."}}]}}"#
+            )
+        };
+        let rows = |state: &str| kinds(&build(&conversation(&[&line(state)]), &mut Cache::default(), &Opened::default(), 600., 0.));
+        assert_eq!(rows("doing"), ["fold Worked for 11 s", "text", "step Asking a sub-agent Look around"]);
+        assert_eq!(rows("done"), ["fold Worked for 11 s", "text"]);
+        // What the sub-agent says afterwards is never the turn's last word.
+        let later = r#"{"n":2,"set":[{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}]}"#;
+        let built = build(&conversation(&[&line("done"), later]), &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s", "It runs."]);
+    }
+
+    #[test]
+    fn a_turn_that_only_answered_has_no_line_of_its_own() {
+        let turn = |ms: u32, end: &str| {
+            let set = format!(
+                r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0,"ms":4000,"end":"{end}"}},{{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm.","ms":{ms}}},{{"id":"x","kind":"text","turn":"t","at":3,"text":"Both are back."}}]}}"#
+            );
+            kinds(&build(&conversation(&[&set]), &mut Cache::default(), &Opened::default(), 600., 0.))
+        };
+        assert_eq!(turn(1200, "done"), ["text"]);
+        assert_eq!(turn(9000, "done"), ["fold Worked for 4 s", "text"]);
+        assert_eq!(turn(1200, "stopped"), ["fold Stopped after 4 s", "text"]);
     }
 
     #[test]

@@ -31,9 +31,10 @@ if (!$resume && $session ne '' && -e $file) {
     exit 1;
 }
 # A start that fails once, before anything is written, when told so.
-if (-e "$ENV{HOME}/fail-start") {
+if (open my $fail, '<', "$ENV{HOME}/fail-start") {
+    my $why = <$fail> // '';
     unlink "$ENV{HOME}/fail-start";
-    print STDERR "Error: could not reach the service.\n";
+    print STDERR $why || "Error: could not reach the service.\n";
     exit 1;
 }
 unless (grep { $_ eq '-p' } @ARGV) {
@@ -144,6 +145,65 @@ sub turn {
     open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n"; close $t;
     logged('turn', $text);
     if ($word eq 'unsure') { logged('took', $uuid); exit 4 }
+    if ($word eq 'play') {
+        # Claude's own frames, as recorded, in their order: from $HOME/play/NAME.jsonl, with the recorded
+        # message's uuid, session and folder of task outputs put back as @UUID@, @SESSION@ and @TASKS@.
+        # A line {"moonship":"wait","for":"p1"} waits until $HOME/p1 is there; an interrupt meanwhile ends
+        # the play as Claude ends a turn it is asked to stop.
+        my ($name) = $text =~ /^play (\S+)/;
+        open my $frames, '<', "$ENV{HOME}/play/$name.jsonl" or die "no frames $name";
+        require IO::Select;
+        my $select = IO::Select->new(\*STDIN);
+        while (my $line = <$frames>) {
+            $line =~ s/\@UUID\@/$uuid/g;
+            $line =~ s/\@SESSION\@/$session/g;
+            $line =~ s/\@TASKS\@/$ENV{HOME}\/tasks/g;
+            if ($line =~ /^\{"moonship":"wait","for":"(\w+)"\}/) {
+                my $for = $1;
+                logged('waiting', $for);
+                my $until = time + 60;
+                my $buf = '';
+                while (!-e "$ENV{HOME}/$for" && time < $until) {
+                    next unless $select->can_read(0.02);
+                    last unless sysread(STDIN, $buf, 65536, length $buf);
+                    while ($buf =~ s/^([^\n]*)\n//) {
+                        my $next = $json->decode($1);
+                        if (($next->{type} // '') eq 'control_request' && ($next->{request}{subtype} // '') eq 'interrupt') {
+                            logged('request', 'interrupt');
+                            out({ type => 'control_response', response => { subtype => 'success', request_id => $next->{request_id}, response => { still_queued => [] } } });
+                            out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => undef, terminal_reason => 'aborted_streaming', common() });
+                            state('idle');
+                            return;
+                        }
+                        logged('meanwhile', ($next->{type} // ''), ($next->{priority} // ''), ($next->{request}{subtype} // ''));
+                        if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'now') {
+                            # Taken into the turn that runs, as Claude takes it.
+                            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+                            out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+                            next;
+                        }
+                        if (($next->{type} // '') eq 'user') {
+                            # Its turn had ended: a turn of its own, there and then, its work in the background going on.
+                            state('running');
+                            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => $_, common() }) for 'queued', 'started';
+                            out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+                            begin_message('msg_between');
+                            stream_text('msg_between', 0, 'text', 'They still work.');
+                            result($next->{uuid}, user_message_uuids => [$next->{uuid}]);
+                            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'completed', common() });
+                            next;
+                        }
+                        push @later, $next;
+                    }
+                }
+                logged('going on', $for);
+                next;
+            }
+            print $line;
+        }
+        logged('played', $name);
+        return;
+    }
     state('running');
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });

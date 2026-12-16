@@ -496,7 +496,15 @@ impl Talk {
     pub fn show_found(&mut self, frame: &Frame) {
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
         let Some(item) = self.conv.get(&id) else { return };
-        let (turn, thought) = (item.turn.clone(), item.kind == "thought");
+        // What a sub-agent did lies in its step, and that in a turn.
+        let step = item.inside.clone();
+        let outer = step.as_ref().and_then(|step| self.conv.get(step)).unwrap_or(item);
+        let (turn, thought) = (outer.turn.clone(), item.kind == "thought");
+        if let Some(step) = step
+            && self.opened.steps.insert(step)
+        {
+            self.opened.rev += 1;
+        }
         let width = frame.width();
         if thought && self.opened.thoughts.insert(id.clone()) {
             self.opened.rev += 1;

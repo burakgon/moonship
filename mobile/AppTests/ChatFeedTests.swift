@@ -1,0 +1,347 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// How the feed lays out a conversation (CONTRACT.md §5).
+@MainActor @Suite struct ChatFeedRows {
+    private func item(_ json: [String: Any]) -> ChatItem { ChatItem(json: json)! }
+
+    private func ids(_ rows: [ChatFeed.Row]) -> [String] { rows.map(\.id) }
+
+    private var finished: [ChatItem] {
+        [
+            item(["id": "u1", "kind": "user", "at": 1, "text": "Skip idle frames", "state": "sent"]),
+            item(["id": "t1", "kind": "turn", "at": 2, "began": 0, "ms": 72000, "end": "done", "files": 4]),
+            item(["id": "a", "kind": "text", "at": 3, "turn": "t1", "text": "First"]),
+            item(["id": "s", "kind": "step", "at": 4, "turn": "t1", "verb": "read", "state": "done"]),
+            item(["id": "b", "kind": "text", "at": 5, "turn": "t1", "text": "Last"]),
+        ]
+    }
+
+    @Test func aFinishedTurnFoldsToItsHeadItsLastWordsAndItsFiles() {
+        let rows = ChatFeed.rows(finished, state: nil, opened: [])
+        #expect(ids(rows) == ["u1", "turn-t1", "b", "files-t1"])
+    }
+
+    @Test func anOpenedTurnShowsEverything() {
+        let rows = ChatFeed.rows(finished, state: nil, opened: ["t1"])
+        #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "files-t1"])
+    }
+
+    @Test func aSubAgentsStepsLieUnderItsLineAndItsWordsAreNotTheTurns() {
+        let work: (String, Bool) -> [ChatItem] = { state, ended in
+            [
+                item(["id": "t", "kind": "turn", "at": 1, "began": 0].merging(ended ? ["ms": 9000, "end": "done"] : [:]) { $1 }),
+                item(["id": "a", "kind": "step", "at": 2, "turn": "t", "verb": "agent", "state": state]),
+                item(["id": "r", "kind": "step", "at": 3, "turn": "t", "in": "a", "verb": "read", "state": "done"]),
+                item(["id": "x", "kind": "text", "at": 4, "turn": "t", "text": "It runs."]),
+                item(["id": "q", "kind": "step", "at": 5, "turn": "t", "in": "a", "verb": "run", "state": state]),
+                item(["id": "y", "kind": "text", "at": 6, "turn": "t", "in": "a", "text": "Two callers."]),
+            ]
+        }
+        func shown(_ rows: [ChatFeed.Row]) -> [String] {
+            rows.flatMap { row -> [String] in
+                guard case .steps(_, _, let steps) = row else { return [row.id] }
+                return steps.map(\.id)
+            }
+        }
+        // While it works, the last thing it did; its words never among the main agent's.
+        #expect(shown(ChatFeed.rows(work("doing", false), state: nil, opened: [])) == ["turn-t", "a", "q", "x"])
+        // The turn is over and it works on in the background: in sight under the turn's last words.
+        #expect(shown(ChatFeed.rows(work("doing", true), state: nil, opened: [])) == ["turn-t", "x", "a", "q"])
+        // Back: its line is folded away with the turn, and opens to all it did.
+        #expect(shown(ChatFeed.rows(work("done", true), state: nil, opened: [])) == ["turn-t", "x"])
+        #expect(
+            shown(ChatFeed.rows(work("done", true), state: nil, opened: ["t", "a"])) == ["turn-t", "a", "r", "q", "y", "x"])
+    }
+
+    @Test func aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {
+        let turn: (Int, String) -> [String] = { ms, end in
+            ids(
+                ChatFeed.rows(
+                    [
+                        item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 4000, "end": end]),
+                        item(["id": "h", "kind": "thought", "at": 2, "turn": "t", "text": "Hm.", "ms": ms]),
+                        item(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Both are back."]),
+                    ], state: nil, opened: []))
+        }
+        #expect(turn(1200, "done") == ["x"])
+        #expect(turn(9000, "done") == ["turn-t", "x"])
+        #expect(turn(1200, "stopped") == ["turn-t", "x"])
+    }
+
+    @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
+        var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
+        for n in 0..<5 {
+            items.append(
+                item(["id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read", "state": "done"]))
+        }
+        let rows = ChatFeed.rows(items, state: ChatState(json: ["phase": "asking"]), opened: [])
+        guard case .steps(_, let folded, let shown) = rows.last else {
+            Issue.record("no row of steps")
+            return
+        }
+        #expect(folded.map(\.id) == ["s0", "s1"] && shown.map(\.id) == ["s2", "s3", "s4"])
+        // In the simulator's own language, as the other tests read words.
+        let read = String(localized: "read \(2) files")
+        #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
+        let open = ChatFeed.rows(items, state: nil, opened: ["fold-s0"])
+        guard case .steps(_, let none, let all) = open.last else { return }
+        #expect(none.isEmpty && all.count == 5)
+    }
+
+    @Test func aWaitingMessageStandsAboveTheComposerNotInTheFeed() {
+        let items = [
+            item(["id": "u1", "kind": "user", "at": 1, "text": "Now", "state": "sent"]),
+            item(["id": "q", "kind": "user", "at": 2, "text": "Then the changelog", "state": "waiting"]),
+        ]
+        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["u1"])
+    }
+
+    @Test func whileATurnRunsAQuickThoughtAndAnAskedStepAreNoLinesAndThePlanStandsAside() {
+        let items = [
+            item(["id": "t", "kind": "turn", "at": 1, "began": 0]),
+            item(["id": "p", "kind": "plan", "at": 2, "turn": "t", "steps": [["text": "Measure", "state": "doing"]]]),
+            item(["id": "quick", "kind": "thought", "at": 3, "turn": "t", "text": "Hm", "ms": 1300]),
+            item(["id": "slow", "kind": "thought", "at": 4, "turn": "t", "text": "Long", "ms": 6000]),
+            item([
+                "id": "run", "kind": "step", "at": 5, "turn": "t", "verb": "run", "what": "cargo bench",
+                "state": "doing",
+            ]),
+            item([
+                "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "cargo bench", "step": "run",
+                "state": "open",
+            ]),
+        ]
+        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["turn-t", "slow", "ask"])
+        // In a finished turn, opened, the quick thought is there.
+        var done = items
+        done[0] = item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"])
+        done[5] = item([
+            "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "x", "state": "answered",
+        ])
+        #expect(ids(ChatFeed.rows(done, state: nil, opened: ["t"])).contains("quick"))
+    }
+
+    @Test func timesReadAsADuration() {
+        #expect(ChatTime.duration(72000) == "1 m 12 s")
+        // No time under a second.
+        #expect(ChatTime.duration(400) == nil)
+        #expect(ChatTime.worked(444_000, end: "stopped") == String(localized: "Stopped after \("7 m 24 s")"))
+    }
+
+    @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
+        // In what a program is given a line break says so; elsewhere it stays a break.
+        #expect(ChatVisible.text("a\nb", breaks: true) == "a␊\nb")
+        #expect(ChatVisible.text("a\nb") == "a\nb")
+        #expect(ChatVisible.text("echo \u{202E}done") == "echo ‹U+202E›done")
+        #expect(ChatVisible.text("x\ty\u{0}\u{7F}") == "x␉y␀␡")
+        // C1 controls, line and paragraph separators, a soft hyphen, a zero width space.
+        #expect(ChatVisible.text("a\u{85}b\u{2028}c\u{AD}d\u{200B}") == "a‹U+0085›b‹U+2028›c‹U+00AD›d‹U+200B›")
+        #expect(ChatVisible.text("İstanbul 東京 🚀") == "İstanbul 東京 🚀")
+    }
+
+    @Test func allowCountsOnlyOnceTheWholeAndItsEndWereSeen() {
+        #expect(ChatAsk.press(cut: true, whole: false, seenEnd: true) == .fetch)
+        #expect(ChatAsk.press(cut: true, whole: true, seenEnd: false) == .show)
+        #expect(ChatAsk.press(cut: false, whole: false, seenEnd: false) == .show)
+        #expect(ChatAsk.press(cut: false, whole: false, seenEnd: true) == .send)
+        // A card that comes while someone writes waits a moment before a press counts.
+        #expect(ChatAsk.settle(typing: true) == .milliseconds(1500))
+        #expect(ChatAsk.settle(typing: false) == .zero)
+    }
+
+    /// road-0180/phone/engine-words.tsv, copied here: Android has the same list.
+    private var engineWords: [(english: String, turkish: String)] {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "engine-words.tsv")
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
+        }
+    }
+
+    @Test func theEnginesOwnSentencesAreSaidInThePhonesLanguage() throws {
+        let rows = engineWords
+        #expect(rows.count > 60)
+        let words = ChatWords(
+            Dictionary(
+                rows.map {
+                    (
+                        $0.english.replacingOccurrences(of: "%s", with: "%@"),
+                        $0.turkish.replacingOccurrences(of: "%s", with: "%@")
+                    )
+                }
+            ) {
+                first, _ in first
+            })
+        for row in rows {
+            // Every sentence, its one place filled with a command.
+            let english = row.english.replacingOccurrences(of: "%s", with: "cargo bench")
+            #expect(
+                words.local(english) == row.turkish.replacingOccurrences(of: "%s", with: "cargo bench"),
+                "\(row.english)")
+        }
+        // What is not ours, the agent's own words, stays as it came.
+        #expect(words.local("Which color?") == "Which color?")
+        #expect(words.local("Allow mcp__db__query?") == "mcp__db__query için izin verilsin mi?")
+        // The phone carries the same list, in Turkish.
+        let bundled = try #require(
+            Bundle(for: ChatHold.self).path(
+                forResource: "Engine", ofType: "strings", inDirectory: nil, forLocalization: "tr"))
+        let table = try #require(NSDictionary(contentsOfFile: bundled) as? [String: String])
+        #expect(table.count == rows.count)
+        for row in rows {
+            #expect(table[row.english.replacingOccurrences(of: "%s", with: "%@")] != nil, "\(row.english)")
+        }
+    }
+
+    @Test func anEditAndTheTrustQuestionLeaveTheirOwnLines() {
+        let edit = item([
+            "id": "e", "kind": "ask", "of": "allow", "title": "Write notes.md?", "what": "notes.md",
+            "code": "--- /dev/null\n+++ b/notes.md\n+hello", "diff": "--- /dev/null\n+++ b/notes.md\n+hello",
+            "choices": [["id": "allow", "name": "Allow", "main": true]], "answer": ["by": "x", "choice": "allow"],
+            "state": "answered",
+        ])
+        #expect(
+            ChatAsk.line(edit, said: nil, me: "x", device: "iPhone") == String(localized: "Allowed") + " notes.md · "
+                + String(localized: "you, on the iPhone"))
+        func trust(_ choice: String) -> ChatItem {
+            item([
+                "id": "t", "kind": "ask", "of": "allow", "trust": true, "title": "Do you trust this folder?",
+                "what": "/Users/ada/Developer/orbit",
+                "choices": [
+                    ["id": "yes", "name": "Trust and Go On", "main": true],
+                    ["id": "no", "name": "Don’t Trust", "no": true],
+                ],
+                "answer": ["by": "MacBook", "choice": choice], "state": "answered",
+            ])
+        }
+        #expect(
+            ChatAsk.line(trust("yes"), said: nil, me: "x", device: "iPhone") == String(localized: "Trusted \("orbit")")
+                + " · MacBook")
+        #expect(
+            ChatAsk.line(trust("no"), said: nil, me: "x", device: "iPhone") == String(
+                localized: "Not trusted: \("orbit")") + " · MacBook")
+    }
+
+    @Test func anAskWithoutATurnIsDrawnAndItsLineStays() {
+        // A request from work in the background has no turn: an ordinary approval.
+        let open = item([
+            "id": "b", "kind": "ask", "at": 1, "of": "allow", "title": "Run this command?", "code": "make",
+            "state": "open",
+        ])
+        // Open, it is a row that draws nothing: its card comes from the state's asks, turn or none.
+        #expect(ids(ChatFeed.rows([open], state: nil, opened: [])) == ["b"])
+        let answered = item([
+            "id": "b", "kind": "ask", "at": 1, "of": "allow", "title": "Run this command?", "code": "make",
+            "answer": ["by": "x", "choice": "allow"], "state": "answered",
+        ])
+        #expect(ids(ChatFeed.rows([answered], state: nil, opened: [])) == ["b"])
+    }
+
+    @Test func aChatIsStartedByItsAgentsChatName() {
+        #expect(StartOrder.program("claude", chat: true) == "chat:claude")
+        // Antigravity's program is agy; a chat knows it as antigravity.
+        #expect(StartOrder.program("agy", chat: true) == "chat:antigravity")
+        #expect(StartOrder.program("claude", chat: false) == "claude")
+        // A Terminal stays a Terminal.
+        #expect(StartOrder.program("", chat: true) == "")
+    }
+
+    @Test func theEndOfACutCommandIsNotTheEndOfTheWhole() {
+        // The end of the beginning was seen; then the whole arrives: Allow shows its end first.
+        var known = ChatAllowState()
+        known.seenEnd = true
+        #expect(ChatAsk.press(cut: true, whole: known.whole, seenEnd: known.seenEnd) == .fetch)
+        known.failed = true
+        known.fetched()
+        #expect(ChatAsk.press(cut: true, whole: known.whole, seenEnd: known.seenEnd) == .show)
+        #expect(!known.failed)
+    }
+
+    @Test func hiddenLinesAreLinesOfTheCommandBelowTheView() {
+        // Nothing measured yet: all of it is out of sight.
+        #expect(ChatAsk.hidden(lines: 40, shown: []) == 40)
+        #expect(ChatAsk.hidden(lines: 40, shown: ["title", "line-0", "line-5"]) == 34)
+        #expect(ChatAsk.hidden(lines: 40, shown: ["line-39", "after-why"]) == 0)
+        #expect(ChatAsk.hidden(lines: 0, shown: ["title"]) == 0)
+    }
+
+    @Test func anAnsweredCardLeavesTheDesktopsLine() {
+        let choices: [[String: Any]] = [
+            ["id": "allow", "name": "Allow", "main": true],
+            ["id": "always", "name": "Always allow cargo", "standing": true],
+            ["id": "deny", "name": "Don’t Allow", "no": true],
+        ]
+        func allow(_ choice: String, by: String) -> ChatItem {
+            item([
+                "id": "a", "kind": "ask", "of": "allow", "title": "Run this command?", "code": "cargo check\n--all",
+                "choices": choices, "answer": ["by": by, "choice": choice], "state": "answered",
+            ])
+        }
+        #expect(
+            ChatAsk.line(allow("allow", by: "MacBook"), said: nil, me: "Ada's iPhone", device: "iPhone")
+                == String(localized: "Allowed") + " cargo check · MacBook")
+        #expect(
+            ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
+                == ChatWords.local("Don’t Allow") + ": cargo check · " + String(localized: "you, on the iPhone"))
+        #expect(
+            ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
+                == "Always allow cargo · MacBook")
+        // This device's answer came second: the line says whose counted.
+        #expect(
+            ChatAsk.line(allow("allow", by: "MacBook"), said: "MacBook answered it already.", me: "x", device: "iPhone")
+                == String(localized: "Allowed") + " cargo check · MacBook answered it already.")
+        let question = item([
+            "id": "q", "kind": "ask", "of": "choose", "state": "answered",
+            "questions": [["id": "a", "title": "?", "choices": [["id": "keep", "name": "Keep its last frame"]]]],
+            "answer": ["by": "x", "answers": ["a": ["keep", "own words"]]],
+        ])
+        #expect(
+            ChatAsk.line(question, said: nil, me: "x", device: "iPad")
+                == "Keep its last frame, “own words” · " + String(localized: "you, on the iPad"))
+        let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
+        #expect(
+            ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? "
+                + String(localized: "(withdrawn)"))
+    }
+
+    /// "What you write without a connection waits on the phone and is sent
+    /// once", on the phone's side: kept with its key while nothing answers,
+    /// and after the app started again shown and given once more with that
+    /// key, once however often the chat appears. (The chat taking a key once
+    /// is ChatWithAnAgentOverABridge's.)
+    @Test func aMessageWrittenOfflineIsKeptAndGoesAgainWithItsKey() async throws {
+        let chat = "offline-test-" + UUID().uuidString
+        defer { ChatOutbox.save([], chat) }
+        let before = ChatFeed(terminal: TerminalID(41))
+        before.send("Written offline", after: false, chat: chat)
+        let kept = ChatOutbox.entries(chat)
+        #expect(kept.map(\.text) == ["Written offline"])
+        #expect(before.outbox == kept)
+        // The request waits for the stream with the kept key.
+        try await waitFor { before.session.waiting == kept.map(\.key) }
+
+        // The app closed and started again: a new feed for the same chat.
+        let after = ChatFeed(terminal: TerminalID(41))
+        #expect(after.outbox.isEmpty && after.session.waiting.isEmpty)
+        after.resume(chat: chat)
+        after.resume(chat: chat)
+        #expect(after.outbox == kept)
+        try await waitFor { after.session.waiting == kept.map(\.key) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(after.session.waiting == kept.map(\.key))
+    }
+
+    private func waitFor(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+
+    @Test func languagesOverCodeAreNamed() {
+        #expect(ChatCode.name("rs") == "Rust" && ChatCode.name("ts") == "TypeScript" && ChatCode.name("sh") == "Shell")
+        #expect(ChatCode.name("zig") == "zig")
+    }
+}

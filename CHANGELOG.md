@@ -15,7 +15,7 @@
 
 ### Chat with your agents
 
-- Claude Code and Antigravity now work as a chat as well as in a terminal. Press Terminal beside the agent on the New workspace card to change it to Chat, or choose it behind +.
+- Claude Code and Antigravity now work as a chat as well as in a terminal. On the New workspace card, press Terminal beside the agent to change it to Chat. In an open workspace, the + beside the tabs has the same choice.
 - You read the agent’s answers as text and what it does as short lines. Press a line for the change or the output. A finished answer folds its steps away.
 - When the agent asks, a card shows the whole command or change. Allow it, don’t, or write what it should do instead. Nothing is hidden from a card.
 - The first chat in a folder asks whether you trust it, because settings kept in a project can run commands.

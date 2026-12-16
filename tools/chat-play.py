@@ -225,10 +225,10 @@ def long_script():
         if turn_no % 3 == 0:
             new("ask", turn=tid, of="allow", title="Run this command?", code="rm -rf target/ && cargo build --release",
                 choices=[{"id": "allow", "name": "Allow", "main": True}, {"id": "deny", "name": "Don’t Allow", "no": True}],
-                answer={"by": rng.choice(["Burak’s iPhone", "MacBook Pro", "Pixel 9"]), "choice": "allow"}, state="answered")
+                answer={"by": rng.choice(["Ada’s iPhone", "MacBook Pro", "Pixel 9"]), "choice": "allow"}, state="answered")
         if turn_no % 5 == 0:
             new("ask", turn=tid, of="choose", title="Which way?", questions=[{"id": "q1", "title": "Which way?", "choices": [{"id": "a", "name": "The short way"}, {"id": "b", "name": "The long way", "about": "Safer"}]}],
-                answer={"by": "Burak’s iPhone", "answers": {"q1": ["b"]}}, state="answered")
+                answer={"by": "Ada’s iPhone", "answers": {"q1": ["b"]}}, state="answered")
         if turn_no % 7 == 0:
             new("ask", turn=tid, of="allow", title="Edit this file?", what="src/lib.rs", choices=[{"id": "allow", "name": "Allow"}], state="gone")
         body = rng.choice([

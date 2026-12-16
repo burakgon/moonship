@@ -429,6 +429,20 @@ final class Fleet {
         }
     }
 
+    /// A Terminal's agent goes on as a chat: the new tab takes the old one's
+    /// place and comes to the front.
+    func continueAsChat(_ host: Computer, _ id: TerminalID) {
+        guard let bridge = host.bridge else { return }
+        Task {
+            do {
+                guard case .opened(let chat) = try await bridge.request(.asChat(id)) else { return }
+                select(host, chat)
+            } catch {
+                notice = error.localizedDescription
+            }
+        }
+    }
+
     func select(_ host: Computer, _ id: TerminalID) {
         if host.terminals[id] != nil {
             host.select(id)

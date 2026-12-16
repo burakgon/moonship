@@ -626,6 +626,16 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("chat-card-diff-$theme")
         allow("a1")
+        // Its answered line names the file, not the diff's first line, and opens to the change as a step's diff.
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-a1").fetchSemanticsNodes().isNotEmpty() }
+        val answered = ui.onNodeWithTag("answered-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(answered, "CHANGELOG.md" in answered && "/dev/null" !in answered)
+        ui.onNodeWithTag("answered-a1").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("answered-whole-a1").fetchSemanticsNodes().isNotEmpty() }
+        val change = ui.onNodeWithTag("answered-whole-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(change, "+# 0.18.0" in change && "␊" !in change)
         waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
         val tool = ui.onNodeWithTag("allow-code-a2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
@@ -641,10 +651,49 @@ internal class ShotsTest : ProjectClient() {
             room.items.firstOrNull { it.id == "t1" }?.json?.optString("end") == "done" && state("a3") == "open"
         }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a3").fetchSemanticsNodes().isNotEmpty() }
+        // A request of work in the background has no turn and no "trust": an ordinary approval, words going along.
+        ui.onNodeWithText("Or tell it what to do instead").assertExists()
+        ui.onNodeWithText("Ask for the next step").assertDoesNotExist()
         Thread.sleep(800)
         capture("chat-card-after-turn-$theme")
         allow("a3")
         assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a3" }.json.getJSONObject("answer").optString("choice") })
+    }
+
+    /** Trust in a folder, asked before anything began: what is written is no answer and goes into the queue, only the two
+     * buttons answer, with no words; "Don’t Trust" has no ellipsis; answered, the line says what was trusted. */
+    @Test fun chatTrust() {
+        home()
+        val room = chat("Trust a folder")
+        val turkish = ui.runOnUiThread { context.resources.configuration.locales[0].language == "tr" }
+        waitFor("the trust question", 30_000) { room.asking?.id == "trust-1" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-trust-1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(if (turkish) "Güvenme" else "Don’t Trust").assertExists()
+        ui.onNodeWithText(if (turkish) "Bu klasöre güveniyor musun?" else "Do you trust this folder?").assertExists()
+        ui.onNodeWithText(if (turkish) "Sonraki adımı isteyin" else "Ask for the next step").assertExists()
+        // Words written now are no answer: they wait behind the first ones.
+        ui.onNodeWithTag("chat-field").performTextInput("Also look at the bench")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("said, not answered", 15_000) { room.items.any { it.kind == "user" && it.text == "Also look at the bench" } }
+        assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "trust-1" }.state })
+        Thread.sleep(800)
+        capture("chat-trust-$theme")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-trust-1").fetchSemanticsNodes().isNotEmpty() }
+        repeat(3) { if (ui.runOnUiThread { room.items.first { it.id == "trust-1" }.state } == "open") { click("allow-main-trust-1"); Thread.sleep(900) } }
+        waitFor("trusted", 15_000) { room.items.first { it.id == "trust-1" }.state == "answered" }
+        val answer = ui.runOnUiThread { room.items.first { it.id == "trust-1" }.json.getJSONObject("answer") }
+        assertEquals("trust", answer.optString("choice"))
+        assertEquals("no words go with it", "", answer.optString("words"))
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-trust-1").fetchSemanticsNodes().isNotEmpty() }
+        val line = ui.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("answered-trust-1")), useUnmergedTree = true)
+            .fetchSemanticsNodes().flatMap { node ->
+                val key = androidx.compose.ui.semantics.SemanticsProperties.Text
+                if (node.config.contains(key)) node.config[key].map { it.text } else emptyList()
+            }
+            .joinToString(" ")
+        assertTrue(line, (if (turkish) "Güvenildi orbit" else "Trusted orbit") in line)
+        Thread.sleep(800)
+        capture("chat-trusted-$theme")
     }
 
     /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */

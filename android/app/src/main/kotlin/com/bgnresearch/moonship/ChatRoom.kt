@@ -95,7 +95,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
         }
         // Said now over an approval, it is "don't, do this instead"; put in the queue, it waits like any other.
         val card = asking
-        if (now && card != null && card.json.optString("of") == "allow" && files.isEmpty()) {
+        // The trust question (its own `"trust":true`) takes no words: they wait for their turn.
+        if (now && card != null && !card.json.optBoolean("trust") && card.json.optString("of") == "allow" && files.isEmpty()) {
             val no = card.json.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
                 ?.firstOrNull { it.optBoolean("no") }
             if (no != null) {
@@ -455,12 +456,16 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                 val finished = item.json.has("end") || (item.json.has("ms") && !(working && item.id == lastTurn))
                 if (finished) {
                     val open = opened[item.id] == true
-                    rows.add(ChatRow.Fold(item, open))
+                    // One that did nothing but answer has no line of its own.
+                    val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || quick(it) }
+                    if (!plain || open) rows.add(ChatRow.Fold(item, open))
                     if (open) addAll(rows, own, agents, opened, running = false)
                     else {
                         // Folded: its notes and its last words stay, and a failure of the turn itself.
                         own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.let { rows.add(ChatRow.Words(it)) }
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
+                        // What the turn left running in the background is in sight until it ends.
+                        for (member in own) if (member.kind == "step" && member.state == "doing") add(rows, member, 0, agents, opened)
                     }
                     if (item.json.optString("end") in setOf("failed", "unknown")) rows.add(ChatRow.Lost(item))
                     if (item.json.optInt("files") > 0) rows.add(ChatRow.Files(item))
@@ -471,6 +476,9 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     }
     return rows
 }
+
+/** A finished thought of under five seconds: no work of its own. */
+private fun quick(item: ChatItem) = item.kind == "thought" && !item.open && item.json.optLong("ms", 0) < 5_000
 
 private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>): ChatRow? = when (item.kind) {
     "text" -> ChatRow.Words(item)
@@ -497,7 +505,7 @@ private fun addAll(
             var j = i
             while (j < own.size && (own[j].kind == "step" || own[j].kind == "thought")) j++
             // While a turn runs, a finished thought of under five seconds is no line of its own.
-            val run = own.subList(i, j).filterNot { it.kind == "thought" && !it.open && it.json.optLong("ms", 0) < 5_000 }
+            val run = own.subList(i, j).filterNot(::quick)
             val shown = if (run.size > 3 && opened["run" + run.first().id] != true) {
                 rows.add(ChatRow.Run(run.first().id, run.dropLast(3)))
                 run.takeLast(3)
@@ -513,6 +521,9 @@ private fun addAll(
 
 private fun add(rows: ArrayList<ChatRow>, item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>) {
     row(item, depth, agents, opened)?.let(rows::add)
-    // A sub-agent's own steps, under it while it is open.
-    if (item.kind == "step" && opened[item.id] == true) for (inner in agents[item.id].orEmpty()) add(rows, inner, depth + 1, agents, opened)
+    if (item.kind != "step") return
+    val inside = agents[item.id].orEmpty()
+    // A sub-agent's own steps, under it while it is open; the last of them while it works, so that one sees that it does.
+    if (opened[item.id] == true) for (inner in inside) add(rows, inner, depth + 1, agents, opened)
+    else if (item.state == "doing") inside.lastOrNull { it.kind == "step" }?.let { add(rows, it, depth + 1, agents, opened) }
 }

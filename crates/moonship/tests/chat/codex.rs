@@ -8,7 +8,7 @@ fn codex_chat() -> (Moonship, String, Client) {
     write_program(&ms.dir.join("bin/codex"), include_str!("codex.pl").as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "codex", "--unproven"]);
-    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Burak's iPhone","last":40}"#);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Ada's iPhone","last":40}"#);
     if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
         client.until(|l| l.contains(r#""id":"model""#));
     }

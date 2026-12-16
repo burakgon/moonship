@@ -26,6 +26,40 @@ const EMPTY: Kevent = Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0
 /// message resumes it. `MOONSHIP_CHAT_QUIET_MS` says otherwise, as tests do.
 const QUIET: Duration = Duration::from_secs(10 * 60);
 
+/// How long Claude takes at most to go on by itself once work in the
+/// background is back.
+const GOES_ON: Duration = Duration::from_secs(2);
+
+/// Since sub-agents worked in the background: the agent is told of each that
+/// is back and goes on by itself a moment later, maybe more than once. "Done"
+/// waits for that moment, so that it is told once.
+#[derive(Debug, Default)]
+struct Back {
+    due: bool,
+    since: Option<Instant>,
+}
+
+impl Back {
+    /// Whether a chat with `agents` at work in the background, or not, whose
+    /// last turn is `over` is still to go on.
+    fn waits(&mut self, agents: bool, over: bool, now: Instant) -> bool {
+        self.due |= agents;
+        if agents || !over {
+            self.since = None;
+            return false;
+        }
+        if self.due && now < *self.since.get_or_insert(now) + GOES_ON {
+            return true;
+        }
+        *self = Self::default();
+        false
+    }
+
+    fn wake(&self) -> Option<Instant> {
+        self.since.map(|since| since + GOES_ON)
+    }
+}
+
 #[derive(Debug)]
 struct Client {
     stream: UnixStream,
@@ -128,6 +162,7 @@ pub struct Host {
     /// Since when nothing works, and whether the agent has rested since.
     quiet_since: Option<Instant>,
     rested: bool,
+    back: Back,
     /// The program's own file as it was when it started: an update puts
     /// another in its place.
     exe: Option<(PathBuf, u64)>,
@@ -178,6 +213,7 @@ impl Host {
             quiet,
             quiet_since: Some(Instant::now()),
             rested: false,
+            back: Back::default(),
             exe,
             awake: None,
             awake_pipe: None,
@@ -198,7 +234,7 @@ impl Host {
             // front: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
             let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked()).then(|| Instant::now() + Duration::from_millis(20));
-            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, soon].into_iter().flatten().min();
+            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, self.back.wake(), soon].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
@@ -478,7 +514,9 @@ impl Host {
         } else if self.quiet_since.is_none() {
             self.quiet_since = Some(Instant::now());
         }
-        self.awake(working);
+        // Sub-agents at work in the background keep it awake as a turn does.
+        let behind = self.talk.state().num("background").is_some_and(|n| n > 0.0);
+        self.awake(working || behind);
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
@@ -499,7 +537,15 @@ impl Host {
         let state = self.talk.state();
         let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
         let end = self.talk.last_end();
-        let words = if state.str("phase") == Some("quiet") { self.talk.last_words() } else { None };
+        if self.back.waits(behind, state.str("phase") == Some("quiet") && end.as_deref() == Some("done"), Instant::now()) {
+            return;
+        }
+        // Quiet with sub-agents still at work: the last word is to come.
+        let words = match state.str("phase") {
+            Some("quiet") if behind => self.talk.behind_words(),
+            Some("quiet") => self.talk.last_words(),
+            _ => None,
+        };
         self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
     }
 
@@ -696,6 +742,26 @@ impl Drop for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_is_told_once_when_the_agent_goes_on_by_itself_after_its_sub_agents() {
+        let (mut back, start) = (Back::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        // Without work in the background it is told at once.
+        assert!(!back.waits(false, true, start));
+        assert_eq!(back.wake(), None);
+        // The turn is over and they work; they are back; it goes on.
+        assert!(!back.waits(true, true, at(10)));
+        assert!(back.waits(false, true, at(5000)));
+        assert_eq!(back.wake(), Some(at(7000)));
+        assert!(!back.waits(false, false, at(5700)));
+        // It may go on once more, and then no more.
+        assert!(back.waits(false, true, at(9000)) && back.waits(false, true, at(10_999)));
+        assert!(!back.waits(false, true, at(11_000)));
+        assert_eq!(back.wake(), None);
+        // The next turn's end is told at once.
+        assert!(!back.waits(false, false, at(20_000)) && !back.waits(false, true, at(21_000)));
+    }
 
     #[test]
     fn a_moonship_whose_file_an_update_replaced_is_still_moonship() {

@@ -32,6 +32,46 @@ struct Tool {
     input: J,
     began: Instant,
     item: J,
+    /// The step of the sub-agent that called it.
+    inside: Option<String>,
+}
+
+/// A step that goes on in the background past its result: a sub-agent or
+/// a command Claude started there or moved there, until Claude says how it
+/// ended.
+#[derive(Debug)]
+struct Behind {
+    name: String,
+    input: J,
+    began: Instant,
+    item: J,
+    /// Where a command's output is written, on this computer.
+    output: Option<String>,
+}
+
+/// How a task ended before its result came, kept until it comes.
+#[derive(Debug)]
+struct Early {
+    how: &'static str,
+    output: Option<String>,
+    report: bool,
+    said: Option<String>,
+}
+
+/// What Claude's notice of a task says of it: a sub-agent's report, or a
+/// line on a command ("… failed with exit code 3").
+#[derive(Debug, Clone, Copy)]
+enum Said<'a> {
+    Report(&'a str),
+    Summary(&'a str),
+}
+
+/// A task Claude runs, as its `task_*` frames name it.
+#[derive(Debug)]
+struct Task {
+    tool: String,
+    /// It runs in the background, or was moved there.
+    behind: bool,
 }
 
 #[derive(Debug)]
@@ -108,6 +148,20 @@ pub struct Claude {
     gate: super::Gate,
     /// Claude runs work in the background: a command or a sub-agent.
     background: bool,
+    /// How many of them are sub-agents, as the state tells.
+    agents: usize,
+    /// The turn that runs is Claude's own: it began without a message.
+    own: bool,
+    /// Steps that go on in the background, by their tool's id.
+    behind: HashMap<String, Behind>,
+    /// Background steps that ended, until Claude's notice of them: it may
+    /// say more of how.
+    ended: HashMap<String, J>,
+    /// Work Claude said ended before its step's result came.
+    early: HashMap<String, Early>,
+    tasks: HashMap<String, Task>,
+    /// The last words said inside each step of a sub-agent.
+    said_inside: HashMap<String, String>,
 }
 
 impl Claude {
@@ -156,6 +210,13 @@ impl Claude {
             after: None,
             after_since: None,
             background: false,
+            agents: 0,
+            own: false,
+            behind: HashMap::new(),
+            ended: HashMap::new(),
+            early: HashMap::new(),
+            tasks: HashMap::new(),
+            said_inside: HashMap::new(),
         }
     }
 
@@ -497,9 +558,43 @@ impl Claude {
                 };
                 self.events.push(Event::State(J::obj().with("doing", doing)));
             }
-            "background_tasks_changed" => self.background = !frame.arr("tasks").is_empty(),
+            "background_tasks_changed" => {
+                let tasks = frame.arr("tasks");
+                self.background = !tasks.is_empty();
+                // Sub-agents only: a server left running is no word to come.
+                let agents = tasks.iter().filter(|t| t.str("task_type").is_some_and(|k| k.ends_with("agent"))).count();
+                if agents != self.agents {
+                    self.agents = agents;
+                    self.events.push(Event::State(J::obj().with("background", if agents == 0 { J::Null } else { J::from(agents as f64) })));
+                }
+            }
+            "task_started" => {
+                if let (Some(task), Some(tool)) = (frame.str("task_id"), frame.str("tool_use_id")) {
+                    self.tasks.insert(task.to_owned(), Task { tool: tool.to_owned(), behind: frame.flag("is_backgrounded") });
+                }
+            }
+            "task_updated" => {
+                let task = frame.str("task_id").unwrap_or_default();
+                let patch = frame.get("patch").cloned().unwrap_or_default();
+                if let (Some(how), Some(tool)) = (ended_as(patch.str("status")), self.tasks.get(task).map(|t| t.tool.clone())) {
+                    self.finish(&tool, how, None, None);
+                }
+            }
+            "task_notification" => {
+                let task = frame.str("task_id").unwrap_or_default();
+                let tool = frame.str("tool_use_id").map(str::to_owned).or_else(|| self.tasks.get(task).map(|t| t.tool.clone()));
+                if let (Some(how), Some(tool)) = (ended_as(frame.str("status")), tool) {
+                    let said = frame.str("summary").map(|said| if frame.flag("summary_is_report") { Said::Report(said) } else { Said::Summary(said) });
+                    self.finish(&tool, how, frame.str("output_file").filter(|f| !f.is_empty()), said);
+                    self.ended.remove(&tool);
+                }
+                self.tasks.remove(task);
+            }
             "session_state_changed" => match frame.str("state") {
                 Some("running") if self.working => self.running = true,
+                // Claude goes on by itself: after a notice of work in the
+                // background, or on resuming.
+                Some("running") => self.own_work(),
                 // Idle ends a turn even when no result came (orca.md 2.1);
                 // the idle of the turn before, which can come after the next
                 // message went, ends nothing.
@@ -556,7 +651,157 @@ impl Claude {
             let id = block.str("tool_use_id").unwrap_or_default().to_owned();
             let Some(tool) = self.tools.remove(&id) else { continue };
             let result = frame.get("tool_use_result").cloned().unwrap_or_default();
+            // Its result came, its work goes on: a sub-agent launched in the
+            // background, a command started there or moved there.
+            let task = self.tasks.values().find(|t| t.tool == id).is_some_and(|t| t.behind);
+            if result.flag("isAsync") || result.str("status") == Some("async_launched") || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) || task {
+                self.goes_on(tool, &result);
+                continue;
+            }
+            self.early.remove(&id);
             self.tool_done(tool, block, &result, frame);
+        }
+    }
+
+    /// A step stays `doing` past its result, through the end of its turn,
+    /// with the time it began, until Claude says how it ended.
+    fn goes_on(&mut self, tool: Tool, result: &J) {
+        let mut item = tool.item;
+        let began = js::now_ms() - tool.began.elapsed().as_millis() as f64;
+        item.set("background", true);
+        item.set("began", began.round());
+        self.events.push(Event::Set(item.clone()));
+        let output = result.str("backgroundOutputPath").filter(|p| !p.is_empty()).map(str::to_owned);
+        let id = tool.id.clone();
+        self.behind.insert(tool.id, Behind { name: tool.name, input: tool.input, began: tool.began, item, output });
+        if let Some(early) = self.early.remove(&id) {
+            let said = early.said.as_deref().map(|text| if early.report { Said::Report(text) } else { Said::Summary(text) });
+            self.finish(&id, early.how, early.output.as_deref(), said);
+        }
+    }
+
+    /// Work in the background ended, as `how`: its step says so, with its
+    /// time, a command's output from its file, a sub-agent's report where
+    /// it is not inside the step already. A notice after the end may say
+    /// more.
+    fn finish(&mut self, tool: &str, how: &'static str, output: Option<&str>, said: Option<Said>) {
+        // What is still open inside it ends with it.
+        if self.behind.contains_key(tool) {
+            let inner: Vec<String> = self.tools.iter().filter(|(_, t)| self.inside_of(t.inside.as_deref(), tool)).map(|(id, _)| id.clone()).collect();
+            for id in inner {
+                if let Some(inner) = self.tools.remove(&id) {
+                    self.events.push(Event::Set(inner.item.with("state", "stopped").with("ms", inner.began.elapsed().as_millis() as f64)));
+                }
+            }
+        }
+        let (mut item, name, file, before) = match self.behind.remove(tool) {
+            Some(behind) => {
+                let mut item = behind.item;
+                item.set("state", how);
+                item.set("ms", behind.began.elapsed().as_millis() as f64);
+                let (_, _, done, _) = describe(&behind.name, &behind.input, &self.folder);
+                item.set("title", done);
+                (item, behind.name, output.map(str::to_owned).or(behind.output), None)
+            }
+            None => match self.ended.remove(tool) {
+                Some(item) => {
+                    let name = if item.str("verb") == Some("agent") { "Agent" } else { "Bash" }.to_owned();
+                    let before = item.text();
+                    (item, name, output.map(str::to_owned), Some(before))
+                }
+                None => {
+                    // It ended before its result came: once that comes.
+                    if self.tools.contains_key(tool) {
+                        let (report, said) = match said {
+                            Some(Said::Report(text)) => (true, Some(text.to_owned())),
+                            Some(Said::Summary(text)) => (false, Some(text.to_owned())),
+                            None => (false, None),
+                        };
+                        self.early.insert(tool.to_owned(), Early { how, output: output.map(str::to_owned), report, said });
+                    }
+                    return;
+                }
+            },
+        };
+        if name == "Bash"
+            && let Some(file) = file
+            && let Some((out, cut, exit)) = output_of(&file)
+        {
+            item.set("out", out);
+            if cut > 0 {
+                item.set("cut", cut as f64);
+            }
+            if let Some(exit) = exit {
+                item.set("exit", exit);
+            }
+        }
+        // Its exit code as Claude says it: "… failed with exit code 3".
+        if name == "Bash"
+            && item.get("exit").is_none()
+            && let Some(Said::Summary(said)) = said
+            && let Some(code) = said.split("exit code ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit() && c != '-').next()).and_then(|c| c.parse::<f64>().ok())
+        {
+            item.set("exit", code);
+        }
+        if matches!(name.as_str(), "Agent" | "Task")
+            && let Some(Said::Report(report)) = said
+            && let report = report.trim()
+            && !report.is_empty()
+            && self.said_inside.get(tool).is_none_or(|said| said.trim() != report)
+        {
+            item.set("out", report);
+        }
+        if before.is_none_or(|before| before != item.text()) {
+            self.events.push(Event::Set(item.clone()));
+        }
+        self.ended.insert(tool.to_owned(), item);
+    }
+
+    /// Whether a step is inside work in the background: a sub-agent's,
+    /// however deep.
+    fn inside_behind(&self, parent: Option<&str>) -> bool {
+        self.inside_where(parent, |step| self.behind.contains_key(step))
+    }
+
+    /// Whether a step is inside step `root`, however deep.
+    fn inside_of(&self, parent: Option<&str>, root: &str) -> bool {
+        self.inside_where(parent, |step| step == root)
+    }
+
+    fn inside_where(&self, parent: Option<&str>, found: impl Fn(&str) -> bool) -> bool {
+        let mut parent = parent.map(str::to_owned);
+        for _ in 0..16 {
+            let Some(step) = parent else { return false };
+            if found(&step) {
+                return true;
+            }
+            parent = self.tools.get(&step).and_then(|t| t.inside.clone());
+        }
+        false
+    }
+
+    /// The process is gone: what it ran in the background is stopped.
+    fn stop_behind(&mut self) {
+        let inner: Vec<String> = self.tools.iter().filter(|(_, t)| self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
+        for id in inner {
+            if let Some(tool) = self.tools.remove(&id) {
+                self.events.push(Event::Set(tool.item.with("state", "stopped").with("ms", tool.began.elapsed().as_millis() as f64)));
+            }
+        }
+        for (_, behind) in std::mem::take(&mut self.behind) {
+            let mut item = behind.item;
+            item.set("state", "stopped");
+            item.set("ms", behind.began.elapsed().as_millis() as f64);
+            self.events.push(Event::Set(item));
+        }
+        self.ended.clear();
+        self.early.clear();
+        self.tasks.clear();
+        self.said_inside.clear();
+        self.background = false;
+        if self.agents > 0 {
+            self.agents = 0;
+            self.events.push(Event::State(J::obj().with("background", J::Null)));
         }
     }
 
@@ -602,6 +847,14 @@ impl Claude {
                 }
             }
             "Read" if !failed => {}
+            // A sub-agent's report alone, never the words Claude wraps it
+            // in for itself; none where the report is inside the step.
+            "Task" | "Agent" => {
+                let report = report_of(result, &content);
+                if !report.is_empty() && self.said_inside.get(&tool.id).is_none_or(|said| said.trim() != report) {
+                    item.set("out", report);
+                }
+            }
             _ => {
                 item.set("out", content);
             }
@@ -613,6 +866,8 @@ impl Claude {
         let event = frame.get("event").cloned().unwrap_or_default();
         match event.str("type").unwrap_or_default() {
             "message_start" => {
+                // Claude begins by itself while nothing of ours runs.
+                self.own_work();
                 let message = event.get("message").cloned().unwrap_or_default();
                 self.message = message.str("id").unwrap_or_default().to_owned();
                 self.usage(message.get("usage"));
@@ -664,9 +919,10 @@ impl Claude {
 
     fn assistant(&mut self, frame: &J) {
         let message = frame.get("message").cloned().unwrap_or_default();
-        let parent = frame.str("parent_tool_use_id").map(str::to_owned);
-        let inside = parent.as_ref().and_then(|p| self.tools.get(p)).map(|t| t.id.clone());
-        if let Some(error) = frame.str("error") {
+        // A frame with a parent belongs inside the step of that parent, for
+        // as long as the process lives, whatever came back for it.
+        let inside = frame.str("parent_tool_use_id").filter(|p| !p.is_empty()).map(str::to_owned);
+        if let Some(error) = frame.str("error").filter(|_| inside.is_none()) {
             let text: String = message.arr("content").iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
             return self.failure(error, &text);
         }
@@ -687,6 +943,9 @@ impl Claude {
                     let mut item = J::obj().with("id", format!("{id}.s{n}")).with("kind", if kind == "text" { "text" } else { "thought" }).with("text", text);
                     if let Some(inside) = &inside {
                         item.set("in", inside.as_str());
+                        if kind == "text" {
+                            self.said_inside.insert(inside.clone(), text.to_owned());
+                        }
                     }
                     self.events.push(Event::Set(item));
                 }
@@ -731,7 +990,7 @@ impl Claude {
             item.set("in", inside.as_str());
         }
         self.events.push(Event::Set(item.clone()));
-        self.tools.insert(id.clone(), Tool { id, name, input, began: Instant::now(), item });
+        self.tools.insert(id.clone(), Tool { id, name, input, began: Instant::now(), item, inside });
     }
 
     /// Claude asks to use a tool: a card for the person.
@@ -860,13 +1119,20 @@ impl Claude {
             self.window = window;
         }
         if !self.working {
-            // A background task's notice starts and ends a turn of its own.
+            // A notice Claude took in without a turn.
             return;
         }
         // A result for messages this turn was not given is Claude's own: a
         // turn it took up again on resuming, or a notice (t3.md, trap 3).
+        // It ends a turn Claude began by itself, never one of ours.
         let uuids: Vec<&str> = frame.arr("user_message_uuids").iter().filter_map(J::as_str).chain(frame.str("user_message_uuid")).collect();
-        if !uuids.is_empty() && !uuids.iter().any(|u| self.ours.iter().any(|o| o == u)) {
+        let notice = frame.get("origin").and_then(|o| o.str("kind")) == Some("task-notification");
+        if !self.own && ((!uuids.is_empty() && !uuids.iter().any(|u| self.ours.iter().any(|o| o == u))) || (notice && uuids.is_empty())) {
+            return;
+        }
+        // A notice Claude took in without asking the model began nothing:
+        // the turn that runs is another's.
+        if self.own && notice && frame.num("num_turns") == Some(0.0) && frame.arr("begun_message_ids").is_empty() {
             return;
         }
         let ok = frame.str("subtype") == Some("success") && !frame.flag("is_error");
@@ -960,11 +1226,33 @@ impl Claude {
         self.working = true;
         self.running = true;
         self.result = false;
+        self.own = false;
         self.ours = vec![uuid.to_owned()];
         self.events.push(Event::Set(J::obj().with("id", format!("t-{uuid}")).with("kind", "turn").with("began", js::now_ms())));
     }
 
-    /// The turn that runs ends: everything in it with it.
+    /// Claude begins without a message of ours, while nothing of ours
+    /// runs: after the notice of work in the background, or on resuming.
+    /// A turn like any other: it shows, it is stopped, a message is sent
+    /// into it, and its result or the idle ends it.
+    fn own_work(&mut self) {
+        if self.working || !self.ready || self.process.is_none() {
+            return;
+        }
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
+        self.working = true;
+        self.running = true;
+        self.result = false;
+        self.own = true;
+        self.ours.clear();
+        let turn = format!("t-{}", uuid_of(&crate::chat::journal_id()));
+        self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
+    }
+
+    /// The turn that runs ends: everything in it with it, but for what goes
+    /// on in the background.
     fn end(&mut self, how: &'static str) {
         if let Some(p) = self.process.as_mut() {
             p.turn(false);
@@ -972,7 +1260,10 @@ impl Claude {
         self.working = false;
         self.stopping = false;
         self.result = false;
-        for (_, tool) in std::mem::take(&mut self.tools) {
+        self.own = false;
+        let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
+        for id in open {
+            let Some(tool) = self.tools.remove(&id) else { continue };
             let mut item = tool.item;
             item.set("state", if how == "failed" { "failed" } else { "stopped" });
             self.events.push(Event::Set(item));
@@ -987,6 +1278,7 @@ impl Claude {
     /// given is sent again.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
         let said = String::from_utf8_lossy(&process.said).into_owned();
@@ -1040,7 +1332,9 @@ impl Claude {
         if !started && process.status.is_some_and(|s| s != 0) {
             // One failure, one note: what happened, and what to do.
             let said = if last.is_empty() { String::new() } else { format!(" It said: {last}") };
-            self.note("bad", &format!("Claude Code did not start ({}).{said}\nSend Again to try once more.", process.exit_words()), None);
+            // One that does not know what a chat asks of it is too old.
+            let then = if last.contains("unknown option") { "Update Claude Code on this computer, then Send Again." } else { "Send Again to try once more." };
+            self.note("bad", &format!("Claude Code did not start ({}).{said}\n{then}", process.exit_words()), None);
             if self.working {
                 self.end("failed");
             } else {
@@ -1130,6 +1424,7 @@ impl Driver for Claude {
         self.say(line);
         if !message.steer {
             self.working = true;
+            self.own = false;
             self.result = false;
             self.running = false;
             if let Some(p) = self.process.as_mut() {
@@ -1297,6 +1592,7 @@ impl Driver for Claude {
                 let content = J::Arr(vec![J::obj().with("type", "text").with("text", "/compact")]);
                 self.running = false;
                 self.result = false;
+                self.own = false;
                 self.ours = vec![uuid.clone()];
                 self.say(
                     J::obj()
@@ -1316,6 +1612,7 @@ impl Driver for Claude {
     fn end(&mut self) {
         if let Some(mut process) = self.process.take() {
             process.end();
+            self.stop_behind();
         }
     }
 
@@ -1330,6 +1627,7 @@ impl Driver for Claude {
         // Only once this agent is proven gone does the other start.
         if let Some(mut process) = self.process.take() {
             process.rest();
+            self.stop_behind();
         }
         self.ready = false;
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
@@ -1366,6 +1664,7 @@ impl Driver for Claude {
     fn rest(&mut self) -> bool {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
+        self.stop_behind();
         self.ready = false;
         self.held.clear();
         self.sent.clear();
@@ -1407,6 +1706,66 @@ fn describe(name: &str, input: &J, folder: &str) -> (&'static str, String, Strin
         },
     };
     (verb, doing.to_owned(), done.to_owned(), what)
+}
+
+/// How a task ended, as a step's state, from what Claude says of it; none
+/// while it runs.
+fn ended_as(status: Option<&str>) -> Option<&'static str> {
+    match status? {
+        "completed" => Some("done"),
+        "failed" => Some("failed"),
+        "killed" | "stopped" => Some("stopped"),
+        _ => None,
+    }
+}
+
+/// A command's output as Claude keeps it in its file on this computer: the
+/// end, as much as a step keeps, how many bytes are missing before it, and
+/// the exit code from the line Claude adds at the end ("[exited with code
+/// 3]", "[killed]"), which is not shown. Only a plain file is read.
+fn output_of(path: &str) -> Option<(String, usize, Option<f64>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let keep = crate::chat::talk::OUT_KEPT as u64;
+    let from = file.metadata().ok()?.len().saturating_sub(keep);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(keep).read_to_end(&mut bytes).ok()?;
+    // From the first whole character.
+    let skip = if from > 0 { bytes.iter().take(3).take_while(|b| (**b & 0xC0) == 0x80).count() } else { 0 };
+    let text = String::from_utf8_lossy(&bytes[skip..]).into_owned();
+    let body = text.trim_end_matches('\n');
+    let (before, last) = body.rsplit_once('\n').unwrap_or(("", body));
+    let code = last.strip_prefix("[exited with code ").and_then(|r| r.strip_suffix(']')).and_then(|c| c.trim().parse::<f64>().ok());
+    let body = if code.is_some() || last == "[killed]" { before } else { body };
+    Some((body.trim_end_matches('\n').to_owned(), from as usize + skip, code))
+}
+
+/// A sub-agent's report as its step shows it: Claude's own copy of it where
+/// it gives one, else its result without the words Claude wraps it in for
+/// itself (`<tools-used-before-summary>`, "[Subagent hand-back] … The report
+/// follows:", the two spaces before each of its lines).
+fn report_of(result: &J, content: &str) -> String {
+    let own: Vec<&str> = result.arr("content").iter().filter(|p| p.str("type") == Some("text")).filter_map(|p| p.str("text")).collect();
+    if !own.is_empty() {
+        return own.join("\n").trim().to_owned();
+    }
+    let mut text = content.to_owned();
+    while let (Some(at), Some(to)) = (text.find("<tools-used-before-summary>"), text.find("</tools-used-before-summary>")) {
+        if to < at {
+            break;
+        }
+        text.replace_range(at..to + "</tools-used-before-summary>".len(), "");
+    }
+    if let Some(at) = text.find("[Subagent hand-back]") {
+        let after = &text[at..];
+        let body = after.find("The report follows:\n").map_or("", |at| &after[at + "The report follows:\n".len()..]);
+        text = body.lines().map(|line| line.strip_prefix("  ").unwrap_or(line)).collect::<Vec<_>>().join("\n");
+    }
+    text.trim().to_owned()
 }
 
 /// The standing answer Claude offers, in a person's words, and the part of

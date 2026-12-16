@@ -1,0 +1,325 @@
+import Foundation
+
+/// A JSON value as a chat's lines carry it. Unknown members stay readable.
+public enum ChatValue: Sendable, Equatable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([ChatValue])
+    case object([String: ChatValue])
+
+    init(_ any: Any) {
+        switch any {
+        case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID(): self = .bool(value.boolValue)
+        case let value as NSNumber: self = .number(value.doubleValue)
+        case let value as String: self = .string(value)
+        case let value as [Any]: self = .array(value.map(ChatValue.init))
+        case let value as [String: Any]: self = .object(value.mapValues(ChatValue.init))
+        default: self = .null
+        }
+    }
+
+    var any: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let value): value
+        case .number(let value): value
+        case .string(let value): value
+        case .array(let value): value.map(\.any)
+        case .object(let value): value.mapValues(\.any)
+        }
+    }
+
+    public subscript(key: String) -> ChatValue? {
+        if case .object(let object) = self { object[key] } else { nil }
+    }
+    public var string: String? { if case .string(let value) = self { value } else { nil } }
+    public var number: Double? { if case .number(let value) = self { value } else { nil } }
+    public var int: Int? { number.flatMap { $0.isFinite && $0 == $0.rounded() ? Int(exactly: $0) : nil } }
+    public var bool: Bool? { if case .bool(let value) = self { value } else { nil } }
+    public var array: [ChatValue]? { if case .array(let value) = self { value } else { nil } }
+    public var object: [String: ChatValue]? { if case .object(let value) = self { value } else { nil } }
+    public var strings: [String] { array?.compactMap(\.string) ?? [] }
+}
+
+/// One item of a conversation: what was said, done or asked.
+public struct ChatItem: Sendable, Equatable, Identifiable {
+    public let id: String
+    public var kind: String
+    public var at: Double
+    public var fields: [String: ChatValue]
+
+    public init?(_ value: ChatValue) {
+        guard let fields = value.object, let id = fields["id"]?.string, !id.isEmpty, let kind = fields["kind"]?.string
+        else { return nil }
+        self.id = id
+        self.kind = kind
+        self.at = fields["at"]?.number ?? 0
+        self.fields = fields
+    }
+
+    /// An item from its JSON object, as the program writes it.
+    public init?(json: [String: Any]) { self.init(ChatValue(json)) }
+
+    public subscript(key: String) -> ChatValue? { fields[key] }
+    public var turn: String? { fields["turn"]?.string }
+    public var text: String { fields["text"]?.string ?? "" }
+    public var state: String? { fields["state"]?.string }
+    /// Still streaming.
+    public var open: Bool { fields["open"]?.bool ?? false }
+}
+
+/// The program's answer to hello: which chat this is.
+public struct ChatHello: Sendable, Equatable {
+    public let chat, epoch, agent, name, folder, version: String
+}
+
+/// The chat as a whole: its phase, what waits, what it can do.
+public struct ChatState: Sendable, Equatable {
+    public let fields: [String: ChatValue]
+    public init(json: [String: Any]) { fields = ChatValue(json).object ?? [:] }
+    init(fields: [String: ChatValue]) { self.fields = fields }
+    public subscript(key: String) -> ChatValue? { fields[key] }
+    public var phase: String { fields["phase"]?.string ?? "quiet" }
+    public var asks: [String] { fields["asks"]?.strings ?? [] }
+    public var queue: [String] { fields["queue"]?.strings ?? [] }
+    public var can: Set<String> { Set(fields["can"]?.strings ?? []) }
+    public var form: String { fields["form"]?.string ?? "chat" }
+    public var held: String? { fields["held"]?.string }
+}
+
+public enum ChatFailure: Error, Equatable, LocalizedError {
+    /// The program's own words, for a person.
+    case refused(String)
+    /// A line that isn't one, or one over 4 MB.
+    case malformed
+    /// The computer's Moonship has no chats, or this Terminal holds none.
+    case none
+
+    public var errorDescription: String? {
+        switch self {
+        case .refused(let words): words
+        case .malformed: String(localized: "The chat sent something this app can't read.")
+        case .none: String(localized: "This Terminal holds no chat.")
+        }
+    }
+}
+
+/// A client of one chat's program (`moonship chat`), over a Bridge: hello and
+/// `since`, items, growth with its check, older pages, and requests with keys,
+/// which are sent again with the same key after a lost connection.
+@MainActor
+public final class ChatSession {
+    public let terminal: TerminalID
+    public private(set) var hello: ChatHello?
+    /// In the program's order, by `at`.
+    public private(set) var items: [ChatItem] = []
+    public private(set) var state: ChatState?
+    /// Everything up to `n` of `epoch` is held.
+    public private(set) var n = 0
+    public private(set) var epoch: String?
+    /// The first part after hello has come.
+    public private(set) var ready = false
+    public private(set) var connected = false
+    /// Older items than the first held may exist.
+    public private(set) var more = true
+    public var onChange: (() -> Void)?
+    public var onFailure: ((Error) -> Void)?
+
+    private let app: String
+    public let by: String
+    private let last: Int
+    private weak var bridge: Bridge?
+    private var stream: UInt32?
+    private var buffer = Data()
+    private var requests: [String: (line: [String: Any], done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
+    private var order: [String] = []
+    private var refetching = Set<String>()
+
+    public init(terminal: TerminalID, app: String, by: String, last: Int = 40) {
+        self.terminal = terminal
+        self.app = app
+        self.by = by
+        self.last = min(500, max(1, last))
+    }
+
+    public func item(_ id: String) -> ChatItem? { items.first { $0.id == id } }
+
+    /// The keys of requests with no answer yet, in the order they were made:
+    /// they go again when the stream opens.
+    public var waiting: [String] { order }
+
+    /// Opens the chat's stream and says hello; what this side held is named
+    /// with `since`, and requests that had no answer go again with their keys.
+    public func connect(_ bridge: Bridge) throws {
+        disconnect()
+        self.bridge = bridge
+        connected = true
+        ready = false
+        stream = try bridge.openChat(terminal) { [weak self] result in
+            self?.received(result)
+        }
+        var hello: [String: Any] = ["hello": 1, "app": app, "by": by, "last": last]
+        if let epoch { hello["since"] = ["epoch": epoch, "n": n] }
+        write(hello)
+        for key in order { if let request = requests[key] { write(request.line) } }
+    }
+
+    public func disconnect() {
+        if let stream, let bridge { bridge.discard(stream) }
+        stream = nil
+        buffer = Data()
+        connected = false
+        ready = false
+    }
+
+    /// Asks the program; the answer's members, or its words as an error.
+    /// The same key again does nothing twice and gives the same answer.
+    @discardableResult
+    public func request(_ line: [String: Any], key: String = UUID().uuidString) async throws -> [String: ChatValue] {
+        var line = line
+        line["key"] = key
+        return try await withCheckedThrowingContinuation { done in
+            if let earlier = requests[key] {
+                earlier.done.resume(throwing: CancellationError())
+            } else {
+                order.append(key)
+            }
+            requests[key] = (line, done)
+            if connected { write(line) }
+        }
+    }
+
+    /// Older items before the first held, into place.
+    public func older(count: Int = 40) async throws {
+        var line: [String: Any] = ["do": "page", "count": min(200, max(1, count))]
+        if let first = items.first?.id { line["before"] = first }
+        let answer = try await request(line)
+        let page = (answer["items"]?.array ?? []).compactMap(ChatItem.init)
+        more = answer["more"]?.bool ?? false
+        for item in page where index(of: item.id) == nil { insert(item) }
+        onChange?()
+    }
+
+    // MARK: Reading
+
+    private func received(_ result: Result<Reply, Error>) {
+        switch result {
+        case .success(.chat(let bytes)):
+            buffer.append(bytes)
+            while let end = buffer.firstIndex(of: 10) {
+                let line = buffer[buffer.startIndex..<end]
+                buffer.removeSubrange(buffer.startIndex...end)
+                guard !line.isEmpty else { continue }
+                guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    fail(ChatFailure.malformed)
+                    return
+                }
+                apply(ChatValue(object).object ?? [:])
+                if stream == nil { return }
+            }
+            if buffer.count > 4 << 20 { fail(ChatFailure.malformed) }
+        case .success: fail(ChatFailure.malformed)
+        case .failure(let error):
+            // A host before 0.18 ends the stream at once, with nothing.
+            fail(ready || hello != nil ? error : (error as? BridgeFailure == .ended ? ChatFailure.none : error))
+        }
+    }
+
+    /// The stream is over; requests without an answer wait for the next one.
+    private func fail(_ error: Error) {
+        let had = connected
+        disconnect()
+        if had { onFailure?(error) }
+        onChange?()
+    }
+
+    /// One line: members in the order the contract tells them.
+    func apply(_ line: [String: ChatValue]) {
+        if let words = line["error"]?.string, line["re"] == nil {
+            fail(ChatFailure.refused(words))
+            return
+        }
+        if line["hello"] != nil {
+            let hello = ChatHello(
+                chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
+                agent: line["agent"]?.string ?? "",
+                name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
+                version: line["version"]?.string ?? "")
+            // Another epoch: another numbering; what was held goes.
+            if hello.epoch != epoch {
+                items = []
+                n = 0
+                more = true
+            }
+            epoch = hello.epoch
+            self.hello = hello
+        }
+        if let gone = line["gone"]?.strings, !gone.isEmpty {
+            let ids = Set(gone)
+            items.removeAll { ids.contains($0.id) }
+        }
+        for value in line["set"]?.array ?? [] {
+            guard let item = ChatItem(value) else { continue }
+            if let at = index(of: item.id) { items.remove(at: at) }
+            insert(item)
+        }
+        if let grow = line["grow"]?.object { self.grow(grow) }
+        if let state = line["state"]?.object { self.state = ChatState(fields: state) }
+        if let number = line["n"]?.int { n = max(n, number) }
+        if line["ready"]?.bool == true { ready = true }
+        if let key = line["re"]?.string, let request = requests.removeValue(forKey: key) {
+            order.removeAll { $0 == key }
+            if let words = line["error"]?.string {
+                request.done.resume(throwing: ChatFailure.refused(words))
+            } else {
+                request.done.resume(returning: line)
+            }
+        }
+        onChange?()
+    }
+
+    private func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
+
+    /// Into place by `at`; equal ones keep the order they came in.
+    private func insert(_ item: ChatItem) {
+        let at = items.firstIndex { $0.at > item.at } ?? items.endIndex
+        items.insert(item, at: at)
+    }
+
+    /// Text appended where this side holds exactly `from` UTF-16 units;
+    /// otherwise the whole item is asked for again.
+    private func grow(_ grow: [String: ChatValue]) {
+        guard let id = grow["id"]?.string, let at = index(of: id) else { return }
+        let member = grow["out"] != nil ? "out" : "text"
+        guard let more = grow[member]?.string else { return }
+        let held = items[at].fields[member]?.string ?? ""
+        if held.utf16.count == grow["from"]?.int ?? held.utf16.count {
+            items[at].fields[member] = .string(held + more)
+            return
+        }
+        refetch(id)
+    }
+
+    private func refetch(_ id: String) {
+        guard refetching.insert(id).inserted else { return }
+        Task { [weak self] in
+            defer { self?.refetching.remove(id) }
+            guard let self, let answer = try? await request(["do": "item", "id": id]),
+                let item = answer["item"].flatMap(ChatItem.init)
+            else { return }
+            if let at = index(of: item.id) { items.remove(at: at) }
+            insert(item)
+            onChange?()
+        }
+    }
+
+    private func write(_ line: [String: Any]) {
+        guard let stream, let bridge,
+            var data = try? JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes])
+        else { return }
+        data.append(10)
+        bridge.sendChat(data, on: stream)
+    }
+}

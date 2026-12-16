@@ -1,0 +1,737 @@
+import MoonshipBridge
+import SwiftUI
+
+/// What a card asks, shown whole: control characters and bidirectional or
+/// invisible marks as what they are, never hidden. `breaks` shows a line
+/// break as ␊ too, for what a program is given.
+enum ChatVisible {
+    static func text(_ text: String, breaks: Bool = false) -> String {
+        var shown = ""
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x0A: shown += breaks ? "␊\n" : "\n"
+            case 0x0D: shown += "␍"
+            case 0x00..<0x20: shown.unicodeScalars.append(Unicode.Scalar(0x2400 + scalar.value)!)
+            case 0x7F: shown += "␡"
+            case 0x80...0x9F, 0xAD, 0x061C, 0x180E, 0x200B...0x200F, 0x2028, 0x2029, 0x202A...0x202E, 0x2060...0x2069,
+                0xFEFF:
+                shown += String(format: "‹U+%04X›", scalar.value)
+            default: shown.unicodeScalars.append(scalar)
+            }
+        }
+        return shown
+    }
+}
+
+/// The engine's own fixed sentences in the phone's language: whole ones,
+/// and those with one place (a command, a file, a name). What is not in the
+/// table, the agent's own words among them, is shown as it came.
+struct ChatWords: Sendable {
+    let whole: [String: String]
+    let patterns: [(prefix: String, suffix: String, local: String)]
+
+    init(_ entries: [String: String]) {
+        whole = entries.filter { !$0.key.contains("%@") }
+        patterns = entries.compactMap { key, local in
+            let parts = key.components(separatedBy: "%@")
+            return parts.count == 2 ? (parts[0], parts[1], local) : nil
+        }.sorted { $0.prefix.count + $0.suffix.count > $1.prefix.count + $1.suffix.count }
+    }
+
+    /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
+    static let shared = ChatWords(
+        Bundle.main.path(forResource: "Engine", ofType: "strings").flatMap {
+            NSDictionary(contentsOfFile: $0) as? [String: String]
+        }
+            ?? [:])
+
+    func local(_ english: String) -> String {
+        if let local = whole[english] { return local }
+        for pattern in patterns
+        where english.count > pattern.prefix.count + pattern.suffix.count && english.hasPrefix(pattern.prefix)
+            && english.hasSuffix(pattern.suffix)
+        {
+            let place = String(english.dropFirst(pattern.prefix.count).dropLast(pattern.suffix.count))
+            return pattern.local.replacingOccurrences(of: "%@", with: place)
+        }
+        return english
+    }
+
+    static func local(_ english: String) -> String { shared.local(english) }
+}
+
+/// What a press on Allow does.
+enum ChatAllowPress: Equatable { case fetch, show, send }
+
+/// What a card knows of what it asks: whether all of it is here, whether
+/// its end has been in view, whether fetching the rest failed.
+struct ChatAllowState: Equatable {
+    var whole = false
+    var seenEnd = false
+    var failed = false
+
+    /// The whole arrived: its end is a new one, not yet seen.
+    mutating func fetched() {
+        whole = true
+        seenEnd = false
+        failed = false
+    }
+}
+
+/// The rules of a card, apart from how it is drawn.
+enum ChatAsk {
+    /// Allow counts once the whole of what is asked is here and its end has
+    /// been in view; until then a press fetches it or brings the end in.
+    static func press(cut: Bool, whole: Bool, seenEnd: Bool) -> ChatAllowPress {
+        if cut && !whole { return .fetch }
+        return seenEnd ? .send : .show
+    }
+
+    /// A card that comes while someone types takes nothing for a moment.
+    static func settle(typing: Bool) -> Duration { typing ? .milliseconds(1500) : .zero }
+
+    /// Lines of the command, not of the screen, that start below what is in
+    /// view. `shown` holds "line-N" and, past the command, "after-…".
+    static func hidden(lines: Int, shown: Set<String>) -> Int {
+        if shown.contains(where: { $0.hasPrefix("after-") }) { return 0 }
+        let seen = shown.compactMap { $0.hasPrefix("line-") ? Int($0.dropFirst(5)) : nil }
+        guard let last = seen.max() else { return lines }
+        return max(0, lines - 1 - last)
+    }
+
+    /// The line an answered card leaves, as the desktop words it: "Allowed
+    /// cargo check · MacBook", "Don't Allow: rm -rf build · you, on the iPhone".
+    static func line(_ item: ChatItem, said: String?, me: String, device: String) -> String {
+        let answer = item["answer"]
+        var words: String
+        if item.state == "gone" {
+            words = (item["title"]?.string ?? "") + " " + String(localized: "(withdrawn)")
+        } else if item["trust"]?.bool == true {
+            // "Trusted orbit", "Not trusted: orbit": the folder's last part.
+            let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
+            let folder = (item["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
+            words =
+                named?["no"]?.bool == true
+                ? String(localized: "Not trusted: \(folder)") : String(localized: "Trusted \(folder)")
+        } else if item["of"]?.string == "allow" {
+            let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
+            let yes = named?["no"]?.bool != true
+            let name = named?["name"]?.string
+            if let name, yes, name.hasPrefix("Allow"), !name.contains(" ") {
+                words = String(localized: "Allowed")
+            } else if let name {
+                words = ChatWords.local(name) + (yes ? "" : ":")
+            } else {
+                words = String(localized: "Answered")
+            }
+            // An edit says its file, not the first line of its change.
+            let first =
+                item["diff"] != nil
+                ? (item["what"]?.string ?? "")
+                : (item["short"]?.string ?? item["code"]?.string ?? item["what"]?.string ?? "")
+                    .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+            if !first.isEmpty && named?["standing"]?.bool != true { words += " " + first }
+        } else {
+            var names = [String]()
+            for question in item["questions"]?.array ?? [] {
+                for value in answer?["answers"]?[question["id"]?.string ?? ""]?.strings ?? [] {
+                    let choice = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }
+                    names.append(choice?["name"]?.string ?? "\u{201C}\(value)\u{201D}")
+                }
+            }
+            words = names.isEmpty ? String(localized: "Skipped") : names.joined(separator: ", ")
+        }
+        if item.state == "gone" { return ChatVisible.text(words) }
+        let by = answer?["by"]?.string
+        let you = device == "iPad" ? String(localized: "you, on the iPad") : String(localized: "you, on the iPhone")
+        let who = said ?? by.map { $0 == me ? you : $0 }
+        return ChatVisible.text(words) + (who.map { " · " + $0 } ?? "")
+    }
+}
+
+/// An approval, over the composer: what is asked whole, Allow, the agent's
+/// standing answers, Don't Allow. What is written in the composer goes
+/// along as "don't, do this instead".
+struct ChatApprovalCard: View {
+    let item: ChatItem
+    let feed: ChatFeed
+    /// The room above the composer, the feed's included: the feed keeps 120
+    /// points of it only while what is asked still shows whole (three rows or
+    /// fewer) or at least its first three rows; else the card takes it.
+    let room: CGFloat
+    /// Someone was writing when it came: no press counts for 1.5 seconds.
+    let typing: Bool
+    @Environment(\.theme) private var theme
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var shown: Set<String> = []
+    @State private var known = ChatAllowState()
+    @State private var standingHeight: CGFloat = 0
+    @State private var ready = false
+    @State private var sending = false
+    @State private var whole: ChatItem?
+    @State private var rowHeight: CGFloat = 60
+    /// The card's whole height and its scroll's: the rest is buttons, lines
+    /// and padding, whatever the text size.
+    @State private var total: CGFloat = 0
+    @State private var scrolled: CGFloat = 0
+    /// The height of all of what is asked, laid out.
+    @State private var content: CGFloat = 0
+    /// The standing answers stand under Allow, not after the end.
+    @State private var pinned = false
+    /// From the top of what is asked to the end of its third row, or of all
+    /// of it where it has three rows or fewer.
+    @State private var need: CGFloat = 0
+
+    /// The item as far as it is here: whole once fetched.
+    private var asked: ChatItem { whole ?? item }
+    private var choices: [ChatValue] { asked["choices"]?.array ?? [] }
+    /// An edit shows its change; a command or a tool's arguments, as given.
+    private var lines: [(text: String, tone: Int)] {
+        if let diff = asked["diff"]?.string, !diff.isEmpty {
+            // A change ends with its last line's break: no empty line after it.
+            return (diff.hasSuffix("\n") ? diff.dropLast() : Substring(diff))
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") }
+                .map {
+                    (
+                        ChatVisible.text(String($0)),
+                        $0.hasPrefix("+") ? 1 : $0.hasPrefix("-") ? 2 : $0.hasPrefix("@@") ? 3 : 0
+                    )
+                }
+        }
+        guard let code = asked["code"]?.string, !code.isEmpty else { return [] }
+        let parts = code.split(separator: "\n", omittingEmptySubsequences: false)
+        return parts.enumerated().map { at, part in
+            (ChatVisible.text(String(part)) + (at < parts.count - 1 ? "␊" : ""), 0)
+        }
+    }
+
+    private func send(_ choice: String, words: Bool) {
+        guard ready, !sending else { return }
+        sending = true
+        var line: [String: Any] = ["do": "answer", "ask": item.id, "choice": choice]
+        let draft = feed.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words, !draft.isEmpty { line["words"] = draft }
+        Task {
+            defer { sending = false }
+            do {
+                try await feed.session.request(line)
+                if words { feed.draft = "" }
+            } catch ChatFailure.refused(let words) {
+                feed.said[item.id] = words
+            } catch {}
+        }
+    }
+
+    private func fetch() {
+        Task {
+            if let reply = try? await feed.session.request(["do": "item", "id": item.id]),
+                case .object(let fields)? = reply["item"], let full = ChatItem(ChatValue.object(fields))
+            {
+                whole = full
+                known.fetched()
+            } else {
+                known.failed = true
+            }
+        }
+    }
+
+    private func allow(_ choice: String) {
+        switch ChatAsk.press(cut: item["cut"]?.bool == true, whole: known.whole, seenEnd: known.seenEnd) {
+        case .fetch: fetch()
+        case .show: showEnd()
+        case .send: send(choice, words: false)
+        }
+    }
+
+    /// Brings the end of what is asked into view; there, it has been seen.
+    private func showEnd() {
+        withAnimation {
+            position.scrollTo(id: "after-end", anchor: .bottom)
+        } completion: {
+            known.seenEnd = true
+        }
+    }
+
+    private var standing: [ChatValue] { choices.filter { $0["standing"]?.bool == true } }
+    /// The standing answers stay in sight under Allow while the room leaves
+    /// what is asked at least 100 points; else they follow its end.
+    /// What is not what is asked: buttons, lines and padding, as last laid
+    /// out; a guess until then.
+    private var extra: CGFloat { total > 0 ? total - scrolled : rowHeight + 64 }
+
+    /// What the feed keeps of the room while what is asked has enough.
+    static let feedKeeps: CGFloat = 120
+
+    /// The height what is asked scrolls in: what the feed leaves, but never
+    /// less than three rows of it, or all of it, while the room has them.
+    private var askedHeight: CGFloat {
+        max(44, min(room - extra, max(need, room - ChatApprovalCard.feedKeeps - extra)))
+    }
+
+    /// The standing answers stay in sight under Allow while that leaves what
+    /// is asked at least 100 points and what must show; else they follow its end.
+    private func placeStanding() {
+        guard !standing.isEmpty else { return }
+        // Pinning asks for a line's room more than staying pinned does, so the
+        // "more lines" row they may bring can't swing them back and forth.
+        let with = pinned ? extra : extra + standingHeight + 10
+        let margin: CGFloat = pinned ? 0 : 48
+        pinned = room - ChatApprovalCard.feedKeeps - with >= 100 + margin && room - with >= need + margin
+    }
+
+    private var standingButtons: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(standing.enumerated()), id: \.offset) { _, choice in button(choice, main: false) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A button's words wrap; they never end in an ellipsis.
+    private func label(_ words: String, height: CGFloat) -> some View {
+        Text(verbatim: words).multilineTextAlignment(.center).lineLimit(nil)
+            .frame(maxWidth: .infinity).padding(.vertical, 8).frame(minHeight: height)
+    }
+
+    private func button(_ choice: ChatValue, main: Bool) -> some View {
+        Button {
+            guard let id = choice["id"]?.string else { return }
+            // A trust question takes no words: what is written waits in the queue.
+            if choice["no"]?.bool == true {
+                send(id, words: asked["trust"]?.bool != true)
+            } else {
+                allow(id)
+            }
+        } label: {
+            label(ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")), height: 48)
+        }
+        .buttonStyle(.plain).chatFont(size: 16, weight: main ? .semibold : .medium)
+        .foregroundStyle(main ? Color(rgb: theme.background) : .primary)
+        .background(main ? Color.primary : Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var titleRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
+            Text(verbatim: ChatVisible.text(ChatWords.local(asked["title"]?.string ?? "")))
+                .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder private var whatRow: some View {
+        if let what = asked["what"]?.string, !what.isEmpty, asked["code"] != nil || asked["diff"] != nil {
+            Text(verbatim: ChatVisible.text(what)).chatFont(size: 14.5, design: .monospaced)
+                .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 8)
+        }
+    }
+
+    /// Why it asks, and what of it is missing.
+    @ViewBuilder private func after(_ member: String) -> some View {
+        if let words = asked[member]?.string, !words.isEmpty {
+            Text(verbatim: ChatVisible.text(ChatWords.local(words))).chatFont(size: 14.5)
+                .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+        }
+    }
+
+    /// A tool's arguments, where nothing else says what is asked.
+    @ViewBuilder private var afterWhat: some View {
+        if lines.isEmpty, let what = asked["what"]?.string, !what.isEmpty, asked["code"] == nil {
+            Text(verbatim: ChatVisible.text(what)).chatFont(size: 14.5, design: .monospaced)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        }
+    }
+
+    /// What shows whatever the room: all of what is asked where it has three
+    /// rows or fewer, else its head and first three rows.
+    private var mustShow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleRow
+            whatRow
+            ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { at, line in codeText(at, line) }
+            if lines.count <= 3 {
+                after("why")
+                after("partial")
+                afterWhat
+            }
+        }
+    }
+
+    private func codeLine(_ at: Int, _ line: (text: String, tone: Int)) -> some View {
+        codeText(at, line).id("line-\(at)")
+    }
+
+    private func codeText(_ at: Int, _ line: (text: String, tone: Int)) -> some View {
+        let first = at == 0
+        let last = at == lines.count - 1
+        return Text(verbatim: line.text.isEmpty ? " " : line.text).chatFont(size: 14, design: .monospaced)
+            .foregroundStyle(
+                line.tone == 1 ? Ink.added : line.tone == 2 ? Ink.removed : line.tone == 3 ? Ink.secondary : .primary
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .background(line.tone == 1 ? Ink.added.opacity(0.12) : line.tone == 2 ? Ink.removed.opacity(0.12) : .clear)
+            .padding(.top, first ? 10 : 0).padding(.bottom, last ? 10 : 0)
+            .background(
+                Color(rgb: theme.foreground).opacity(0.06),
+                in: UnevenRoundedRectangle(
+                    topLeadingRadius: first ? 10 : 0, bottomLeadingRadius: last ? 10 : 0,
+                    bottomTrailingRadius: last ? 10 : 0, topTrailingRadius: first ? 10 : 0)
+            )
+    }
+
+    var body: some View {
+        let main =
+            choices.first { $0["main"]?.bool == true }
+            ?? choices.first { $0["no"]?.bool != true && $0["standing"]?.bool != true }
+        let no = choices.first { $0["no"]?.bool == true }
+        let hidden = ChatAsk.hidden(lines: lines.count, shown: shown)
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    titleRow.id("title")
+                    whatRow.id("what")
+                    ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line) }
+                    ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) {
+                        after($0).id("after-" + $0)
+                    }
+                    if lines.isEmpty, !(asked["what"]?.string ?? "").isEmpty, asked["code"] == nil {
+                        afterWhat.id("after-what")
+                    }
+                    // The end of what is asked: once it has been in view, Allow counts.
+                    Color.clear.frame(height: 1).id("after-end")
+                    // Where the room is short, the standing answers follow the end.
+                    if !pinned && !standing.isEmpty { standingButtons.padding(.top, 10).id("after-standing") }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollPosition($position)
+            // What must show is measured laid out whole: the lazy stack lays out
+            // only what is in sight.
+            .background(alignment: .top) {
+                mustShow.fixedSize(horizontal: false, vertical: true).hidden()
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        need = $0
+                    }
+                // So are the standing answers, wherever they stand.
+                standingButtons.hidden()
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        standingHeight = $0
+                    }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
+                shown = Set(ids)
+                if shown.contains("after-end") { known.seenEnd = true }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) {
+                $0.contentSize.height
+            } action: { _, height in
+                content = height
+            }
+            // As tall as what is asked, at most its share; where the screen is
+            // shorter still, it gives way rather than push the composer off.
+            .frame(maxHeight: min(askedHeight, max(44, content)))
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                scrolled = $0
+            }
+            if hidden > 0 {
+                Button {
+                    showEnd()
+                } label: {
+                    Label(String(localized: "\(hidden) more lines"), systemImage: "chevron.down").labelStyle(
+                        .titleAndIcon
+                    )
+                    .chatFont(size: 13.5).foregroundStyle(Ink.secondary)
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("ask-more")
+            }
+            if let said = feed.said[item.id] {
+                Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText).accessibilityIdentifier(
+                    "ask-said")
+            }
+            // Always in sight, one row: Don't Allow works at once, Allow once the end was seen.
+            HStack(spacing: 10) {
+                if let no { button(no, main: false).accessibilityIdentifier("ask-deny") }
+                if let main {
+                    button(main, main: true)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .accessibilityIdentifier("ask-allow")
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                rowHeight = $0
+            }
+            if pinned && !standing.isEmpty { standingButtons }
+            if whole?["cut"]?.bool == true {
+                // Even the whole is cut, past 4 MB: said, as the program says it.
+                Text("Only the first 4 MB are shown.").chatFont(size: 14).foregroundStyle(Ink.waitingText)
+            }
+            if known.failed {
+                Text("The rest didn't come. Press again to fetch it.").chatFont(size: 14)
+                    .foregroundStyle(Ink.waitingText).accessibilityIdentifier("ask-fetch-failed")
+            }
+        }
+        .disabled(!ready || sending)
+        .padding(14)
+        .background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Ink.rule) }
+        .padding(.horizontal, 10).padding(.bottom, 8)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            total = $0
+        }
+        .onChange(of: [room, total, scrolled, need, standingHeight], initial: true) { placeStanding() }
+        .task(id: item.id) {
+            if item["cut"]?.bool == true { fetch() }
+            try? await Task.sleep(for: ChatAsk.settle(typing: typing))
+            ready = true
+            #if DEBUG
+                // Pictures: -MoonshipTestCardEnd shows the command's last line.
+                if ProcessInfo.processInfo.arguments.contains("-MoonshipTestCardEnd") {
+                    try? await Task.sleep(for: .seconds(1))
+                    position.scrollTo(id: "line-\(max(0, lines.count - 1))", anchor: .bottom)
+                }
+            #endif
+        }
+    }
+}
+
+/// A question, in the composer's place: one at a time, choices, "Something
+/// else…", Skip and Answer.
+struct ChatQuestionCard: View {
+    let item: ChatItem
+    let feed: ChatFeed
+    let room: CGFloat
+    let typing: Bool
+    @Environment(\.theme) private var theme
+    @State private var ready = false
+    @State private var chrome: CGFloat = 160
+    @State private var shown: CGFloat = 0
+    @State private var index = 0
+    @State private var chosen: [String: [String]] = [:]
+    @State private var own: [String: String] = [:]
+    @State private var sending = false
+    @FocusState private var writing: Bool
+
+    private var questions: [ChatValue] { item["questions"]?.array ?? [] }
+
+    private func toggle(_ question: String, _ choice: String, many: Bool) {
+        var list = chosen[question] ?? []
+        if many {
+            if let at = list.firstIndex(of: choice) { list.remove(at: at) } else { list.append(choice) }
+        } else {
+            list = [choice]
+            own[question] = nil
+        }
+        chosen[question] = list
+    }
+
+    /// Skip passes over this question; Answer keeps its choice. The last
+    /// sends them all, as Android does.
+    private func finish(skip: Bool) {
+        let id = questions.indices.contains(index) ? questions[index]["id"]?.string ?? "" : ""
+        if skip {
+            chosen[id] = nil
+            own[id] = nil
+        }
+        if index + 1 < questions.count {
+            index += 1
+            writing = false
+            return
+        }
+        sending = true
+        var answers = [String: [String]]()
+        for question in questions {
+            guard let id = question["id"]?.string else { continue }
+            var list = chosen[id] ?? []
+            if let words = own[id]?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
+                list.append(words)
+            }
+            answers[id] = list
+        }
+        Task {
+            defer { sending = false }
+            do {
+                try await feed.session.request(["do": "answer", "ask": item.id, "answers": answers])
+            } catch ChatFailure.refused(let words) {
+                feed.said[item.id] = words
+            } catch {}
+        }
+    }
+
+    var body: some View {
+        let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
+        let id = question["id"]?.string ?? ""
+        let many = question["many"]?.bool ?? false
+        let none = (chosen[id] ?? []).isEmpty && (own[id] ?? "").isEmpty
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
+                Text(verbatim: ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? ""))
+                    .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if questions.count > 1 {
+                    Text("\(index + 1) of \(questions.count)").chatFont(size: 13.5, digits: true)
+                        .foregroundStyle(Ink.secondary)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array((question["choices"]?.array ?? []).enumerated()), id: \.offset) { number, choice in
+                        let choiceID = choice["id"]?.string ?? ""
+                        let on = chosen[id]?.contains(choiceID) ?? false
+                        Button {
+                            toggle(id, choiceID, many: many)
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(
+                                    systemName: many
+                                        ? (on ? "checkmark.square.fill" : "square")
+                                        : (on ? "largecircle.fill.circle" : "circle")
+                                )
+                                .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: ChatVisible.text(choice["name"]?.string ?? "")).chatFont(size: 16)
+                                    if let about = choice["about"]?.string {
+                                        Text(verbatim: ChatVisible.text(about)).chatFont(size: 13.5).foregroundStyle(
+                                            Ink.secondary)
+                                    }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12).contentShape(.rect)
+                            .background(
+                                on ? Color(rgb: theme.foreground).opacity(0.08) : .clear, in: .rect(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
+                        // 1–9 choose, unless something else is being written.
+                        .keyboardShortcut(
+                            writing || number > 8
+                                ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
+                        )
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("ask-choice-" + choiceID)
+                    }
+                    if question["own"]?.bool == true {
+                        HStack(spacing: 12) {
+                            Image(systemName: "circle").chatFont(size: 20).foregroundStyle(Ink.tertiary)
+                            TextField("Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }))
+                                .chatFont(size: 16).focused($writing)
+                                .onChange(of: own[id] ?? "") {
+                                    if !many && !(own[id] ?? "").isEmpty { chosen[id] = [] }
+                                }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: max(72, room - chrome))
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                shown = $0
+            }
+            if let said = feed.said[item.id] {
+                Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    finish(skip: true)
+                } label: {
+                    Text("Skip").frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
+                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+                Button {
+                    finish(skip: false)
+                } label: {
+                    Text("Answer").frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.plain).chatFont(size: 16, weight: .semibold)
+                .foregroundStyle(Color(rgb: theme.background))
+                // Nothing chosen yet: it looks as unready as it is.
+                .background(Color.primary.opacity(none ? 0.3 : 1), in: .rect(cornerRadius: 14))
+                .keyboardShortcut(.defaultAction)
+                .disabled(none)
+                .accessibilityIdentifier("ask-answer")
+            }
+        }
+        .disabled(!ready || sending)
+        .padding(14)
+        .background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Ink.rule) }
+        .padding(.horizontal, 10).padding(.bottom, 8)
+        // What isn't the choices: its title, the buttons and the edges.
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            chrome = max(0, $0 - shown)
+        }
+        .task(id: item.id) {
+            try? await Task.sleep(for: ChatAsk.settle(typing: typing))
+            ready = true
+        }
+    }
+}
+
+/// The agent can't go on: its limit, or it isn't signed in. Over the
+/// composer, unless the agent's own note already says it with its action.
+struct ChatBlocked: View {
+    let feed: ChatFeed
+    @Environment(\.theme) private var theme
+
+    private func noted(_ action: String) -> Bool {
+        feed.items.contains { $0.kind == "note" && $0["action"]?["id"]?.string == action }
+    }
+
+    var body: some View {
+        let name = feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent")
+        if feed.state?["signin"]?.bool == true, !noted("signin") {
+            line(
+                String(localized: "\(name) is not signed in on this computer."),
+                action: String(localized: "Sign In in Terminal")
+            ) {
+                // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
+                Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
+            }
+        } else if let limit = feed.state?["limit"], let until = limit["until"]?.number,
+            until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
+        {
+            let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
+            line(String(localized: "Your \(limit["name"]?.string ?? "") is used up until \(time)."), action: nil) {}
+        }
+    }
+
+    private func line(_ words: String, action: String?, act: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.waitingText)
+            Text(verbatim: words).chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if let action {
+                Button(action, action: act).buttonStyle(.plain).chatFont(size: 14.5, weight: .semibold)
+                    .accessibilityIdentifier("chat-blocked-action")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+}

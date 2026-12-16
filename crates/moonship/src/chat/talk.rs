@@ -39,7 +39,7 @@ const UPLOADS: usize = 64;
 #[derive(Debug, Clone, Default)]
 pub struct Who {
     pub inside: bool,
-    /// How an answer names them: "Burak's iPhone".
+    /// How an answer names them: "Ada's iPhone".
     pub by: String,
 }
 
@@ -153,7 +153,13 @@ impl Talk {
         }
         let id = turn.str("id")?.to_owned();
         let at = turn.num("at")?;
-        let opener = talk.entries.iter().rev().filter(|e| e.kind == "user" && e.at < at).find_map(|e| e.item.as_ref()?.str("key").map(str::to_owned))?;
+        // The message just before it, if one opened it: a turn the agent
+        // began by itself has none, and the one before belongs to another.
+        let before = talk.entries.iter().rev().filter(|e| e.at < at).find(|e| e.kind == "user" || e.kind == "turn")?;
+        if before.kind != "user" {
+            return None;
+        }
+        let opener = before.item.as_ref()?.str("key").map(str::to_owned)?;
         let items = talk.entries.iter().filter(|e| e.turn.as_deref() == Some(id.as_str())).filter_map(|e| talk.item(&e.id)).collect();
         Some((turn, opener, items))
     }
@@ -324,8 +330,9 @@ impl Talk {
             "failed" => ("note", "text"),
             _ => return None,
         };
+        // The main agent's words: a sub-agent's report is not the answer.
         let said = self.entries.iter().rev().take_while(|e| e.id != turn.id).filter(|e| e.kind == kind && e.turn.as_deref() == Some(turn.id.as_str())).find_map(|e| {
-            let item = e.item.as_ref()?;
+            let item = e.item.as_ref().filter(|i| i.get("in").is_none())?;
             (kind == "text" || item.str("tone") == Some("bad")).then(|| item.str(field).map(str::to_owned)).flatten()
         })?;
         let line = super::show::sentence(&said);
@@ -435,6 +442,8 @@ impl Talk {
     /// rest; `at` and `turn` given where it has none.
     fn normalize(&mut self, item: J) -> Option<J> {
         let J::Obj(mut members) = item else { return None };
+        // What is inside a step belongs to that step's turn.
+        let parent = members.iter().find(|(k, _)| k == "in").and_then(|(_, v)| v.as_str()).and_then(|step| self.ids.get(step)).and_then(|&i| self.entries[i].turn.clone());
         let mut take = |name: &str| members.iter().position(|(k, _)| k == name).map(|at| members.remove(at).1);
         let id = take("id").and_then(|v| v.as_str().map(str::to_owned)).filter(|id| !id.is_empty() && id.len() <= 64 && !id.contains(['"', '\\']))?;
         let kind = take("kind").and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty() && !k.contains(['"', '\\']))?;
@@ -450,7 +459,7 @@ impl Talk {
             Some(J::Str(turn)) => Some(turn),
             Some(_) => None,
             None if kind == "turn" || kind == "user" => None,
-            None => known.and_then(|k| k.1).or_else(|| self.running.clone()),
+            None => known.and_then(|k| k.1).or(parent).or_else(|| self.running.clone()),
         };
         self.note_id(&id, at);
         let mut first = vec![("id".to_owned(), J::Str(id)), ("kind".to_owned(), J::Str(kind)), ("at".to_owned(), J::Num(at))];
@@ -545,6 +554,9 @@ impl Talk {
                     item.remove("open");
                     true
                 }
+                // What goes on in the background goes on past its turn, and
+                // what is inside it: the agent says how it ends.
+                Some("step") if item.str("state") == Some("doing") && self.behind(&item) => false,
                 Some("step") if item.str("state") == Some("doing") => {
                     item.set("state", if end == "failed" || end == "unknown" { "failed" } else { "stopped" });
                     true
@@ -584,6 +596,28 @@ impl Talk {
         if end == "failed" {
             self.held = Some("The last turn failed.".into());
         }
+    }
+
+    /// Whether a step goes on in the background, or is inside one that
+    /// does, however deep.
+    fn behind(&self, step: &J) -> bool {
+        let mut step = Some(step);
+        for _ in 0..16 {
+            let Some(item) = step else { return false };
+            if item.flag("background") && item.str("state") == Some("doing") {
+                return true;
+            }
+            step = item.str("in").and_then(|parent| self.memory(parent));
+        }
+        false
+    }
+
+    /// What goes on in the background while no turn runs, in a few words:
+    /// the sub-agent that began last ("Asking a sub-agent: Report
+    /// repository contents").
+    pub fn behind_words(&self) -> Option<String> {
+        let step = self.entries.iter().rev().filter(|e| e.kind == "step").filter_map(|e| e.item.as_ref()).find(|i| i.flag("background") && i.str("state") == Some("doing") && i.str("verb") == Some("agent"))?;
+        Some(step_words(step))
     }
 
     /// The waiting messages, oldest first.
@@ -842,7 +876,7 @@ impl Talk {
             can.push(J::from("stop"));
         }
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin", "setup"] {
+        for key in ["context", "limit", "signin", "setup", "background"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -856,11 +890,11 @@ impl Talk {
     /// …"); none before the first.
     fn doing(&self) -> Option<String> {
         let turn = self.running.as_deref()?;
-        let steps = || self.entries.iter().rev().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(turn)).filter_map(|e| e.item.as_ref());
+        // The main agent's own steps: one inside a sub-agent's is told as
+        // that sub-agent's.
+        let steps = || self.entries.iter().rev().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(turn)).filter_map(|e| e.item.as_ref()).filter(|i| i.get("in").is_none());
         let step = steps().find(|item| item.str("state") == Some("doing")).or_else(|| steps().next())?;
-        let what = step.str("short").or_else(|| step.str("what")).unwrap_or_default();
-        let words = format!("{} {}", step.str("title").unwrap_or_default(), what.lines().next().unwrap_or_default());
-        Some(words.trim().chars().take(120).collect())
+        Some(step_words(step))
     }
 
     /// Tells clients the state when it changed.
@@ -1241,6 +1275,16 @@ impl Talk {
 /// An item as a client is sent it: the end of a command's output, a diff
 /// of at most 64 KB, and of a card what it asks to do as its beginning,
 /// with `"cut":true`, past 64 KB. `{"do":"item"}` gives it whole.
+/// A step in a few words: "Running cargo bench", "Asking a sub-agent:
+/// Report repository contents".
+fn step_words(step: &J) -> String {
+    let what = step.str("short").or_else(|| step.str("what")).unwrap_or_default();
+    let what = what.lines().next().unwrap_or_default();
+    let title = step.str("title").unwrap_or_default();
+    let words = if step.str("verb") == Some("agent") && !what.is_empty() { format!("{title}: {what}") } else { format!("{title} {what}") };
+    words.trim().chars().take(120).collect()
+}
+
 pub fn wire(item: &J) -> J {
     if item.str("kind") == Some("ask") {
         let mut item = item.clone();
@@ -1397,7 +1441,7 @@ mod tests {
     }
 
     fn person() -> Who {
-        Who { inside: false, by: "Burak's iPhone".into() }
+        Who { inside: false, by: "Ada's iPhone".into() }
     }
 
     fn last_state(talk: &Talk) -> J {
@@ -1452,7 +1496,7 @@ mod tests {
         let phone = t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","choice":"allow"}"#), &mut d);
         let desk = t.request(&Who { inside: false, by: "MacBook".into() }, &request(r#"{"key":"b","do":"answer","ask":"i40","choice":"deny"}"#), &mut d);
         assert!(phone.contains(r#""ok":true"#), "{phone}");
-        assert!(desk.contains("Burak's iPhone answered it already"), "{desk}");
+        assert!(desk.contains("Ada's iPhone answered it already"), "{desk}");
         assert_eq!(d.answered.len(), 1);
         assert_eq!(t.item("i40").unwrap().str("state"), Some("answered"));
         assert!(last_state(&t).arr("asks").is_empty());
@@ -1501,6 +1545,32 @@ mod tests {
         assert_eq!(t.item("i5").unwrap().str("state"), Some("gone"));
         assert_eq!(t.item("i1").unwrap().str("end"), Some("stopped"));
         assert_eq!(t.state().str("phase"), Some("quiet"));
+    }
+
+    #[test]
+    fn a_sub_agent_in_the_background_outlives_its_turn_and_its_words_are_not_the_answer() {
+        let mut t = talk("behind");
+        let mut d = Taker::default();
+        for line in [
+            r#"{"id":"i1","kind":"turn","began":1}"#,
+            r#"{"id":"a1","kind":"step","verb":"agent","title":"Asking a sub-agent","what":"Survey the repository","state":"doing","background":true,"began":1}"#,
+            r#"{"id":"r1","kind":"step","verb":"run","title":"Running","what":"ls","state":"doing","in":"a1"}"#,
+            r#"{"id":"i2","kind":"text","text":"It runs in the background."}"#,
+        ] {
+            t.put(request(line));
+        }
+        t.apply(Event::Ended("done"), &mut d);
+        // Its step and what it does go on; the rest of the turn ended.
+        assert_eq!(t.item("a1").unwrap().str("state"), Some("doing"));
+        assert_eq!(t.item("r1").unwrap().str("state"), Some("doing"));
+        assert_eq!(t.state().str("phase"), Some("quiet"));
+        // What it says later is in its step, in the turn that started it.
+        t.put(request(r#"{"id":"i3","kind":"text","text":"This repository holds orbit.","in":"a1"}"#));
+        assert_eq!(t.item("i3").unwrap().str("turn"), Some("i1"));
+        assert_eq!(t.last_words().as_deref(), Some("It runs in the background."));
+        assert_eq!(t.behind_words().as_deref(), Some("Asking a sub-agent: Survey the repository"));
+        t.put(request(r#"{"id":"a1","kind":"step","verb":"agent","title":"Asked a sub-agent","what":"Survey the repository","state":"done","background":true,"began":1,"ms":5}"#));
+        assert_eq!(t.behind_words(), None);
     }
 
     #[test]

@@ -54,6 +54,8 @@ public struct Sidebar: Sendable, Equatable {
     public var focus: TerminalID?
     public var inboxRevision: UInt64 = 0
     public var projectsRevision: UInt64 = 0
+    /// The Terminals whose program is a chat, with the chat's id.
+    public var chats: [TerminalID: String] = [:]
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -178,6 +180,11 @@ public enum Request: Sendable {
     case projects(ProjectRequest)
     case document(ProjectFileRequest)
     case restore
+    /// The chat of a Terminal (request 59); the stream then carries its lines.
+    case chat(TerminalID)
+    /// A Terminal's agent goes on as a chat; answered `Opened` with the new
+    /// tab, which takes the old one's place.
+    case asChat(TerminalID)
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case history(String)
@@ -231,6 +238,11 @@ public enum Request: Sendable {
         case .restore:
             w.tag(23)
             w.launch([], "")
+        case .chat(let id):
+            // Then `inside`: 0, a person's client, never a program in a Terminal.
+            w.tag(59, id, 0)
+        case .asChat(let id):
+            w.tag(60, id)
         case .find(let id, let query, let from, let back):
             w.tag(25, id)
             w.string(query)
@@ -353,6 +365,8 @@ public enum Reply: Sendable, Equatable {
     case workspace(Data)
     case projects(Data)
     case document(Data)
+    /// Bytes of a chat stream, as they came.
+    case chat(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)
@@ -537,6 +551,15 @@ struct Reader {
         layout.focus = focus > 0 ? focus - 1 : nil
         if available > 0 { layout.inboxRevision = try u64() }
         if available > 0 { layout.projectsRevision = try u64() }
+        if available > 0 {
+            for _ in 0..<(try count(stride: 8)) {
+                let id = try u32()
+                let chat = try string()
+                guard ids.contains(id), layout.chats.updateValue(chat, forKey: id) == nil else {
+                    throw BridgeFailure.malformed
+                }
+            }
+        }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
     }

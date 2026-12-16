@@ -105,6 +105,8 @@ impl Show {
                 ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Thinking").to_owned())
             }
             _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
+            // Quiet, but sub-agents still work in the background: not done.
+            _ if state.num("background").is_some_and(|n| n > 0.0) => ("working", "", words.unwrap_or("Sub-agents work in the background").to_owned()),
             _ => match last_end {
                 Some("done") => ("done", "", words.unwrap_or("Done").to_owned()),
                 Some("stopped") => ("done", "", "Stopped".to_owned()),
@@ -241,7 +243,16 @@ pub fn took(ms: f64) -> String {
 }
 
 /// An item as plain lines, or none while there is nothing to show of it.
+/// What a sub-agent did and said stands under its step, set in.
 pub fn render(item: &J) -> Option<String> {
+    let shown = render_alone(item)?;
+    if item.get("in").is_none() {
+        return Some(shown);
+    }
+    Some(format!("\x1b[2m{}\x1b[0m", indent(shown.trim_start_matches('\n'), "    ")))
+}
+
+fn render_alone(item: &J) -> Option<String> {
     let dim = |s: &str| format!("\x1b[2m{s}\x1b[0m");
     let text = item.str("text").map(clean).unwrap_or_default();
     Some(match item.str("kind")? {

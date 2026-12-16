@@ -702,13 +702,15 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     let gap = 18.;
     let cells = |c: usize| std::iter::once((head.get(c), true)).chain(rows.iter().map(move |r| (r.get(c), false))).filter_map(|(cell, h)| Some((cell?, h)));
     let style = |s: &Span, head: bool| style_of(s.style | if head { BOLD } else { 0 }, Style::Cell);
+    // A word of code has its own room on both sides.
+    let room_of = |s: &Span| if s.style & CODE != 0 { 2. * CODE_PAD } else { 0. };
     let natural: Vec<f64> = (0..columns)
-        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide(style(s, h), &s.text)).sum::<f64>()).fold(24., f64::max))
+        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide(style(s, h), &s.text) + room_of(s)).sum::<f64>()).fold(24., f64::max))
         .collect();
     let words: Vec<f64> = (0..columns)
         .map(|c| {
             cells(c)
-                .flat_map(|(cell, h)| cell.iter().flat_map(move |s| s.text.split_whitespace().map(move |w| wide(style(s, h), w))))
+                .flat_map(|(cell, h)| cell.iter().flat_map(move |s| s.text.split_whitespace().map(move |w| wide(style(s, h), w) + room_of(s))))
                 .fold(24., f64::max)
                 .min(WORD_MOST)
         })
@@ -995,6 +997,16 @@ mod tests {
         assert_eq!(&md[code.src..code.src + 5], "dirty");
         let before = &laid.lines[0].runs[0];
         assert!(code.x >= before.x + before.width + CODE_PAD - 0.01);
+    }
+
+    #[test]
+    fn a_tables_column_has_room_for_its_code_in_one_line() {
+        let md = "| File | Purpose |\n|---|---|\n| `tests/test_planet.py` | Gravity values checked by hand, plus the edge cases |";
+        for width in [2000., 420.] {
+            let laid = markdown(md, false, width, Ink::Label);
+            let code: Vec<&str> = laid.lines.iter().flat_map(|l| &l.runs).filter(|r| r.code).map(|r| r.text.as_str()).collect();
+            assert_eq!(code, ["tests/test_planet.py"], "{width}");
+        }
     }
 
     #[test]
