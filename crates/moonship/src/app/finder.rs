@@ -174,7 +174,7 @@ impl Finder {
     /// Takes what came in. Whether other rows are found by it.
     pub fn wake(&mut self, view: View, recent: &Recent) -> bool {
         if self.servers.as_mut().is_some_and(Servers::poll) {
-            self.find();
+            self.find_again();
             return true;
         }
         let Some(names) = &mut self.names else { return false };
@@ -191,8 +191,18 @@ impl Finder {
         }
         let Some(found) = names.search.as_mut().and_then(Search::ready) else { return false };
         names.found = found;
-        self.find();
+        self.find_again();
         true
+    }
+
+    /// With what came in late. The row the user went to stays chosen,
+    /// wherever it is now: Return must lead where it led a moment ago.
+    fn find_again(&mut self) {
+        let chosen = self.list.went_to().and_then(|at| self.rows.get(at).copied());
+        self.find();
+        if let Some(at) = chosen.and_then(|row| self.rows.iter().position(|other| *other == row)) {
+            self.list.follow(at);
+        }
     }
 
     pub fn terminal(&self) -> Option<u32> {
@@ -511,8 +521,7 @@ fn aliases(command: Command) -> &'static str {
         Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
         Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
-        Command::Direct => "quic sharing access permissions devices settings iphone mobile wifi tailscale",
-        Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device",
+        Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
         Command::Computers => "bridge remote ssh connect network machines",
         Command::MarkupBrowser => "annotate feedback capture draw",
         Command::NewPaneBelow => "split bottom horizontal",

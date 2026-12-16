@@ -115,7 +115,7 @@ fn what_a_menu_of_the_list_opens_has_the_keys_and_the_file_comes_back_after_it()
     until(|| app.scene().contains("\ncomputer studio "));
     app.right_click("computer studio");
     app.choose("Computer Settings…");
-    see(&mut app, "map card ");
+    see(&mut app, "computers card ");
     assert!(!app.scene().contains("files-lines "), "the file still has the keys: {}", app.scene());
     send_key(&mut app, 0x35, 0);
     see(&mut app, "files-lines 1 1 2 true");
@@ -216,7 +216,7 @@ fn close_on_the_tab_of_a_split_closes_all_its_panes_and_asks_once() {
     // By the line over a Pane, that one alone closes.
     let beside = another(&host, "Beside");
     host.ok(&["join", &beside, &alone, "down"]);
-    see(&mut app, &format!("button {beside}.close "));
+    see(&mut app, &format!("\nheader {beside} "));
     app.right_click(&format!("header {beside}"));
     app.choose("Close");
     see(&mut app, "close card ");

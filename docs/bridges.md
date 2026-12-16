@@ -1,8 +1,10 @@
 # Connect computers
 
-Use Moonship 0.2.1 or later for the multi-computer Sidebar. The SSH protocol works with a 0.2.0 host. The host can be
-headless. It needs an SSH server and an account that can run Moonship.
-Only use an account you trust with terminal input and output.
+Work on another computer as if it were this one. Its workspaces stand in the
+same list, and starting, reviewing and shipping work the same there. The
+other computer can be headless. It needs an SSH server, Moonship and an
+account that can run it. Only use an account you trust with terminal input
+and output.
 
 ## Choose a route
 
@@ -25,84 +27,61 @@ moonship bridge map
 moonship --on studio app
 ```
 
-## Manage computers in the Sidebar
+## Computers in the window
 
-Click **Add computer** at the bottom of the Sidebar. Give the computer a
-short name like studio and enter its SSH address or alias. Press **Add &
-Connect**. If SSH fails, edit the saved address and retry. Opening the
-Sidebar never dials a saved offline address.
+Choose **Computers** at the foot of the list, then **Add a Computer…**. Enter
+an SSH address or a name from `~/.ssh/config`. The name in the list follows
+it, and you can write another. If the connection fails, the card tells you why
+and keeps what you typed. The address also takes `--port`, `--identity`,
+`--host-key-alias` and `--bin`, as `moonship bridge add` does.
 
-Hover over a computer's heading to reveal its controls. Click the arrow to fold the list.
-Select a Terminal under another heading to switch computers in this
-window. **+** opens a Terminal on the computer beside it, connecting
-first if needed. The title shows which computer receives your input.
-Browser panes stay local. The power button connects or disconnects
-without closing any Terminals.
+Each computer has a heading in the list. A green dot means it is connected.
 
-Click **•••** on a computer to edit or remove its saved route. The
-**Computers** button at the top shows all routes, the latest round trip
-and incoming connections. Select a row with the arrow keys. Space
-toggles its connection. **Open** or Enter opens a separate window for
-that computer. Escape goes back. Removing a saved route requires
-confirmation.
+- Choose a workspace under it to go there. The **+** on the heading starts a
+  new one on that computer.
+- **Connect** stands on the heading while the computer is not connected.
+  Moonship never dials an address by itself just because you opened the list.
+- Choose the heading to fold its workspaces away. An agent that waits there
+  still counts, and **⌘J** still finds it.
+- Right-click the heading to open a folder, disconnect, or change the
+  address. Disconnecting closes nothing: the programs go on over there.
 
-Choose the magnifier in **Computers** or press ⌘F on macOS, Ctrl+F on
-Linux or / on either platform. Combine an account, address, port and
-status, for example `dev studio 2244 offline`. Matching ignores case
-and common accents. The list stays local. Searching never opens a
-connection or looks in SSH identity paths. Use the arrows and Enter to
-open a result. In the field, Space, Backspace and Delete edit text.
-Press Escape once to leave search and again to close Computers.
+If the connection breaks while you work, the last screen stays in view in
+grey. Moonship connects again by itself, or with the **Connect** button at
+the foot of the screen. Nothing you type in between is sent.
+
+The card shows what each computer is doing and, if it can’t connect, what to
+do about it. Remove a computer there once you no longer need it. Its terminals
+keep running. Another computer that works on this one has a row too, with
+**Disconnect**. **Connect a Phone…** opens Moonship Direct on a Mac and shows a
+code to scan on Linux.
 
 ## Find a terminal
 
-Open **Window → Go to Terminal** with ⌘P on Mac or Ctrl+Shift+O on
-Linux, or choose **Quick open** in the Sidebar. Start with the computer,
-agent, branch, folder or terminal name. Add another word to narrow the
-list. The results include saved workspaces on connected computers.
-Use the arrows to choose. Return focuses a live Terminal or opens a
-shell in a saved workspace marked **Open tab**. Typing and cancelling
-the search leave every computer alone.
+Press **⌘P** on Mac or **Ctrl+Shift+O** on Linux. Search looks through the
+workspaces and tabs of every connected computer. Type the computer, agent,
+branch, folder or name, and another word to narrow the list.
 
 | Try | What it finds |
 | --- | --- |
 | `studio codex waiting` | Codex terminals waiting on a computer named Studio |
 | `question` or `soru` | Agents asking a question |
 | `permission` or `izin` | Requests for approval |
-| `#7` | Terminal 7 on each computer, excluding 70 and 71 |
-| `projects/payments` | A folder path containing both names |
-| `pinned` or `unread` | Pinned terminals or ones with a new update |
+| `#7` | Terminal 7 on each computer, not 70 or 71 |
 
-A word can also match the title or the short status message. Search
-uses the computer and terminal information already in the window.
-It does not read scrollback, send keystrokes to a shell or open an
-offline connection. The list stays in place while you choose. If a
-computer disconnects, its rows become unavailable. Closing and
-reopening the list picks up newly connected computers and terminals.
-
-Open **View → Show Terminal List**. When there are unread items on the
-active computer, **Attention** shows up to three of them.
-Choose **View all** to filter the full list. Press
-⌘J on Mac or Ctrl+Shift+J on Linux to visit the next unread agent,
-even on a collapsed computer. An unanswered request or error gets
-priority over a completed task.
+Search uses what the window knows already. It doesn’t read what scrolled by,
+and it doesn’t connect to anything.
 
 ## Preview a remote server
 
-1. Choose a terminal on the computer running the app. In the Command
-   Palette, search for `localhost`. Both computers need Moonship 0.7
-   or later. The remote account needs `lsof`.
-2. Find the app by name or port. Use ← and → for HTTP and HTTPS, and
-   press Return. Listing a server never makes an HTTP request to it.
-3. Choose where to open it. **Open in Moonship** shows the local
-   terminal that will receive the browser tab. It requires a local
-   terminal and the packaged browser. **Open in default browser** opens
-   a page in your system browser. **Forward and copy URL** gives you a
-   local address to use in another app.
-4. Search for **Forwarded Ports** from any terminal in that window.
-   Filter by computer or tool, or use `remote:5173` and `local:53100`.
-   Select a result to open it again, copy its address or stop forwarding.
-   Press Esc to return to the same search.
+1. Choose a workspace on the computer running the app. Open **Search** and
+   type `localhost`, or choose **View → Open Development Server…**. The
+   remote account needs `lsof`.
+2. Find the server by name or port and press Return. Listing a server never
+   makes an HTTP request to it. Right-click it to copy its address, to use
+   HTTPS, or to stop forwarding.
+3. The page opens in Moonship’s browser through an address on this computer.
+   The same list shows the ports that are forwarded, with a way to stop them.
 
 For a link such as `http://localhost:5173/dashboard?day=3#sales`, use
 ⌘-click on Mac or Ctrl-click on Linux. Moonship looks up that exact

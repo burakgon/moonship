@@ -21,7 +21,7 @@
   &nbsp;·&nbsp;
   <a href="android/README.md">Build for Android</a>
   &nbsp;·&nbsp;
-  <a href="#connect-computers">Connect computers</a>
+  <a href="docs/bridges.md">Connect computers</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/burakgon/moonship/releases">Releases</a>
   &nbsp;·&nbsp;

@@ -205,7 +205,8 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             assert!(!app.scene().contains("file discard "), "{tool} at {width}");
         }
     }
-    assert!(typed > 35, "only {typed} cards were reached");
+    // Linux pairs a phone from the card of the computers.
+    assert!(typed > 32, "only {typed} cards were reached");
     app.click("file save");
     let path = host.0.join("Orbit/notes.txt");
     until(|| std::fs::read_to_string(&path).unwrap() == format!("Ready{}", ".".repeat(typed)));
