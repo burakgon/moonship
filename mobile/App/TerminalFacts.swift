@@ -103,7 +103,11 @@ struct TerminalMenu: View {
             fleet.select(host, id)
             host.terminals[id]?.isFinding = true
         }
-        Button("Files", systemImage: "folder") { fleet.panel = .files(host.id, id) }
+        // The project's files on a Moonship computer, as the desktop's panel;
+        // elsewhere the computer's folders.
+        Button("Files", systemImage: "folder") {
+            fleet.panel = host.profile.mode == .moonship ? .project(host.id, id) : .files(host.id, id)
+        }
         Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }

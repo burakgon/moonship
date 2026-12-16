@@ -69,17 +69,14 @@ struct WindowRoot: View {
         let preview: Bool
     }
 
+    /// The list stays at the left of a wide screen: only full screen, which
+    /// a person asks for, puts it away. A split that needs more room shares
+    /// the card, as its panes do on a phone.
     private var spaceRequest: Space? {
-        guard horizontal == .regular, availableWidth > 0,
-            let host = fleet.current, let node = host.group
+        guard horizontal == .regular, availableWidth > 0, let host = fleet.current, host.fullScreen,
+            let node = host.group
         else { return nil }
-        let preview = host.browser.dockedTo != nil && host.browser.dockedTo == host.selected
-        let count = node.ids.count
-        guard
-            host.fullScreen || (book && count > 1) || (preview && availableWidth < 1060)
-                || node.needsFullWidth(availableWidth, advance: preferences.type.cellAdvance)
-        else { return nil }
-        return Space(count: count, book: book, preview: preview)
+        return Space(count: node.ids.count, book: book, preview: false)
     }
 
     // On the cover display a collapsed split view can keep the sidebar
@@ -211,6 +208,10 @@ struct WindowRoot: View {
             fold = $0?.width ?? 0
             book = $0 != nil
         }
+        // A new tab in front, or a close undone, leaves the focus where the
+        // tap was: the workspace's keys come back to this window.
+        .onChange(of: fleet.current?.selected) { fleet.panelDismissed?() }
+        .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
         .onChange(of: spaceRequest, initial: true) { _, request in
             if request != nil {
                 if fleet.visibility != .detailOnly {
@@ -307,6 +308,12 @@ struct PanelContent: View {
         case .close(let h, let id): if let c = host(h) { Close(host: c, id: id) } else { unavailable }
         case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
+        case .project(let h, let id):
+            if let c = host(h), let t = c.terminals[id] {
+                ProjectPicker(host: c, terminal: t, standalone: true)
+            } else {
+                unavailable
+            }
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         case .droppedFile(let h, let id, let document):

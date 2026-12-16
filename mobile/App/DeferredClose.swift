@@ -69,6 +69,13 @@ extension Fleet {
     /// Close a tab. Ask first only when a program would be lost with it, or
     /// unsaved file drafts; else it goes at once, with Undo on the notice.
     func closeTab(_ host: Computer, id: TerminalID) {
+        // A file in front is the tab that closes; its terminal stays.
+        if let document = host.activeDocument, let terminal = host.terminals[id],
+            terminal.projectDrafts.contains(where: { $0 === document })
+        {
+            host.closeDocument(document, in: terminal)
+            return
+        }
         host.terminals[id]?.keyboard = false
         let helpers = host.layout.ordered.filter { host.layout.parents[$0] == id }
         let drafts = host.terminals[id]?.projectDrafts.contains(where: \.retained) == true

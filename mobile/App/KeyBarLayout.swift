@@ -103,10 +103,11 @@ enum StripKey: Hashable, Identifiable {
 
 struct KeyBarLayout: Equatable, Codable {
     static let standard = Self()
-    /// What a person reaches for first: esc, tab, ctrl and the arrows. The
-    /// rest come by scrolling.
+    /// What a person reaches for first: esc, tab, ctrl, the arrows and
+    /// return, which answers a question asked with a list. The rest come by
+    /// scrolling.
     private(set) var left =
-        ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8].map { StripKey.code($0) }
+        ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { StripKey.code($0) }
         + [.modifier(2), .modifier(1)]).map(\.id)
     private(set) var right =
         ("CDZL".map { StripKey.control(String($0)).id }

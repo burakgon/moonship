@@ -20,11 +20,12 @@ struct KeyBarTests {
         #expect(KeyBandMetrics(available: 188, minimum: 44).visible == 4)
     }
 
-    @Test func defaultKeysPutEscTabControlAndTheArrowsFirst() throws {
+    @Test func defaultKeysPutEscTabControlTheArrowsAndReturnFirst() throws {
         let bar = KeyBarLayout.standard
+        // Return answers a question asked with a list while the keyboard is down.
         #expect(
             bar.keys(leftSide: true).map { $0.cap(symbols: false) } == [
-                "esc", "tab", "ctrl", "↑", "↓", "←", "→", "opt", "⇧",
+                "esc", "tab", "ctrl", "↑", "↓", "←", "→", "↩", "opt", "⇧",
             ])
         #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "⌃C⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
         #expect(bar == bar.validated())
