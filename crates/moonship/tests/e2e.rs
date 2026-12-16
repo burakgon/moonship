@@ -235,29 +235,38 @@ impl Moonship {
 /// lines it is given: it never takes focus.
 struct AppWindow {
     child: Child,
-    replies: std::io::BufReader<std::process::ChildStdout>,
+    replies: std::sync::mpsc::Receiver<String>,
 }
 
 impl AppWindow {
-    fn open(ms: &Moonship, id: &str) -> AppWindow {
-        let mut child = ms.command(&["app", id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
+    /// Starts an App that is driven by lines.
+    fn attend(command: &mut Command) -> AppWindow {
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let (tell, replies) = std::sync::mpsc::channel();
+        std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
         AppWindow { child, replies }
+    }
+
+    fn open(ms: &Moonship, id: &str) -> AppWindow {
+        AppWindow::attend(&mut ms.command(&["app", id, "--control"]))
     }
 
     fn open_from(ms: &Moonship, bin: &std::path::Path, id: &str) -> AppWindow {
-        let mut child = ms.command_from(bin, &["app", id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-        AppWindow { child, replies }
+        AppWindow::attend(&mut ms.command_from(bin, &["app", id, "--control"]))
     }
 
-    /// Gives the App a line, and returns its answer.
+    /// Gives the App a line, and returns its answer. One that has none
+    /// fails the test instead of holding up all the others; an App that has
+    /// ended answers nothing.
+    #[track_caller]
     fn ask(&mut self, line: &str) -> String {
-        use std::io::{BufRead, Write};
         writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
-        let mut reply = String::new();
-        self.replies.read_line(&mut reply).unwrap();
-        reply.trim_end().to_owned()
+        match self.replies.recv_timeout(Duration::from_secs(60)) {
+            Ok(reply) => reply.trim_end().to_owned(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => String::new(),
+            Err(_) => panic!("{line}: no answer"),
+        }
     }
 
     /// What the window shows, as its pixels.
@@ -300,9 +309,7 @@ impl Described {
 impl AppWindow {
     /// The App itself: the Sidebar and the Main area.
     fn open_app(ms: &Moonship) -> AppWindow {
-        let mut child = ms.command(&["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-        AppWindow { child, replies }
+        AppWindow::attend(&mut ms.command(&["app", "--control"]))
     }
 
     /// Exercise individual Terminal rows, including pinned and helper rows,
@@ -3674,9 +3681,7 @@ fn benchmark() {
             let mut app = match &binary {
                 None => AppWindow::open(&ms, &id),
                 Some(binary) => {
-                    let mut child = ms.command_from(binary, &["app", &id, "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-                    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-                    AppWindow { child, replies }
+                    AppWindow::attend(&mut ms.command_from(binary, &["app", &id, "--control"]))
                 }
             };
             launches.push(((first_frame(&mut app) - before) / 1000) as u64);
@@ -7341,10 +7346,8 @@ fn the_app_applies_settings_saved_while_it_opens() {
     // is long before it has a window, or watches them: saved anew at that
     // very moment, they apply all the same.
     write_settings(&ms, "nonsense\n");
-    let mut child = ms.command(&["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let replies = BufReader::new(child.stdout.take().unwrap());
-    let told = BufReader::new(child.stderr.take().unwrap());
-    let mut app = AppWindow { child, replies };
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).stderr(Stdio::piped()));
+    let told = BufReader::new(app.child.stderr.take().unwrap());
     let (lines, said) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in told.lines().map_while(Result::ok) {
@@ -12845,9 +12848,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     // The App in it, run in control mode, is the bundle's: what macOS
     // shows of an app, and what it lets one do, are its bundle's.
     let inner = bundle.join("Contents/MacOS/moonship");
-    let mut child = ms.command_from(&inner, &["app", "--control"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-    let mut app = AppWindow { child, replies };
+    let mut app = AppWindow::attend(&mut ms.command_from(&inner, &["app", "--control"]));
     assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
     assert!(app.ask("browser state").contains(r#""started":false"#));
     // Run anywhere else, it is no bundle's.
@@ -12902,9 +12903,7 @@ fn a_shell_the_app_opens_with_no_language_set_reads_and_writes_utf_8() {
     // which sets no language: a program in a Terminal it opens must still
     // read and write UTF-8, as Turkish letters need.
     let ms = Moonship::new();
-    let mut child = ms.command(&["app", "--control"]).env_remove("LANG").env_remove("LC_ALL").env_remove("LC_CTYPE").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-    let mut app = AppWindow { child, replies };
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env_remove("LANG").env_remove("LC_ALL").env_remove("LC_CTYPE"));
     // With no Terminal, it opens a shell.
     app.describe_until(|d| d.find("pane", "1").is_some());
     ms.ok(&["write", "1", "printf '%s %s\\n' \"$(locale charmap)\" \"$LANG\"\r"]);
@@ -14507,17 +14506,7 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
     std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     // The App as launchd starts it from the Finder: the bare PATH, zsh.
-    let mut child = ms
-        .command(&["app", "--control"])
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("SHELL", "/bin/zsh")
-        .env_remove("ZDOTDIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-    let mut app = AppWindow { child, replies };
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("SHELL", "/bin/zsh").env_remove("ZDOTDIR"));
     app.describe();
     // ⌘T: the shell finds what the user's startup files put on the PATH.
     assert_eq!(app.ask("new-terminal"), "ok");
@@ -14903,9 +14892,7 @@ impl AppWindow {
     fn open_app_from(ms: &Moonship, binary: &std::path::Path, env: &[(&str, String)]) -> AppWindow {
         let mut command = ms.command_from(binary, &["app", "--control"]);
         command.envs(env.iter().map(|(name, value)| (*name, value)));
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let replies = std::io::BufReader::new(child.stdout.take().unwrap());
-        AppWindow { child, replies }
+        AppWindow::attend(&mut command)
     }
 }
 

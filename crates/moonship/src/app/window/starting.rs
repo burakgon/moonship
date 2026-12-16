@@ -170,6 +170,13 @@ impl Viewer {
         }
     }
 
+    /// Tells the control channel what a Copy left on the pasteboard.
+    fn copy_told(&mut self, view: View, event: &Event) {
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+    }
+
     /// The card, or the folders over it, get every event that is for what
     /// is in front.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
@@ -212,7 +219,9 @@ impl Viewer {
             _ => return false,
         }
         if let Some(folders) = &mut self.starting.folders {
-            match folders.input(view, event, size, scale) {
+            let outcome = folders.input(view, event, size, scale);
+            self.copy_told(view, event);
+            match outcome {
                 folders::Outcome::Stay => {}
                 folders::Outcome::Close => {
                     self.starting.folders = None;
@@ -224,6 +233,8 @@ impl Viewer {
         }
         let Some(card) = &mut self.starting.card else { return true };
         let outcome = card.input(view, event, size, scale);
+        self.copy_told(view, event);
+        let Some(card) = &mut self.starting.card else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
         {

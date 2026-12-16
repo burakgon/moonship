@@ -360,7 +360,7 @@ mod desktop;
 
 struct App {
     child: std::process::Child,
-    output: std::io::BufReader<std::process::ChildStdout>,
+    answers: std::sync::mpsc::Receiver<String>,
 }
 impl App {
     fn start(client: &Client, args: &[&str]) -> Self {
@@ -372,22 +372,26 @@ impl App {
     }
 
     fn launch(command: &mut Command) -> Self {
-        use std::process::Stdio;
+        use std::{io::BufRead, process::Stdio};
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let output = std::io::BufReader::new(child.stdout.take().unwrap());
-        Self { child, output }
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let (tell, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
+        Self { child, answers }
     }
+    /// Gives the window a line, and returns its answer. One that gives none
+    /// fails the test instead of holding up all the others.
+    #[track_caller]
     fn ask(&mut self, command: &str) -> String {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
-        let mut s = String::new();
-        self.output.read_line(&mut s).unwrap();
-        assert!(s.starts_with("ok"), "{command}: {s}");
-        s
+        let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
+        assert!(answer.starts_with("ok"), "{command}: {answer}");
+        answer + "\n"
     }
 }
 impl Drop for App {
