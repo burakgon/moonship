@@ -491,6 +491,52 @@ fn a_chat_goes_on_as_its_terminal_and_back_from_the_tabs_menu() {
     assert!(app.ask("copy").contains("cost **nothing** now"));
 }
 
+/// Claude Code typed in a shell, as most people start it: only its own word
+/// names it. At work it is asked about first: a No leaves it alone, a Yes
+/// stops it as one Esc does.
+#[test]
+fn an_agent_typed_in_a_shell_goes_on_as_a_chat_and_at_work_only_with_a_yes() {
+    let host = Client::new();
+    install_in(&host, "claude", include_str!("../chat/claude.pl"));
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let out = host.command(&["open", "--", "sh"]).env("PATH", path).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let say = |words: &str, shown: &str| {
+        host.ok(&["write", &id, &format!("{words}\r")]);
+        until(|| host.ok(&["read", &id]).contains(shown));
+    };
+    say("claude", "Stand-in Claude Code in a terminal");
+    say("begun in a terminal", "answered");
+    let tells = |status: &str| {
+        say(&format!("status {status}"), "told");
+        until(|| host.ok(&["agents"]).contains(&format!("live\t{id}\tclaude-code\t{status}\t")));
+    };
+    tells("done");
+    let mut app = open(&host);
+    see(&mut app, &format!("\ntab {id} "));
+    // Offered once the window knows which agents can be a chat here.
+    until(|| app.menu_of(&format!("tab {id}"))[0] == "Continue as Chat");
+    tells("working");
+    app.menu_of(&format!("tab {id}"));
+    app.choose("Continue as Chat");
+    see(&mut app, "\nform question ");
+    let asked = app.scene();
+    assert!(asked.contains(" Claude Code is not done yet.\n") && asked.contains("form-says Busy This stops what it does now."), "{asked}");
+    app.click("form cancel");
+    assert!(!app.scene().contains("form question ") && !host.ok(&["read", &id]).contains("stopped"));
+    app.menu_of(&format!("tab {id}"));
+    app.choose("Continue as Chat");
+    app.click("form confirm");
+    let mut new = String::new();
+    until(|| {
+        let layout = host.ok(&["layout"]);
+        new = layout.lines().find_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).unwrap_or_default();
+        !new.is_empty() && !layout.contains(&format!("tab {id}\n"))
+    });
+    until(|| host.run(&["chat", "read", &new]).status.success());
+    assert!(host.ok(&["chat", "read", &new]).contains("Terminal answer to: begun in a terminal"));
+}
+
 /// A stand-in Claude Code where the computer finds it: it can be a chat
 /// there.
 fn with_claude(host: &Client) {

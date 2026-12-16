@@ -77,9 +77,11 @@ iletiyi sırada beklet veya asistanı durdur. Bağlantı yokken yazdığın
 telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü penceresi ve
 telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
-Yeni çalışma alanında asistanın yanındaki **Sohbet**’i seç veya sekmelerin
-**+** düğmesinden sohbet olarak aç. **…** aynı konuşmayı terminal olarak
-sürdürür, oradan geri de getirir.
+Yeni çalışma alanı Claude Code’u sohbet olarak başlatır. Terminalini
+istersen asistanın yanından **Terminal**’i seç, telefon bunu hatırlar.
+Sekmelerin **+** düğmesinden de sohbet olarak açabilirsin. Claude Code
+sekmesinin üstündeki düğme aynı konuşmayı diğer biçiminde sürdürür,
+kabukta elle açtığında da. Asistan çalışıyorsa önce sorar.
 
 ## Yeni iş başlat
 

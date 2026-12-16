@@ -386,7 +386,8 @@ internal class Computer(
         }
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
         // A Terminal the computer is closing (a chat taking its place) may still be sized once.
-        client.onSizeError = { id -> if (bridge === client && sessions[id]?.closing != true) notice = R.string.failure_invalid }
+        // The size of a Terminal that is gone is nobody's failure.
+        client.onSizeError = { id -> if (bridge === client && sessions[id]?.closing == false) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
         client.watchSidebar(onRetry = {
             if (bridge === client) {

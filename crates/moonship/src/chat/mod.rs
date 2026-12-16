@@ -352,9 +352,16 @@ fn program(start: Start) -> Result<(), String> {
             }
             (talk, Box::new(acp))
         }
-        Start::New(new) => {
+        Start::New(mut new) => {
             if new.agent != "claude" {
                 return Err(format!("a chat with {} is not here yet: claude is", new.agent));
+            }
+            // One that runs in a Terminal goes on as it was there.
+            if let (Some(session), Some(_)) = (&new.resume, new.after) {
+                let was = drive::claude::as_it_was(session);
+                for (kept, was) in [&mut new.model, &mut new.effort, &mut new.mode].into_iter().zip(was) {
+                    *kept = kept.take().or(was);
+                }
             }
             let chat = journal::new_id()?;
             let session = match &new.resume {
@@ -369,8 +376,10 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
-            if let Some(model) = &new.model {
-                head.set("model", model.as_str());
+            for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
+                if let Some(chosen) = chosen {
+                    head.set(id, chosen.as_str());
+                }
             }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());

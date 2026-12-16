@@ -69,6 +69,7 @@ internal class Attaching(val target: Target, val photo: Boolean)
 internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var rename by mutableStateOf<Target?>(null)
     var closing by mutableStateOf<CloseIntent?>(null)
+    var asChat by mutableStateOf<ChatIntent?>(null)
     var clear by mutableStateOf<Target?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
     var link by mutableStateOf<WebInvitation?>(null)

@@ -56,6 +56,11 @@
 "Running" = "Çalıştırıyor";
 "Searched" = "Aradı";
 "Searching" = "Arıyor";
+"Found" = "Buldu";
+"Finding" = "Buluyor";
+"Asked a sub-agent" = "Alt asistana sordu";
+"Asking a sub-agent" = "Alt asistana soruyor";
+"Asking a sub-agent: %@" = "Alt asistana soruyor: %@";
 "Searched the web" = "Web’de aradı";
 "Searching the web" = "Web’de arıyor";
 "Fetched" = "Getirdi";

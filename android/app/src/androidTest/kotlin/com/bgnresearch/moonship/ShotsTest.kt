@@ -413,9 +413,14 @@ internal class ShotsTest : ProjectClient() {
         press("new-agent")
         Thread.sleep(500)
         click("agent-claude")
+        waitFor("a chat by itself") { (fleet.panel as? StartForm)?.asChat == true }
         press("new-agent")
         Thread.sleep(600)
         capture("chat-start-menu-$theme")
+        click("agent-as-terminal")
+        waitFor("its Terminal when chosen") { (fleet.panel as? StartForm)?.asChat == false }
+        press("new-agent")
+        Thread.sleep(600)
         click("agent-as-chat")
         Thread.sleep(400)
         capture("chat-start-$theme")
@@ -430,6 +435,11 @@ internal class ShotsTest : ProjectClient() {
         val room = found!!
         val workspace = ui.runOnUiThread { host.projects.listing.workspace(room.terminal)!! }
         assertEquals(listOf(room.terminal), workspace.terminals)
+        // The first chat in a folder asks whether to trust it; its words wait meanwhile.
+        waitFor("the trust question", 30_000) { room.asking?.json?.optBoolean("trust") == true }
+        val trust = ui.runOnUiThread { room.asking!!.id }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-$trust").fetchSemanticsNodes().isNotEmpty() }
+        repeat(3) { if (ui.runOnUiThread { room.items.first { it.id == trust }.state } == "open") { click("allow-main-$trust"); Thread.sleep(900) } }
         waitFor("its answer", 30_000) { room.items.any { it.kind == "text" } && room.state?.working == false }
         Thread.sleep(1_000)
         capture("chat-started-$theme")
@@ -486,10 +496,23 @@ internal class ShotsTest : ProjectClient() {
             terminal != 0 && facts != null && "claude" in listOf(facts.app, facts.program.substringAfterLast('/'))
         }
         Thread.sleep(1_500)
+        // At work it is asked about first: a No leaves it alone.
+        ui.runOnUiThread { host.sessions[terminal]!!.write("status working\r".toByteArray()) }
+        waitFor("it works") { host.sessions[terminal]?.signal == Signal.Working }
         press("workspace-tools")
         Thread.sleep(600)
         capture("chat-continue-menu-$theme")
         click("as-chat")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("form-confirm").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(400)
+        capture("chat-continue-asked-$theme")
+        ui.onNodeWithTag("form-cancel").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("form-confirm").fetchSemanticsNodes().isEmpty() }
+        assertEquals(Signal.Working, host.sessions[terminal]?.signal)
+        press("workspace-tools")
+        Thread.sleep(600)
+        click("as-chat")
+        ui.onNodeWithTag("form-confirm").performClick()
         waitFor("a chat in its place", 30_000) {
             val selected = host.selected
             selected != null && selected != terminal && host.chat(selected) != null && host.sessions[terminal] == null
@@ -497,6 +520,7 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_000)
         capture("chat-continued-$theme")
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+        ui.onNodeWithText(context.getString(R.string.failure_invalid)).assertDoesNotExist()
     }
 
     /** An approval never hides what it asks for (CONTRACT §5): 40 lines with a tab and a right-to-left override, at the

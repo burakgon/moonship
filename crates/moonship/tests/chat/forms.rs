@@ -75,6 +75,51 @@ fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
 }
 
 #[test]
+fn a_conversation_keeps_its_model_effort_and_mode_in_its_other_form() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.ok(&["write", &id, "begun in a terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    let session = logged(&ms, "interactive ").lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned();
+    let transcript = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    // As Claude Code writes them: the last of each holds, and a sub-agent's
+    // are not the conversation's.
+    let tells = |lines: &str| {
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(&transcript).unwrap().write_all(lines.as_bytes()).unwrap();
+    };
+    tells(concat!(
+        r#"{"type":"permission-mode","permissionMode":"plan","sessionId":"s"}"#, "\n",
+        r#"{"type":"assistant","uuid":"k1","effort":"low","requestedModel":"claude-haiku-5-5","message":{"id":"m1","role":"assistant","content":[]}}"#, "\n",
+        r#"{"type":"permission-mode","permissionMode":"bypassPermissions","sessionId":"s"}"#, "\n",
+        r#"{"type":"assistant","uuid":"k2","isSidechain":true,"effort":"max","requestedModel":"claude-opus-5-5","message":{"id":"m2","role":"assistant","content":[]}}"#, "\n",
+    ));
+    let new = ms.ok(&["chat", "continue", &id]).trim().to_owned();
+    let (mut client, _) = Client::hello(&ms, &new, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "and on in the chat");
+    let turn = quiet(&mut client);
+    let chat = argvs(&ms).pop().unwrap();
+    assert!(chat.contains("--model claude-haiku-5-5 --effort low --permission-mode bypassPermissions "), "{chat}");
+    // Named as Claude lists it, with its own levels of effort.
+    assert!(turn.contains(r#""value":"haiku","shown":"Haiku 5.5""#) && turn.contains(r#""value":"low","shown":"Low""#), "{turn}");
+    client.ask(r#"{"do":"option","id":"mode","value":"acceptEdits"}"#);
+    ms.ok(&["chat", "form", &new, "terminal"]);
+    ms.wait_for_screen(&new, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let terminal = argvs(&ms).pop().unwrap();
+    assert!(terminal.contains("--model haiku --effort low --permission-mode acceptEdits"), "{terminal}");
+    // What was chosen there comes back.
+    tells(concat!(r#"{"type":"permission-mode","permissionMode":"plan","sessionId":"s"}"#, "\n"));
+    ms.ok(&["chat", "form", &new, "chat"]);
+    client.until(|l| l.contains(r#""form":null"#) || l.contains(r#""form":"chat""#));
+    send(&mut client, "back in the chat");
+    quiet(&mut client);
+    let back = argvs(&ms).pop().unwrap();
+    assert!(back.contains("-p ") && back.contains("--model haiku --effort low --permission-mode plan"), "{back}");
+}
+
+#[test]
 fn an_agent_at_work_or_asking_in_a_terminal_is_never_cut_off_to_go_on_as_a_chat() {
     let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());

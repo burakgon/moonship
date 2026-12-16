@@ -17,6 +17,8 @@ pub(super) enum Matter {
     /// The Terminals of a tab, with work in them, or with Helpers the user
     /// saw counted.
     Close { ids: Vec<u32>, helpers: Vec<u32> },
+    /// A conversation that is to go on in its other form, its agent at work.
+    Form { id: u32, chat: bool },
     /// A workspace: its folder, or its place in the list.
     Delete(upkeep::Deletion),
     /// A saved computer, by its name.
@@ -137,11 +139,17 @@ impl Viewer {
 
     /// A Terminal gone while it was asked about needs no asking.
     pub(super) fn check_closing(&mut self) {
-        if let Some(Asked { matter: Matter::Close { ids, .. }, .. }) = &mut self.confirmation {
-            ids.retain(|id| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id)));
-            if ids.is_empty() {
-                self.confirmation = None;
+        let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
+        let gone = match self.confirmation.as_mut().map(|asked| &mut asked.matter) {
+            Some(Matter::Close { ids, .. }) => {
+                ids.retain(there);
+                ids.is_empty()
             }
+            Some(Matter::Form { id, .. }) => !there(id),
+            _ => false,
+        };
+        if gone {
+            self.confirmation = None;
         }
     }
 
@@ -233,6 +241,7 @@ impl Viewer {
                     let _ = self.requests.send((request, None));
                 }
             }
+            Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
         }

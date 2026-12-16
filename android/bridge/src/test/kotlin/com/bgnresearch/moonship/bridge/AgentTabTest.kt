@@ -32,6 +32,14 @@ class AgentTabTest {
         }
     }
 
+    @Test fun anAgentIsKnownByWhatItTellsOfItself() {
+        // Typed in a shell, opened by name, and a chat, whose program is Moonship's.
+        for ((app, program) in listOf("claude-code" to "zsh", "" to "/opt/bin/claude", "claude" to "moonship"))
+            assertEquals(AgentProgram.Claude, AgentProgram.told(app, program))
+        assertEquals(AgentProgram.Antigravity, AgentProgram.told("antigravity", "moonship"))
+        assertNull(AgentProgram.told("", "zsh"))
+    }
+
     @Test fun rejectInvalidFolderProviderGrantsAndReceipt() {
         assertTrue(sample.copy(folder = "/" + "€".repeat(5461)).valid)
         for (tab in listOf(

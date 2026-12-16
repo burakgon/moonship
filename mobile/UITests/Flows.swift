@@ -3701,8 +3701,12 @@ final class Flows: XCTestCase {
         button("workspace-menu").tap()
         button("Continue as Chat").tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("You said: wait for it").waitForExistence(timeout: 20), app.debugDescription)
         capture("Back as a chat", fold: false)
+        // From its first words on.
+        let first = said("You said: Hello from the phone")
+        for _ in 0..<6 where !first.exists { element("chat-feed").swipeDown() }
+        XCTAssertTrue(first.exists, app.debugDescription)
     }
 
     /// An agent at work in a Terminal is never stopped to go on as a chat
@@ -3715,9 +3719,9 @@ final class Flows: XCTestCase {
         try startProjectFixture()
         button("workspace-new-tab").tap()
         capture("New tab with chats", fold: false)
-        app.buttons.matching(
-            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Claude Code", "Terminal")
-        ).firstMatch.tap()
+        // Typed in a shell, as most people start it: the tab's program is the
+        // shell, and only the agent's own word names it.
+        app.buttons["Terminal"].firstMatch.tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -3727,8 +3731,9 @@ final class Flows: XCTestCase {
                     XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
                 ], timeout: 20) == .completed
         }
-        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
         button("keyboard").tap()
+        app.typeText("\"$HOME/.local/bin/claude\"\n")
+        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
         app.typeText("begun in a terminal\n")
         XCTAssertTrue(shows("answered"), grid.debugDescription)
         app.typeText("status working\n")
@@ -3740,7 +3745,9 @@ final class Flows: XCTestCase {
         capture("Not done yet", fold: false)
         XCTAssertTrue(said("Claude Code is not done yet.").exists, app.debugDescription)
         let no = app.buttons["Cancel"].firstMatch
-        if no.exists && no.isHittable { no.tap() } else {
+        if no.exists && no.isHittable {
+            no.tap()
+        } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
         }
         XCTAssertTrue(yes.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -3748,7 +3755,8 @@ final class Flows: XCTestCase {
         button("change-form").tap()
         button("Stop and Continue as Chat").tap()
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(
+            said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
         capture("Goes on as a chat", fold: false)
         // The other flows find the strip of tabs as it was.
         button("workspace-menu").tap()
@@ -3856,6 +3864,118 @@ final class Flows: XCTestCase {
         allow.tap()
         if !allow.waitForNonExistence(timeout: 2) { allow.tap() }
         XCTAssertTrue(allow.waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// A long chat whose last turn streams (MS_TEST_CHAT_PLAY=1): a finger
+    /// flings toward its beginning, and near where older items load drags
+    /// without a glide; on the drag that crosses it the finger holds still
+    /// while the page goes in. The app's meter (-MoonshipTestMeasureFinger)
+    /// reads where each row in sight is on the screen around every page and
+    /// every frame the finger holds still.
+    func testOlderPagesGoInAboveWhatAFingerHolds() throws {
+        try olderPagesGoInAboveWhatAFingerHolds(large: false)
+    }
+
+    /// The same at the largest type.
+    func testOlderPagesGoInAboveWhatAFingerHoldsAtTheLargestType() throws {
+        try olderPagesGoInAboveWhatAFingerHolds(large: true)
+    }
+
+    /// Away from the end of the long chat, one press goes back to it, where
+    /// the words still stream; VoiceOver reads what is in sight from top to bottom.
+    func testALongChatGoesBackToItsEndAndIsReadInOrder() throws {
+        let feed = try openLongChat(arguments: [])
+        XCTAssertFalse(app.buttons["chat-to-end"].exists)
+        for _ in 0..<3 { feed.swipeDown(velocity: .fast) }
+        button("chat-to-end").tap()
+        XCTAssertTrue(app.buttons["chat-to-end"].waitForNonExistence(timeout: 5), app.debugDescription)
+        let streaming = said("Streaming")
+        XCTAssertTrue(streaming.waitForExistence(timeout: 5) && streaming.isHittable, app.debugDescription)
+        // None read after one it lies wholly above.
+        func flat(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] { [node] + node.children.flatMap(flat) }
+        let snapshot = try feed.snapshot()
+        let read = flat(snapshot).filter {
+            [.staticText, .button].contains($0.elementType) && !$0.frame.isEmpty && $0.frame.intersects(snapshot.frame)
+        }.map(\.frame)
+        XCTAssertGreaterThan(read.count, 3, feed.debugDescription)
+        for (a, b) in zip(read, read.dropFirst()) {
+            XCTAssertGreaterThan(b.maxY, a.minY, "\(a) is read before \(b)")
+        }
+        capture("Long chat", fold: false)
+    }
+
+    /// The app on the fixture's long chat, its feed in sight.
+    private func openLongChat(arguments: [String]) throws -> XCUIElement {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "1" else {
+            throw XCTSkip("Play the long chat in the fixture (MS_TEST_CHAT_PLAY=1).")
+        }
+        continueAfterFailure = false
+        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
+        app.launch()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        openShellWorkspace()
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Long chat'")
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        // The fourth tab may lie past the edge of a narrow screen, under "+":
+        // the strip is dragged by its third tab to where the first is.
+        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
+            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
+        }
+        tab.tap()
+        let feed = element("chat-feed")
+        XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Streaming").waitForExistence(timeout: 10), app.debugDescription)
+        return feed
+    }
+
+    private func olderPagesGoInAboveWhatAFingerHolds(large: Bool) throws {
+        var arguments = ["-MoonshipTestMeasureFinger"]
+        if large {
+            arguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            ]
+        }
+        let feed = try openLongChat(arguments: arguments)
+        let meter = element("chat-measure")
+        XCTAssertTrue(meter.waitForExistence(timeout: 5), app.debugDescription)
+        func measured() -> [String: Any] {
+            let value = meter.value as? String ?? ""
+            return (try? JSONSerialization.jsonObject(with: Data(value.utf8))) as? [String: Any] ?? [:]
+        }
+        // The meter begins four seconds after the list.
+        let begun = Date()
+        while measured()["frames"] == nil && Date().timeIntervalSince(begun) < 15 { sleep(1) }
+        XCTAssertNotNil(measured()["frames"], meter.debugDescription)
+        let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let to = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let screen = Double(feed.frame.height)
+        // What a drag moves, less what the finger moves before the list does.
+        let drag = screen * 0.4 - 20
+        var result = measured()
+        for _ in 0..<80 {
+            let distance = result["beforeLoading"] as? Double ?? 0
+            if distance > screen * 6 {
+                from.press(
+                    forDuration: 0.01, thenDragTo: to, withVelocity: XCUIGestureVelocity(6000), thenHoldForDuration: 0)
+            } else {
+                // A short hold leaves no glide; the drag that crosses holds still while the page goes in.
+                from.press(
+                    forDuration: 0.05, thenDragTo: to, withVelocity: .fast,
+                    thenHoldForDuration: distance < drag ? 2 : 0.1)
+            }
+            result = measured()
+            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= 3 { break }
+        }
+        print("Measured: \(result)")
+        XCTAssertGreaterThanOrEqual(result["pagesUnderAStillFinger"] as? Int ?? 0, 3, "\(result)")
+        XCTAssertEqual(result["pageMovesOverHalfAPoint"] as? Int, 0, "\(result)")
+        XCTAssertEqual(result["pagesWithoutARowInSight"] as? Int, 0, "\(result)")
+        XCTAssertGreaterThan(result["stillFrames"] as? Int ?? 0, 0, "\(result)")
+        XCTAssertEqual(result["stillOverHalfAPoint"] as? Int, 0, "\(result)")
+        XCTAssertEqual(result["rowsUnlikeMeasured"] as? Int, 0, "\(result)")
+        capture(large ? "Long chat held, largest type" : "Long chat held", fold: false)
     }
 
     /// Text in view whose words contain these.
