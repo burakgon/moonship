@@ -307,6 +307,12 @@ struct PanelContent: View {
         case .close(let h, let id): if let c = host(h) { Close(host: c, id: id) } else { unavailable }
         case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
+        case .project(let h, let id):
+            if let c = host(h), let t = c.terminals[id] {
+                ProjectPicker(host: c, terminal: t, standalone: true)
+            } else {
+                unavailable
+            }
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         case .droppedFile(let h, let id, let document):

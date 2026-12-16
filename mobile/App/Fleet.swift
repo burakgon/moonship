@@ -29,6 +29,8 @@ enum Panel: Identifiable {
     case connections
     case sessions(UUID, TerminalID?, Side?)
     case copyMode(UUID, TerminalID)
+    /// The workspace's project files, to open one in a tab.
+    case project(UUID, TerminalID)
     case keyBar
 
     enum Presentation { case sheet, fullScreen }
