@@ -95,7 +95,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
         }
         // Said now over an approval, it is "don't, do this instead"; put in the queue, it waits like any other.
         val card = asking
-        if (now && card != null && card.json.optString("of") == "allow" && files.isEmpty()) {
+        // The trust question (its own `"trust":true`) takes no words: they wait for their turn.
+        if (now && card != null && !card.json.optBoolean("trust") && card.json.optString("of") == "allow" && files.isEmpty()) {
             val no = card.json.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
                 ?.firstOrNull { it.optBoolean("no") }
             if (no != null) {

@@ -112,4 +112,6 @@
     <string name="chat_form_terminal">Terminalde</string>
     <string name="chat_hint_next">Sonraki adımı isteyin</string>
     <string name="chat_cut_whole">Yalnız ilk 4 MB gösteriliyor.</string>
+    <string name="chat_trusted">Güvenildi</string>
+    <string name="chat_not_trusted">Güvenilmedi:</string>
 </resources>

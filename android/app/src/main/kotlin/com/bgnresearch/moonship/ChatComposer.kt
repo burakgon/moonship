@@ -57,6 +57,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val chat = room.state
     val working = chat?.working == true
     val asking = chat?.asks?.isNotEmpty() == true
+    // The trust question (`"trust":true`) takes no words: what is written goes into the queue.
+    val beforehand = room.asking?.json?.optBoolean("trust") == true
     var field by remember(room) { mutableStateOf(TextFieldValue(room.draft, TextRange(room.draft.length))) }
     LaunchedEffect(room.draft) { if (room.draft != field.text) field = TextFieldValue(room.draft, TextRange(room.draft.length)) }
     var sheet by remember(room) { mutableStateOf(false) }
@@ -69,7 +71,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
     val hint = when {
         room.editing != null -> t(R.string.chat_editing)
-        asking -> t(R.string.chat_hint_instead)
+        asking && !beforehand -> t(R.string.chat_hint_instead)
+        beforehand -> t(R.string.chat_hint_next)
         working -> t(R.string.chat_hint_add)
         // Only an empty conversation asks what to do; after a turn, the next step.
         room.items.any { it.kind == "turn" } -> t(R.string.chat_hint_next)
@@ -156,7 +159,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                             Key.Enter, Key.NumPadEnter -> when {
                                 key.isShiftPressed -> false
                                 key.isCtrlPressed || key.isMetaPressed -> { send(false); true }
-                                else -> { send(asking || !working || steer); true }
+                                else -> { send(!beforehand && (asking || !working || steer)); true }
                             }
                             Key.DirectionUp -> if (field.text.isEmpty()) {
                                 room.items.lastOrNull { it.kind == "user" }?.text?.let { said ->
@@ -204,7 +207,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                     Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
                         .combinedClickable(enabled = stop || !empty, role = Role.Button,
                             onLongClick = { if (!empty && working && queue) sendMenu = true }) {
-                            if (stop) room.stop() else send(asking || !working || steer)
+                            if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
                         }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
                         contentAlignment = Alignment.Center) {
                         if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
@@ -233,11 +236,11 @@ private fun Options(room: ChatRoom, open: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically) {
         if (model != null) Row(Modifier.height(36.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(model.shown, color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(said(model.shown), color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Effort says nothing while it is the default.
-            if (effort != null && effort.shown.isNotEmpty()) Text(effort.shown, color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
+            if (effort != null && effort.shown.isNotEmpty()) Text(said(effort.shown), color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
         }
-        if (mode != null) Text(mode.shown, Modifier.padding(horizontal = 9.dp), color = ink.muted, fontSize = 14.5.sp,
+        if (mode != null) Text(said(mode.shown), Modifier.padding(horizontal = 9.dp), color = ink.muted, fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -248,7 +251,7 @@ private fun OptionsSheet(room: ChatRoom, close: () -> Unit) {
     Sheet(t(R.string.chat_options), close) {
         Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
             for (option in chat.options) {
-                Text(option.name, Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), color = ink.muted, fontSize = 13.sp,
+                Text(said(option.name), Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), color = ink.muted, fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold)
                 for (choice in option.choices) {
                     val chosen = choice.id == option.value
@@ -258,8 +261,8 @@ private fun OptionsSheet(room: ChatRoom, close: () -> Unit) {
                     }.padding(horizontal = 20.dp, vertical = 10.dp).testTag("option-${option.id}-${choice.id}"),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(choice.name, color = if (option.locked && !chosen) ink.quiet else ink.text, fontSize = 16.sp)
-                            choice.about?.let { Text(it, color = ink.muted, fontSize = 14.sp) }
+                            Text(said(choice.name), color = if (option.locked && !chosen) ink.quiet else ink.text, fontSize = 16.sp)
+                            choice.about?.let { Text(said(it), color = ink.muted, fontSize = 14.sp) }
                         }
                         if (chosen) Glyph(G.Check, tint = ink.text, size = 18.dp)
                     }
@@ -370,7 +373,7 @@ internal fun Waiting(room: ChatRoom, outgoing: Outgoing) {
         }
         when {
             refused != null -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(refused, Modifier.weight(1f, fill = false), color = ink.danger, fontSize = 14.sp)
+                Text(said(refused), Modifier.weight(1f, fill = false), color = ink.danger, fontSize = 14.sp)
                 Text(t(R.string.chat_try_again), Modifier.clickable(role = Role.Button) { room.retry(outgoing) }, color = ink.text,
                     fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(t(R.string.chat_let_go), Modifier.clickable(role = Role.Button) { room.forget(outgoing) }, color = ink.muted, fontSize = 14.sp)
