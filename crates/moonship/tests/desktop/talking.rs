@@ -382,6 +382,30 @@ fn a_card_that_comes_while_one_types_takes_no_key_for_a_moment() {
 }
 
 #[test]
+fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
+    let host = Client::new();
+    let commands = r#"{"after":0,"commands":[{"name":"/review","about":"Review"},{"name":"/compact","about":"Compact"},{"name":"/init","about":"Write"},{"name":"/bench","about":"Run"},{"name":"/plan","about":"Plan"}]}"#;
+    let id = play(&host, &format!("{commands}\n{}", approval(0)));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card choice-allow ");
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    let allow = rect_of(&app.scene(), "talk-card choice-allow ");
+    app.ask("commit /");
+    see(&mut app, "\ntalk-dock menu-4 ");
+    let scene = app.scene();
+    let rows: Vec<[i32; 4]> = (0..5).map(|n| rect_of(&scene, &format!("talk-dock menu-{n} "))).collect();
+    let (x, y) = (allow[0] + allow[2] / 2, allow[1] + allow[3] / 2);
+    let under = rows.iter().position(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
+    assert!(!scene.contains("\ntalk-card choice-allow "), "{scene}");
+    app.ask(&format!("click {x} {y}"));
+    let name = ["/review", "/compact", "/init", "/bench", "/plan"][under];
+    until(|| composer(&mut app).contains(name));
+    assert!(answer_of(&host, &id, "i3").is_none(), "allowed through the menu");
+    see(&mut app, "\ntalk-card choice-allow ");
+}
+
+#[test]
 fn words_written_while_an_approval_waits_go_with_its_no() {
     let host = Client::new();
     let id = play(&host, &approval(0));

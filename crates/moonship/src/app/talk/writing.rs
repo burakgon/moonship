@@ -179,7 +179,13 @@ impl Talk {
         self.dock = dock;
         self.dock_hits = hits;
         self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
-        let (cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        let (mut cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, self.dock.top) {
+            // What lies under the menu is not pressed through it.
+            let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
+            cards.retain(|(_, card)| apart(card));
+            self.dock_hits.extend(rows);
+        }
         self.card_hits = cards;
         caret
     }
