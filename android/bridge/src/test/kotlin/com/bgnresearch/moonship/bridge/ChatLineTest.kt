@@ -1,0 +1,267 @@
+package com.bgnresearch.moonship.bridge
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel as Inbox
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The chat's line against a real `moonship chat --play` in a Terminal of a
+ * real Keeper, over a real `bridge serve` (CONTRACT §2–3). Set
+ * MOONSHIP_TEST_BIN to the absolute path of a build of 0.18 to opt in. */
+class ChatLineTest {
+    @get:Rule val root = TemporaryFolder(File("/tmp").takeIf { System.getProperty("os.name") == "Mac OS X" })
+
+    private val plays = File("../../crates/moonship/tests/chat/play").canonicalFile
+
+    private class ProcessPipe(val process: Process) : BytePipe {
+        override fun read(target: ByteArray, offset: Int, count: Int) =
+            process.inputStream.read(target, offset, count).coerceAtLeast(0)
+        override fun write(bytes: ByteArray, offset: Int, count: Int) {
+            process.outputStream.write(bytes, offset, count)
+            process.outputStream.flush()
+        }
+        override fun close() {
+            process.outputStream.close()
+            process.destroy()
+        }
+    }
+
+    private inner class Host(val binary: String, val home: File, val dispatcher: CoroutineDispatcher) {
+        fun start(vararg arguments: String): Process = ProcessBuilder(binary, *arguments).apply {
+            directory(home)
+            redirectError(ProcessBuilder.Redirect.INHERIT)
+            environment().apply {
+                clear()
+                put("HOME", home.path)
+                put("MOONSHIP_RUNTIME_DIR", File(home, "r").path)
+                put("MOONSHIP_SETTINGS", File(home, "config/settings").path)
+                put("MOONSHIP_RESTORE", File(home, "state").path)
+                put("XDG_CONFIG_HOME", File(home, "config").path)
+                put("PATH", "${home.path}/bin:/usr/bin:/bin")
+                put("SHELL", "/bin/sh")
+                put("LANG", "C.UTF-8")
+                put("TERM", "xterm-256color")
+            }
+        }.start()
+
+        suspend fun connect(): Bridge = Bridge.prepare(ProcessPipe(start("bridge", "serve")), dispatcher = dispatcher).also {
+            it.onClosed = { e -> if (e.failure != Failure.Offline) System.err.println("Bridge ended: " + e.stackTraceToString().take(2000)) }
+        }
+
+        /** A Terminal playing [script], once the Sidebar names its chat. */
+        suspend fun play(bridge: Bridge, script: String): Pair<Int, String> {
+            val sidebar = Inbox<Reply>(Inbox.UNLIMITED)
+            val watch = bridge.subscribe(Request.sidebar()) { it.onSuccess(sidebar::trySend) }
+            val id = (bridge.request(Request.open(listOf(binary, "chat", "--play", File(plays, script).path), home.path)) as Reply.Opened).id
+            try {
+                while (true) {
+                    val chats = (sidebar.receive() as? Reply.Layout)?.sidebar?.chats ?: continue
+                    chats[id]?.let { return id to it }
+                }
+            } finally {
+                watch.close()
+            }
+        }
+
+        fun line(bridge: Bridge, id: Int, by: String = "Test phone", last: Int = 40) = ChatLine(id, "android test", by, last).also { line ->
+            line.connect { opening, receive, end -> bridge.chat(id, opening, receive, end) }
+        }
+    }
+
+    private fun isolated(block: suspend Host.() -> Unit) = runBlocking {
+        val binary = System.getenv("MOONSHIP_TEST_BIN").orEmpty()
+        assumeTrue(File(binary).isAbsolute && File(binary).canExecute())
+        val home = root.newFolder("chat").canonicalFile
+        val host = Host(binary, home, coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        try {
+            withTimeout(90_000) { host.block() }
+        } finally {
+            val shutdown = host.start("shutdown")
+            if (!shutdown.waitFor(5, TimeUnit.SECONDS)) shutdown.destroy()
+        }
+        Unit
+    }
+
+    private suspend fun until(line: ChatLine, what: String, millis: Long = 30_000, test: () -> Boolean) {
+        withTimeout(millis) {
+            while (!test()) {
+                assertNull("$what: ${line.problem}", line.problem?.takeIf { !line.connected })
+                delay(20)
+            }
+        }
+    }
+
+    @Test fun helloGrowthAnswersAndComingBackOverARealBridge() = isolated {
+        val first = connect()
+        first.start()
+        val (id, chat) = play(first, "orbit.jsonl")
+        assertTrue(chat.length == 32 && chat.all { it in "0123456789abcdef" })
+        val line = line(first, id)
+        var resets = 0
+        line.onChange = { if (it.reset) resets++ }
+        until(line, "the first part") { line.ready }
+        val hello = line.hello!!
+        assertEquals(chat, hello.chat)
+        assertEquals("claude", hello.agent)
+        assertEquals("Claude Code", hello.name)
+        assertEquals(1, resets)
+        // The finished turn of the drawings, whole and in its order.
+        until(line, "the first turn") { line.item("i11") != null }
+        val ids = line.items.map { it.id }
+        assertEquals(ids.indexOf("i1") + 1, ids.indexOf("i2"))
+        assertTrue(line.items.zipWithNext().all { (a, b) -> a.at <= b.at })
+        assertEquals("Opus 5.5", line.state!!.option("model")!!.shown)
+
+        // Text that streamed is what its last set says.
+        until(line, "streamed words") { line.item("i16")?.open == false }
+        assertEquals("📏 I’ll measure the frames a hidden pane draws, then compare both builds.", line.item("i16")!!.text)
+
+        // The play holds at the approval until it is answered.
+        until(line, "the approval") { line.state?.asks == listOf("i22") }
+        assertEquals("cargo bench idle_frames -- --save-baseline hidden", line.item("i22")!!.json.getString("code"))
+        val n = line.n
+
+        // A lost connection: the next Bridge brings only what changed since.
+        first.close()
+        until(line, "the end of the first connection") { !line.connected }
+        val second = connect()
+        second.start()
+        line.connect { opening, receive, end -> second.chat(id, opening, receive, end) }
+        until(line, "coming back") { line.ready }
+        assertEquals("the same epoch drops nothing", 1, resets)
+        assertTrue(line.n >= n)
+        assertNotNull(line.item("i1"))
+
+        // The first answer counts; the second is told whose it was.
+        val other = line(second, id, by = "MacBook")
+        until(other, "a second client") { other.ready }
+        line.answer("i22", "allow")
+        val refused = runCatching { other.answer("i22", "deny") }.exceptionOrNull()
+        assertTrue("$refused", refused is ChatRefusal && "Test phone" in refused.message!!)
+        until(line, "the card answered") { line.item("i22")?.state == "answered" }
+        assertEquals("Test phone", line.item("i22")!!.json.getJSONObject("answer").getString("by"))
+
+        // The question: answers by question, then the turn ends in the limit.
+        until(line, "the question") { line.state?.asks == listOf("i24") }
+        line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs", "min")))
+        until(line, "the limit") { line.state?.limitName == "5-hour limit" }
+        assertEquals("warn", line.item("i26")!!.json.getString("tone"))
+        assertEquals("failed", line.items.last { it.kind == "turn" }.json.optString("end"))
+        other.close()
+        second.close()
+    }
+
+    @Test fun aKeyGoesOnceThroughALostConnectionAndARefusalIsWords() = isolated {
+        val scope = kotlinx.coroutines.CoroutineScope(dispatcher)
+        val bridge = connect()
+        bridge.start()
+        val (id, _) = play(bridge, "orbit.jsonl")
+        val line = line(bridge, id)
+        until(line, "ready") { line.ready }
+        // Said, the connection lost before its answer: the same key goes again and counts once.
+        // Said at once, the stream closed behind it: whether it arrived is not known.
+        val sending = scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            line.send("Then write it into the changelog too", now = false, key = "train-1")
+        }
+        line.close()
+        assertEquals(1, line.pending.size)
+        val again = connect()
+        again.start()
+        line.connect { opening, receive, end -> again.chat(id, opening, receive, end) }
+        sending.await()
+        until(line, "the message") { line.items.any { it.kind == "user" && it.text == "Then write it into the changelog too" } }
+        assertEquals(1, line.items.count { it.kind == "user" && it.text == "Then write it into the changelog too" })
+        assertTrue(line.pending.isEmpty())
+        // The same key once more does nothing twice.
+        line.send("Then write it into the changelog too", now = false, key = "train-1")
+        delay(300)
+        assertEquals(1, line.items.count { it.kind == "user" && it.text == "Then write it into the changelog too" })
+
+        // A Terminal without a chat says so in words.
+        val plain = (again.request(Request.open(listOf("cat"), home.path)) as Reply.Opened).id
+        val none = line(again, plain)
+        withTimeout(10_000) { while (none.connected) delay(20) }
+        assertTrue("${none.refused}", none.refused?.contains("holds no chat") == true)
+        again.close()
+    }
+
+    @Test fun threeThousandItemsComeInPagesInTheirOrder() = isolated {
+        val bridge = connect()
+        bridge.start()
+        val (id, _) = play(bridge, "long.jsonl")
+        // Once the play has told its last item, a fresh client gets the last 40.
+        val first = line(bridge, id)
+        until(first, "the whole play") { first.item("i3000") != null }
+        first.close()
+        val line = line(bridge, id, last = 40)
+        until(line, "ready") { line.ready }
+        assertEquals(40, line.items.size)
+        val newest = line.items.last().id
+        var pages = 0
+        while (line.older(200)) pages++
+        assertTrue("$pages pages", pages >= 10)
+        assertTrue("${line.items.size} items", line.items.size >= 3000)
+        assertEquals(newest, line.items.last().id)
+        assertTrue(line.items.zipWithNext().all { (a, b) -> a.at <= b.at })
+        assertEquals(line.items.size, line.items.map { it.id }.toSet().size)
+        // A step's output cut on the wire comes whole when asked.
+        line.items.firstOrNull { it.json.optInt("cut") > 0 }?.let { cut ->
+            val whole = line.whole(cut.id)
+            assertTrue(whole.out.length > cut.out.length)
+        }
+        bridge.close()
+    }
+}
+
+/** Lines the play says, parsed as the client does: unit-level checks of growth. */
+class ChatGrowthTest {
+    private class Loop : ChatPipe {
+        val said = mutableListOf<JSONObject>()
+        override fun write(bytes: ByteArray): Boolean {
+            bytes.decodeToString().lines().filter(String::isNotBlank).mapTo(said, ::JSONObject)
+            return true
+        }
+        override fun close() {}
+    }
+
+    @Test fun growthThatDoesNotFitAsksForTheItemWholeAndAnotherEpochDropsAll() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/f"}""",
+            """{"n":3,"set":[{"id":"i1","kind":"text","at":1.0,"text":"Héllo 👋","open":true}]}""",
+            """{"ready":true,"n":3}""")
+        // "Héllo 👋" is 8 UTF-16 units: the emoji counts two.
+        say("""{"n":4,"grow":{"id":"i1","from":8,"text":" there"}}""")
+        assertEquals("Héllo 👋 there", line.item("i1")!!.text)
+        // A piece that doesn't follow on asks for the item whole, once.
+        say("""{"n":5,"grow":{"id":"i1","from":99,"text":"lost"}}""", """{"n":6,"grow":{"id":"i1","from":120,"text":"lost"}}""")
+        assertEquals("Héllo 👋 there", line.item("i1")!!.text)
+        val asked = loop.said.filter { it.optString("do") == "item" }
+        assertEquals(1, asked.size)
+        say("""{"re":"${asked.single().getString("key")}","ok":true,"item":{"id":"i1","kind":"text","at":1.0,"text":"Whole now"}}""")
+        assertEquals("Whole now", line.item("i1")!!.text)
+        assertEquals(6, line.n)
+        // A hello in another epoch: nothing held counts.
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        val hello = loop.said.last { it.has("hello") }
+        assertEquals("e1", hello.getJSONObject("since").getString("epoch"))
+        assertEquals(6, hello.getJSONObject("since").getLong("n"))
+        say("""{"hello":1,"chat":"c","epoch":"e2"}""", """{"ready":true,"n":1}""")
+        assertNull(line.item("i1"))
+        assertEquals(1, line.n)
+    }
+}

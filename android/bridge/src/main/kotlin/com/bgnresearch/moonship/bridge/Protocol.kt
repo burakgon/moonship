@@ -119,6 +119,8 @@ data class Sidebar(
     val focus: Int? = null,
     val inboxRevision: Long = 0,
     val projectsRevision: Long = 0,
+    /** Terminal id to chat id, for each Terminal whose program is `moonship chat` (0.18 on). */
+    val chats: Map<Int, String> = emptyMap(),
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -261,6 +263,8 @@ class Request private constructor(
         fun pin(id: Int, on: Boolean) = command(16, id) { flag(on) }
         fun focus(id: Int) = command(18, id)
         fun sidebar() = command(19)
+        /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59). */
+        internal fun chat(terminal: Int) = command(59, terminal)
         fun divide(id: Int, side: Side, at: Int) = command(20, id, side.ordinal, at)
         fun focused(id: Int, on: Boolean) = command(21, id) { flag(on) }
         fun foreground(id: Int) = command(22, id)
