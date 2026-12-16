@@ -69,6 +69,14 @@ def orbit():
     out = [line(agent="claude", name="Claude Code")]
     say = lambda after, **v: out.append(line(after=after, **v))
     say(0, state={"options": OPTIONS, "can": CAN, "context": {"used": 84000, "of": 1000000}, "form": "chat"})
+    # What "/" offers, as Claude Code names its commands.
+    say(0, commands=[
+        {"name": "/review", "about": "Review a pull request", "hint": "[pr]"},
+        {"name": "/compact", "about": "Clear the conversation but keep a summary of it in context", "hint": "<optional instructions>"},
+        {"name": "/init", "about": "Write a CLAUDE.md file with what the codebase holds", "hint": ""},
+        {"name": "/security-review", "about": "Review the changes on this branch for security", "hint": ""},
+        {"name": "/bench", "about": "Run the frame benchmarks and compare them with main (project)", "hint": "[name]"},
+    ])
     say(0, set=[
         {"id": "i1", "kind": "user", "text": "Skip the frames nothing changed in", "files": [], "state": "sent"},
         {"id": "i2", "kind": "turn", "began": -420000, "ms": 72000, "end": "done", "files": 4, "add": 42, "del": 7},

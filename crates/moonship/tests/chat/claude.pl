@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);

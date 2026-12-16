@@ -70,7 +70,8 @@ impl Show {
         self.prompt();
     }
 
-    /// Tells the Terminal's Status, when it changed.
+    /// Tells the Terminal's Status, when it changed: a chat that waits
+    /// names what it is asked.
     pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>) {
         if self.paused {
             return;
@@ -78,7 +79,7 @@ impl Show {
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
-                ("blocked", kind, ask.and_then(|a| a.str("title")).unwrap_or("Needs your answer").to_owned())
+                ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
             }
             "working" | "starting" | "compacting" | "stopping" => {
                 ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Working").to_owned())
@@ -313,4 +314,51 @@ pub fn render(item: &J) -> Option<String> {
         "text" | "thought" | "step" => return None,
         _ => dim(&format!("  {}", clean(item.str("title")?))),
     })
+}
+
+/// What a card asks, in one short line for the list, ⌘J, alerts and
+/// phones: "Run cargo bench idle_frames?", "Edit src/render.rs?", "Fetch
+/// example.com?", or the question itself; never only that something is.
+pub fn asked(ask: &J) -> String {
+    let first = |text: &str| -> String {
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        if line.chars().count() > 120 { format!("{}…", line.chars().take(119).collect::<String>()) } else { line.to_owned() }
+    };
+    let title = ask.str("title").unwrap_or("Needs your answer");
+    if ask.str("of") == Some("choose") {
+        return first(title);
+    }
+    let code = ask.str("code").map(first).filter(|c| !c.is_empty());
+    let what = ask.str("what").map(first).filter(|w| !w.is_empty());
+    let host = |url: &str| -> String {
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        rest.split(['/', '?', '#']).next().unwrap_or(rest).to_owned()
+    };
+    match (title, code, what) {
+        ("Run this command?", Some(code), _) => format!("Run {code}?"),
+        ("Make this edit?" | "Make these edits?" | "Edit this notebook?", _, Some(what)) => format!("Edit {what}?"),
+        ("Write this file?", _, Some(what)) => format!("Write {what}?"),
+        ("Fetch this page?", _, Some(what)) => format!("Fetch {}?", host(&what)),
+        ("Search the web?", _, Some(what)) => format!("Search the web for {what}?"),
+        _ => first(title),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_chat_names_what_it_is_asked() {
+        let card = |text: &str| asked(&J::parse(text).unwrap());
+        assert_eq!(card(r#"{"of":"allow","title":"Run this command?","code":"cargo bench idle_frames\nmore"}"#), "Run cargo bench idle_frames?");
+        assert_eq!(card(r#"{"of":"allow","title":"Make this edit?","what":"src/render.rs"}"#), "Edit src/render.rs?");
+        assert_eq!(card(r#"{"of":"allow","title":"Write this file?","what":"notes.md"}"#), "Write notes.md?");
+        assert_eq!(card(r#"{"of":"allow","title":"Fetch this page?","what":"https://example.com/a?b"}"#), "Fetch example.com?");
+        assert_eq!(card(r#"{"of":"choose","title":"Which color?\nRed or blue"}"#), "Which color?");
+        assert_eq!(card(r#"{"of":"allow","title":"Allow mcp__db__query?","code":"{}"}"#), "Allow mcp__db__query?");
+        assert_eq!(card(r#"{"of":"allow","title":"Start on this plan?"}"#), "Start on this plan?");
+        let long = card(&format!(r#"{{"of":"allow","title":"Run this command?","code":"{}"}}"#, "x".repeat(300)));
+        assert_eq!(long.chars().count(), 125);
+    }
 }

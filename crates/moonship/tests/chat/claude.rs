@@ -79,9 +79,16 @@ fn the_idle_of_the_turn_before_does_not_end_the_next_one() {
 
 #[test]
 fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_conversation_only() {
-    let (ms, _, mut client) = claude_chat();
+    let (ms, id, mut client) = claude_chat();
     send(&mut client, "approve the bench");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    // The list, ⌘J and phones are told what is asked.
+    let waits = format!("{id}\tblocked\tpermission\tclaude\tRun cargo bench idle_frames?");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ms.ok(&["status"]).contains(&waits) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
     assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
@@ -228,6 +235,7 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     send(&mut client, "signin");
     let signin = quiet(&mut client);
     assert!(signin.contains("Claude Code is not signed in on this computer.") && signin.contains(r#""signin":true"#), "{signin}");
+    assert!(signin.contains("Invalid API key · Please run /login."), "{signin}");
     client.ask(r#"{"do":"go"}"#);
     assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
     let compacted = quiet(&mut client);
