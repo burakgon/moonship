@@ -23,6 +23,8 @@ mod opening;
 mod reading;
 #[path = "return_to_work.rs"]
 mod return_to_work;
+#[path = "search.rs"]
+mod search;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "upkeep.rs"]
@@ -195,64 +197,5 @@ fn relaunch_after_explicitly_closing_all_work_does_not_invent_a_home_project() {
     app.click("board open");
     until(|| app.scene().contains("pane 2 "));
     assert_eq!(host.ok(&["projects", "list"]).matches("\"project\":").count(), 1);
-}
-
-#[test]
-fn quick_open_finds_a_closed_project_on_the_right_computer_without_running_it_as_you_type() {
-    let pair = Pair::new();
-    for host in [&pair.here, &pair.there] {
-        terminal_in(host, "Atlas", "Notes");
-        let folder = host.0.join("Orbit");
-        std::fs::create_dir_all(&folder).unwrap();
-        host.ok(&["projects", "add", folder.to_str().unwrap()]);
-    }
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    until(|| app.scene().contains("machine-workspace studio.Orbit "));
-    app.ask("go-to-terminal");
-    app.ask("commit studio orbit");
-    let choices = app.scene();
-    assert_eq!(
-        choices.lines().filter(|s| s.starts_with("choice ")).count(),
-        1,
-        "{choices}"
-    );
-    assert!(choices.contains("choice studio.workspace-"), "{choices}");
-    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 2 "));
-    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
-    assert_terminal_folder(&pair.there, "2", "Orbit");
-}
-
-#[test]
-fn a_closed_search_result_becomes_unavailable_if_the_workspace_is_forgotten() {
-    let host = Client::new();
-    terminal_in(&host, "Atlas", "Notes");
-    let path = host.0.join("Orbit");
-    std::fs::create_dir_all(&path).unwrap();
-    host.ok(&["projects", "add", path.to_str().unwrap()]);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    until(|| app.scene().contains("project-row Orbit "));
-    app.ask("go-to-terminal");
-    app.ask("commit orbit");
-    let choices = app.scene();
-    let id = choices
-        .split_once("choice workspace-")
-        .unwrap_or_else(|| panic!("{choices}"))
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap();
-    host.ok(&["projects", "forget", id]);
-    until(|| {
-        app.scene()
-            .lines()
-            .any(|l| l.starts_with("choice workspace-") && l.contains("unavailable"))
-    });
-    send_key(&mut app, 0x24, 0);
-    assert!(app.scene().contains("choice workspace-"));
-    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
