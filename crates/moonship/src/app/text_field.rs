@@ -9,7 +9,21 @@ pub(super) struct TextField {
     pub(super) composing: String,
     pub(super) composing_cursor: usize,
     pub(super) dragging: bool,
+    scrolled: Scrolled,
 }
+
+/// Where a field began to show its text when it was last looked at. It says
+/// nothing of the text: two fields that differ in it alone are equal.
+#[derive(Clone, Debug, Default)]
+struct Scrolled(std::cell::Cell<usize>);
+
+impl PartialEq for Scrolled {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Scrolled {}
 
 impl TextField {
     pub(super) fn new(value: String, select_all: bool) -> Self {
@@ -21,6 +35,7 @@ impl TextField {
             composing: String::new(),
             composing_cursor: 0,
             dragging: false,
+            scrolled: Scrolled::default(),
         }
     }
 
@@ -373,7 +388,7 @@ impl TextField {
                 chrome.secondary,
             );
         }
-        let start = first_visible(&v, cursor, field, scale);
+        let start = f.start_in(field, &v, cursor, scale);
         let caret = |i: usize| Rect {
             x: field.x + measure(&v[start..i.max(start)], scale).min(field.width),
             y: field.y + px(7.),
@@ -406,23 +421,35 @@ impl TextField {
     }
 }
 
-fn first_visible(v: &str, cursor: usize, field: Rect, scale: f64) -> usize {
-    let px = |n: f64| (n * scale).round() as i32;
-    let mut start = 0;
-    let room = (field.width - px(7.)).max(1);
-    if measure(&v[..cursor], scale) > room {
-        let mut at = Vec::new();
-        let mut end = cursor;
-        for g in vt::graphemes(&v[..cursor]) {
-            at.push(cursor - end);
-            end -= g.len();
-        }
-        at.push(cursor);
-        let n = at.partition_point(|&i| measure(&v[i..cursor], scale) > room);
-        start = at.get(n).copied().unwrap_or(cursor);
+/// Where a text too long for its field is shown from: from where it `was`,
+/// as long as the cursor is in sight then and no room is left after the
+/// text. A cursor that leaves at the left is shown in the middle. `wide`
+/// tells how wide the text from one place on to another is.
+fn shown_from(text: &str, cursor: usize, was: usize, room: i32, mut wide: impl FnMut(usize, usize) -> i32) -> usize {
+    if wide(0, text.len()) <= room {
+        return 0;
     }
+    let edges = edges(text);
+    let mut back_from = |to: usize, room: i32| {
+        if wide(0, to) <= room {
+            return 0;
+        }
+        let at = edges[1..].partition_point(|&at| at < to && wide(at, to) > room);
+        edges.get(at + 1).copied().unwrap_or(to).min(to)
+    };
+    let last = back_from(text.len(), room);
+    let was = edges[edges.partition_point(|&at| at <= was) - 1].min(last);
+    let start = if cursor < was { back_from(cursor, room / 2) } else { back_from(cursor, room).max(was) };
+    start.min(last)
+}
 
-    start
+/// Where the characters of a text begin, and its end.
+fn edges(text: &str) -> Vec<usize> {
+    let mut edges = vec![0];
+    for cluster in vt::graphemes(text) {
+        edges.push(edges.last().unwrap() + cluster.len());
+    }
+    edges
 }
 
 impl TextField {
@@ -480,19 +507,26 @@ impl TextField {
         }
         false
     }
+    /// Where it shows `text` from in a field painted in `r`.
+    fn start_in(&self, r: Rect, text: &str, cursor: usize, scale: f64) -> usize {
+        let room = (r.width - (7. * scale).round() as i32).max(1);
+        let start = shown_from(text, cursor, self.scrolled.0.get(), room, |from, to| measure(&text[from..to], scale));
+        self.scrolled.0.set(start);
+        start
+    }
+
     pub(super) fn locate(&mut self, x: f64, r: Rect, scale: f64, extend: bool, clicks: usize) {
         let offset = x - r.x as f64;
-        let start = first_visible(&self.value, self.cursor, r, scale);
-        let mut points = vec![start];
-        for g in vt::graphemes(&self.value[start..]) {
-            points.push(points.last().unwrap() + g.len());
-        }
+        let start = self.start_in(r, &self.value, self.cursor, scale);
+        let points: Vec<usize> = edges(&self.value[start..]).iter().map(|at| start + at).collect();
         let pos = |i: usize| measure(&self.value[start..i], scale) as f64;
         let right = points
             .partition_point(|&i| pos(i) < offset)
             .min(points.len() - 1);
         let left = right.saturating_sub(1);
-        let i = if pos(points[right]) - offset < offset - pos(points[left]) {
+        let i = if offset < 0. && extend {
+            prev_cluster(&self.value, start)
+        } else if pos(points[right]) - offset < offset - pos(points[left]) {
             points[right]
         } else {
             points[left]
@@ -554,20 +588,40 @@ impl TextField {
         let mut text = self.value.clone();
         text.insert_str(self.cursor, composing);
         let cursor = self.cursor + composing.chars().take(before).map(char::len_utf8).sum::<usize>();
-        let start = first_shown(glyphs, place, &text, cursor);
-        let to = |end: usize| part(&text, start, end.max(start));
+        let (start, end) = self.span(glyphs, place, &text, cursor);
+        let cut = if end < text.len() { "\u{2026}" } else { "" };
+        let shown = part(&text, start, end) + cut;
         let (pad, half) = ((SELECTION_PAD * glyphs.scale).round() as i32, (0.5 * glyphs.scale).round() as i32);
-        let mut x = |end: usize| glyphs.measured(&to(end), place.style).min(place.room);
+        let whole = glyphs.measured(&shown, place.style).min(place.room);
+        let mut x = |at: usize| glyphs.measured(&part(&text, start, at.clamp(start, end)), place.style).min(place.room);
         let selected = self.selection().filter(|_| composing.is_empty());
         Shown {
             // Between two letters, not on the one after it.
             caret: x(cursor) - if (1..text.len()).contains(&cursor) { half } else { 0 },
+            // What is cut off at an end stands behind its ellipsis.
             selected: selected.map(|(a, b)| {
-                let from = if a <= start { 0 } else { x(a) };
-                (from - if a == 0 { pad } else { 0 }, x(b) + if b == text.len() { pad } else { 0 })
+                let (from, to) = (if a <= start { 0 } else { x(a) }, if b > end { whole } else { x(b) });
+                (from - if a == 0 { pad } else { 0 }, to + if b == text.len() { pad } else { 0 })
             }),
-            text: to(text.len()),
+            text: shown,
         }
+    }
+
+    /// The part of `text` it shows at `place`, with room for an ellipsis
+    /// where it is cut.
+    fn span(&self, glyphs: &mut Glyphs, place: Place, text: &str, cursor: usize) -> (usize, usize) {
+        let ellipsis = glyphs.measured("\u{2026}", place.style);
+        let mut wide = |from: usize, to: usize| {
+            glyphs.measured(&part(text, from, to), place.style) + if to < text.len() { ellipsis } else { 0 }
+        };
+        let start = shown_from(text, cursor, self.scrolled.0.get(), place.room, &mut wide);
+        self.scrolled.0.set(start);
+        if wide(start, text.len()) <= place.room {
+            return (start, text.len());
+        }
+        let edges = edges(text);
+        let after = edges.partition_point(|&at| at <= start || wide(start, at) <= place.room);
+        (start, edges[after - 1])
     }
 
     /// Takes the mouse at `place` in a `field` of the window. Whether the
@@ -586,17 +640,16 @@ impl TextField {
             }
             _ => return false,
         };
-        let start = first_shown(glyphs, place, &self.value, self.cursor);
-        let mut edges = vec![start];
-        for cluster in vt::graphemes(&self.value[start..]) {
-            edges.push(edges.last().unwrap() + cluster.len());
-        }
+        let (start, _) = self.span(glyphs, place, &self.value, self.cursor);
+        let edges: Vec<usize> = edges(&self.value[start..]).iter().map(|at| start + at).collect();
         let mut x = |edge: usize| f64::from(glyphs.measured(&part(&self.value, start, edge), place.style));
         let at = mouse.x - f64::from(place.x);
         let right = edges.partition_point(|&edge| x(edge) < at).min(edges.len() - 1);
         let left = right.saturating_sub(1);
         let nearest = if x(edges[right]) - at < at - x(edges[left]) { right } else { left };
         match mouse.clicks {
+            // On into what is cut off there.
+            _ if mouse.kind == MouseKind::Dragged && at < 0. => self.set_cursor(prev_cluster(&self.value, start), true),
             _ if mouse.kind == MouseKind::Dragged => self.set_cursor(edges[nearest], true),
             3.. => self.select_all(),
             2 => self.select_word_at(edges[nearest]),
@@ -625,26 +678,6 @@ impl TextField {
 fn part(text: &str, start: usize, end: usize) -> String {
     let before = if start > 0 { "\u{2026}" } else { "" };
     format!("{before}{}", &text[start..end])
-}
-
-/// Where a field begins to show `text`: at its start, or as far on as keeps
-/// the cursor in the room, before the ellipsis that cuts what follows.
-fn first_shown(glyphs: &mut Glyphs, place: Place, text: &str, cursor: usize) -> usize {
-    let Place { room, style, .. } = place;
-    let ellipsis = glyphs.measured("\u{2026}", style);
-    let mut fits = |start: usize| {
-        glyphs.measured(&part(text, start, text.len()), style) <= room
-            || glyphs.measured(&part(text, start, cursor), style) <= room - ellipsis
-    };
-    if fits(0) {
-        return 0;
-    }
-    let mut starts = vec![0];
-    for cluster in vt::graphemes(&text[..cursor]) {
-        starts.push(starts.last().unwrap() + cluster.len());
-    }
-    let at = starts[1..].partition_point(|&start| !fits(start));
-    starts.get(at + 1).copied().unwrap_or(cursor)
 }
 
 #[cfg(test)]
@@ -676,17 +709,36 @@ mod tests {
             let end = field.shown(&mut glyphs, place(room), ("", 0));
             assert_eq!((end.text, end.caret), glyphs.tail(LONG, Style::Heading, room as usize));
         }
-        // Wherever the cursor goes, what is before it shows, and it is never
-        // under the ellipsis that cuts what follows.
+        // Wherever the cursor goes it is in sight, between what is around
+        // it, and what shows fits with the ellipses that cut it.
         let room = whole / 4;
-        let mut at = 0;
-        for cluster in vt::graphemes(LONG) {
-            at += cluster.len();
-            field.set_cursor(at, false);
-            let shown = field.shown(&mut glyphs, place(room), ("", 0));
-            let cut = glyphs.measured(&shown.text, Style::Heading) > room;
-            assert!(shown.caret > 0 && shown.caret <= room - if cut { ellipsis } else { 0 }, "{at}: {shown:?}");
-            assert!(shown.text.contains(cluster), "{at}: {shown:?}");
+        for forth in [false, true] {
+            let mut stops = edges(LONG);
+            if !forth {
+                stops.reverse();
+            }
+            let mut before: Option<Shown> = None;
+            for at in stops {
+                field.set_cursor(at, false);
+                let shown = field.shown(&mut glyphs, place(room), ("", 0));
+                assert!(glyphs.measured(&shown.text, Style::Heading) <= room, "{at}: {shown:?}");
+                let (first, last) = (shown.text.strip_prefix('…'), shown.text.strip_suffix('…'));
+                assert!(at > 0 || first.is_none(), "{shown:?}");
+                assert!(at < LONG.len() || last.is_none(), "{shown:?}");
+                let text = shown.text.trim_matches('…');
+                let start = LONG.find(text).unwrap();
+                assert!((start..=start + text.len()).contains(&at), "{at}: {shown:?}");
+                let head = if first.is_some() { "…" } else { "" }.to_string() + &LONG[start..at];
+                let inside = i32::from(at > 0 && at < LONG.len());
+                assert_eq!(shown.caret, glyphs.measured(&head, Style::Heading) - inside, "{at}: {shown:?}");
+                // The text stays where it is while the cursor goes through
+                // it, and moves on once the cursor is at its edge.
+                if let Some(before) = before.filter(|before| before.text != shown.text) {
+                    let edge = if forth { before.caret > room - 3 * ellipsis } else { before.caret <= ellipsis };
+                    assert!(edge, "{at}: {before:?} {shown:?}");
+                }
+                before = Some(shown);
+            }
         }
         // What is selected reaches from edge to edge of what shows.
         field.set_cursor(0, false);
@@ -696,7 +748,8 @@ mod tests {
         field.set_cursor(LONG.len(), false);
         field.set_cursor(0, true);
         let shown = field.shown(&mut glyphs, place(room), ("", 0));
-        assert_eq!((shown.text.as_str(), shown.selected), (LONG, Some((-4, room + 4))));
+        assert!(shown.text.starts_with("/opt/") && shown.text.ends_with('…'), "{shown:?}");
+        assert_eq!(shown.selected, Some((-4, glyphs.measured(&shown.text, Style::Heading) + 4)));
         // Inside the text it ends where the next letter begins.
         field.set_cursor("/opt".len(), false);
         field.set_cursor("/opt/home".len(), true);
