@@ -964,10 +964,18 @@ impl App {
         let items = scene.lines().filter_map(|line| line.trim_start_matches("ok ").strip_prefix("context "));
         items.map(|item| item.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
     }
-    /// The menu a right click on something shows.
+    /// The menu a right click on something shows: once more if it moved away
+    /// under the pointer.
     fn menu_of(&mut self, what: &str) -> Vec<String> {
-        self.right_click(what);
-        self.menu()
+        for _ in 0..20 {
+            self.right_click(what);
+            let menu = self.menu();
+            if !menu.is_empty() {
+                return menu;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        Vec::new()
     }
     fn choose(&mut self, item: &str) {
         self.ask(&format!("context-choose {item}"));

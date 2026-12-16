@@ -7191,13 +7191,14 @@ fn the_app_opens_as_its_settings_say() {
     let (rows, cols) = {
         let mut app = AppWindow::open_app(&ms);
         app.describe_until(|d| d.find("pane", &shell).is_some());
-        // As in the next window, where letters so large leave no room for
-        // the panel.
+        // The whole width, without the panel.
         assert_eq!(app.ask("command 79"), "ok");
         fitted_until(&|(rows, cols)| rows > 10 && cols > 90)
     };
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
     let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &shell).is_some());
+    assert_eq!(app.ask("command 79"), "ok");
     // Twice the size: half the columns and rows, give or take a cell.
     let (big_rows, big_cols) = fitted_until(&|(r, c)| {
         (r as isize * 2 - rows as isize).abs() <= 2
@@ -7224,7 +7225,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
-    // Larger letters would put the panel away.
+    // The whole width, without the panel.
     app.describe_until(|d| d.find("pane", &shell).is_some());
     assert_eq!(app.ask("command 79"), "ok");
     let [x, y, w, h] = app.describe_until(|d| d.find("panel", "right").is_none()).find("pane", &shell).unwrap();
@@ -12057,7 +12058,8 @@ fn a_shell_the_app_opens_with_no_language_set_reads_and_writes_utf_8() {
     // With no Terminal, it opens a shell.
     app.describe_until(|d| d.find("pane", "1").is_some());
     ms.ok(&["write", "1", "printf '%s %s\\n' \"$(locale charmap)\" \"$LANG\"\r"]);
-    ms.wait_for_screen("1", |rows| rows.iter().any(|row| row.starts_with("UTF-8 ") && row.ends_with(".UTF-8")));
+    // The prompt can come after what was typed before it.
+    ms.wait_for_screen("1", |rows| rows.iter().any(|row| row.trim_start_matches("$ ").starts_with("UTF-8 ") && row.ends_with(".UTF-8")));
 }
 
 #[test]

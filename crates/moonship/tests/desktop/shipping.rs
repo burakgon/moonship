@@ -415,8 +415,8 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.click("ship message");
     ship.app.ask("select-all");
     assert_eq!(ship.app.ask("copy").trim_end(), "ok Half a thought, finished");
-    // Characters a Turkish keyboard has behind Option.
-    ship.app.ask("key down 1a 80000 7b 37 2f");
+    // Characters a Turkish keyboard has behind Option, or AltGr.
+    ship.app.ask(if cfg!(target_os = "macos") { "key down 1a 80000 7b 37 2f" } else { "commit {" });
     assert_eq!(ship.message(), "{");
     assert!(!ship.host.ok(&["read", "1"]).contains("thought"));
 }
