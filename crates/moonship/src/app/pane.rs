@@ -110,6 +110,10 @@ impl Live {
     pub fn accepting(&self) -> Option<Subscription> {
         self.subscription().filter(|_| self.owed == 0)
     }
+    /// Whether its program is over: then it waits for nothing.
+    pub fn over(&self) -> bool {
+        self.ended
+    }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
         self.first + self.screen.history_total()
