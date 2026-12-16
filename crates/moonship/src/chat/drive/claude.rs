@@ -439,6 +439,7 @@ impl Claude {
         self.booted = None;
         let answer = response.get("response").cloned().unwrap_or_default();
         self.models = answer.arr("models").to_vec();
+        self.name_model();
         self.commands = answer.arr("commands").to_vec();
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = mode.to_owned();
@@ -460,6 +461,18 @@ impl Claude {
             return name.to_owned();
         }
         model_name(id)
+    }
+
+    /// A model that came by its whole name goes by the one Claude lists it
+    /// under; none is named where that is the default.
+    fn name_model(&mut self) {
+        let Some(model) = self.model.as_deref() else { return };
+        if self.models.iter().any(|m| m.str("value") == Some(model)) {
+            return;
+        }
+        if let Some(listed) = self.models.iter().find(|m| m.str("resolvedModel") == Some(model)).and_then(|m| m.str("value")) {
+            self.model = (listed != "default").then(|| listed.to_owned());
+        }
     }
 
     /// The model, its effort and the mode, as Claude lists them.
@@ -1637,14 +1650,24 @@ impl Driver for Claude {
         } else {
             command.args(["--session-id", &self.session]);
         }
-        if let Some(model) = &self.model {
-            command.args(["--model", model]);
+        let mode = if self.current_mode.is_empty() { self.mode.as_ref() } else { Some(&self.current_mode) };
+        for (flag, chosen) in [("--model", self.model.as_ref()), ("--effort", self.effort.as_ref()), ("--permission-mode", mode)] {
+            if let Some(chosen) = chosen {
+                command.args([flag, chosen]);
+            }
         }
         command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
         Ok(command)
     }
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
+        // What was chosen in the Terminal holds in the chat, too.
+        let [model, effort, mode] = as_it_was(&self.session);
+        if let Some(mode) = &mode {
+            self.current_mode = mode.clone();
+        }
+        (self.model, self.effort, self.mode) = (model.or(self.model.take()), effort.or(self.effort.take()), mode.or(self.mode.take()));
+        self.name_model();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
         Box::new(move || said_since(&session, after.as_deref(), &folder))
     }
@@ -1947,6 +1970,33 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
         }
     }
     Some((items, finished.then_some("done")))
+}
+
+/// The model, the effort and the permission mode of the last turn of
+/// `session`, as its transcript tells them: what a conversation that changes
+/// its form keeps.
+pub fn as_it_was(session: &str) -> [Option<String>; 3] {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 8 << 20;
+    let [mut model, mut effort, mut mode] = [None, None, None];
+    let Some(mut file) = transcript(session).and_then(|p| std::fs::File::open(p).ok()) else { return [model, effort, mode] };
+    let mut bytes = Vec::new();
+    let end = file.metadata().map_or(0, |m| m.len());
+    if file.seek(SeekFrom::Start(end.saturating_sub(TAIL))).and_then(|_| file.take(TAIL).read_to_end(&mut bytes)).is_err() {
+        return [model, effort, mode];
+    }
+    for entry in String::from_utf8_lossy(&bytes).lines().rev().filter_map(J::parse_agent).filter(|e| !e.flag("isSidechain")) {
+        let told = |key: &str| entry.str(key).filter(|v| !v.is_empty()).map(str::to_owned);
+        mode = mode.or_else(|| told("permissionMode"));
+        if entry.str("type") == Some("assistant") {
+            effort = effort.or_else(|| told("effort"));
+            model = model.or_else(|| told("requestedModel"));
+        }
+        if model.is_some() && effort.is_some() && mode.is_some() {
+            break;
+        }
+    }
+    [model, effort, mode]
 }
 
 /// What was said in `session` after the turn of the message with uuid
