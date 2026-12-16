@@ -108,6 +108,30 @@ fn a_tab_is_renamed_where_it_stands_by_a_double_click() {
 }
 
 #[test]
+fn a_name_being_written_is_kept_by_a_key_that_leads_elsewhere() {
+    let host = Client::new();
+    github_fixture(&host);
+    terminal_in(&host, "Atlas", "Server");
+    let mut app = start(&host, "local.Orbit");
+    let called = |app: &mut App, name: &str| until(|| app.scene().lines().any(|line| line.starts_with("tab 1 ") && line.ends_with(&format!(" {name}"))));
+    // To another row, to Search, to Settings, and with the key that closes.
+    for (key, name) in [(28, "Logs"), (25, "Server logs"), (1, "Build"), (7, "Tests")] {
+        app.click("workspace local.Orbit");
+        see(&mut app, "\ntab 1 ");
+        app.right_click("tab 1");
+        app.choose("Rename…");
+        see(&mut app, "\nrename card ");
+        app.ask(&format!("commit {name}"));
+        app.ask(&format!("command {key}"));
+        assert!(!app.scene().contains("\nrename card "), "command {key}: {}", app.scene());
+        app.ask(ESCAPE);
+        app.click("workspace local.Orbit");
+        called(&mut app, name);
+    }
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
+}
+
+#[test]
 fn deleting_says_what_is_lost_and_return_alone_does_not_lose_it() {
     let host = Client::new();
     let folder = searched(&host);
