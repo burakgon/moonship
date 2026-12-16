@@ -1080,6 +1080,44 @@ private func credentials() throws -> (Endpoint, Credential) {
         #expect(try await client.request(.close(reopened, [])) == .done)
     }
 
+    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
+    func aFolderThatSeveralWorkspacesUseIsListedOnceWithEveryTerminalAndBot() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let path = try #require(env["MS_TEST_DIR"]) + "/Shared"
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        let catalog = try await client.addProject(path)
+        let folder = try #require(catalog.workspaces.first { $0.folder == path })
+        let first = try await client.openProject(folder.id)
+        let projects = Shell.quote(try #require(env["MS_TEST_BIN"])) + " projects "
+        _ = try await link.session.run(projects + "share \(folder.id.value) 'Reading list'")
+        try await link.wait { link.facts.values.filter { $0.folder == path }.count == 2 }
+        let second = try #require(link.facts.values.first { $0.folder == path && $0.id != first }).id
+        // Only the computer knows the other workspace's id.
+        let list = try await link.session.run(projects + "list")
+        let saved = try #require(try JSONSerialization.jsonObject(with: list) as? [String: Any])
+        let shared = try #require((saved["workspaces"] as? [[String: Any]])?.first { $0["name"] as? String == "Reading list" })
+        let id = try #require(shared["id"] as? String)
+        _ = try await link.session.run(projects + "bot-add \(id) Reader local 'Read the next chapter'")
+
+        let listed = try await client.projects()
+        let rows = listed.workspaces.filter { $0.folder == path }
+        #expect(rows.map(\.id) == [folder.id] && rows.map(\.name) == [folder.name])
+        #expect(rows.first.map { Set($0.terminals) } == [first, second])
+        #expect(listed.bots.first { $0.name == "Reader" }?.workspace == folder.id)
+        let moved = try await client.moveProject(folder.id, to: .review)
+        #expect(moved.workspaces.filter { $0.folder == path }.map(\.stage) == [.review])
+        for terminal in [first, second] {
+            #expect(try await client.request(.close(terminal, [])) == .done)
+        }
+        try await link.wait { link.sidebar?.ordered.contains(second) == false }
+        let again = try await client.openProject(folder.id)
+        try await link.wait { link.facts[again]?.folder == path }
+        #expect(try await client.projects().workspaces.first { $0.id == folder.id }?.terminals == [again])
+        #expect(try await client.request(.close(again, [])) == .done)
+    }
+
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
     func aBoardMoveReachesAnotherViewerWithoutAnOpenTerminal() async throws {
         let link = try await Link.connect()

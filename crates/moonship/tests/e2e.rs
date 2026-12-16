@@ -18,6 +18,31 @@ struct Moonship {
     agents: bool,
 }
 
+/// Writes a program. On Linux only a short-lived child opens the file for
+/// writing: a test that forks meanwhile cannot inherit the descriptor and
+/// make exec fail with ETXTBSY.
+fn write_program(path: &std::path::Path, contents: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    if cfg!(target_os = "linux") {
+        let mut child = Command::new("/bin/sh").args(["-c", "exec cat > \"$0\""]).arg(path).stdin(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(contents).unwrap();
+        assert!(child.wait().unwrap().success());
+    } else {
+        std::fs::write(path, contents).unwrap();
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Copies the binary cargo built, the same way.
+fn copy_build(to: &std::path::Path) {
+    let binary = env!("CARGO_BIN_EXE_moonship");
+    if cfg!(target_os = "linux") {
+        assert!(Command::new("/bin/cp").arg(binary).arg(to).status().unwrap().success());
+    } else {
+        std::fs::copy(binary, to).unwrap();
+    }
+}
+
 impl Moonship {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -25,16 +50,7 @@ impl Moonship {
         // Short on purpose: a Unix socket path must fit in 104 bytes on macOS.
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let binary = env!("CARGO_BIN_EXE_moonship");
-        let installed = dir.join("moonship");
-        if cfg!(target_os = "linux") {
-            // Only this short-lived child opens the new executable for
-            // writing. A concurrent test forking during the copy cannot
-            // inherit the descriptor and make exec fail with ETXTBSY.
-            assert!(Command::new("/bin/cp").arg(binary).arg(installed).status().unwrap().success());
-        } else {
-            std::fs::copy(binary, installed).unwrap();
-        }
+        copy_build(&dir.join("moonship"));
         Self { dir, agents: false }
     }
 
@@ -43,14 +59,12 @@ impl Moonship {
     /// login shell that read the system's would put the system's folders
     /// first, where the real agents may be.
     fn with_agents() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let mut ms = Self::new();
         ms.agents = true;
         for (path, script) in STAND_INS {
             let path = ms.dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, script.as_bytes());
         }
         ms
     }
@@ -162,10 +176,8 @@ impl Moonship {
 
     /// Installs any executable as the next version, the same way.
     fn install(&self, contents: &[u8]) {
-        use std::os::unix::fs::PermissionsExt;
         let new = self.dir.join("moonship.new");
-        std::fs::write(&new, contents).unwrap();
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&new, contents);
         std::fs::rename(&new, self.dir.join("moonship")).unwrap();
     }
 
@@ -675,7 +687,7 @@ fn hand_off_two_writers(ms: &Moonship) {
 
     // A barrier in the new version's check removes the race between
     // the Handoff and the two writers. The normal check still runs.
-    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), ms.dir.join("moonship.real")).unwrap();
+    copy_build(&ms.dir.join("moonship.real"));
     ms.install(br#"#!/bin/sh
 if [ "$1 $2" = "keeper --check-handoff" ]; then
     cd "$(dirname "$0")" || exit 1
@@ -960,7 +972,7 @@ fn a_program_that_exits_while_the_keeper_hands_off_still_reports_its_exit_code()
     // The next version, as seen through a wrapper: while the Keeper waits
     // for it to check the state, the program is told to exit, and does.
     let real = ms.dir.join("moonship.real");
-    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &real).unwrap();
+    copy_build(&real);
     let wrapper = format!(
         "#!/bin/sh\nif [ \"$1 $2\" = 'keeper --check-handoff' ]; then touch '{}'; sleep 0.3; fi\nexec '{}' \"$@\"\n",
         flag.display(),
@@ -1043,7 +1055,21 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     ms.ok(&["handoff"]);
     let pid = |process: &str| std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap();
     let (keeper, core) = (pid("keeper"), pid("core"));
-    let open = || (open_descriptors(keeper.trim()), open_descriptors(core.trim()));
+    // A client that has just left may still be counted for a moment, longer
+    // on a busy machine: what is open once it stops changing.
+    let open = || {
+        let count = || (open_descriptors(keeper.trim()), open_descriptors(core.trim()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (mut last, mut since) = (count(), Instant::now());
+        while since.elapsed() < Duration::from_millis(250) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            let now = count();
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+        }
+        last
+    };
     let after_one = open();
 
     // Every later update starts from processes that were handed off before.
@@ -1055,11 +1081,6 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     assert_eq!((pid("keeper"), pid("core")), (keeper.clone(), core.clone()), "the same processes");
     assert_eq!(executable_inode(keeper.trim()), installed, "the Keeper runs the installed binary");
     assert_eq!(executable_inode(core.trim()), installed, "the Core runs the installed binary");
-    // A client that has just left may still be counted for a moment.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while open() != after_one && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
     assert_eq!(open(), after_one, "open descriptors of (Keeper, Core) after one Handoff and after three");
     ms.ok(&["write", &id, "still\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["still", "still"]));
@@ -4541,15 +4562,16 @@ fn the_layout_outlives_a_core_that_could_not_follow_its_keeper() {
     // The next version's Core cannot start from the state it is handed:
     // its Keeper, which handed off first, starts one afresh.
     let real = ms.dir.join("moonship.real");
-    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &real).unwrap();
+    copy_build(&real);
     let wrapper =
         format!("#!/bin/sh\nif [ \"$1\" = core ] && [ -n \"$MOONSHIP_HANDOFF\" ]; then exit 1; fi\nexec '{}' \"$@\"\n", real.display());
     ms.install(wrapper.as_bytes());
     let before = ms.core_pid();
-    assert!(!ms.run(&["handoff"]).status.success());
+    let handoff = ms.run(&["handoff"]);
+    assert!(!handoff.status.success());
     let deadline = Instant::now() + Duration::from_secs(5);
     while ms.core_pid() == before {
-        assert!(Instant::now() < deadline, "no new Core");
+        assert!(Instant::now() < deadline, "no new Core: {}", String::from_utf8_lossy(&handoff.stderr));
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(ms.ok(&["layout"]), layout);
