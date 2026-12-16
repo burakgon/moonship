@@ -3603,9 +3603,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
         button("Claude Code").tap()
+        // A chat, until the person chooses the Terminal.
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
-        form.buttons["Chat"].tap()
+        XCTAssertTrue(form.buttons["Chat"].isSelected, form.debugDescription)
         field.tap()
         field.typeText("Hello from the phone")
         capture("New chat", fold: false)
@@ -3678,9 +3679,9 @@ final class Flows: XCTestCase {
             ).waitForExistence(timeout: 20), app.debugDescription)
 
         // On as the agent's own program in a Terminal, and back.
-        let options = button("workspace-menu")
-        options.tap()
-        button("Continue as Terminal").tap()
+        let other = button("change-form")
+        XCTAssertEqual(other.label, "Continue as Terminal")
+        other.tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -3690,11 +3691,64 @@ final class Flows: XCTestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: terminal, object: grid)], timeout: 20)
                 == .completed, grid.debugDescription)
         capture("As a Terminal", fold: false)
-        options.tap()
+        // The menu has it in words, too.
+        button("workspace-menu").tap()
         button("Continue as Chat").tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 20), app.debugDescription)
         capture("Back as a chat", fold: false)
+    }
+
+    /// An agent at work in a Terminal is never stopped to go on as a chat
+    /// without a yes; with it, Esc stops it, and the conversation goes on
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testAnAgentAtWorkIsStoppedForAChatOnlyWithAYes() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        button("workspace-new-tab").tap()
+        capture("New tab with chats", fold: false)
+        app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Claude Code", "Terminal")
+        ).firstMatch.tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        func shows(_ words: String) -> Bool {
+            XCTWaiter().wait(
+                for: [
+                    XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
+                ], timeout: 20) == .completed
+        }
+        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
+        button("keyboard").tap()
+        app.typeText("begun in a terminal\n")
+        XCTAssertTrue(shows("answered"), grid.debugDescription)
+        app.typeText("status working\n")
+        XCTAssertTrue(shows("told"), grid.debugDescription)
+        let other = button("change-form")
+        XCTAssertEqual(other.label, "Continue as Chat")
+        other.tap()
+        let yes = button("Stop and Continue as Chat")
+        capture("Not done yet", fold: false)
+        XCTAssertTrue(said("Claude Code is not done yet.").exists, app.debugDescription)
+        let no = app.buttons["Cancel"].firstMatch
+        if no.exists && no.isHittable { no.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(yes.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(grid.exists && button("change-form").label == "Continue as Chat", app.debugDescription)
+        button("change-form").tap()
+        button("Stop and Continue as Chat").tap()
+        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
+        capture("Goes on as a chat", fold: false)
+        // The other flows find the strip of tabs as it was.
+        button("workspace-menu").tap()
+        button("Close tab").tap()
+        button("confirm-close").tap()
+        XCTAssertTrue(element("chat-field").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// "What you write without a connection waits on the phone and is sent

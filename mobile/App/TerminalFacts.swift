@@ -112,27 +112,121 @@ struct TerminalMenu: View {
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
-        if let terminal = host.terminals[id] {
-            // A chat goes on as its agent's own program, and back; a Terminal of
-            // Claude Code, where this computer can talk with it, goes on as a chat.
-            if let form = terminal.chatForm {
-                if form == "chat" {
-                    Button("Continue as Terminal", systemImage: "apple.terminal") {
-                        terminal.chatFeed().continueAs("terminal")
-                    }
-                } else {
-                    Button("Continue as Chat", systemImage: "bubble.left.and.text.bubble.right") {
-                        terminal.chatFeed().continueAs("chat")
-                    }
-                }
-            } else if terminal.facts.program == "claude" && host.canChat("claude") {
-                Button("Continue as Chat", systemImage: "bubble.left.and.text.bubble.right") {
-                    fleet.continueAsChat(host, id)
-                }
-            }
+        if let form = host.otherForm(of: id) {
+            Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, id) }
         }
         Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
         Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
+    }
+}
+
+/// The two forms of one conversation with an agent: a chat, or the agent's
+/// own program in the Terminal.
+enum ConversationForm: String {
+    case chat, terminal
+
+    var title: LocalizedStringKey { self == .chat ? "Continue as Chat" : "Continue as Terminal" }
+    var symbol: String { self == .chat ? "bubble.left.and.text.bubble.right" : "apple.terminal" }
+}
+
+extension Computer {
+    /// The form the conversation in a tab can go on in: a chat as its agent's
+    /// own program, and back; a Terminal of Claude Code as a chat, where this
+    /// computer can talk with it.
+    func otherForm(of id: TerminalID) -> ConversationForm? {
+        guard let terminal = terminals[id], terminal.facts.exitStatus == nil else { return nil }
+        if let form = terminal.chatForm { return form == "chat" ? .terminal : .chat }
+        return terminal.facts.program == "claude" && canChat("claude") ? .chat : nil
+    }
+
+    /// Whether the agent in a tab works or waits for an answer: a change of
+    /// form stops what it does.
+    func atWork(_ id: TerminalID) -> Bool {
+        guard let facts = facts[id], facts.exitStatus == nil else { return false }
+        return facts.attentionStatus == "working" || facts.attentionStatus == "blocked"
+    }
+}
+
+/// A change of form that waits for a yes: the agent is at work.
+struct FormQuestion {
+    let computer: UUID
+    let terminal: TerminalID
+    let form: ConversationForm
+}
+
+extension Fleet {
+    /// The conversation in a tab goes on in its other form. An agent at work
+    /// is never stopped for it without a yes.
+    func changeForm(_ host: Computer, _ id: TerminalID) {
+        guard host.canInteract, let form = host.otherForm(of: id) else { return }
+        if host.atWork(id) {
+            formQuestion = FormQuestion(computer: host.id, terminal: id, form: form)
+        } else {
+            go(on: host, id, as: form)
+        }
+    }
+
+    func answer(_ question: FormQuestion) {
+        formQuestion = nil
+        guard let host = computers.first(where: { $0.id == question.computer }), host.canInteract,
+            host.otherForm(of: question.terminal) == question.form
+        else { return }
+        go(on: host, question.terminal, as: question.form)
+    }
+
+    private func go(on host: Computer, _ id: TerminalID, as form: ConversationForm) {
+        guard let terminal = host.terminals[id], let bridge = host.bridge else { return }
+        // A chat stops its own turn first.
+        if terminal.chatForm == "chat" {
+            terminal.chatFeed().continueAs("terminal")
+            return
+        }
+        Task {
+            do {
+                // Esc, as a person stops it there, and its word that it stopped.
+                for _ in 0..<2 where host.atWork(id) {
+                    try bridge.write(to: id, Data([0x1b]))
+                    for _ in 0..<20 where host.atWork(id) { try await Task.sleep(for: .milliseconds(100)) }
+                }
+                if terminal.chatForm != nil {
+                    terminal.chatFeed().continueAs("chat")
+                    return
+                }
+                // The new tab takes the old one's place and comes to the front.
+                guard case .opened(let chat) = try await bridge.request(.asChat(id)) else { return }
+                select(host, chat)
+            } catch {
+                notice = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// In the bar over an agent's tab: the conversation's other form, a press away.
+struct FormButton: View {
+    let host: Computer
+    let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        if let form = host.otherForm(of: terminal.id) {
+            let question = fleet.formQuestion.flatMap { $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil }
+            Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, terminal.id) }
+                .tint(.primary).disabled(!host.canInteract)
+                .accessibilityIdentifier("change-form")
+                .confirmationDialog(
+                    "\(AgentName.title(terminal.facts.program)) is not done yet.",
+                    isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
+                    titleVisibility: .visible, presenting: question
+                ) { question in
+                    Button(question.form == .chat ? "Stop and Continue as Chat" : "Stop and Continue as Terminal") {
+                        fleet.answer(question)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("This stops what it does now. The conversation goes on from there.")
+                }
+        }
     }
 }
 

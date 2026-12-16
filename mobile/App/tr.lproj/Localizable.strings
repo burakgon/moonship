@@ -1025,7 +1025,10 @@
 "you, on the iPad" = "sen, iPad’de";
 "The rest didn't come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar bas.";
 "Only the first 4 MB are shown." = "Yalnızca ilk 4 MB gösteriliyor.";
-"%@ as a Chat" = "Sohbet olarak %@";
+"%@ is not done yet." = "%@ henüz bitirmedi.";
+"Stop and Continue as Chat" = "Durdur ve Sohbet Olarak Sürdür";
+"Stop and Continue as Terminal" = "Durdur ve Terminalde Sürdür";
+"This stops what it does now. The conversation goes on from there." = "Şu an yaptığı iş durur. Konuşma kaldığı yerden sürer.";
 "Chat" = "Sohbet";
 "Continue as Chat" = "Sohbet Olarak Sürdür";
 "Continue as Terminal" = "Terminalde Sürdür";

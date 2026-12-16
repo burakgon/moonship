@@ -93,6 +93,7 @@ struct MainArea: View {
                     }
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { FormButton(host: host, terminal: terminal) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Workspace", systemImage: "ellipsis") { TerminalMenu(host: host, id: terminal.id) }
                         .tint(.primary).accessibilityIdentifier("workspace-menu")

@@ -54,7 +54,7 @@ In a terminal you have the agent’s own program, as always. As a chat you read 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
-  <img src="docs/images/chat-light.png" alt="A chat with Claude Code. A finished answer with the four files it changed, a second question, two steps, and a card that asks whether a command may run, with Allow, Always allow cargo bench and Don’t Allow.">
+  <img src="docs/images/chat-light.png" alt="A chat with Claude Code. A finished answer, a second question, two steps, and a card that asks whether a command may run, with Allow, Always allow cargo bench and Don’t Allow.">
 </picture>
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
