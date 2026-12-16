@@ -19,7 +19,7 @@ impl Permit {
         let jobs = ACTIVE.fetch_add(1, Ordering::Relaxed);
         let permit = Self;
         if jobs >= 4 {
-            return Err("GitHub is busy on this computer. Wait and refresh.".into());
+            return Err("Wait for the other GitHub requests on this computer to finish, then refresh.".into());
         }
         Ok(permit)
     }
@@ -69,7 +69,7 @@ pub(super) struct Github {
 
 impl Github {
     pub(super) fn connect(repo: String) -> Result<Self, String> {
-        let program = crate::agents::program_path("gh").ok_or(INSTALL)?;
+        let program = crate::agents::github_program().ok_or(INSTALL)?;
         let gh = Self { program, repo };
         gh.run_with_input(&["auth", "status", "--hostname", "github.com", "--active"], None, SIGN_IN)?;
         Ok(gh)
@@ -117,6 +117,7 @@ impl Github {
                 command.env_remove(key);
             }
         }
+        crate::agents::publishing_env(&mut command, true);
         let bytes = crate::review::capture(&mut command, input, Duration::from_secs(8), 1 << 20, false, failure)
             .map_err(|_| failure)?;
         String::from_utf8(bytes).map_err(|_| failure.into())

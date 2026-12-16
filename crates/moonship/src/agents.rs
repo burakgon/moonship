@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 mod environment;
 mod paths;
 pub use environment::{command, resolve};
+pub(crate) use environment::{github_program, publishing_env};
 pub use paths::Paths;
 
 /// A coding agent Moonship knows.

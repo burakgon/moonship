@@ -437,3 +437,28 @@ fn merge_evidence_never_promotes_an_old_confirmation_or_covers_a_new_commit() {
     assert_eq!(field(&kept, "branch"), "ms/find");
     assert!(t.host.0.join("Orbit/.git/refs/heads/ms/find").exists());
 }
+
+#[test]
+fn only_refresh_uses_the_host_login_to_find_gh_and_its_account() {
+    let t = Topic::new();
+    let here = Host::new();
+    t.reply("");
+    std::fs::remove_file(t.host.0.join("bin/gh")).unwrap();
+    t.host.install("tools/gh", &include_str!("ship-gh").replace("set -eu", r#"set -eu
+[ "$GH_TOKEN" = test-token ] && [ -z "${OTHER_LOGIN_VALUE-}" ] || exit 1"#));
+    t.host.install("zsh", r#"#!/bin/sh
+touch "$HOME/login"
+export GH_TOKEN=test-token GH_REPO=ignored GIT_DIR=invalid OTHER_LOGIN_VALUE=private
+export PATH="$HOME/tools:/usr/bin:/bin"
+exec /bin/sh -c "$4"
+"#);
+    let shell = t.host.0.join("zsh");
+    here.bridge_with_shell(&t.host, shell.to_str().unwrap(), "/usr/bin:/bin");
+    let args = ["--on", "studio", "projects", "ship", &t.id, "--refresh"];
+    let local = here.ok(&args[..5]);
+    assert_eq!(field(&local, "next"), "push");
+    assert!(!t.host.0.join("login").exists());
+    let result = here.ok(&args);
+    assert_eq!(field(&result, "next"), "open", "{result}");
+    assert!(!result.contains("test-token"));
+}

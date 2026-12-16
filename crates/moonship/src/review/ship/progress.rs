@@ -35,7 +35,7 @@ fn base(root: &str, repo: &Checkout) -> Result<(String, String)> {
     let mut args = vec!["for-each-ref", "--format=%(refname)%00%(objectname)"];
     args.extend(refs.iter().map(String::as_str));
     let output = read(root, &args)?;
-    for (pair, name) in refs.chunks_exact(2).zip(names) {
+    for (pair, name) in refs.as_chunks::<2>().0.iter().zip(names) {
         for full in pair {
             if let Some(hash) = output.lines().find_map(|s| s.strip_prefix(full)?.strip_prefix('\0'))
                 && oid(hash)

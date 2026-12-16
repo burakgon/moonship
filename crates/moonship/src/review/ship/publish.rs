@@ -243,13 +243,16 @@ pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
 
 pub fn push(preview: Push) -> Result<String> {
     let root = &preview.state.root;
+    let mut git = command(root);
+    if preview.local.is_none() {
+        crate::agents::publishing_env(&mut git, false);
+    }
     if push_preview(root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
     // Pin the source object itself. An explicit one-branch refspec also
     // prevents push.default and remote.<name>.push from choosing extras.
     let refspec = format!("{}:refs/heads/{}", preview.state.head, preview.target);
-    let mut git = command(root);
     git.env(
         "GIT_ALLOW_PROTOCOL",
         if preview.local.is_some() {
@@ -261,6 +264,7 @@ pub fn push(preview: Push) -> Result<String> {
     // A Bridge cannot answer a prompt. SSH may otherwise read /dev/tty
     // even though Git has no standard input and askpass is disabled.
     git.env("GIT_SSH_COMMAND", "/usr/bin/ssh -oBatchMode=yes -oConnectTimeout=8")
+        .env("GIT_SSH_VARIANT", "ssh")
         .env("GCM_INTERACTIVE", "never");
     git.args([
         "-c",

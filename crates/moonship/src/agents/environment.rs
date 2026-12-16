@@ -22,6 +22,38 @@ struct Login {
 
 static LOGIN: OnceLock<Option<Login>> = OnceLock::new();
 
+/// Only the worker explicitly contacting GitHub needs this lookup.
+pub(crate) fn github_program() -> Option<PathBuf> {
+    super::program_path("gh").or_else(|| {
+        let login = LOGIN.get_or_init(probe).as_ref()?;
+        std::env::split_paths(&login.path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("gh"))
+            .find(|file| sys::executable(file))
+    })
+}
+
+/// Do not import arbitrary Git config, askpass, or repository overrides
+/// from a login shell. Leave a forwarded SSH agent in place when present.
+pub(crate) fn publishing_env(cmd: &mut Command, github: bool) {
+    let Some(login) = LOGIN.get_or_init(probe).as_ref() else { return };
+    for (key, value) in &login.exports {
+        let wanted = if github {
+            matches!(key.to_str(), Some("GH_TOKEN" | "GITHUB_TOKEN" | "GH_CONFIG_DIR"))
+        } else {
+            key == "SSH_AUTH_SOCK"
+        };
+        if wanted && std::env::var_os(key).is_none() {
+            cmd.env(key, value);
+        }
+    }
+    let inherited = super::search_path();
+    let dirs = std::env::split_paths(&inherited).chain(std::env::split_paths(&login.path));
+    if let Ok(path) = std::env::join_paths(dirs.filter(|dir| dir.is_absolute())) {
+        cmd.env("PATH", path);
+    }
+}
+
 /// Resume trusts only a bare name. Never run a path from a report.
 pub fn resolve(agent: super::Agent) -> Option<PathBuf> {
     LOGIN.get_or_init(probe).as_ref().and_then(|login| {
