@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+
+@testable import MoonshipBridge
+
+private let env = ProcessInfo.processInfo.environment
+
+private func line(_ json: String) -> [String: ChatValue] {
+    ChatValue(try! JSONSerialization.jsonObject(with: Data(json.utf8))).object ?? [:]
+}
+
+/// The contract's lines, applied without a computer.
+@MainActor @Suite struct ChatLines {
+    @Test func itemsStandByTheirMomentAndASetReplacesItsOwnId() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        chat.apply(line(#"{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/o"}"#))
+        chat.apply(
+            line(
+                #"{"n":3,"set":[{"id":"b","kind":"text","at":2,"text":"second"},{"id":"a","kind":"user","at":1,"text":"first"}]}"#
+            ))
+        chat.apply(line(#"{"n":4,"set":[{"id":"c","kind":"text","at":1.5,"text":"between"}]}"#))
+        #expect(chat.items.map(\.id) == ["a", "c", "b"])
+        chat.apply(line(#"{"n":5,"set":[{"id":"a","kind":"user","at":1,"text":"first, sent","state":"sent"}]}"#))
+        #expect(chat.items.map(\.id) == ["a", "c", "b"])
+        #expect(chat.item("a")?.text == "first, sent")
+        #expect(chat.n == 5 && chat.hello?.agent == "claude")
+        chat.apply(line(#"{"n":6,"gone":["c"]}"#))
+        #expect(chat.items.map(\.id) == ["a", "b"])
+    }
+
+    @Test func growthAppendsOnlyWhereTheLengthsAgree() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        chat.apply(line(#"{"hello":1,"epoch":"e1"}"#))
+        chat.apply(line(#"{"n":1,"set":[{"id":"t","kind":"text","at":1,"text":"📏 I","open":true}]}"#))
+        // An emoji is two UTF-16 units: the held text is 4 long.
+        chat.apply(line(#"{"n":2,"grow":{"id":"t","from":4,"text":"’ll measure"}}"#))
+        #expect(chat.item("t")?.text == "📏 I’ll measure")
+        chat.apply(line(#"{"n":3,"grow":{"id":"t","from":99,"text":"lost"}}"#))
+        #expect(chat.item("t")?.text == "📏 I’ll measure")
+        chat.apply(line(#"{"n":4,"set":[{"id":"s","kind":"step","at":2,"out":"a\n"}]}"#))
+        chat.apply(line(#"{"n":5,"grow":{"id":"s","from":2,"out":"b\n"}}"#))
+        #expect(chat.item("s")?["out"]?.string == "a\nb\n")
+    }
+
+    @Test func anotherEpochDropsWhatWasHeld() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        chat.apply(line(#"{"hello":1,"epoch":"e1"}"#))
+        chat.apply(line(#"{"n":7,"set":[{"id":"a","kind":"user","at":1,"text":"old"}]}"#))
+        chat.apply(line(#"{"hello":1,"epoch":"e1"}"#))
+        #expect(chat.items.count == 1 && chat.n == 7)
+        chat.apply(line(#"{"hello":1,"epoch":"e2"}"#))
+        #expect(chat.items.isEmpty && chat.n == 0 && chat.epoch == "e2")
+    }
+
+    @Test func theStateAndTheEndOfTheFirstPart() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        chat.apply(line(#"{"hello":1,"epoch":"e1"}"#))
+        chat.apply(
+            line(
+                #"{"n":2,"state":{"phase":"asking","asks":["i40"],"queue":["i44"],"can":["stop","queue"],"form":"chat","later":1}}"#
+            ))
+        #expect(chat.state?.phase == "asking" && chat.state?.asks == ["i40"] && chat.state?.queue == ["i44"])
+        #expect(chat.state?.can == ["stop", "queue"] && !chat.ready)
+        chat.apply(line(#"{"ready":true,"n":2}"#))
+        #expect(chat.ready)
+    }
+}
+
+/// A real `moonship chat --play` on the test computer, over a real Bridge.
+@MainActor @Suite(.enabled(if: env["MS_TEST_PORT"] != nil && env["MS_TEST_CHAT"] == "1"))
+struct ChatOverABridge {
+    private func script() -> String {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "crates/moonship/tests/chat/play/orbit.jsonl").path
+    }
+
+    private func until(_ seconds: Int = 20, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw BridgeFailure.timeout }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    @Test func aPlayedChatArrivesGrowsAnswersOnceAndComesBack() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let bin = try #require(env["MS_TEST_BIN"])
+        let opened = try await link.session.run(
+            "'\(bin)' open -- '\(bin)' chat --play " + Shell.quote(script()))
+        let id = try #require(TerminalID(String(decoding: opened, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        // The Sidebar names it a chat.
+        try await link.wait { link.sidebar?.chats[id] != nil }
+        let chat = ChatSession(terminal: id, app: "iphone test", by: "Test iPhone")
+        try chat.connect(link.client)
+        try await until { chat.ready }
+        #expect(chat.hello?.agent == "claude" && chat.hello?.name == "Claude Code")
+        #expect(chat.item("i1")?.text == "Skip the frames nothing changed in")
+        // Growth arrives whole, and the step's output with it.
+        try await until { chat.item("i16")?.open == false }
+        #expect(chat.item("i16")?.text == "📏 I’ll measure the frames a hidden pane draws, then compare both builds.")
+        try await until(30) { chat.state?.asks.contains("i22") == true }
+        // The first answer counts; a second one is told whose did.
+        try await chat.request(["do": "answer", "ask": "i22", "choice": "allow"])
+        try await until { chat.item("i22")?["answer"]?["by"]?.string == "Test iPhone" }
+        await #expect(throws: ChatFailure.refused("Test iPhone answered it already.")) {
+            try await chat.request(["do": "answer", "ask": "i22", "choice": "deny"])
+        }
+        // Lost and back: only what changed since comes, and nothing is lost.
+        let held = chat.items.map(\.id)
+        let epoch = chat.epoch
+        chat.disconnect()
+        try chat.connect(link.client)
+        try await until { chat.ready }
+        #expect(chat.epoch == epoch)
+        #expect(Array(chat.items.map(\.id).prefix(held.count)) == held)
+        // Older items page in before the first held.
+        try await chat.older(count: 5)
+        #expect(chat.items.first?.id == "i1")
+        try await until(30) { chat.state?.asks.contains("i24") == true }
+        try await chat.request(["do": "answer", "ask": "i24", "answers": ["q1": ["keep"], "q2": ["tabs"]]])
+        try await until(30) { chat.item("i26") != nil }
+        #expect(chat.item("i25")?.text.contains("**0 frames**") == true)
+    }
+}

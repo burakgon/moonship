@@ -81,12 +81,15 @@ public final class Bridge {
         let blocksUpgrade: Bool
         enum Payload {
             case terminal, review, workspace, projects, document
+            /// A chat's lines, as its program writes them: no frames.
+            case chat
             var limit: Int {
                 switch self {
                 case .terminal: 64 << 20
                 case .review, .workspace: 6 << 20
                 case .projects: 8 << 20
                 case .document: 9 << 20
+                case .chat: 0
                 }
             }
         }
@@ -94,6 +97,9 @@ public final class Bridge {
         var tail = Data()
         var delivered = 0
         var deadline: ContinuousClock.Instant?
+        /// What this side may still send on a chat stream, and what waits for it.
+        var window = 1 << 20
+        var outgoing = Data()
 
         // A complete, idle screen has no deadline. While waiting for the
         // first frame or a resize, only bytes on this subscription count.
@@ -150,6 +156,7 @@ public final class Bridge {
             case .workspace: payload = .workspace
             case .projects: payload = .projects
             case .document: payload = .document
+            case .chat: payload = .chat
             default: payload = .terminal
             }
             // Fresh subscriptions re-offer size and focus. A speculative
@@ -165,7 +172,7 @@ public final class Bridge {
             case .document(let call) where call.update == nil:
                 blocksRecovery = false
                 blocksUpgrade = single
-            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox:
+            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat:
                 blocksRecovery = false
                 blocksUpgrade = single
             default:
@@ -181,6 +188,7 @@ public final class Bridge {
                     case .review, .projects: 35
                     case .workspace: 125
                     case .document: 42
+                    case .chat: 20
                     }
                 deadline = .now + .seconds(seconds)
             }
@@ -525,6 +533,17 @@ public final class Bridge {
                 guard pendingBytes <= 80 << 20 else { throw BridgeFailure.overflow }
                 if stream.viewer { lastActivity = lastProgress }
                 stream.progress()
+                if stream.payload == .chat {
+                    // The chat's own lines; its reader splits them.
+                    pendingBytes -= body.count
+                    stream.receive(.success(.chat(body)))
+                    stream.delivered += body.count
+                    if stream.delivered >= 128 << 10, streams[id] != nil {
+                        transmit(Packet.make(4, id, Data(little: UInt32(stream.delivered))))
+                        stream.delivered = 0
+                    }
+                    continue
+                }
                 stream.tail.append(body)
                 while stream.tail.count >= 4 {
                     let size = Int(stream.tail.little(UInt32.self, at: 0))
@@ -545,6 +564,7 @@ public final class Bridge {
                     case .workspace: result = .workspace(frame)
                     case .projects: result = .projects(frame)
                     case .document: result = .document(frame)
+                    case .chat: result = .chat(frame)
                     }
                     stream.tail.removeFirst(4 + size)
                     pendingBytes -= size + 4
@@ -563,6 +583,15 @@ public final class Bridge {
                     transmit(Packet.make(4, id, Data(little: UInt32(stream.delivered))))
                     stream.delivered = 0
                 }
+            case 4 where body.count == 4:
+                // Credit for what this side sent on a chat stream; the host
+                // takes at most its window unread.
+                guard let stream = streams[id] else { continue }
+                guard stream.payload == .chat else { throw BridgeFailure.malformed }
+                let credit = Int(body.little(UInt32.self, at: 0))
+                guard credit <= 1 << 20 else { throw BridgeFailure.malformed }
+                stream.window = min(1 << 20, stream.window + credit)
+                flushChat(id)
             case 3 where body.isEmpty:
                 if let stream = streams.removeValue(forKey: id) {
                     pendingBytes -= stream.tail.count
@@ -784,6 +813,34 @@ public final class Bridge {
         streams[id] = stream
         transmit(packet)
         return id
+    }
+
+    /// Opens the chat of `terminal`: from here on the stream carries the
+    /// chat's lines both ways. A zero credit asks the host for credit back.
+    public func openChat(_ terminal: TerminalID, _ receive: @escaping Callback) throws -> UInt32 {
+        let id = try reserve()
+        let packet = try Packet.request(Request.chat(terminal).encode(), id: id, open: true)
+        streams[id] = Stream(false, request: .chat(terminal), receive)
+        transmit(packet + Packet.make(4, id, Data(little: UInt32(0))))
+        return id
+    }
+
+    /// Bytes for the chat on stream `id`, sent as the host's credit allows.
+    public func sendChat(_ bytes: Data, on id: UInt32) {
+        guard let stream = streams[id], stream.payload == .chat, !bytes.isEmpty else { return }
+        stream.outgoing.append(bytes)
+        flushChat(id)
+    }
+
+    private func flushChat(_ id: UInt32) {
+        guard let stream = streams[id] else { return }
+        while stream.window > 0, !stream.outgoing.isEmpty {
+            let size = min(32768, stream.window, stream.outgoing.count)
+            let chunk = stream.outgoing.prefix(size)
+            stream.outgoing.removeFirst(size)
+            stream.window -= size
+            transmit(Packet.make(2, id, Data(chunk)))
+        }
     }
 
     public func request(_ request: Request) async throws -> Reply {
