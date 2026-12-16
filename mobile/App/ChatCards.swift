@@ -293,10 +293,10 @@ struct ChatApprovalCard: View {
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
             ready = true
             #if DEBUG
-                // Pictures: -MoonshipTestCardEnd shows the end of what is asked.
+                // Pictures: -MoonshipTestCardEnd shows the command's last line.
                 if ProcessInfo.processInfo.arguments.contains("-MoonshipTestCardEnd") {
                     try? await Task.sleep(for: .seconds(1))
-                    position.scrollTo(id: "after-end", anchor: .bottom)
+                    position.scrollTo(id: "line-\(max(0, lines.count - 1))", anchor: .bottom)
                 }
             #endif
         }
@@ -481,5 +481,49 @@ struct ChatQuestionCard: View {
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
             ready = true
         }
+    }
+}
+
+/// The agent can't go on: its limit, or it isn't signed in. Over the
+/// composer, unless the agent's own note already says it with its action.
+struct ChatBlocked: View {
+    let feed: ChatFeed
+    @Environment(\.theme) private var theme
+
+    private func noted(_ action: String) -> Bool {
+        feed.items.contains { $0.kind == "note" && $0["action"]?["id"]?.string == action }
+    }
+
+    var body: some View {
+        let name = feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent")
+        if feed.state?["signin"]?.bool == true, !noted("signin") {
+            line(
+                String(localized: "\(name) is not signed in on this computer."),
+                action: String(localized: "Sign In in Terminal")
+            ) {
+                // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
+                Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
+            }
+        } else if let limit = feed.state?["limit"], let until = limit["until"]?.number,
+            until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
+        {
+            let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
+            line(String(localized: "Your \(limit["name"]?.string ?? "") is used up until \(time)."), action: nil) {}
+        }
+    }
+
+    private func line(_ words: String, action: String?, act: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.waitingText)
+            Text(verbatim: words).chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if let action {
+                Button(action, action: act).buttonStyle(.plain).chatFont(size: 14.5, weight: .semibold)
+                    .accessibilityIdentifier("chat-blocked-action")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.bottom, 6)
     }
 }

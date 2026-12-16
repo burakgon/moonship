@@ -66,6 +66,7 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 ChatQueue(feed: feed)
                 if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
+                ChatBlocked(feed: feed).frame(maxWidth: 720)
             }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -310,7 +311,8 @@ struct ChatStep: View {
                         }
                     }
                     .frame(width: 18)
-                    Text(verbatim: item["title"]?.string ?? "").chatFont(size: 14.5, weight: .medium)
+                    // The verb keeps its width; what it acted on takes the rest, cut in its middle.
+                    Text(verbatim: item["title"]?.string ?? "").chatFont(size: 14.5, weight: .medium).fixedSize()
                     Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
                         size: 13.5, design: .monospaced
                     )
