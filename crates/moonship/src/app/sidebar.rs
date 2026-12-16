@@ -19,6 +19,7 @@ use super::glyphs::{Glyphs, Style};
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
+use super::naming::Named;
 use super::starts;
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
@@ -346,8 +347,10 @@ pub struct Bar {
     list: list::List,
     /// What a computer said about the last one it made.
     pub word: Option<String>,
-    /// Workspaces asked for on this computer that are not made yet.
+    /// Workspaces asked for on this computer that are not made yet, and
+    /// those that are being deleted.
     pub starting: Vec<starts::Row>,
+    pub leaving: HashSet<String>,
     pub panel: Panel,
     pub panel_hidden: bool,
     pub panel_width: f64,
@@ -422,6 +425,7 @@ impl Bar {
             list: list::List::default(),
             word: None,
             starting: Vec::new(),
+            leaving: HashSet::new(),
             panel: Panel::default(),
             panel_hidden: false,
             panel_width: panel::WIDTH,
@@ -1672,6 +1676,29 @@ impl Bar {
         let end = header.x + header.width - p.px(30.);
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         p.text(Rect { x, width: end - x, ..header }, &self.pane_title(shown.id), Style::Helper, Align::Start, ink);
+    }
+
+    /// Where a name is written while it is changed: in its row, on its tab or
+    /// on the line over its Pane, with room for a longer one.
+    pub fn name_place(&self, what: &Named) -> Option<(Rect, Style)> {
+        let least = self.px(150.);
+        match what {
+            Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
+            Named::Tab(id) => {
+                let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
+                if let Some(shown) = line {
+                    let r = shown.header;
+                    let x = r.x + self.px(26.);
+                    let width = (r.width - self.px(34.)).min(self.px(260.));
+                    return Some((Rect { x, y: r.y + self.px(2.), width, height: r.height - self.px(4.) }, Style::Helper));
+                }
+                let tab = self.tab_rect(*id)?;
+                let x = tab.x + self.px(26.);
+                let most = self.main_area().x + self.main_area().width - self.px(8.) - x;
+                let width = (tab.width - self.px(30.)).max(least).min(most);
+                Some((Rect { x, y: tab.y + self.px(2.), width, height: tab.height - self.px(4.) }, Style::Tab))
+            }
+        }
     }
 
     /// A window with nothing open says what can be started.

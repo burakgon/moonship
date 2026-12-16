@@ -232,7 +232,11 @@ impl Bar {
     }
 
     pub(super) fn tab_width(&self, id: u32) -> Option<i32> {
-        self.tabs.items.iter().find(|item| matches!(&item.tab, Tab::Panes(ids) if ids.contains(&id))).map(|item| item.rect.width)
+        self.tab_rect(id).map(|tab| tab.width)
+    }
+
+    pub(super) fn tab_rect(&self, id: u32) -> Option<Rect> {
+        self.tabs.items.iter().find(|item| matches!(&item.tab, Tab::Panes(ids) if ids.contains(&id))).map(|item| item.rect)
     }
 
     pub(super) fn tab_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {

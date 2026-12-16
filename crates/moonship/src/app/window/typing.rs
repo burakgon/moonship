@@ -81,7 +81,7 @@ impl Viewer {
         if let Some(computers) = &self.computers {
             return computers.typing();
         }
-        if self.hooking.is_some() || self.closing.is_some() {
+        if self.hooking.is_some() {
             return false;
         }
         if let Some(screen) = &self.screen {

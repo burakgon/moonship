@@ -17,6 +17,8 @@ mod opening;
 mod return_to_work;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "upkeep.rs"]
+mod upkeep;
 
 fn first_workspace(list: &str) -> &str {
     list.split_once("\"workspaces\":[{\"id\":\"")
