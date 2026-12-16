@@ -55,15 +55,31 @@ kalacaksa Listeden kaldır…) çıkar.
 
 Bekleyen satıra dokun: çalışma alanı o asistanın sekmesinde açılır, geri
 düğmesi bekleyen diğerlerini sayar. Terminale yaz veya tuş çubuğunu kullan:
-esc, tab, ctrl ve oklar önce gelir, gerisi kaydırınca; **+** Yaz,
-Fotoğraf, Dosya ve Yapıştır’ı açar. Birden çok satır yapıştırmak önce
-sorar. Asistanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan
+esc, tab, ctrl ve Return önce gelir, gerisi kaydırınca; **+** Yaz,
+Fotoğraf, Dosya ve Yapıştır’ı açar. Oklar, hep görünen tek bir tuştadır:
+istediğin yöne sürükle, uzağa çektikçe hızlanır; kenarına dokun veya
+basılı tut; ortasına dokununca büyük ok tuşları açılır. Birden çok satır
+yapıştırmak önce sorar. Asistanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan
 bir sekmedir.
 
 Sekmeler üstte dizilir; sondaki **+** terminal, kurulu bir asistan veya
 tarayıcı açar. **…** içinde Bul, Dosyalar, Tarayıcı, Ekranlar, Tam ekran,
 Sekmenin adını değiştir… ve Sekmeyi kapat bulunur. Kapatmak yalnızca bir
 program kaybolacaksa sorar ve **Geri al** sekmeyi geri getirir.
+
+## Sohbet
+
+Sohbet olarak çalışan bir asistan telefonda terminal istemez: yanıtları
+metindir, yaptıkları dokununca açılan kısa satırlardır. Bir şey sorduğunda
+kart komutun veya değişikliğin tamamını gösterir; **İzin Ver**, sonunu
+gördükten sonra çalışır. Alana yaz, **+** ile fotoğraf ve dosya gönder,
+iletiyi sırada beklet veya asistanı durdur. Bağlantı yokken yazdığın
+telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü penceresi ve
+telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
+
+Yeni çalışma alanında asistanın yanındaki **Sohbet**’i seç veya sekmelerin
+**+** düğmesinden sohbet olarak aç. **…** aynı konuşmayı terminal olarak
+sürdürür, oradan geri de getirir.
 
 ## Yeni iş başlat
 

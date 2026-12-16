@@ -62,11 +62,26 @@ The tabs run along the top, with **+** for a terminal, an installed agent
 or the browser. **…** holds Find, Files, Browser, Screens, Full screen,
 Rename tab… and Close tab; closing asks only when a program would be lost.
 
+## Chat
+
+An agent that runs as a chat needs no terminal on the phone: its answers
+are text, its steps short lines that open on a tap. When it asks, the card
+shows the whole command or change, and **Allow** works once you have seen
+its end. Write in the field, send photos and files with **+**, let a
+message wait, or stop it. What you write without a connection waits on the
+phone and is sent once. The computer, the desktop window and the phone show
+the same conversation, and the first answer counts.
+
+Choose **Chat** beside the agent in New workspace, or "… as a Chat" behind
+the tabs' **+**. **…** goes on with the same conversation as a terminal,
+or back.
+
 ## Start something
 
 The round **+** under the list opens one field, "What should Claude Code
 do?", with chips for the project, the agent and the branch (New branch
-from main, another branch, or the project folder). **Start** closes the
+from main, another branch, or the project folder), and Chat or Terminal
+for an agent that can be both. **Start** closes the
 sheet at once; the row says Starting… and the app goes into the workspace
 when it is ready, unless you did something else meanwhile. A start that
 fails keeps its row with the reason; a tap brings back everything you
