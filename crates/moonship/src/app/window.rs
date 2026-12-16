@@ -268,6 +268,8 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
+    // Before a Core leaves the first files of a new user.
+    super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
@@ -276,7 +278,6 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
     }
     let told = sidebar::Shared::default();
-    super::releases::begin();
     let mut bar = Bar::new(told.clone());
     bar.away = connection.remote();
     // Put away as it was left, as Rex keeps it; never in a test, which

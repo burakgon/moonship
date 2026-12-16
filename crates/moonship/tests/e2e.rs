@@ -5720,14 +5720,10 @@ fn a_terminal_not_on_screen_costs_the_app_nothing() {
     ms.open(&["sh", "-c", "while :; do echo busy; sleep 0.01; done"]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &shown).is_some());
-    let frames = |app: &mut AppWindow| {
-        let stats = app.ask("stats");
-        stats.split(' ').nth(2).map_or(0, |drawn| drawn.split(',').filter(|time| !time.is_empty()).count())
-    };
+    app.settles();
+    let before = app.frames();
     std::thread::sleep(Duration::from_millis(500));
-    let before = frames(&mut app);
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(frames(&mut app), before, "the App drew frames for a Terminal it does not show");
+    assert_eq!(app.frames(), before, "the App drew frames for a Terminal it does not show");
 }
 
 #[test]
@@ -6122,7 +6118,10 @@ fn a_tab_dragged_before_the_pinned_ones_goes_first_of_the_others() {
     let [a, b, c]: [String; 3] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
     ms.ok(&["pin", &a]);
     let mut app = AppWindow::open_app(&ms);
-    let described = app.describe_until(|d| d.find("tab", &c).is_some());
+    app.describe_until(|d| d.find("tab", &c).is_some());
+    // The tabs get their names, and so their widths, a moment later.
+    app.settles();
+    let described = app.describe();
     assert_eq!(tabs(&described)[0], a);
     let [x, y, w, h] = described.find("tab", &a).unwrap();
     let dragging = app.drag(described.center("tab", &c), (x + 4, y + h / 2));
@@ -14224,18 +14223,35 @@ impl AppWindow {
 #[test]
 fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version() {
     let ms = Moonship::new();
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| !tabs(d).is_empty());
+    app.settles();
+    assert_eq!(notice(&mut app), None);
+    drop(app);
     let id = ms.open(&["sh", "-c", "stty raw -echo; printf ready; exec cat -v"]);
-    // Whoever begins with this version has nothing to catch up on; whoever
-    // had another one is told.
+    ms.ok(&["focus", &id]);
+    // Whoever begins with this version has nothing to catch up on. Whoever
+    // had another one is told, also if it never kept which: before 0.17
+    // that was kept only once the notes had been read.
     let news = concat!("What’s new in ", env!("CARGO_PKG_VERSION"));
     let read = ms.dir.join("state/release-read");
+    assert_eq!(std::fs::read_to_string(&read).unwrap(), env!("CARGO_PKG_VERSION"));
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &id).is_some());
     app.settles();
     assert_eq!(notice(&mut app), None);
     drop(app);
-    assert_eq!(std::fs::read_to_string(&read).unwrap(), env!("CARGO_PKG_VERSION"));
     std::fs::write(&read, "0.1.0").unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    notice_until(&mut app, news);
+    drop(app);
+    std::fs::remove_file(&read).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.dir.join("state/restore").exists() {
+        assert!(Instant::now() < deadline, "the Terminals are never saved");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &id).is_some());
     let shown = notice_until(&mut app, news);
