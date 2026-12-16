@@ -443,6 +443,14 @@ impl Talk {
         }
         first.extend(members);
         let mut item = J::Obj(first);
+        // An output is kept as its last megabyte, as one that grows is: what
+        // `item` gives, and no more on the disk.
+        if let Some(out) = item.str("out").filter(|out| out.len() > OUT_KEPT).map(str::to_owned) {
+            let (kept, dropped) = tail(&out, OUT_KEPT);
+            let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
+            item.set("out", kept);
+            item.set("cut", cut);
+        }
         // A command that first goes into the chat's own folder is named
         // without that in a step's line; `what` stays whole.
         // So is a command asked to run, in the row of the list only: the
@@ -1408,6 +1416,17 @@ mod tests {
         assert_eq!(item.str("out").unwrap().len(), OUT_SHOWN);
         assert_eq!(item.num("cut"), Some(6000.0 - OUT_SHOWN as f64));
         assert_eq!(t.item("i2").unwrap().str("out").unwrap().len(), 6000);
+    }
+
+    #[test]
+    fn an_output_set_whole_is_kept_as_its_last_megabyte() {
+        let mut t = talk("kept");
+        let out = format!("{}{}", "a".repeat(OUT_KEPT), "end");
+        t.put(J::obj().with("id", "s1").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", "yes").with("state", "done").with("out", out.as_str()));
+        let step = t.item("s1").unwrap();
+        assert_eq!(step.str("out").map(str::len), Some(OUT_KEPT));
+        assert!(step.str("out").unwrap().ends_with("end"));
+        assert_eq!(step.num("cut"), Some(3.0));
     }
 
     #[test]
