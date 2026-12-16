@@ -185,6 +185,33 @@ fn cancel_stops_a_computer_connecting_and_that_is_no_failure() {
 }
 
 #[test]
+fn what_is_asked_of_a_computer_while_it_connects_is_done_once_that_stops() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    here.ok(&["bridge", "add", "slow", "dev@slow-box"]);
+    here.ok(&["bridge", "add", "later", "dev@slow-later"]);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("\npane "));
+    app.ask("computers");
+    // Its menu disconnects it while it connects.
+    app.click("computers-button later");
+    says(&mut app, "computers-row later", "connecting |");
+    app.click("computers-more later");
+    app.choose("Disconnect");
+    says(&mut app, "computers-row later", "offline | later | Not connected");
+    // Removed while it connects: it stops, then goes.
+    app.click("computers-button slow");
+    says(&mut app, "computers-row slow", "connecting |");
+    app.click("computers-more slow");
+    app.choose("Remove…");
+    app.click("remove-computer remove");
+    until(|| !saved(&here).contains("slow\t"));
+    app.ask("mouse move 0 1 1");
+    until(|| !app.scene().contains("computers-row slow "));
+}
+
+#[test]
 fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals_running() {
     let pair = Pair::new();
     stand_in(&pair.here, &pair.there);
