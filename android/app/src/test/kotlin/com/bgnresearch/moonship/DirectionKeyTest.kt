@@ -31,6 +31,15 @@ class DirectionKeyTest {
         assertEquals(16L, Way.pause(30, -300f, 0f))
     }
 
+    @Test fun theMiddleIsAnEllipseAndEverythingOutsideItIsTheNearerEdge() {
+        fun edge(x: Float, y: Float) = Way.at(x, y)
+        assertEquals(listOf(Way.Up, Way.Down, Way.Left, Way.Right), listOf(edge(0f, -12.5f), edge(0f, 12.5f), edge(-18f, 0f), edge(18f, 0f)))
+        assertEquals(listOf(Way.Up, Way.Down, Way.Left, Way.Right), listOf(edge(5f, -9f), edge(-6f, 22f), edge(-20f, 10f), edge(27f, -18f)))
+        assertNull(edge(0f, 0f))
+        assertNull(edge(6f, -5f))
+        assertNull(edge(-9f, 4f))
+    }
+
     @Test fun theArrowsLeaveTheDefaultRowButARowSomeoneArrangedStays() {
         assertEquals(listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14"), KeyLayout().left)
         // Saved as it came before the direction key: nobody's arrangement.

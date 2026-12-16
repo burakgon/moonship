@@ -204,7 +204,7 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
             val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
             val split = gap != null && before >= 140.dp && maxWidth - after >= 140.dp
             if (session.arrows) ArrowKeys(target, session, if (split) before to after else null)
-            else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (split) {
                     KeyBand(target, primary, "left", Modifier.width(before - 10.dp))
                     Spacer(Modifier.width(after - before))

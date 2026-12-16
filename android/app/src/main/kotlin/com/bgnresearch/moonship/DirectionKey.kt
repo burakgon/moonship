@@ -77,6 +77,13 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
             return if (a > b) (if (x < 0) Left else Right) else (if (y < 0) Up else Down)
         }
 
+        /** The edge under a finger, measured (dp, at the bar's own size) from the middle of a key 56 by 44. The middle is
+         * an ellipse of 12 by 8: small, but worth more than its size, since a miss there would send an arrow nobody asked for. */
+        fun at(x: Float, y: Float): Way? {
+            if ((x / 12) * (x / 12) + (y / 8) * (y / 8) <= 1) return null
+            return if (abs(x) / 28 > abs(y) / 22) (if (x < 0) Left else Right) else (if (y < 0) Up else Down)
+        }
+
         /** How long until the next step: a pull of some two centimetres goes three times as fast as the speed chosen
          * in the key bar's settings. */
         fun pause(chosen: Int, x: Float, y: Float): Long {
@@ -98,46 +105,76 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
     val context = LocalContext.current
     // With animations turned off the dot stays put and nothing slides.
     val still = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    // A finger has the whole height of the bar.
+    val room = max(52f, height.value + 13f).dp
     val scope = rememberCoroutineScope()
+    /** Where it goes now, once it goes. */
     var way by remember(target) { mutableStateOf<Way?>(null) }
+    /** The edge the finger came down on. */
+    var edge by remember(target) { mutableStateOf<Way?>(null) }
     var pull by remember(target) { mutableStateOf(Offset.Zero) }
+    /** A held edge counts from the middle of the key, a drag from where it began. */
+    var origin by remember(target) { mutableStateOf(Offset.Zero) }
+    var touched by remember(target) { mutableStateOf(false) }
     var moved by remember(target) { mutableStateOf(false) }
     var going by remember(target) { mutableStateOf<Job?>(null) }
     fun stop() {
         going?.cancel()
         going = null
         way = null
+        edge = null
+        origin = Offset.Zero
+        touched = false
         moved = false
         pull = Offset.Zero
     }
     DisposableEffect(target) { onDispose { going?.cancel() } }
     LaunchedEffect(target.enabled) { if (!target.enabled) stop() }
-    fun dragged(x: Float, y: Float) {
-        pull = Offset(x, y)
-        val next = Way.of(x, y, way)
-        if (next == null) {
-            // Back at the middle it waits for another way.
-            going?.cancel()
-            way = null
-            return
-        }
-        moved = true
-        if (next == way) return
+    /** That way now, then on after [after] ms, at the pace of the pull. */
+    fun go(next: Way, after: Long) {
         going?.cancel()
         way = next
+        edge = null
+        moved = true
         if (!target.arrow(next.code)) return
         val layout = target.layout
         val chosen = if (next.vertical) layout.vertical else layout.horizontal
         going = scope.launch {
-            delay(layout.delay.toLong())
+            delay(max(after, Way.pause(chosen, pull.x, pull.y)))
             while (target.enabled && target.arrow(next.code, repeated = true)) delay(Way.pause(chosen, pull.x, pull.y))
         }
+    }
+    /** Down on an edge and held there: after the set delay it goes that way, as if pulled from the middle. */
+    fun land(place: Offset) {
+        edge = Way.at(place.x / scale, place.y / scale)
+        touched = true
+        val held = edge ?: return
+        going = scope.launch {
+            delay(target.layout.delay.toLong())
+            if (!target.enabled) return@launch
+            origin = place
+            pull = place
+            go(held, after = 0)
+        }
+    }
+    fun dragged(x: Float, y: Float) {
+        pull = Offset(origin.x + x, origin.y + y)
+        val next = Way.of(pull.x, pull.y, way)
+        if (next == null) {
+            // Back at the middle it waits for another way.
+            if (moved) {
+                going?.cancel()
+                way = null
+            }
+            return
+        }
+        if (next != way) go(next, after = target.layout.delay.toLong())
     }
     val names = Way.entries.associateWith { t(it.label) }
     val label = t(R.string.arrow_keys)
     val hint = t(R.string.arrow_keys_open)
     val held = names[way]
-    Box(Modifier.size(width, 48.dp).testTag("arrow-pad").semantics {
+    Box(Modifier.size(width, room).testTag("arrow-pad").semantics {
         contentDescription = label
         role = Role.Button
         held?.let { stateDescription = it }
@@ -148,6 +185,7 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
             val down = awaitFirstDown()
             if (!target.enabled) return@awaitEachGesture
             down.consume()
+            land((down.position - Offset(width.toPx() / 2, room.toPx() / 2)) / density.density)
             var lifted = false
             while (true) {
                 val event = awaitPointerEvent()
@@ -157,21 +195,16 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
                 dragged(d.x, d.y)
                 change.consume()
             }
-            if (lifted && !moved && target.enabled) {
-                // Where the key was touched: its middle opens the keys of full size, an edge is one step.
-                val top = (48.dp.toPx() - height.toPx()) / 2
-                val x = down.position.x / width.toPx() - 0.5f
-                val y = (down.position.y - top) / height.toPx() - 0.5f
-                if (max(abs(x), abs(y)) <= 0.24f) expand()
-                else target.arrow(if (abs(x) > abs(y)) (if (x < 0) TerminalKey.LEFT else TerminalKey.RIGHT)
-                    else if (y < 0) TerminalKey.UP else TerminalKey.DOWN)
-            }
+            // Let go of before it went: an edge is one step, the middle opens the keys of full size.
+            val tapped = lifted && touched && !moved && target.enabled
+            val side = edge
             stop()
+            if (tapped) { if (side != null) target.arrow(side.code) else expand() }
         }
     }, contentAlignment = Alignment.Center) {
         val enabled = target.enabled
         Box(Modifier.size(width, height).clip(RoundedCornerShape(11.dp))
-            .background(if (way == null) ink.text.copy(alpha = .1f) else ink.tint.copy(alpha = .23f))
+            .background(if (!touched) ink.text.copy(alpha = .1f) else ink.tint.copy(alpha = .23f))
             .alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
             // Four small chevrons round the dot; the one of the way held is strong.
             val color = ink.text
@@ -180,7 +213,8 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
                 val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.9f * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round,
                     join = androidx.compose.ui.graphics.StrokeJoin.Round)
                 for (side in Way.entries) {
-                    val strength = if (way == null) .7f else if (way == side) 1f else .25f
+                    val aim = way ?: edge
+                    val strength = if (aim == null) .7f else if (aim == side) 1f else .25f
                     val tip = Offset(center.x + side.x * 20f * unit, center.y + side.y * 13.5f * unit)
                     // Arms 3.6 wide, 2.2 back from the tip, turned to face the way.
                     val back = Offset(-side.x * 2.2f * unit, -side.y * 2.2f * unit)
@@ -198,11 +232,10 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
             val reach = if (still) 0f else min(far * .3f, 6f * scale)
             Box(Modifier.offset { IntOffset((pull.x / far * reach).dp.roundToPx(), (pull.y / far * reach).dp.roundToPx()) }
                 .size(7.dp * scale).clip(CircleShape)
-                .background(ink.text.copy(alpha = if (way == null) .32f else .9f)))
+                .background(ink.text.copy(alpha = if (touched) .9f else .32f)))
         }
         // The finger covers the key: where it goes stands above the finger.
-        val showing = way
-        if (moved && showing != null) Callout(showing, pull)
+        way?.let { Callout(it, pull) }
     }
 }
 

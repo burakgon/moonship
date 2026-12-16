@@ -565,22 +565,41 @@ internal class ShotsTest : ProjectClient() {
         // A tap on the lower edge: one more.
         ui.onNodeWithTag("arrow-pad").performTouchInput { click(Offset(centerX, height * .88f)) }
         waitFor("two down", 10_000) { "> three" in terminal() }
+        // The finger has the whole height of the bar: above the tile is still the upper edge.
+        ui.onNodeWithTag("arrow-pad").performTouchInput { click(Offset(centerX, 2f)) }
+        waitFor("up from above the tile", 10_000) { "> two" in terminal() }
+        // An edge that is held goes on after the set delay, and stops where it is let go of.
+        val moves = { Regex("moves (\\d+)").find(terminal())?.groupValues?.get(1)?.toInt() ?: -1 }
+        val before = moves()
+        ui.onNodeWithTag("arrow-pad").performTouchInput { down(Offset(centerX, height * .86f)) }
+        // The key's timers run on the test's clock: held for 1.1 s of it.
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithTag("arrow-pad").performTouchInput { up() }
+        waitFor("held down", 10_000) { moves() >= before + 4 }
+        Thread.sleep(400)
+        val rested = moves()
+        Thread.sleep(500)
+        assertEquals("it stays where it was let go of", rested, moves())
+        val items = listOf("one", "two", "three")
+        val now = { items.first { "> $it" in terminal() } }
+        val chosen = now()
         // Held to the right: the way is shown above the finger (the program takes no notice of right).
         ui.onNodeWithTag("arrow-pad").performTouchInput { down(center); moveBy(Offset(28.dp.toPx(), 4.dp.toPx())) }
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-callout").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(500)
         capture("direction-held-$theme")
         ui.onNodeWithTag("arrow-pad").performTouchInput { up() }
-        assertTrue(terminal(), "> three" in terminal())
+        assertEquals(chosen, now())
         // The middle opens the full-size keys, with Return.
         ui.onNodeWithTag("arrow-pad").performTouchInput { click(center) }
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-key-9").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(500)
         capture("direction-row-$theme")
+        val above = items[(items.indexOf(chosen) + 2) % 3]
         ui.onNodeWithTag("arrow-key-9").performClick()
-        waitFor("one up", 10_000) { "> two" in terminal() }
+        waitFor("one up", 10_000) { "> $above" in terminal() }
         ui.onNodeWithTag("arrow-key-2").performClick()
-        waitFor("answered", 10_000) { "Chose two" in terminal() }
+        waitFor("answered", 10_000) { "Chose $above" in terminal() }
         // And back to the bar.
         ui.onNodeWithTag("close-arrow-keys").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-pad").fetchSemanticsNodes().isNotEmpty() }
