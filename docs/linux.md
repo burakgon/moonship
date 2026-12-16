@@ -106,11 +106,14 @@ as 145% and 175% work without changing the terminal font setting.
 | Toggle full screen | F11 |
 
 While you type in a file, a message or a field, Ctrl+Shift with an arrow,
-Home or End selects text instead. Ctrl+C still reaches the program. Ctrl+click opens a web link in the Browser
-Pane on this computer. Ctrl+Shift+click opens it in the default browser.
-Right-click shows the context menu. The settings file is `~/.config/moonship/settings`
-or `$XDG_CONFIG_HOME/moonship/settings`. Use
-[Computers](bridges.md) to connect a second installation.
+Home or End selects text instead. In Quick open and the command search,
+Ctrl+Home and Ctrl+End choose the first and last result.
+
+Ctrl+C still reaches the program. Ctrl+click opens a web link in the
+Browser Pane on this computer. Ctrl+Shift+click opens it in the default
+browser. Right-click shows the context menu. The settings file is
+`~/.config/moonship/settings` or `$XDG_CONFIG_HOME/moonship/settings`.
+Use [Computers](bridges.md) to connect a second installation.
 
 Open **F10 → What’s New** for the installed [release notes](../CHANGELOG.md).
 **Check for Updates** opens a preview on signed installations. Review the

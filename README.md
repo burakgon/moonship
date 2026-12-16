@@ -264,6 +264,8 @@ On Linux, **F10** opens the GTK menu. The button on the left toggles the Sidebar
 
 **Arrange tabs and panes.** Drag a tab to a pane edge to make a split. Use **Terminal List** to drag a pane out of a split. Its Helpers follow it. A pin raises the project and gives you a shortcut to the pinned terminal.
 
+**Type as you do everywhere.** In a file, a message or any field, use ⌥ and ⌘ with the arrows and Delete on macOS. On Linux, use Ctrl with the arrows, Home, End, Backspace and Delete. Hold Shift to select. Undo takes back a word at a time in files and messages.
+
 **Find that counts.** ⌘F on macOS or Ctrl+Shift+F on Linux shows "3 of 14" as you type, matching case only when you type a capital.
 
 **Copy without the mouse.** Press ⇧⌘C on macOS or Ctrl+Shift+X on Linux to put a cursor in the history. Move as in vim, select cells, lines or a block, search with `/`, and `y` copies. Your program keeps writing underneath.
@@ -378,7 +380,7 @@ own account and may incur charges. Send only the context it needs.
 
 ## Find a terminal or a command
 
-Press **⇧⌘P** on Mac or **Ctrl+Shift+P** on Linux to open the command palette. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. Escape dismisses the palette.
+Press **⇧⌘P** on Mac or **Ctrl+Shift+P** on Linux to open the command palette. Type part of a command such as `pane below`, then press Return. The palette shows menu names and keyboard shortcuts. Use ↑ and ↓ or scroll to choose a different result. ⌘↑ and ⌘↓ go to the first and last, as Ctrl+Home and Ctrl+End do on Linux. Escape dismisses the palette.
 
 **⌘P** on macOS or **Ctrl+Shift+O** on Linux searches terminals and saved workspaces across connected computers, including collapsed groups. Try `studio codex waiting` or `payments #7`. Each result names its computer. Select it and press Return to start typing there. Search for `browser` to find open browser panes.
 
