@@ -264,7 +264,6 @@ struct WorkspaceList: View {
     @FocusState private var searching: Bool
     @State private var renaming: (Computer, ProjectWorkspace)?
     @State private var title = ""
-    @State private var forgetting: (Computer, ProjectWorkspace)?
 
     var body: some View {
         let search = CommandSearch(query)
@@ -317,17 +316,6 @@ struct WorkspaceList: View {
             }
             .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.utf8.count > 512)
             Button("Cancel", role: .cancel) {}
-        }
-        .alert(
-            "Forget workspace?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } })
-        ) {
-            Button("Forget", role: .destructive) {
-                guard let (host, item) = forgetting else { return }
-                update(host) { try await $0.forgetProject(item.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The folder and all files will stay on the computer.")
         }
     }
 
@@ -499,8 +487,10 @@ struct WorkspaceList: View {
             Divider()
             if item.canDelete {
                 Button("Delete…", systemImage: "trash", role: .destructive) { fleet.panel = .delete(host.id, item) }
-            } else if entry.closed {
-                Button("Forget…", systemImage: "minus.circle", role: .destructive) { forgetting = (host, item) }
+            } else {
+                Button("Remove from list…", systemImage: "minus.circle", role: .destructive) {
+                    fleet.panel = .delete(host.id, item)
+                }
             }
         } else {
             Button("New tab", systemImage: "plus") { fleet.newTerminal(on: host) }

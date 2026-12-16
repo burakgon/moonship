@@ -128,7 +128,7 @@ struct TerminalMenu: View {
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
         Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
-        Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.panel = .close(host.id, id) }
+        Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
     }
 }
 

@@ -40,6 +40,9 @@ final class Projects {
     private(set) var catalog: ProjectCatalog?
     private(set) var failure: String?
     private(set) var saving = false
+    /// What comes next for each workspace, as last read in this connection.
+    private(set) var ships = [Data: ShipStatus]()
+    @ObservationIgnored private var shipping = [Data: Task<Void, Never>]()
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false
@@ -48,6 +51,9 @@ final class Projects {
     func disconnect() {
         read?.cancel()
         read = nil
+        for task in shipping.values { task.cancel() }
+        shipping = [:]
+        ships = [:]
         last = [:]
         catalog = nil
         failure = nil
@@ -111,6 +117,23 @@ final class Projects {
         self.catalog = catalog
         failure = nil
         arrange(on: host)
+    }
+
+    /// Read what comes next for a workspace, and with `refresh` what GitHub
+    /// says. One read at a time per workspace; the newest answer stays.
+    func ship(_ item: ProjectWorkspace, on host: Computer, refresh: Bool = false) {
+        guard host.canInteract, let bridge = host.bridge, catalog != nil else { return }
+        let key = item.id.key
+        shipping[key]?.cancel()
+        shipping[key] = Task { [weak self, weak host] in
+            let local = try? await bridge.ship(item.id)
+            guard let self, let host, !Task.isCancelled, host.bridge === bridge, let local else { return }
+            ships[key] = local
+            guard refresh, local.refresh else { return }
+            let checked = try? await bridge.ship(item.id, refresh: true)
+            guard !Task.isCancelled, host.bridge === bridge, let checked else { return }
+            ships[key] = checked
+        }
     }
 
     func receivedFolder(on host: Computer) {

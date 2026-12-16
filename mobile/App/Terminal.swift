@@ -182,8 +182,6 @@ final class Terminal: Identifiable {
     var pendingOpen: UUID? {
         didSet { if pendingOpen != nil { endKeyPresses() } }
     }
-    // A posture or keyboard change may replace the toolbar view.
-    var showsArrowKeys = false
     /// SwiftUI repeats can outlive a viewer, even when its replacement
     /// finishes before SwiftUI draws the intermediate disabled state.
     private(set) var keyBarSession: UInt64 = 0

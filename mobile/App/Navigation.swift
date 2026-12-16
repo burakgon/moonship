@@ -95,3 +95,29 @@ struct NavigationEvents: View {
         }
     }
 }
+
+/// The workspace screen has its own back button, with how many others wait.
+/// Hiding the system one also stops its swipes back; this keeps them.
+struct SwipeBack: UIViewControllerRepresentable {
+    @MainActor private final class Gate: NSObject, UIGestureRecognizerDelegate {
+        static let shared = Gate()
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            (gesture.view?.next as? UINavigationController)?.viewControllers.count ?? 2 > 1
+        }
+    }
+
+    final class Probe: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attach()
+        }
+        func attach() {
+            guard let navigation = navigationController else { return }
+            navigation.interactivePopGestureRecognizer?.delegate = Gate.shared
+            navigation.interactiveContentPopGestureRecognizer?.delegate = Gate.shared
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Probe { Probe() }
+    func updateUIViewController(_ probe: Probe, context: Context) { probe.attach() }
+}

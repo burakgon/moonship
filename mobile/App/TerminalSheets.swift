@@ -11,13 +11,13 @@ struct Rename: View {
     var body: some View {
         Form {
             Section {
-                TextField("Terminal name", text: $text).focused($focused).onSubmit(save)
+                TextField("Tab name", text: $text).focused($focused).onSubmit(save)
             } footer: {
                 Text("Leave it empty to follow the program title.")
             }
             Button("Save", action: save).disabled(!host.online)
         }
-        .sheetTitle("Rename terminal")
+        .sheetTitle("Rename tab")
         .presentationDetents([.medium, .large])
         .onAppear {
             text = host.facts[id]?.name ?? ""
@@ -83,14 +83,14 @@ struct Close: View {
             Button(role: .destructive) {
                 if fleet.prepareClose(host, id: id, helpers: include ? helpers : []) { dismiss() }
             } label: {
-                Text("Close terminal").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                Text("Close tab").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.bordered).controlSize(.large)
             .disabled(!host.canInteract || host.terminals[id] == nil || drafts.contains(where: \.busy))
             .accessibilityIdentifier("confirm-close")
             .padding(.horizontal, 18).padding(.vertical, 8).background(.bar)
         }
-        .navigationTitle("Close terminal?").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Close tab?").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { fleet.cancelCloseConfirmation() }

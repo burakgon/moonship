@@ -66,6 +66,28 @@ extension Fleet {
         return true
     }
 
+    /// Close a tab. Ask first only when a program would be lost with it, or
+    /// unsaved file drafts; else it goes at once, with Undo on the notice.
+    func closeTab(_ host: Computer, id: TerminalID) {
+        host.terminals[id]?.keyboard = false
+        let helpers = host.layout.ordered.filter { host.layout.parents[$0] == id }
+        let drafts = host.terminals[id]?.projectDrafts.contains(where: \.retained) == true
+        guard host.profile.mode == .moonship, helpers.isEmpty, !drafts, host.canInteract else {
+            panel = .close(host.id, id)
+            return
+        }
+        Task {
+            let quiet: Bool
+            if case .foreground(_, let running) = try? await host.request(.foreground(id)) {
+                quiet = !running
+            } else {
+                quiet = false
+            }
+            guard host.terminals[id] != nil, panel == nil else { return }
+            if !quiet || !prepareClose(host, id: id, helpers: []) { panel = .close(host.id, id) }
+        }
+    }
+
     func cancelClose() {
         pendingClose?.release()
         pendingClose = nil

@@ -2,21 +2,18 @@ import MoonshipBridge
 import SwiftUI
 
 struct MainArea: View {
-    @Environment(\.dynamicTypeSize) private var type
     @Bindable var host: Computer
     let titleAtLeadingEdge: Bool
     var desktop = false
     private var immersive: Bool { host.fullScreen && host.selectedTerminal != nil }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
-    @Environment(Preferences.self) private var settings
+    @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
         VStack(spacing: 0) {
             if !desktop && !immersive && host.selectedTerminal != nil {
-                WorkspaceTabs(host: host, compact: true)
-                Divider()
+                TabStrip(host: host)
             }
             if !host.online, let terminal = host.selectedTerminal, !terminal.keepsControls {
                 ConnectionBar(host: host)
@@ -37,11 +34,10 @@ struct MainArea: View {
                             UIPasteboard.general.string = message
                             terminal.clipboard = nil
                         }
-                        Button("Dismiss", systemImage: "xmark") { terminal.clipboard = nil }.labelStyle(
-                            .iconOnly
-                        )
-                        .buttonStyle(IconAction())
-                    }.padding(12).background(.bar)
+                        Button("Dismiss", systemImage: "xmark") { terminal.clipboard = nil }
+                            .labelStyle(.iconOnly).buttonStyle(IconAction())
+                    }
+                    .padding(12).background(.bar)
                 }
                 if terminal.keepsControls && !terminal.isFinding && !terminal.showingChat
                     && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
@@ -59,25 +55,131 @@ struct MainArea: View {
                 ExitTerminalFullScreen(host: host, terminal: terminal)
             }
         }
-        .background(theme.sheet)
+        .background(Color(rgb: theme.background))
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(size == .compact)
+        .background { if size == .compact { SwipeBack().frame(width: 0, height: 0) } }
+
         .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar {
-            if let t = host.selectedTerminal {
-                ToolbarItem(placement: .principal) {
-                    Text(host.projects.row(for: t.id)?.name ?? t.facts.displayName).font(.headline).lineLimit(1)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Workspace", systemImage: "ellipsis") {
-                        Button("Changes", systemImage: "arrow.triangle.branch") {
-                            fleet.panel = .changes(host.id, t.id)
-                        }
-                        TerminalMenu(host: host, id: t.id)
-                    }.accessibilityIdentifier("workspace-menu")
+            if size == .compact {
+                ToolbarItem(placement: .topBarLeading) { WorkspaceBack(host: host) }
+            }
+            if let terminal = host.selectedTerminal {
+                ToolbarItem(placement: .principal) { WorkspaceTitle(host: host, terminal: terminal) }
+                ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal) }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("Workspace", systemImage: "ellipsis") { TerminalMenu(host: host, id: terminal.id) }
+                        .tint(.primary).accessibilityIdentifier("workspace-menu")
                 }
             }
+        }
+        .task(id: ShipWatch(host: host)) {
+            guard let item = host.projects.row(for: host.selected)?.workspace else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { host.projects.ship(item, on: host) }
+        }
+    }
+}
+
+/// Read again what comes next when the workspace or its agents change.
+private struct ShipWatch: Equatable {
+    let workspace: Data?
+    let connection: UUID
+    let states: [String]
+
+    @MainActor init(host: Computer) {
+        let row = host.projects.row(for: host.selected)
+        workspace = row?.workspace?.id.key
+        connection = host.connectionID
+        states = row?.terminals.map { host.facts[$0]?.attentionStatus ?? "" } ?? []
+    }
+}
+
+/// Back to the list, with how many other workspaces wait for the person,
+/// as a messaging app counts unread conversations.
+struct WorkspaceBack: View {
+    let host: Computer
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let here = host.projects.row(for: host.selected)?.id
+        let waiting = fleet.computers.filter(\.online).reduce(0) { sum, computer in
+            sum + computer.entries.filter { $0.state == .waiting && !(computer === host && $0.id == here) }.count
+        }
+        Button {
+            fleet.compactColumn = .sidebar
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
+                if waiting > 0 {
+                    Text(waiting, format: .number).font(.subheadline.weight(.semibold)).monospacedDigit()
+                }
+            }
+            .padding(.horizontal, waiting > 0 ? 4 : 0)
+        }
+        .tint(.primary)
+        .accessibilityLabel(waiting > 0 ? Text("Workspaces, \(waiting) waiting") : Text("Workspaces"))
+        .accessibilityIdentifier("workspace-back")
+    }
+}
+
+/// The workspace's name, and its branch under it.
+struct WorkspaceTitle: View {
+    let host: Computer
+    let terminal: Terminal
+
+    var body: some View {
+        let row = host.projects.row(for: terminal.id)
+        let entry = row.flatMap { row in host.entries.first { $0.id == row.id } }
+        let name = entry?.name ?? terminal.facts.displayName
+        let under = row.map { $0.branch.isEmpty ? host.abbreviate($0.folder) : $0.branch } ?? host.profile.name
+        VStack(spacing: 0) {
+            Text(verbatim: name).font(.callout.weight(.semibold)).lineLimit(1)
+            Text(verbatim: ReviewSource.visible(under)).font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: 220)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// "+42 −7": what changed in the workspace, a tap away from Changes. Only
+/// when there is something.
+struct ChangesPill: View {
+    let host: Computer
+    let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let item = host.projects.row(for: terminal.id)?.workspace
+        let ship = item.flatMap { host.projects.ships[$0.id.key] }
+        if let ship, ship.files > 0 || ship.next != .none {
+            Button {
+                fleet.panel = .changes(host.id, terminal.id)
+            } label: {
+                HStack(spacing: 5) {
+                    if ship.files > 0 && ship.linesComplete {
+                        Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
+                        Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed)
+                    } else if ship.files > 0 {
+                        Text("\(ship.files) files")
+                    } else {
+                        Image(systemName: "arrow.triangle.branch")
+                    }
+                }
+                .font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 4)
+            }
+            .accessibilityLabel("Changes")
+            .accessibilityValue(Text(verbatim: "+\(ship.added) −\(ship.removed)"))
+            .accessibilityIdentifier("changes-pill")
+        } else if item == nil || host.projects.catalog == nil {
+            Button("Changes", systemImage: "arrow.triangle.branch") { fleet.panel = .changes(host.id, terminal.id) }
+                .tint(.primary).accessibilityIdentifier("changes-pill")
         }
     }
 }
