@@ -1043,8 +1043,6 @@ impl Bar {
             .unwrap_or_default()
     }
 
-    pub fn activity_revision(&self) -> u64 { self.activity_revision }
-
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
 
     pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
@@ -1192,25 +1190,6 @@ impl Bar {
     /// Whether an Agent waits for the user: unseen, and not looked at now.
     pub fn needs(&self, id: u32) -> bool {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
-    }
-
-    /// The Terminals whose title, folder or Agent `query` names, best
-    /// first, as the switcher lists them.
-    pub fn matching(&self, query: &str) -> Vec<u32> {
-        let named: Vec<(u32, Cow<'_, str>, String, &str)> = self
-            .ids()
-            .into_iter()
-            .map(|id| {
-                let folder = self.folder_label(id);
-                let agent = if self.browsers.anchor(id).is_some() {
-                    "Browser Chromium"
-                } else {
-                    self.facts.get(&id).map_or("", |facts| facts.app.as_str())
-                };
-                (id, self.name(id), folder, agent)
-            })
-            .collect();
-        super::switcher::rank(query, named.iter().map(|(id, title, folder, agent)| (*id, title.as_ref(), folder.as_str(), *agent)))
     }
 
     /// Whether Terminal `id`'s row is pinned.
@@ -1538,10 +1517,6 @@ impl Bar {
         } else {
             (Icon::Prompt, c.tertiary)
         }
-    }
-
-    pub(super) fn native_chat(&self, id: u32) -> bool {
-        self.conversation(id) && !self.console_chats.contains(&id)
     }
 
     pub fn conversation(&self, id: u32) -> bool {

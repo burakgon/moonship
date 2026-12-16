@@ -6,6 +6,7 @@ use crate::app::{
     card::{Paint, tint},
     projects,
 };
+use super::handing::Words;
 use pane::Input;
 
 const INPUT_WAIT: Duration = Duration::from_secs(3);
@@ -50,6 +51,9 @@ pub(in super::super) struct Opening {
     previous_paste: Option<usize>,
     held: Vec<Input>,
     bytes: usize,
+    /// Words from a review or a file are among them: an Agent takes those,
+    /// not the shell that starts it.
+    words: Option<Words>,
 }
 
 impl Opening {
@@ -63,6 +67,10 @@ impl Opening {
     // or enters its alternate screen. Bound the wait for a silent shell.
     // Only the actual terminal mode can authorize a multiline paste.
     fn awaiting_prompt(&mut self, view: View, pane: &pane::Pane, bar: Option<&Bar>) -> bool {
+        if self.words.is_some() {
+            let facts = bar.and_then(|bar| bar.terminal_facts(pane.id));
+            return facts.is_none_or(|facts| facts.status.is_empty()) || !lock(&pane.live).screen.modes().bracketed_paste;
+        }
         // Keep an empty queue until the prompt too. A keystroke can land
         // just after the initial blank screen has attached.
         if !bar
@@ -190,6 +198,7 @@ impl Viewer {
             previous_paste: view.pending_paste(),
             held: Vec::new(),
             bytes: 0,
+            words: None,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.request_frame();
@@ -382,6 +391,16 @@ impl Viewer {
         true
     }
 
+    /// Words for the Agent that is on its way to the front.
+    pub(in super::super) fn hold_words(&mut self, view: View, words: Words) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.bytes += words.text.len();
+            job.held.push(Input::Paste(words.text.clone()));
+            job.words = Some(words);
+            view.request_frame();
+        }
+    }
+
     pub(in super::super) fn waiting_for_prompt(&self) -> bool {
         self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
@@ -477,8 +496,12 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
+            let notes = job.words.and_then(|words| words.notes);
             if job.held.iter().any(Input::multiline_paste) {
                 self.paste_batch(view, self.focused, job.held, None);
+                if let Some(origin) = notes {
+                    self.words_given(&origin);
+                }
             } else {
                 for input in job.held {
                     self.panes[self.focused].queue(input);

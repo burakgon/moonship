@@ -1,4 +1,4 @@
-//! The single-line card for a Terminal name. Over the Main area, as the switcher, a
+//! The card that names a tab. Over the Main area, as the switcher, a
 //! field with the name the Sidebar shows, all of it selected, so that what
 //! is typed replaces it. Return keeps what the field says; Escape, or a
 //! click away, leaves the name as it was; an empty field gives the
@@ -30,43 +30,22 @@ mod size {
 }
 
 /// What the line at the top says.
-const CAPTION: &str = "Rename Terminal";
+const CAPTION: &str = "Rename Tab";
 
-use super::composer::FirstMessage;
-
-/// The text shared by rename and the first message. A Terminal name
-/// is single-line. Messages preserve newlines.
 #[derive(Debug)]
 pub struct Prompt {
     pub id: u32,
     pub name: TextField,
-    pub message: Option<FirstMessage>,
-    pub draft: super::multiline::Editor,
-    pub review: Option<super::changes::Origin>,
-    pub source: Option<super::changes::Origin>,
     edited: bool,
 }
 
 impl Prompt {
     pub fn new(id: u32, name: String) -> Prompt {
-        Prompt { id, name: TextField::new(name, true), edited: false, message: None, draft: super::multiline::Editor::new(String::new()), review: None, source: None }
-    }
-
-    pub fn provider(id: u32, provider: crate::directory::Provider, folder: &str) -> Self {
-        let message = FirstMessage::new(provider, folder);
-        Self { message: Some(message), ..Self::new(id, String::new()) }
+        Prompt { id, name: TextField::new(name, true), edited: false }
     }
 
     pub fn type_in(&mut self, typed: &str, pasted: bool) {
-        let Some(message) = &mut self.message else {
-            self.edit(|name| name.insert(typed, pasted));
-            return;
-        };
-        if message.waiting.is_some() || message.filter(typed) { return; }
-        message.error.clear();
-        if !self.draft.insert(typed) {
-            message.error = "This text exceeds the 16 KB draft limit.".into();
-        }
+        self.edit(|name| name.insert(typed, pasted));
     }
 
     /// Changes the name, or moves in it. Either is something done to it.
@@ -80,16 +59,12 @@ impl Prompt {
 
     /// Select All: all the field says is selected again.
     pub fn select_all(&mut self) {
-        if self.message.is_some() {
-            self.draft.select_all();
-        } else {
-            self.name.select_all();
-        }
+        self.name.select_all();
     }
 
     /// What Copy copies: what is selected.
     pub fn copied(&self) -> Option<&str> {
-        if self.message.is_some() { self.draft.field.selected_text() } else { self.name.selected_text() }
+        self.name.selected_text()
     }
 
     /// The name return gives, and the Terminal it is given to: what the
@@ -100,15 +75,9 @@ impl Prompt {
     }
 
     pub fn describe(&self, panel: Rect) -> String {
-        let name = self.message.is_none();
-        let field = if name { &self.name } else { &self.draft.field };
-        let selected = if if name { field.all_selected() } else { field.selection().is_some() } { " selected" } else { "" };
-        let place = if name && selected.is_empty() { field.describe() } else { String::new() };
-        let (action, reason) = match &self.message {
-            None => ("rename", String::new()),
-            Some(m) => (if m.task { "assign" } else { "ask" }, format!(" {}", m.error)),
-        };
-        format!("{action} card {panel} terminal {}{place} text {}{selected}{reason}\n", self.id, field.value.replace('\n', "↵"))
+        let selected = if self.name.all_selected() { " selected" } else { "" };
+        let place = if selected.is_empty() { self.name.describe() } else { String::new() };
+        format!("rename card {panel} terminal {}{place} text {}{selected}\n", self.id, self.name.value)
     }
 }
 

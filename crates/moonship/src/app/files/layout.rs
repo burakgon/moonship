@@ -873,20 +873,7 @@ impl Files {
         let panel = b.panel;
         let w = (panel.width - p(14.)).min(p(442.)).max(1);
         let small = w < p(355.);
-        let count = if self.dialog == Dialog::Agent {
-            self.agents.len()
-        } else {
-            0
-        };
-        let h = (p(if count > 0 {
-            98.
-        } else if small {
-            165.
-        } else {
-            146.
-        }) + count as i32 * p(40.))
-        .min(panel.height - p(10.))
-        .max(1);
+        let h = p(if small { 165. } else { 146. }).min(panel.height - p(10.)).max(1);
         let r = rect(
             panel.x + (panel.width - w) / 2,
             panel.y + (panel.height - h) / 2,
@@ -900,92 +887,52 @@ impl Files {
         let x = r.x + gap;
         let room = w - 2 * gap;
         let heading = rect(x, r.y + p(9.), room, p(24.));
-        if self.dialog == Dialog::Agent {
-            let close = rect(right(r) - gap - p(28.), r.y + p(7.), p(28.), p(28.));
-            c.icon(Cancel, close, Icon::Close);
-            c.p.text(
-                rect(x, heading.y, room - p(32.), heading.height),
-                "Ask about this code",
-                Style::Dialog,
-                Align::Start,
-                ch.label,
-            );
-            let label = if small {
-                "Review before sending".to_string()
-            } else {
-                format!(
-                    "{}   ·   Review before sending",
-                    self.current().unwrap().reference()
-                )
-            };
-            let text = rect(x, bottom(heading), room, p(19.));
-            c.p.text(text, &label, Style::Note, Align::Start, ch.secondary);
-            let y = bottom(text) + p(5.);
-            let avail = bottom(r) - gap - y;
-            let visible = (avail / p(34.).max(1)).max(1) as usize;
-            let offset = self.provider.saturating_sub(visible - 1);
-            let row = (avail / visible.min(count).max(1) as i32).clamp(1, p(42.));
-            for (i, agent) in self.agents.iter().enumerate().skip(offset).take(visible) {
-                let area = rect(x, y + row * (i - offset) as i32, room, row - p(3.));
-                c.button(Agent(i), area, &agent.title(), i == self.provider)
-            }
-            if visible < count {
-                c.p.text(
-                    rect(x, bottom(r) - p(16.), room, p(16.)),
-                    &format!("↑ ↓   {} / {}", self.provider + 1, count),
-                    Style::Caption,
-                    Align::Center,
-                    ch.secondary,
-                )
-            }
+        let can = self.attached
+            && self.outside.is_none()
+            && self.editor.as_ref().is_some_and(|e| e.doc.editable);
+        let title = if can {
+            "Save changes?"
+        } else if self.outside.is_some() {
+            "File changed on disk"
         } else {
-            let can = self.attached
-                && self.outside.is_none()
-                && self.editor.as_ref().is_some_and(|e| e.doc.editable);
-            let title = if can {
-                "Save changes?"
-            } else if self.outside.is_some() {
-                "File changed on disk"
-            } else {
-                "Save unavailable"
-            };
-            c.p.text(heading, title, Style::Dialog, Align::Start, ch.label);
-            let name = visible(self.editor.as_ref().map_or("", |e| e.doc.path.as_str()));
-            let file = rect(x, bottom(heading) + p(1.), room, p(22.));
-            c.p.text(file, &short(&name, room, b.scale), Style::Diff, Align::Start, ch.label);
-            let h = p(32.);
-            let y = bottom(r) - gap - h;
-            let stack = small && can && y - bottom(file) >= h + p(26.);
-            let buttons = if stack { y - h - p(6.) } else { y };
-            let place = rect(x, bottom(file), room, p(20.).min(buttons - bottom(file)));
-            if place.height >= p(14.) {
-                c.p.text(place, &self.location(room, b.scale), Style::Note, Align::Start, ch.secondary);
-            }
-            if !can {
-                let width = (room - p(6.)) / 2;
-                c.button(Discard, rect(x, y, width, h), "Discard", false);
-                c.button(Cancel, rect(x + width + p(6.), y, width, h), "Cancel", true);
-            } else if stack {
-                let width = (room - p(6.)) / 2;
-                c.button(Cancel, rect(x, y - h - p(6.), width, h), "Cancel", false);
-                c.button(
-                    Discard,
-                    rect(x + width + p(6.), y - h - p(6.), width, h),
-                    "Discard",
-                    false,
-                );
-                c.button(SaveThen, rect(x, y, room, h), "Save", true)
-            } else {
-                let width = (room - p(12.)) / 3;
-                c.button(Discard, rect(x, y, width, h), "Discard", false);
-                c.button(
-                    Cancel,
-                    rect(x + width + p(6.), y, width, h),
-                    "Cancel",
-                    false,
-                );
-                c.button(SaveThen, rect(x + 2 * width + p(12.), y, width, h), "Save", true)
-            }
+            "Save unavailable"
+        };
+        c.p.text(heading, title, Style::Dialog, Align::Start, ch.label);
+        let name = visible(self.editor.as_ref().map_or("", |e| e.doc.path.as_str()));
+        let file = rect(x, bottom(heading) + p(1.), room, p(22.));
+        c.p.text(file, &short(&name, room, b.scale), Style::Diff, Align::Start, ch.label);
+        let h = p(32.);
+        let y = bottom(r) - gap - h;
+        let stack = small && can && y - bottom(file) >= h + p(26.);
+        let buttons = if stack { y - h - p(6.) } else { y };
+        let place = rect(x, bottom(file), room, p(20.).min(buttons - bottom(file)));
+        if place.height >= p(14.) {
+            c.p.text(place, &self.location(room, b.scale), Style::Note, Align::Start, ch.secondary);
+        }
+        if !can {
+            let width = (room - p(6.)) / 2;
+            c.button(Discard, rect(x, y, width, h), "Discard", false);
+            c.button(Cancel, rect(x + width + p(6.), y, width, h), "Cancel", true);
+        } else if stack {
+            let width = (room - p(6.)) / 2;
+            c.button(Cancel, rect(x, y - h - p(6.), width, h), "Cancel", false);
+            c.button(
+                Discard,
+                rect(x + width + p(6.), y - h - p(6.), width, h),
+                "Discard",
+                false,
+            );
+            c.button(SaveThen, rect(x, y, room, h), "Save", true)
+        } else {
+            let width = (room - p(12.)) / 3;
+            c.button(Discard, rect(x, y, width, h), "Discard", false);
+            c.button(
+                Cancel,
+                rect(x + width + p(6.), y, width, h),
+                "Cancel",
+                false,
+            );
+            c.button(SaveThen, rect(x + 2 * width + p(12.), y, width, h), "Save", true)
         }
     }
     pub(super) fn scene(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {

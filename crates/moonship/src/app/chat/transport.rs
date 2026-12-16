@@ -6,20 +6,14 @@ use std::{io, sync::mpsc, time::Duration};
 
 pub(super) enum Job {
     Overview,
-    Read(String),
     History(String),
     Change(Box<Request>),
 }
 pub(super) struct Pending {
     out: mpsc::Receiver<Result<Vec<Turn>, &'static str>>,
-    pub replying: bool,
 }
 impl Pending {
     pub fn start(view: View, route: &Connection, job: Job) -> Self {
-        let replying = matches!(
-            &job,
-            Job::Change(req) if matches!(req.as_ref(), Request::Consult(Call::HumanReply { .. } | Call::Continue { .. }))
-        );
         let (tx, out) = mpsc::channel();
         let epoch = route.interruptions();
         let r = route.clone();
@@ -36,7 +30,7 @@ impl Pending {
         {
             view.waker().wake();
         }
-        Self { out, replying }
+        Self { out }
     }
     pub fn take(&self) -> Option<Result<Vec<Turn>, &'static str>> {
         match self.out.try_recv() {
@@ -50,7 +44,6 @@ fn execute(route: Connection, epoch: u64, job: Job) -> Result<Vec<Turn>, &'stati
     let read = !matches!(job, Job::Change(_));
     let req = match job {
         Job::Overview => Request::Consult(Call::Overview),
-        Job::Read(id) => Request::Consult(Call::Get { id, history: false }),
         Job::History(id) => Request::Consult(Call::Get { id, history: true }),
         Job::Change(req) => *req,
     };

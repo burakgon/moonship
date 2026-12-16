@@ -18,8 +18,6 @@ pub struct Workspace {
     pub name: String,
     pub branch: String,
     pub git: bool,
-    /// Several workspaces work in this folder.
-    pub shared: bool,
     /// The folder's own workspace: not one that shares it with another.
     pub own: bool,
     pub terminals: Vec<u32>,
@@ -43,11 +41,6 @@ impl Workspace {
     /// A checkout beside the project's own folder, with its own branch.
     pub fn linked(&self) -> bool {
         self.git && self.folder != self.root
-    }
-
-    pub fn matches(&self, lower: &str) -> bool {
-        [&self.project, &self.name, &self.branch, &self.folder].iter()
-            .any(|s| s.to_lowercase().contains(lower))
     }
 }
 
@@ -203,8 +196,6 @@ fn decode(body: &str) -> Option<Directory> {
                 name: text(v, "name")?,
                 branch,
                 git,
-                shared: v.get("shared")
-                    .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 own: true,
             })
         })
@@ -306,7 +297,6 @@ impl Projects {
                     folder,
                     branch: String::new(),
                     git: false,
-                    shared: false,
                     own: true,
                     terminals: vec![],
                 });

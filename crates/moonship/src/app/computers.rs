@@ -425,14 +425,6 @@ impl Map {
         map
     }
 
-    pub fn adding(view: View) -> Self {
-        let mut map = Self::new(view);
-        map.mode = Mode::Edit(Editor::adding());
-        map.direct = true;
-        view.request_frame();
-        map
-    }
-
     pub fn manage(view: View, name: &str) -> Self {
         let mut map = Self::new(view);
         map.select_by_name(name);

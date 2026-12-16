@@ -125,7 +125,6 @@ impl Scene {
                 Action::File(i) => ("change-file", i.to_string()),
                 Action::Revision(i) => ("change-revision", i.to_string()),
                 Action::Line(i) => ("change-line", i.to_string()),
-                Action::Agent(i) => ("change-agent", i.to_string()),
                 Action::InlineNote(i) => ("change-note", i.to_string()),
                 Action::Edit(i) => ("change-edit", i.to_string()),
                 Action::Remove(i) => ("change-remove", i.to_string()),
@@ -312,7 +311,7 @@ impl Changes {
             )
         }
         let mut title_end = refresh.x;
-        if !self.review.notes.is_empty() || self.review.removed.is_some() {
+        if !self.review.notes.is_empty() || !self.review.removed.is_empty() {
             let w = px(if small { 70. } else { 94. });
             let b = box_at(refresh.x - px(7.) - w, control_y, w, refresh.height);
             title_end = b.x;
@@ -866,14 +865,7 @@ impl Changes {
         let p = g.panel;
         let chrome = &c.theme.chrome;
         let width = px(426.).min(p.width - px(18.)).max(0);
-        let count = ((p.height - px(164.)) / px(39.).max(1)).clamp(1, 7) as usize;
-        let count = count.min(self.agents.len().max(1));
-        let choose = self.modal == Modal::Agent;
-        let h = if choose {
-            px(137.) + px(39.) * count as i32
-        } else {
-            px(190.)
-        };
+        let h = px(190.);
         let dialog = box_at(
             p.x + (p.width - width) / 2,
             p.y + (p.height - h) / 2,
@@ -883,9 +875,7 @@ impl Changes {
         card::frame(dialog, g.scale, c.theme, c.p.marks);
         let area = c.p.inset(dialog, 17., 14.);
         let staged = self.file.as_ref().is_some_and(|f| f.staged);
-        let caption = if choose {
-            "Choose an agent"
-        } else if staged {
+        let caption = if staged {
             "Unstage this file?"
         } else {
             "Stage this file?"
@@ -910,21 +900,7 @@ impl Changes {
             &format!(
                 "{}  ·  {}",
                 visible(self.connection.name()),
-                if choose && !self.review.notes.is_empty() {
-                    format!(
-                        "{} review note{}",
-                        self.review.notes.len(),
-                        if self.review.notes.len() == 1 {
-                            ""
-                        } else {
-                            "s"
-                        }
-                    )
-                } else {
-                    self.file
-                        .as_ref()
-                        .map_or_else(String::new, |f| visible(&f.path))
-                }
+                self.file.as_ref().map_or_else(String::new, |f| visible(&f.path))
             ),
             Style::Entry,
             Align::Start,
@@ -940,90 +916,37 @@ impl Changes {
             "Cancel",
             false,
         );
-        if choose {
-            let first = self.agent.saturating_sub(count - 1);
-            if self.agents.is_empty() {
-                c.p.text(
-                    Rect {
-                        y: bottom(sub) + px(10.),
-                        height: px(28.),
-                        ..area
-                    },
-                    "No agents available on this computer.",
-                    Style::Message,
-                    Align::Start,
-                    chrome.label,
-                )
-            }
-            for (j, prov) in self.agents.iter().skip(first).take(count).enumerate() {
-                let i = first + j;
-                let r = box_at(
-                    area.x,
-                    bottom(sub) + px(9.) + j as i32 * px(39.),
-                    area.width,
-                    px(36.),
-                );
-                c.button(
-                    Agent(i),
-                    r,
-                    &format!("Draft with {}", prov.title()),
-                    i == self.agent,
-                );
-            }
-            if self.agents.len() > count {
-                c.button(
-                    Earlier,
-                    box_at(end(row) - px(68.), row.y, px(31.), row.height),
-                    "↑",
-                    false,
-                );
-                c.button(
-                    Later,
-                    box_at(end(row) - px(33.), row.y, px(31.), row.height),
-                    "↓",
-                    false,
-                )
-            }
-            c.p.text(
-                box_at(area.x, row.y - px(24.), area.width, px(19.)),
-                "Review the draft before sending.",
-                Style::Note,
-                Align::Start,
-                chrome.secondary,
-            )
-        } else {
-            c.p.text(
-                Rect {
-                    y: bottom(sub) + px(11.),
-                    height: px(19.),
-                    ..area
-                },
-                if staged {
-                    "Remove this change from the next commit."
-                } else {
-                    "Include this change in the next commit."
-                },
-                Style::Entry,
-                Align::Start,
-                chrome.label,
-            );
-            c.p.text(
-                Rect {
-                    y: bottom(sub) + px(32.),
-                    height: px(19.),
-                    ..area
-                },
-                "Your working files stay as they are.",
-                Style::Entry,
-                Align::Start,
-                chrome.label,
-            );
-            c.button(
-                Confirm,
-                box_at(end(row) - px(113.), row.y, px(113.), row.height),
-                if staged { "Unstage file" } else { "Stage file" },
-                true,
-            )
-        }
+        c.p.text(
+            Rect {
+                y: bottom(sub) + px(11.),
+                height: px(19.),
+                ..area
+            },
+            if staged {
+                "Remove this change from the next commit."
+            } else {
+                "Include this change in the next commit."
+            },
+            Style::Entry,
+            Align::Start,
+            chrome.label,
+        );
+        c.p.text(
+            Rect {
+                y: bottom(sub) + px(32.),
+                height: px(19.),
+                ..area
+            },
+            "Your working files stay as they are.",
+            Style::Entry,
+            Align::Start,
+            chrome.label,
+        );
+        c.button(
+            Confirm,
+            box_at(end(row) - px(113.), row.y, px(113.), row.height),
+            if staged { "Unstage file" } else { "Stage file" },
+            true,
+        )
     }
 }

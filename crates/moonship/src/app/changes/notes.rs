@@ -29,7 +29,20 @@ pub(super) struct Review {
     pub notes: Vec<Note>,
     pub editor: Option<Editor>,
     pub at: usize,
-    pub removed: Option<(usize, Note)>,
+    /// Notes to bring back: one that was removed, or all an Agent was given.
+    pub removed: Vec<(usize, Note)>,
+    pub given: bool,
+}
+
+impl Review {
+    /// An Agent has them in its prompt now. They can still be brought back.
+    fn give(&mut self) {
+        if !self.notes.is_empty() {
+            self.removed = self.notes.drain(..).enumerate().collect();
+            self.given = true;
+            self.at = 0;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -69,14 +82,17 @@ impl Notebooks {
     }
     pub fn store(&mut self, changes: Changes) {
         if !changes.connection.retired()
-            && (!changes.review.notes.is_empty() || changes.review.editor.is_some())
+            && (!changes.review.notes.is_empty() || !changes.review.removed.is_empty() || changes.review.editor.is_some())
         {
             self.0.push((changes.origin(), changes.review));
         }
     }
-    pub fn sent(&mut self, target: &Origin) {
-        self.0
-            .retain(|(key, _)| !key.matches(&target.connection, target.id, &target.folder));
+    pub fn given(&mut self, target: &Origin) {
+        for (key, review) in &mut self.0 {
+            if key.matches(&target.connection, target.id, &target.folder) {
+                review.give();
+            }
+        }
     }
     pub fn prune(&mut self, connection: &Connection, live: impl Fn(u32) -> bool) {
         self.0.retain(|(key, _)| {
@@ -86,7 +102,7 @@ impl Notebooks {
 }
 
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are snapshots of the changes I saw.\n";
-const TOO_LONG: &str = "The draft is full. Shorten a note or select fewer lines.";
+const TOO_LONG: &str = "That is too much for one message. Shorten a note or select fewer lines.";
 fn batch(notes: &[Note]) -> Result<String, &'static str> {
     use std::fmt::Write;
     let mut out = INTRO.to_owned();
@@ -175,7 +191,10 @@ impl Changes {
             body: String::new(),
         })
     }
-    pub(super) fn draft(&self) -> Result<String, &'static str> {
+    pub fn give_notes(&mut self) {
+        self.review.give();
+    }
+    pub(super) fn words(&self) -> Result<String, &'static str> {
         if self.review.notes.is_empty() {
             self.quote()
         } else {
@@ -244,7 +263,7 @@ impl Changes {
         }
         self.review.at = i;
         self.review.notes = notes;
-        self.review.removed = None;
+        self.review.removed.clear();
         self.notice = Some(
             if editor.index.is_some() {
                 "Note updated"
@@ -264,12 +283,14 @@ impl Changes {
     }
     pub(super) fn remove_note(&mut self, i: usize) {
         if i < self.review.notes.len() {
-            self.review.removed = Some((i, self.review.notes.remove(i)));
+            self.review.removed = vec![(i, self.review.notes.remove(i))];
+            self.review.given = false;
             self.review.at = i.min(self.review.notes.len().saturating_sub(1));
         }
     }
     pub(super) fn undo_remove(&mut self) {
-        if let Some((i, note)) = self.review.removed.take() {
+        for (i, note) in std::mem::take(&mut self.review.removed) {
+            let i = i.min(self.review.notes.len());
             self.review.notes.insert(i, note);
             self.review.at = i;
         }

@@ -152,7 +152,7 @@ impl Changes {
                     r.at = (r.at + 1).min(r.notes.len().saturating_sub(1));
                     None
                 }
-                0x24 | 0x4c if !key.repeat && primary && !r.notes.is_empty() => Some(Draft),
+                0x24 | 0x4c if !key.repeat && primary && !r.notes.is_empty() => Some(Ask),
                 0x24 | 0x4c if !key.repeat && !r.notes.is_empty() => Some(Edit(r.at)),
                 0x33 | 0x75 if !key.repeat && !r.notes.is_empty() => Some(Remove(r.at)),
                 _ if primary && key.base.eq_ignore_ascii_case("z") => Some(Undo),
@@ -168,13 +168,7 @@ impl Changes {
         if self.modal != Modal::None {
             return match key.code {
                 0x35 => Some(Cancel),
-                0x24 | 0x4c if !key.repeat => Some(if self.modal == Modal::Confirm {
-                    Confirm
-                } else {
-                    Agent(self.agent)
-                }),
-                0x7e if self.modal == Modal::Agent => Some(Earlier),
-                0x7d if self.modal == Modal::Agent => Some(Later),
+                0x24 | 0x4c if !key.repeat && self.modal == Modal::Confirm => Some(Confirm),
                 _ => None,
             };
         }
@@ -270,7 +264,7 @@ impl Changes {
                 {
                     return Some(Stage);
                 }
-                "a" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Draft),
+                "a" if self.diff.is_some() && (!g.narrow || self.detail) => return Some(Ask),
                 "r" => return Some(Refresh),
                 "/" => return Some(Search),
                 _ if !key.text.is_empty() && !self.detail => {

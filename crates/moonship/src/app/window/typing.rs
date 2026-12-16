@@ -91,8 +91,8 @@ impl Viewer {
         if let Some(switcher) = &self.switching {
             return switcher.details.is_none();
         }
-        if let Some(renaming) = &self.renaming {
-            return renaming.message.as_ref().is_none_or(|m| !m.picking());
+        if self.renaming.is_some() {
+            return true;
         }
         self.bar.as_ref().is_some_and(|bar| self.chats.typing(&self.connection, bar))
             || self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some())
@@ -112,6 +112,6 @@ impl Viewer {
     /// The file in front, unless a Terminal beside it has the keyboard.
     fn file_with_keys(&self) -> Option<&Files> {
         let key = Event::Key(native::Key::default());
-        self.files.as_deref().filter(|file| !file.suspended && !self.for_terminal(&key))
+        self.files.as_deref().filter(|_| !self.for_terminal(&key))
     }
 }

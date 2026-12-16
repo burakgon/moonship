@@ -177,14 +177,6 @@ impl Default for List {
 }
 
 impl List {
-    pub(super) fn computer(&self) -> &str {
-        &self.active
-    }
-
-    pub(super) fn is_local(&self) -> bool {
-        self.active == "local"
-    }
-
     fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
         let (Kind::Entry(group, row) | Kind::Helper(group, row, _)) = kind else { return None };
         let group = self.groups.get(group)?;
@@ -206,11 +198,6 @@ impl List {
                 Action::Helper { computer: group.name.clone(), terminal: row.helpers.get(at)?.terminal }
             }
         })
-    }
-
-    /// How many agents on every computer wait for the user.
-    pub fn waiting(&self) -> usize {
-        self.groups.iter().flat_map(|group| &group.rows).map(|row| row.waiting).sum()
     }
 }
 

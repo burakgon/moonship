@@ -427,43 +427,6 @@ impl Glyphs {
         (width.unwrap_or(0.0) * self.scale).ceil() as i32
     }
 
-    /// The end of `text` that fits `room` pixels in one of the App's
-    /// styles, after an ellipsis in place of the start that does not, and
-    /// how wide that is, in pixels: what a field shows of text too long for
-    /// it while it is typed in, as its caret is at the end. All of the text
-    /// where it fits; nothing where not even an ellipsis does.
-    pub fn tail(&mut self, text: &str, style: Style, room: usize) -> (String, i32) {
-        let scale = self.scale;
-        let mut wide = |text: &str| (self.width(text, style) * scale).ceil() as i32;
-        let room = i32::try_from(room).unwrap_or(i32::MAX);
-        let whole = wide(text);
-        if whole <= room {
-            return (text.to_owned(), whole);
-        }
-        // Each place the text can be cut at, on to its end: the first whose
-        // rest fits after an ellipsis is found by halving, as less text is
-        // never wider.
-        let cuts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
-        let shown = |cut: usize| format!("\u{2026}{}", &text[cut..]);
-        let (mut low, mut high) = (0, cuts.len());
-        while low < high {
-            let middle = (low + high) / 2;
-            if wide(&shown(cuts[middle])) <= room {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        match cuts.get(low) {
-            Some(&cut) => {
-                let shown = shown(cut);
-                let width = wide(&shown);
-                (shown, width)
-            }
-            None => (String::new(), 0),
-        }
-    }
-
     /// How wide text in one of the App's styles is whole, in points:
     /// measured once, until the atlases are emptied.
     fn whole(&mut self, text: &str, style: Style) -> Option<f64> {

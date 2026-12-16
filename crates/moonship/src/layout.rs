@@ -109,10 +109,6 @@ impl Helpers {
         true
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.parents.is_empty()
-    }
-
     pub fn parent(&self, id: u32) -> Option<u32> {
         self.parents.get(&id).copied()
     }

@@ -128,18 +128,18 @@ impl Changes {
             px(32.),
         );
         let has_stage = !self.call.historical() || g.narrow;
-        let draft = box_at(
+        let send = box_at(
             (if has_stage { stage.x - gap } else { end(stage) }) - ask_w,
             stage.y,
             ask_w,
             stage.height,
         );
-        let comment = box_at(draft.x - gap - note_w, stage.y, note_w, stage.height);
+        let comment = box_at(send.x - gap - note_w, stage.y, note_w, stage.height);
         let count = self.review.notes.len();
         let ask = if count > 0 && (tiny || count >= 10) {
-            format!("Draft ({count})…")
+            format!("Send ({count})…")
         } else if count > 0 {
-            format!("Draft {count} note{}…", if count == 1 { "" } else { "s" })
+            format!("Send {count} note{}…", if count == 1 { "" } else { "s" })
         } else {
             "Ask agent…".into()
         };
@@ -172,7 +172,7 @@ impl Changes {
             if saved { "Edit note" } else { "+  Note" },
             false,
         );
-        c.button(Draft, draft, &ask, true);
+        c.button(Ask, send, &ask, true);
         let left = box_at(
             code.x + px(14.),
             footer.y,
@@ -417,9 +417,9 @@ impl Changes {
                     ..title
                 },
                 if mini {
-                    "Edit a note or draft them together."
+                    "Edit a note, or send them together."
                 } else {
-                    "Edit a note here. The draft will include the original lines."
+                    "Edit a note here. The agent also gets the lines it is about."
                 },
                 Style::Message,
                 Align::Start,
@@ -496,7 +496,11 @@ impl Changes {
         if count == 0 {
             c.p.text(
                 list,
-                "Note removed",
+                match (self.review.given, self.review.removed.len()) {
+                    (false, _) => "Note removed",
+                    (true, 1) => "An agent has this note",
+                    (true, _) => "An agent has these notes",
+                },
                 Style::Message,
                 Align::Center,
                 chrome.secondary,
@@ -513,7 +517,7 @@ impl Changes {
             "Back",
             false,
         );
-        if self.review.removed.is_some() {
+        if !self.review.removed.is_empty() {
             c.button(
                 Undo,
                 Rect {
@@ -521,23 +525,23 @@ impl Changes {
                     width: px(if mini { 66. } else { 117. }),
                     ..controls
                 },
-                if mini { "Undo" } else { "Undo removal" },
+                if mini { "Undo" } else if self.review.given { "Bring back" } else { "Undo removal" },
                 false,
             );
         }
         if count > 0 {
             let w = px(if mini { 116. } else { 148. });
             c.button(
-                Draft,
+                Ask,
                 Rect {
                     x: end(controls) - w,
                     width: w,
                     ..controls
                 },
                 if mini {
-                    "Draft notes…"
+                    "Send notes…"
                 } else {
-                    "Draft with agent…"
+                    "Send to agent…"
                 },
                 true,
             );

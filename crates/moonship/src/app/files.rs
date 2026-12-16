@@ -9,10 +9,7 @@ mod preview;
 mod search;
 pub(super) mod syntax;
 use super::{connection::Connection, menus::Command, text_field::TextField};
-use crate::{
-    directory::Provider,
-    review::files::{self, Answer, Call, Catalog, Document, Issue},
-};
+use crate::review::files::{self, Answer, Call, Catalog, Document, Issue};
 use desktop::window::View;
 use editor::Editor;
 use opening::Opening;
@@ -46,7 +43,6 @@ enum Action {
     Redo,
     Copy,
     Ask,
-    Agent(usize),
     Cancel,
     Discard,
     SaveThen,
@@ -65,7 +61,6 @@ enum Goal {
 enum Dialog {
     None,
     Confirm(Goal),
-    Agent,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Job {
@@ -84,7 +79,8 @@ pub enum Outcome {
     Opened(Option<Box<Files>>,usize),
     Close,
     Command(isize),
-    Draft(Provider, String),
+    /// Words for an Agent: the lines chosen.
+    Ask(String),
 }
 
 pub struct Files {
@@ -95,7 +91,6 @@ pub struct Files {
     pub connection: Connection,
     pub folder: String,
     pub id: u32,
-    pub suspended: bool,
     pub attached: bool,
     pub saved: bool,
     call: Call,
@@ -118,8 +113,6 @@ pub struct Files {
     outside: Option<Editor>,
     on_disk: bool,
     dialog: Dialog,
-    agents: Vec<Provider>,
-    provider: usize,
     hover: Option<Action>,
     pressed: Option<Action>,
 }
@@ -153,7 +146,6 @@ impl Files {
             connection,
             folder,
             id,
-            suspended: false,
             attached: true,
             saved: false,
             call,
@@ -176,8 +168,6 @@ impl Files {
             outside: None,
             on_disk: false,
             dialog: Dialog::None,
-            agents: vec![],
-            provider: 0,
             hover: None,
             pressed: None,
         }
@@ -204,7 +194,7 @@ impl Files {
         self.picking || self.visible_opening().is_some()
     }
     pub fn alongside_tree(&self) -> bool {
-        !self.picking && self.opening.is_none() && self.dialog == Dialog::None && !self.suspended && self.pressed.is_none()
+        !self.picking && self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
         self.alongside_tree() && (!self.busy() || self.checking()) && self.editor.is_some()
@@ -629,26 +619,6 @@ impl Files {
             Goal::Command(n) => Outcome::Command(n),
         }
     }
-    fn choose_agent(&mut self, at: usize) -> Outcome {
-        let Some(e) = self.current() else {
-            return Outcome::Stay;
-        };
-        let Some(p) = self.agents.get(at) else {
-            return Outcome::Stay;
-        };
-        match e.quote() {
-            Ok(s) => {
-                self.suspended = true;
-                self.dialog = Dialog::None;
-                Outcome::Draft(p.clone(), s)
-            }
-            Err(msg) => {
-                self.notice = Some(msg);
-                self.dialog = Dialog::None;
-                Outcome::Stay
-            }
-        }
-    }
     fn activate(&mut self, view: View, a: Action) -> Outcome {
         use Action::*;
         self.hover = None;
@@ -728,20 +698,12 @@ impl Files {
                 if !self.attached {
                     self.issue = Some(Issue::Changed)
                 } else if let Some(e) = self.current() {
-                    if let Err(msg) = e.quote() {
-                        self.notice = Some(msg)
-                    } else {
-                        self.agents = Provider::choices(self.connection.programs());
-                        if self.agents.is_empty() {
-                            self.notice = Some("No agents found on this computer.")
-                        } else {
-                            self.provider = 0;
-                            self.dialog = Dialog::Agent
-                        }
+                    match e.quote() {
+                        Ok(words) => return Outcome::Ask(words),
+                        Err(msg) => self.notice = Some(msg),
                     }
                 }
             }
-            Agent(i) => return self.choose_agent(i),
             Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(goal),
             SaveThen if let Dialog::Confirm(goal) = self.dialog => {
                 self.dialog = Dialog::None;

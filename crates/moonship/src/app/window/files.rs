@@ -73,29 +73,6 @@ impl Viewer {
                 .bar
                 .as_ref()
                 .is_some_and(|bar| bar.has_terminal(f.id) && bar.works_in(f.id).unwrap_or_default() == f.folder);
-        if f.suspended {
-            if self.renaming.is_none() {
-                f.suspended = false;
-                view.request_frame();
-            } else {
-                match event {
-                    Event::Close => {
-                        f.suspended = false;
-                        self.renaming = None
-                    }
-                    Event::Command(n) if Command::numbered(*n) == Some(Command::Quit) => {
-                        f.suspended = false;
-                        self.renaming = None
-                    }
-                    Event::Command(n)
-                        if !matches!(Command::numbered(*n), Some(Command::SelectAll | Command::CloseTerminal)) =>
-                    {
-                        return true;
-                    }
-                    _ => return false,
-                }
-            }
-        }
         let (result, handled) = match event {
             Event::Wake => (f.wake(view, &mut self.recent_files), false),
             Event::Close => (f.command(Command::Quit as isize), true),
@@ -152,21 +129,9 @@ impl Viewer {
                 }
                 self.handle(view, Event::Command(n));
             }
-            Outcome::Draft(provider, text) => {
-                let mut prompt = Prompt::provider(f.id, provider, &f.folder);
-                prompt.source = Some(crate::app::changes::Origin {
-                    id: f.id,
-                    folder: f.folder.clone(),
-                    connection: f.connection.clone(),
-                });
-                prompt.type_in(&text, false);
-                let waker = view.waker();
-                prompt
-                    .message
-                    .as_mut()
-                    .unwrap()
-                    .load(self.connection.clone(), move || waker.wake());
-                self.renaming = Some(prompt);
+            Outcome::Ask(text) => {
+                let id = f.id;
+                self.ask_agent(view, id, super::handing::Words { text, notes: None });
             }
         }
         native::set_pointer(Pointer::Arrow);

@@ -16,7 +16,6 @@ mod chat;
 mod close_card;
 mod computers;
 mod connection;
-mod composer;
 mod find_bar;
 mod forwards;
 mod hook_card;

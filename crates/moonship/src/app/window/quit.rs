@@ -13,19 +13,12 @@ impl Viewer {
     }
 
     pub(super) fn unsent(&self) -> bool {
-        self.chats.drafts().next().is_some() || self.message_unsent()
-    }
-
-    fn message_unsent(&self) -> bool {
-        self.renaming.as_ref().is_some_and(|p| p.message.is_some() && !p.draft.field.value.is_empty())
+        self.chats.drafts().next().is_some()
     }
 
     // Show the address the user can type into Search. Never put draft text
     // in a confirmation or a control description.
     pub(super) fn draft_location(&self) -> Option<String> {
-        if self.message_unsent() {
-            return None;
-        }
         let mut entries = self.chats.drafts();
         let (computer, id) = entries.next()?;
         entries

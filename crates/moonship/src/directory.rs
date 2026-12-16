@@ -33,10 +33,6 @@ impl Provider {
             }
         }
     }
-
-    pub fn choices(programs: Vec<String>) -> Vec<Self> {
-        programs.into_iter().map(|agent| Self { agent, model: String::new() }).collect()
-    }
 }
 
 #[derive(Debug, PartialEq)]

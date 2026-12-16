@@ -13,6 +13,7 @@ mod computers;
 mod previews;
 mod navigation;
 mod menu;
+mod handing;
 mod files;
 mod documents;
 mod explorer;
@@ -46,7 +47,6 @@ use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
 use super::workspaces::{Workspaces, Outcome as WorkspaceOutcome};
-use super::composer::{self, Action as Compose};
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
@@ -1372,14 +1372,9 @@ impl Viewer {
                 // Cancelling a delayed read must not fall through to a shell.
                 self.open_file(view, id, Some((path, line)));
             }
-            Outcome::Draft(provider, text) => {
-                let mut prompt = Prompt::provider(changes.id, provider, &changes.folder);
-                prompt.review = Some(changes.origin());
-                prompt.type_in(&text, false);
-                let waker = view.waker();
-                prompt.message.as_mut().unwrap().load(self.connection.clone(), move || waker.wake());
-                self.set_aside();
-                self.renaming = Some(prompt);
+            Outcome::Ask(text) => {
+                let (id, notes) = (changes.id, changes.origin());
+                self.ask_agent(view, id, handing::Words { text, notes: Some(notes) });
             }
         }
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1983,12 +1978,6 @@ impl Viewer {
             Event::Text(ref text) if self.enter(view, text, false) => {}
             Event::Paste(ref text) if self.enter(view, text, true) => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
-            Event::Marked { text, selected } if let Some(prompt) = &mut self.renaming
-                && prompt.message.is_some() => {
-                prompt.draft.field.composing = text;
-                prompt.draft.field.composing_cursor = selected;
-                view.request_frame();
-            }
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
                 view.request_frame();
@@ -1997,32 +1986,6 @@ impl Viewer {
             Event::Mouse(mouse) if self.switching.is_some() => self.switch_mouse(view, &mouse),
             // A click away from the card that names a Terminal puts it away,
             // the name as it was, as a click away from the switcher does.
-            Event::Mouse(mouse) if let Some(prompt) = self.renaming.as_mut()
-                && let Some(message) = prompt.message.as_mut() => {
-                if message.waiting.is_some() { return; }
-                let card = composer::Card::new(self.size, self.glyphs.scale, message);
-                if !message.picking() && prompt.draft.mouse(&mouse, card.field, self.glyphs.scale) {
-                    view.request_frame();
-                    return;
-                }
-                let hit = card.hit(mouse.x, mouse.y);
-                if mouse.kind == MouseKind::Moved {
-                    native::set_pointer(if hit.is_some() { Pointer::Link } else if !message.picking() && card.field.contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
-                }
-                if message.point(hit) { view.request_frame(); }
-                if mouse.kind == MouseKind::Down && mouse.button == 0 && let Some(action) = hit {
-                    match action {
-                        Compose::Send => self.send_message(),
-                        Compose::Close => self.renaming = None,
-                        Compose::Retry => {
-                            let waker = view.waker();
-                            message.load(self.connection.clone(), move || waker.wake());
-                        }
-                        a => message.act(a),
-                    }
-                    view.request_frame();
-                }
-            }
             Event::Mouse(mouse) if let Some(card) = self.rename_card() => {
                 if mouse.kind == MouseKind::Moved {
                     native::set_pointer(if card.field().contains(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
@@ -2282,18 +2245,7 @@ impl Viewer {
                     view.request_frame();
                 }
             }
-            Event::Scroll(scroll) if self.renaming.is_some() => {
-                if let Some(prompt) = self.renaming.as_mut()
-                    && let Some(m) = prompt.message.as_mut() && scroll.dy != 0. {
-                    let field = composer::Card::new(self.size, self.glyphs.scale, m).field;
-                    if !m.picking() && field.contains(scroll.x, scroll.y) {
-                        prompt.draft.scroll(scroll.dy, scroll.precise, field, self.glyphs.scale);
-                        view.request_frame();
-                    } else if m.step(if scroll.dy > 0. { -1 } else { 1 }) {
-                        view.request_frame();
-                    }
-                }
-            }
+            Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
                 if self.screen.is_none() && self.hooking.is_none() && self.closing.is_none()
                     && let Some(bar) = &mut self.bar && bar.owns(scroll.x)
@@ -2767,7 +2719,6 @@ impl Viewer {
             self.reload_settings(view);
         }
         self.follow_update(view);
-        self.message_sent(view);
         // A working Agent's arc is due its next step: a millisecond early,
         // the wake for it is not missed.
         if self.next_step.is_some_and(|due| Instant::now() + Duration::from_millis(1) >= due) {
@@ -3555,14 +3506,7 @@ impl Viewer {
             _ => String::new(),
         };
         let renaming = match (self.rename_card(), &self.renaming) {
-            (Some(card), Some(renaming)) => {
-                if let Some(message) = &renaming.message {
-                    let composer = composer::Card::new(self.size, self.glyphs.scale, message);
-                    renaming.describe(composer.panel) + &composer.describe(message)
-                } else {
-                    card.describe(renaming)
-                }
-            }
+            (Some(card), Some(renaming)) => card.describe(renaming),
             _ => String::new(),
         };
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
@@ -3679,40 +3623,6 @@ impl Viewer {
         bar.ids().contains(&renaming.id).then(|| rename_card::Card::new(bar.main_area(), self.glyphs.scale))
     }
 
-    fn message_sent(&mut self, view: View) {
-        let Some(message) = self.renaming.as_mut().and_then(|field| field.message.as_mut()) else { return };
-        if message.refresh(&self.connection) { view.request_frame(); }
-        match message.check_submission(&self.connection) {
-            composer::Submission::Waiting => return,
-            composer::Submission::Sent(id) => {
-                if let Some(origin) = self.renaming.take().and_then(|p| p.review) {
-                    self.notebooks.sent(&origin);
-                    self.editors.sent(&origin);
-                }
-                self.leave_document();
-                let _ = self.requests.send((Request::Focus { id }, None));
-            }
-            composer::Submission::Failed => {}
-        }
-        view.request_frame();
-    }
-
-    fn send_message(&mut self) {
-        let Some(renaming) = &mut self.renaming else { return };
-        let Some(message) = &mut renaming.message else { return };
-        if !message.ready() || renaming.draft.field.value.trim().is_empty() { return; }
-        if let Some(origin) = renaming.review.as_ref().or(renaming.source.as_ref())
-            && (self.connection.stale() || !self.bar.as_ref().is_some_and(|bar|
-                bar.has_terminal(renaming.id) && origin.matches(&self.connection, renaming.id, bar.works_in(renaming.id).unwrap_or_default())))
-        {
-            message.error = if renaming.source.is_some() { "The file’s folder or computer changed. Reopen the file." }
-                else { "The review folder or connection changed. Reopen Changes." }.into();
-            return;
-        }
-        let bound = renaming.review.as_ref().or(renaming.source.as_ref()).and_then(|_| self.bar.as_ref()?.works_in(renaming.id));
-        message.submit(renaming.id, bound, &renaming.draft.field.value, &self.connection, &self.settings, &self.requests);
-    }
-
     /// A key pressed while the card that names a Terminal shows: return
     /// names it as the field says, unless nothing was changed; escape puts
     /// the card away; every other key is the field's.
@@ -3721,37 +3631,14 @@ impl Viewer {
             return;
         }
         let Some(renaming) = &mut self.renaming else { return };
-        if renaming.message.as_ref().is_some_and(|m| m.waiting.is_some()) { return; }
         let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
         if key.composing {
             renaming.type_in(&typed, false);
             view.request_frame();
             return;
         }
-        if let Some(message) = &mut renaming.message {
-            let alt = key.modifiers & modifiers::OPTION != 0;
-            if (message.picking() || alt && matches!(key.code, 0x7d | 0x7e)) && message.key(key.code, &typed) {
-                view.request_frame();
-                return;
-            }
-            if !matches!(key.code, ESCAPE | RETURN | ENTER | 0x30) {
-                let field = composer::Card::new(self.size, self.glyphs.scale, message).field;
-                message.error.clear();
-                if !renaming.draft.key(view, key, field, self.glyphs.scale) {
-                    message.error = "This text exceeds the 16 KB draft limit.".into();
-                }
-                view.request_frame();
-                return;
-            }
-        }
         match key.code {
             ESCAPE => self.renaming = None,
-            0x30 if let Some(message) = &mut renaming.message => {
-                if key.modifiers & modifiers::SHIFT != 0 { message.act(Compose::Separate); }
-                else { message.task = !message.task; }
-            }
-            RETURN | ENTER if renaming.message.is_some() && key.modifiers & modifiers::SHIFT != 0 => renaming.type_in("\n", false),
-            RETURN | ENTER if renaming.message.is_some() => {if !key.repeat {self.send_message()}},
             RETURN | ENTER => {
                 if let Some((id, name)) = self.renaming.take().and_then(|field| field.given()) {
                     let _ = self.requests.send((Request::Rename { id, name }, None));
@@ -4080,17 +3967,9 @@ impl Viewer {
             );
         }
         if let (Some(card), Some(renaming), Some(bar)) = (self.rename_card(), &self.renaming, &self.bar) {
-            let caret = if let Some(message) = &renaming.message {
-                let composer = composer::Card::new(self.size, self.glyphs.scale, message);
-                over.push(super::card::filled(super::sidebar::Rect { x:0, y:0, width:self.size.0 as i32, height:self.size.1 as i32 },
-                    0., self.glyphs.scale, [0, 0, 0, if self.theme.is_dark() { 96 } else { 42 }]));
-                composer.draw(message, &renaming.draft, &self.theme, &mut self.glyphs, &mut over)
-            } else {
-                let name = renaming.name.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
-                let caret = card.cursor(&name);
-                card.marks(&self.theme, name, bar.untitled(renaming.id), &mut over);
-                caret
-            };
+            let name = renaming.name.shown(&mut self.glyphs, card.text(), (&self.marked.0, self.marked.1));
+            let caret = card.cursor(&name);
+            card.marks(&self.theme, name, bar.untitled(renaming.id), &mut over);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
         if let Some(screen) = &self.screen {
@@ -4136,7 +4015,6 @@ impl Viewer {
         }
         let file_area = self.file_area();
         if let Some(f) = &mut self.files && self.renaming.is_none() {
-            f.suspended = false;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
         if let Some(map) = &self.computers {

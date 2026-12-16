@@ -91,13 +91,6 @@ impl Slot {
         }
         .contains(x, y)
     }
-
-    pub fn grip(self, scale: f64) -> Rect {
-        let d = self.divider;
-        let (w, h) = ((3.0 * scale).round() as i32, (34.0 * scale).round() as i32);
-        let (width, height) = if self.across() { (w, h) } else { (h, w) };
-        Rect { x: d.x + (d.width - width) / 2, y: d.y + (d.height - height) / 2, width, height }
-    }
 }
 
 impl Browsers {

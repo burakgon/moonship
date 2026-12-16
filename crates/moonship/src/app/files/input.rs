@@ -131,18 +131,6 @@ impl Files {
             {
                 Some(SaveThen)
             }
-            (Dialog::Agent, 0x24 | 0x4c) => Some(Agent(self.provider)),
-            (Dialog::Agent, 0x7e | 0x7d | 0x30) => {
-                let n = self.agents.len().max(1);
-                self.provider = (self.provider
-                    + if k.code == 0x7e || k.code == 0x30 && k.modifiers & SHIFT != 0 {
-                        n - 1
-                    } else {
-                        1
-                    })
-                    % n;
-                None
-            }
             _ => None,
         }
     }
@@ -412,12 +400,7 @@ impl Files {
                 };
                 self.hover = None;
                 self.pressed = None;
-                if self.dialog == Dialog::Agent {
-                    self.provider = self
-                        .provider
-                        .saturating_add_signed(d.signum() as isize)
-                        .min(self.agents.len().saturating_sub(1))
-                } else if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
+                if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
                     if self.picking {
                         self.scroll = (self.scroll + d)
                             .clamp(0., (self.results.len() as f64 - b.page()).max(0.))

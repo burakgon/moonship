@@ -2,7 +2,9 @@
 //! what it does and the computer it was offered on: one chosen after that
 //! computer, its row or its Terminal went does nothing.
 use super::*;
+use super::handing::Words;
 use crate::app::sidebar::{Action, Tab};
+use std::rc::Rc;
 
 /// The numbers of their items, beside the commands of the menu bar.
 const FIRST: isize = 1 << 18;
@@ -27,6 +29,9 @@ enum Offer {
     /// A Pane, a Helper or a browser page gets a tab of its own.
     Detach(u32),
     Close(u32),
+    /// An Agent to give words to: a Terminal's, or a new one.
+    Ask(u32, Rc<Words>),
+    AskNew(agents::Agent, Rc<Words>),
 }
 
 #[derive(Default)]
@@ -153,6 +158,23 @@ impl Viewer {
         }
         self.offer(view, menu);
         true
+    }
+
+    /// Whom words can be given to, where the workspace does not have just
+    /// one Agent. Whether there is any.
+    pub(super) fn offer_agents(&mut self, view: View, running: &[u32], words: &Words) -> bool {
+        let (mut menu, words) = (Menu::new(), Rc::new(words.clone()));
+        let Some(bar) = &self.bar else { return false };
+        for &id in running {
+            menu.add(bar.name(id), Offer::Ask(id, words.clone()));
+        }
+        menu.rule();
+        for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
+            menu.add(format!("New {}", agent.title()), Offer::AskNew(agent, words.clone()));
+        }
+        let any = !menu.offers.is_empty();
+        self.offer(view, menu);
+        any
     }
 
     fn beside_items(&self, menu: &mut Menu, id: u32) {
@@ -307,6 +329,8 @@ impl Viewer {
                 self.look_at(view, id);
             }
             Offer::Close(id) => self.close(view, id),
+            Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
+            Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, id),
             Offer::Beside(id, side) if there(&id) => {
                 self.set_aside();

@@ -45,13 +45,6 @@ impl Options {
         .flatten()
     }
 
-    pub fn stdio(self) -> String {
-        std::iter::once("moonship mcp")
-            .chain(self.tools())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     pub fn args(self, agent: Agent) -> Vec<String> {
         let mut args = vec!["agent".into(), agent.name().into()];
         args.extend(self.tools().map(str::to_owned));

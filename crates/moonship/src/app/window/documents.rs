@@ -44,9 +44,11 @@ impl Editors {
         }
     }
 
-    /// A review whose notes have gone to an agent is finished.
-    pub fn sent(&mut self, origin: &Origin) {
-        self.reviews.retain(|c| !origin.matches(&c.connection, c.id, &c.folder));
+    /// An Agent has the notes of this review in its prompt.
+    pub fn given(&mut self, origin: &Origin) {
+        for review in self.reviews.iter_mut().filter(|c| origin.matches(&c.connection, c.id, &c.folder)) {
+            review.give_notes();
+        }
     }
 
     pub fn file(&self, key: u64) -> Option<&Files> {
@@ -669,11 +671,10 @@ impl Viewer {
     }
 
     /// Whether a command passes the file or the review in front, for the
-    /// window to answer. A message being written to an agent keeps it.
+    /// window to answer.
     pub(super) fn for_window(&self, event: &Event) -> bool {
         matches!(event, Event::Command(n) if Command::numbered(*n)
             .is_some_and(|c| matches!(c.reach(), Reach::Window | Reach::Behind)))
-            && self.files.as_ref().is_none_or(|f| !f.suspended)
     }
 
     pub(super) fn for_terminal(&self, event: &Event) -> bool {

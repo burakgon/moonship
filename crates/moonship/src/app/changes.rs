@@ -12,7 +12,6 @@ mod rows;
 mod tests;
 use super::{connection::Connection, search::fold, text_field::TextField};
 use crate::{
-    directory::Provider,
     review::{self, Answer, Call, File, List},
 };
 use desktop::window::View;
@@ -72,17 +71,13 @@ enum Action {
     Recheck,
     Cancel,
     Confirm,
-    Draft,
-    Agent(usize),
-    Earlier,
-    Later,
+    Ask,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Modal {
     None,
     Publish,
     Confirm,
-    Agent,
     Notes,
     Edit,
     History,
@@ -91,7 +86,8 @@ enum Modal {
 pub enum Outcome {
     Stay,
     Close,
-    Draft(Provider, String),
+    /// Words for an Agent: the notes, or the lines chosen.
+    Ask(String),
     File(String, usize),
 }
 
@@ -130,7 +126,6 @@ pub struct Changes {
     dragging: bool,
     scope: Option<bool>,
     review: notes::Review,
-    from_notes: bool,
     rows: Vec<Row>,
     display: rows::Display,
     side_by_side: bool,
@@ -141,8 +136,6 @@ pub struct Changes {
     publication: Option<Box<publication::Publication>>,
     commit_draft: String,
     pub changed: bool,
-    agents: Vec<Provider>,
-    agent: usize,
     hovering: Option<Action>,
     pressed: Option<Action>,
     searching: bool,
@@ -188,7 +181,6 @@ impl Changes {
             dragging: false,
             scope: None,
             review: notes::Review::default(),
-            from_notes: false,
             rows: vec![],
             display: rows::Display::default(),
             side_by_side: false,
@@ -199,8 +191,6 @@ impl Changes {
             publication: None,
             commit_draft: String::new(),
             changed: false,
-            agents: vec![],
-            agent: 0,
             hovering: None,
             pressed: None,
             searching: false,
@@ -507,7 +497,7 @@ impl Changes {
                 | CommentAt(_)
                 | Notes
                 | Edit(_)
-                | Draft
+                | Ask
                 | Line(_)
                 | Extend(_)
                 | Previous
@@ -652,7 +642,6 @@ impl Changes {
                 self.modal = Modal::None;
                 self.history.pending = None;
             }
-            Cancel if self.modal == Modal::Agent && self.from_notes => self.modal = Modal::Notes,
             Cancel => self.modal = Modal::None,
             Confirm if self.modal == Modal::Confirm && !self.call.historical() => {
                 self.modal = Modal::None;
@@ -665,25 +654,14 @@ impl Changes {
                     );
                 }
             }
-            Draft => {
-                if let Err(e) = self.draft() {
-                    self.notice = Some(e.to_string())
-                } else {
-                    self.agents = Provider::choices(self.connection.programs());
-                    self.agent = 0;
+            Ask => match self.words() {
+                Ok(words) => {
                     self.searching = false;
-                    self.from_notes = self.modal == Modal::Notes;
-                    self.modal = Modal::Agent;
-                }
-            }
-            Agent(at) if self.modal == Modal::Agent => {
-                if let (Some(provider), Ok(quote)) = (self.agents.get(at), self.draft()) {
                     self.modal = Modal::None;
-                    return Outcome::Draft(provider.clone(), format!("{quote}\n"));
+                    return Outcome::Ask(words);
                 }
-            }
-            Earlier => self.agent = self.agent.saturating_sub(1),
-            Later => self.agent = (self.agent + 1).min(self.agents.len().saturating_sub(1)),
+                Err(e) => self.notice = Some(e.to_string()),
+            },
             _ => {}
         }
         Outcome::Stay
