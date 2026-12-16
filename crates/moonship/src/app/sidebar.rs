@@ -1780,6 +1780,11 @@ impl Bar {
         self.sidebar.helpers.root(id)
     }
 
+    /// The chat Terminal `id`'s program holds, when it is `moonship chat`.
+    pub fn chat_of(&self, id: u32) -> Option<&str> {
+        self.sidebar.chats.iter().find(|(terminal, _)| *terminal == id).map(|(_, chat)| chat.as_str())
+    }
+
     pub fn conversation(&self, id: u32) -> bool {
         self.facts.get(&id).is_some_and(|f| f.conversation)
     }

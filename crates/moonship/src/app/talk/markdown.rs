@@ -1,0 +1,1165 @@
+//! The Markdown of a chat, read as every client of Moonship reads it: one
+//! small subset, the same on the desktop, the iPhone and Android, held to
+//! the cases in `tests/markdown/cases.json`. Raw HTML is text, nothing is
+//! fetched, and a message that still streams is read as what it will most
+//! likely be, so that nothing jumps when the rest comes.
+//!
+//! Every span knows where its text lies in what the agent wrote, so that a
+//! selection is copied as it was written.
+
+/// A block of a message.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    Paragraph(Vec<Span>),
+    Heading(u8, Vec<Span>),
+    /// Fenced code: the first word after the fence, its lines, and where
+    /// each line starts in the source.
+    Code { lang: String, text: String, lines: Vec<usize> },
+    Quote(Vec<Block>),
+    List { ordered: bool, start: u32, items: Vec<Item> },
+    Rule,
+    Table { align: Vec<Align>, head: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    /// A box, ticked or not, where the item has one.
+    pub check: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+/// A run of text in one style, from one stretch of the source: its text
+/// is the source's from byte `src` on, character for character.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Span {
+    pub text: String,
+    pub style: u8,
+    /// Where it leads; empty while a link that streams has no target yet.
+    pub link: Option<String>,
+    pub src: usize,
+    /// Where the source of its last character ends.
+    pub end: usize,
+}
+
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const STRIKE: u8 = 4;
+pub const CODE: u8 = 8;
+
+/// How deep quotes and lists nest, and spans: a mark deeper is text.
+pub const DEPTH: usize = 8;
+
+/// A line of the source, or what is left of one inside a quote or a list,
+/// and where its text starts in the source.
+#[derive(Debug, Clone)]
+struct Line {
+    text: String,
+    at: usize,
+}
+
+/// The blocks of `text`; `open` while it still streams.
+pub fn parse(text: &str, open: bool) -> Vec<Block> {
+    let mut lines = vec![];
+    let mut at = 0;
+    for l in text.split('\n') {
+        lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at });
+        at += l.len() + 1;
+    }
+    if open && lines.last().is_some_and(|l| begun(l.text.trim())) {
+        lines.pop();
+    }
+    blocks(&lines, open, 0)
+}
+
+/// One or two of a mark that will be a fence, a rule or a list's mark
+/// once the line goes on.
+fn begun(l: &str) -> bool {
+    let mut chars = l.chars();
+    let Some(first) = chars.next() else { return false };
+    "`~-*_+=".contains(first) && l.len() <= 2 && chars.all(|c| c == first)
+}
+
+/// Columns of space before the first other character; a tab goes to the
+/// next multiple of four.
+fn indent(line: &str) -> usize {
+    let mut n = 0;
+    for c in line.chars() {
+        match c {
+            ' ' => n += 1,
+            '\t' => n += 4 - n % 4,
+            _ => break,
+        }
+    }
+    n
+}
+
+/// `line` without up to `n` columns of its leading space.
+fn dedent(line: &Line, n: usize) -> Line {
+    if n == 0 {
+        return line.clone();
+    }
+    let mut col = 0;
+    for (i, c) in line.text.char_indices() {
+        let next = match c {
+            ' ' => col + 1,
+            '\t' => col + 4 - col % 4,
+            _ => return Line { text: line.text[i..].to_owned(), at: line.at + i },
+        };
+        if next > n {
+            return Line { text: format!("{}{}", " ".repeat(next - n), &line.text[i + 1..]), at: line.at + i };
+        }
+        col = next;
+        if col == n {
+            return Line { text: line.text[i + 1..].to_owned(), at: line.at + i + 1 };
+        }
+    }
+    Line { text: String::new(), at: line.at + line.text.len() }
+}
+
+/// `line` without the space at its start, and where it starts then.
+fn trimmed(line: &Line) -> (&str, usize) {
+    let s = line.text.trim_start();
+    (s.trim_end(), line.at + line.text.len() - s.len())
+}
+
+fn blank(line: &Line) -> bool {
+    line.text.trim().is_empty()
+}
+
+struct Fence {
+    mark: char,
+    count: usize,
+    indent: usize,
+    lang: String,
+}
+
+fn fence(line: &str) -> Option<Fence> {
+    let indent = indent(line);
+    let s = line.trim_start();
+    let mark = s.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let count = s.chars().take_while(|c| *c == mark).count();
+    let info = s[count..].trim();
+    (indent < 4 && count >= 3 && !(mark == '`' && info.contains('`'))).then(|| Fence {
+        mark,
+        count,
+        indent,
+        lang: info.split_whitespace().next().unwrap_or("").to_owned(),
+    })
+}
+
+fn closes(line: &str, f: &Fence) -> bool {
+    let s = line.trim_start();
+    let n = s.chars().take_while(|c| *c == f.mark).count();
+    indent(line) < 4 && n >= f.count && s[n..].trim().is_empty()
+}
+
+/// A heading's level, its text, and where its text starts in `line`.
+fn heading(line: &str) -> Option<(u8, usize, usize)> {
+    if indent(line) >= 4 {
+        return None;
+    }
+    let s = line.trim();
+    let level = s.chars().take_while(|c| *c == '#').count();
+    let rest = &s[level..];
+    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    let mut text = rest.trim();
+    let bare = text.trim_end_matches('#');
+    if bare.is_empty() || bare.ends_with([' ', '\t']) {
+        text = bare.trim_end();
+    }
+    let start = if text.is_empty() { 0 } else { text.as_ptr() as usize - line.as_ptr() as usize };
+    Some((level as u8, start, start + text.len()))
+}
+
+fn rule(line: &str) -> bool {
+    let s = line.trim();
+    let Some(mark) = s.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else { return false };
+    indent(line) < 4 && s.chars().all(|c| c == mark || c == ' ' || c == '\t') && s.chars().filter(|c| *c == mark).count() >= 3
+}
+
+fn quote(line: &str, depth: usize) -> bool {
+    depth < DEPTH && indent(line) < 4 && line.trim_start().starts_with('>')
+}
+
+struct Marker {
+    indent: usize,
+    ordered: bool,
+    number: u32,
+    /// The column its content starts at.
+    content: usize,
+    /// Its text after the mark, and where that starts in the line.
+    rest: usize,
+}
+
+fn marker(line: &str, depth: usize) -> Option<Marker> {
+    if depth >= DEPTH {
+        return None;
+    }
+    let at = indent(line);
+    let s = line.trim_start();
+    let (ordered, number, width) = if s.starts_with(['-', '*', '+']) {
+        (false, 1, 1)
+    } else {
+        let digits = s.chars().take_while(char::is_ascii_digit).count();
+        if !(1..=9).contains(&digits) || !s[digits..].starts_with(['.', ')']) {
+            return None;
+        }
+        (true, s[..digits].parse().ok()?, digits + 1)
+    };
+    let after = &s[width..];
+    if !(after.is_empty() || after.starts_with([' ', '\t'])) || rule(line) {
+        return None;
+    }
+    let spaces = indent(after);
+    let content = if after.trim().is_empty() || spaces > 4 { at + width + 1 } else { at + width + spaces };
+    let rest = line.len() - after.trim_start().len();
+    Some(Marker { indent: at, ordered, number, content, rest })
+}
+
+/// Whether `line` ends a paragraph above it.
+fn interrupts(line: &str, depth: usize) -> bool {
+    fence(line).is_some()
+        || heading(line).is_some()
+        || rule(line)
+        || quote(line, depth)
+        || marker(line, depth).is_some_and(|m| !line[m.rest..].trim().is_empty() && (!m.ordered || m.number == 1))
+}
+
+/// Text and where each of its characters, and its end, lies in the source.
+#[derive(Debug, Default)]
+struct Mapped {
+    text: String,
+    at: Vec<usize>,
+}
+
+impl Mapped {
+    fn push(&mut self, c: char, at: usize) {
+        self.text.push(c);
+        self.at.push(at);
+    }
+    fn end(mut self, at: usize) -> Mapped {
+        self.at.push(at);
+        self
+    }
+}
+
+/// The cells of a table's line, `\|` read as a pipe.
+fn cells(line: &Line) -> Vec<Mapped> {
+    let (mut s, mut at) = trimmed(line);
+    if let Some(rest) = s.strip_prefix('|') {
+        (s, at) = (rest, at + 1);
+    }
+    if s.ends_with('|') && !s.ends_with("\\|") {
+        s = &s[..s.len() - 1];
+    }
+    let mut out = vec![];
+    let mut cell = Mapped::default();
+    let mut chars = s.char_indices().peekable();
+    let finish = |cell: Mapped, end: usize| {
+        let start = cell.text.len() - cell.text.trim_start().len();
+        let keep = cell.text.trim().len();
+        let skip = cell.text[..start].chars().count();
+        let count = cell.text[start..start + keep].chars().count();
+        let mut at: Vec<usize> = cell.at[skip..skip + count].to_vec();
+        at.push(cell.at.get(skip + count).copied().unwrap_or(end));
+        Mapped { text: cell.text[start..start + keep].to_owned(), at }
+    };
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' if chars.peek().map(|p| p.1) == Some('|') => {
+                let (j, _) = chars.next().unwrap();
+                cell.push('|', at + j);
+            }
+            '|' => out.push(finish(std::mem::take(&mut cell), at + i)),
+            _ => cell.push(c, at + i),
+        }
+    }
+    out.push(finish(cell, at + s.len()));
+    out
+}
+
+fn piped(line: &str) -> bool {
+    line.replace("\\|", "").contains('|')
+}
+
+fn delimiter(line: &Line) -> Option<Vec<Align>> {
+    if !piped(&line.text) || indent(&line.text) >= 4 {
+        return None;
+    }
+    cells(line)
+        .iter()
+        .map(|c| {
+            let c = &c.text;
+            let (left, right) = (c.starts_with(':'), c.len() > 1 && c.ends_with(':'));
+            let dashes = c.trim_start_matches(':').trim_end_matches(':');
+            (!dashes.is_empty() && dashes.chars().all(|d| d == '-')).then_some(match (left, right) {
+                (true, true) => Align::Center,
+                (true, false) => Align::Left,
+                (false, true) => Align::Right,
+                _ => Align::None,
+            })
+        })
+        .collect()
+}
+
+/// Where a table starts at `lines[i]`: its alignments and whether its
+/// line of dashes is there yet.
+fn table(lines: &[Line], i: usize, open: bool) -> Option<(Vec<Align>, bool)> {
+    let line = &lines[i].text;
+    if !piped(line) || indent(line) >= 4 {
+        return None;
+    }
+    let width = cells(&lines[i]).len();
+    if let Some(align) = lines.get(i + 1).and_then(delimiter).filter(|a| a.len() == width) {
+        return Some((align, true));
+    }
+    // While it streams, a line that starts with a pipe is most likely the
+    // head of a table, and the line under it the dashes it will have.
+    let partial = |l: &Line| l.text.trim().chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+    let last = i + 1 == lines.len() || (i + 2 == lines.len() && partial(&lines[i + 1]));
+    (open && last && line.trim_start().starts_with('|')).then(|| (vec![Align::None; width], false))
+}
+
+fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
+    let mut out = vec![];
+    let mut i = 0;
+    let n = lines.len();
+    // Whether what ends at `to` runs to the end of a text that streams.
+    let last = |to: usize| open && to >= n;
+    while i < n {
+        let line = &lines[i];
+        let l = line.text.as_str();
+        if blank(line) {
+            i += 1;
+        } else if let Some(f) = fence(l) {
+            let (mut text, mut starts) = (vec![], vec![]);
+            i += 1;
+            while i < n && !closes(&lines[i].text, &f) {
+                let kept = dedent(&lines[i], f.indent);
+                starts.push(kept.at);
+                text.push(kept.text);
+                i += 1;
+            }
+            i += 1;
+            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts });
+        } else if let Some((level, from, to)) = heading(l) {
+            i += 1;
+            let mut text = Mapped::default();
+            for (k, c) in l[from..to].char_indices() {
+                text.push(c, line.at + from + k);
+            }
+            out.push(Block::Heading(level, inline(&text.end(line.at + to), last(i), depth)));
+        } else if rule(l) {
+            i += 1;
+            out.push(Block::Rule);
+        } else if quote(l, depth) {
+            let mut inner = vec![];
+            while i < n && quote(&lines[i].text, depth) {
+                let s = &lines[i].text;
+                let mark = s.len() - s.trim_start().len() + 1;
+                let space = usize::from(s[mark..].starts_with([' ', '\t']));
+                inner.push(Line { text: s[mark + space..].to_owned(), at: lines[i].at + mark + space });
+                i += 1;
+            }
+            out.push(Block::Quote(blocks(&inner, last(i), depth + 1)));
+        } else if let Some(m) = marker(l, depth) {
+            i = list(lines, i, m, open, depth, &mut out);
+        } else if let Some((align, dashes)) = table(lines, i, open) {
+            let head = cells(line);
+            let width = head.len();
+            i += if dashes { 2 } else { n - i };
+            let mut rows = vec![];
+            while i < n && !blank(&lines[i]) && piped(&lines[i].text) {
+                let mut row = cells(&lines[i]);
+                let end = lines[i].at + lines[i].text.len();
+                row.truncate(width);
+                while row.len() < width {
+                    row.push(Mapped::default().end(end));
+                }
+                rows.push(row);
+                i += 1;
+            }
+            let end = last(i);
+            let spans = |row: &[Mapped], open: bool| -> Vec<Vec<Span>> {
+                row.iter().enumerate().map(|(k, c)| inline(c, open && k + 1 == row.len(), depth)).collect()
+            };
+            let head = spans(&head, end && rows.is_empty());
+            let count = rows.len();
+            let rows = rows.iter().enumerate().map(|(k, r)| spans(r, end && k + 1 == count)).collect();
+            out.push(Block::Table { align, head, rows });
+        } else {
+            let mut text = Mapped::default();
+            let mut end = 0;
+            loop {
+                let (s, at) = trimmed(&lines[i]);
+                if !text.text.is_empty() {
+                    text.push('\n', end);
+                }
+                for (k, c) in s.char_indices() {
+                    text.push(c, at + k);
+                }
+                end = at + s.len();
+                i += 1;
+                if i >= n || blank(&lines[i]) || interrupts(&lines[i].text, depth) || table(lines, i, open).is_some() {
+                    break;
+                }
+            }
+            out.push(Block::Paragraph(inline(&text.end(end), last(i), depth)));
+        }
+    }
+    out
+}
+
+/// Reads the list that starts at `lines[i]` with `m`; where it ends.
+fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, out: &mut Vec<Block>) -> usize {
+    let n = lines.len();
+    let (ordered, start) = (m.ordered, m.number);
+    let mut items = vec![];
+    loop {
+        let first = &lines[i];
+        let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest };
+        let mut check = None;
+        for (mark, ticked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+            if let Some(after) = rest.text.strip_prefix(mark).filter(|a| a.is_empty() || a.starts_with([' ', '\t'])) {
+                check = Some(ticked);
+                let gone = rest.text.len() - after.trim_start().len();
+                rest = Line { text: after.trim_start().to_owned(), at: rest.at + gone };
+            }
+        }
+        let mut content = vec![rest];
+        i += 1;
+        while i < n {
+            let l = &lines[i];
+            if blank(l) {
+                content.push(Line { text: String::new(), at: l.at });
+                i += 1;
+                continue;
+            }
+            let at = indent(&l.text);
+            let inner = marker(&l.text, depth + 1);
+            if marker(&l.text, depth).is_some_and(|k| k.indent <= m.indent) {
+                break;
+            }
+            let after_blank = content.last().is_some_and(|c| c.text.is_empty());
+            if at >= m.content {
+                content.push(dedent(l, m.content));
+            } else if inner.is_some() {
+                content.push(dedent(l, at));
+            } else if !after_blank && !interrupts(&l.text, depth) {
+                let (s, from) = trimmed(l);
+                content.push(Line { text: s.to_owned(), at: from });
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        // Blank lines at its end belong to no item.
+        while content.len() > 1 && content.last().is_some_and(|c| c.text.is_empty()) {
+            content.pop();
+            i -= 1;
+        }
+        items.push(Item { check, blocks: blocks(&content, open && i >= n, depth + 1) });
+        let mut next = i;
+        while next < n && blank(&lines[next]) {
+            next += 1;
+        }
+        match lines.get(next).and_then(|l| marker(&l.text, depth)) {
+            Some(k) if k.ordered == ordered && k.indent <= m.indent => {
+                i = next;
+                m = k;
+            }
+            _ => break,
+        }
+    }
+    out.push(Block::List { ordered, start, items });
+    i
+}
+
+fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
+    let c: Vec<char> = text.text.chars().collect();
+    let mut out = vec![];
+    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c), ends: None, out: &mut out };
+    reader.spans(0, c.len(), 0, None, open, depth);
+    out
+}
+
+/// Where each `[` closes, its code spans and escapes skipped.
+fn brackets(c: &[char]) -> Vec<usize> {
+    let mut close = vec![usize::MAX; c.len()];
+    let mut open = vec![];
+    let mut code = Code::default();
+    let mut j = 0;
+    while j < c.len() {
+        match c[j] {
+            '\\' => j += 1,
+            '`' => {
+                let m = run_of(c, j, c.len());
+                j = code.end(c, j, m, c.len()).map_or(j + m - 1, |e| e + m - 1);
+            }
+            '[' => open.push(j),
+            ']' => {
+                if let Some(o) = open.pop() {
+                    close[o] = j;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    close
+}
+
+fn run_of(c: &[char], at: usize, to: usize) -> usize {
+    c[at..to].iter().take_while(|x| **x == c[at]).count()
+}
+
+/// Code spans looked for: a run of a length that found no end from some
+/// place finds none from any later one.
+#[derive(Default)]
+struct Code {
+    failed: [usize; 8],
+}
+
+impl Code {
+    /// Where the code span that opens at `at` with `n` backticks closes.
+    fn end(&mut self, c: &[char], at: usize, n: usize, to: usize) -> Option<usize> {
+        let slot = n.min(8) - 1;
+        let aligned = at == 0 || c[at - 1] != '`';
+        if n < 8 && aligned && self.failed[slot] != 0 && at >= self.failed[slot] - 1 {
+            return None;
+        }
+        let mut j = at + n;
+        while j < to {
+            if c[j] == '`' {
+                let m = run_of(c, j, to);
+                if m == n {
+                    return Some(j);
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        if n < 8 && aligned {
+            self.failed[slot] = at + 1;
+        }
+        None
+    }
+}
+
+/// Whether the run of `n` marks at `j` may close an emphasis.
+fn can_close(c: &[char], j: usize, n: usize) -> bool {
+    !c[j - 1].is_whitespace() && (c[j] != '_' || c.get(j + n).is_none_or(|x| !x.is_alphanumeric()))
+}
+
+struct Reader<'a> {
+    c: &'a [char],
+    at: &'a [usize],
+    brackets: Vec<usize>,
+    ends: Option<Ends>,
+    out: &'a mut Vec<Span>,
+}
+
+/// Where the parts of a link that starts at each place end, found once
+/// for a whole paragraph, so that a text of many brackets reads in a time
+/// in step with its length.
+struct Ends {
+    /// The end of a target written bare: a space, or a `)` it did not open.
+    target: Vec<usize>,
+    /// The first `>` or line break.
+    angle: Vec<usize>,
+    /// The next `"`, `'` and `)`.
+    quotes: [Vec<usize>; 3],
+}
+
+impl Ends {
+    fn of(c: &[char]) -> Ends {
+        let n = c.len();
+        let mut target = vec![n; n + 1];
+        let mut s = 0;
+        while s < n {
+            if c[s].is_whitespace() {
+                target[s] = s;
+                s += 1;
+                continue;
+            }
+            let mut e = s;
+            while e < n && !c[e].is_whitespace() {
+                e += 1;
+            }
+            // How deep in parentheses each place is, escaped ones left out;
+            // a target ends where it first falls below where it began.
+            let mut depth = vec![0i64; e - s + 1];
+            let mut escaped = false;
+            for k in s..e {
+                let step = match c[k] {
+                    _ if escaped => 0,
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                escaped = !escaped && c[k] == '\\' && c.get(k + 1).is_some_and(char::is_ascii_punctuation);
+                depth[k - s + 1] = depth[k - s] + step;
+            }
+            let mut lower: Vec<usize> = vec![];
+            for k in (0..=e - s).rev() {
+                while lower.last().is_some_and(|&l| depth[l] >= depth[k]) {
+                    lower.pop();
+                }
+                if k < e - s {
+                    target[s + k] = lower.last().map_or(e, |&l| s + l - 1);
+                }
+                lower.push(k);
+            }
+            s = e;
+        }
+        let next = |wanted: &dyn Fn(char) -> bool| {
+            let mut out = vec![n; n + 1];
+            for k in (0..n).rev() {
+                out[k] = if wanted(c[k]) { k } else { out[k + 1] };
+            }
+            out
+        };
+        Ends {
+            target,
+            angle: next(&|x| x == '>' || x == '\n'),
+            quotes: [next(&|x| x == '"'), next(&|x| x == '\''), next(&|x| x == ')')],
+        }
+    }
+
+    fn next(&self, quote: char, from: usize) -> usize {
+        let which = match quote {
+            '"' => 0,
+            '\'' => 1,
+            _ => 2,
+        };
+        self.quotes[which][from.min(self.target.len() - 1)]
+    }
+}
+
+/// What one reading of a stretch of spans has learnt: openers that found
+/// no closer, by mark and count, from where on.
+#[derive(Default)]
+struct Learnt {
+    code: Code,
+    unclosed: [[usize; 3]; 3],
+}
+
+impl Reader<'_> {
+    fn push(&mut self, k: usize, style: u8, link: Option<&str>) {
+        let (ch, src) = (self.c[k], self.at[k]);
+        let end = self.at[k + 1].max(src);
+        match self.out.last_mut() {
+            Some(last) if last.style == style && last.link.as_deref() == link && last.end == src => {
+                last.text.push(ch);
+                last.end = end;
+            }
+            _ => self.out.push(Span { text: ch.to_string(), style, link: link.map(str::to_owned), src, end }),
+        }
+    }
+
+    fn push_all(&mut self, from: usize, to: usize, style: u8, link: Option<&str>) {
+        for k in from..to {
+            self.push(k, style, link);
+        }
+    }
+
+    /// Where the emphasis that opens at `at` with `n` marks closes: first a
+    /// run of exactly `n`, else the end of a longer one, whose last marks
+    /// it takes.
+    fn closer(&self, learnt: &mut Learnt, at: usize, n: usize, to: usize) -> Option<usize> {
+        let c = self.c;
+        let kind = match c[at] {
+            '*' => 0,
+            '_' => 1,
+            _ => 2,
+        };
+        let gave_up = learnt.unclosed[kind][n - 1];
+        if gave_up != 0 && at >= gave_up - 1 {
+            return None;
+        }
+        for exact in [true, false] {
+            let mut j = at + n;
+            while j < to {
+                match c[j] {
+                    '\\' => j += 2,
+                    '`' => {
+                        let m = run_of(c, j, to);
+                        j = learnt.code.end(c, j, m, to).map_or(j + m, |e| e + m);
+                    }
+                    x if x == c[at] => {
+                        let m = run_of(c, j, to);
+                        if (if exact { m == n } else { m > n }) && can_close(c, j, m) {
+                            return Some(j + m - n);
+                        }
+                        j += m;
+                    }
+                    _ => j += 1,
+                }
+            }
+        }
+        learnt.unclosed[kind][n - 1] = at + 1;
+        None
+    }
+
+    /// A link's label and target at `at` (`[`): where its label ends, its
+    /// target, and where the whole ends.
+    fn link_at(&mut self, at: usize, to: usize) -> Option<(usize, String, usize)> {
+        let c = self.c;
+        let close = self.brackets[at];
+        if close >= to || close + 1 >= to || c[close + 1] != '(' {
+            return None;
+        }
+        let ends = self.ends.get_or_insert_with(|| Ends::of(c));
+        let mut j = close + 2;
+        while j < to && c[j] == ' ' {
+            j += 1;
+        }
+        let (from, upto, escapes) = if c.get(j) == Some(&'<') {
+            let k = ends.angle[j + 1];
+            if k >= to || c[k] == '\n' {
+                return None;
+            }
+            (j + 1, k, false)
+        } else {
+            (j, ends.target[j].min(to), true)
+        };
+        j = upto + usize::from(!escapes);
+        while j < to && c[j] == ' ' {
+            j += 1;
+        }
+        if j < to && matches!(c[j], '"' | '\'' | '(') {
+            let quote = if c[j] == '(' { ')' } else { c[j] };
+            j = ends.next(quote, j + 1).min(to) + 1;
+            while j < to && c[j] == ' ' {
+                j += 1;
+            }
+        }
+        if !(j < to && c[j] == ')') {
+            return None;
+        }
+        let mut target = String::new();
+        let mut k = from;
+        while k < upto {
+            if escapes && c[k] == '\\' && c.get(k + 1).is_some_and(char::is_ascii_punctuation) {
+                k += 1;
+            }
+            target.push(c[k]);
+            k += 1;
+        }
+        Some((close, target, j + 1))
+    }
+
+    /// A bare `http://` or `https://` address at `at`, and where it ends.
+    fn bare(&self, at: usize, to: usize) -> Option<usize> {
+        let c = self.c;
+        let starts = |p: &str| p.chars().enumerate().all(|(k, x)| at + k < to && c[at + k] == x);
+        if (at > 0 && c[at - 1].is_alphanumeric()) || !(starts("http://") || starts("https://")) {
+            return None;
+        }
+        let mut end = at;
+        let (mut opened, mut shut) = (0, 0);
+        while end < to && !c[end].is_whitespace() && c[end] != '<' {
+            opened += usize::from(c[end] == '(');
+            shut += usize::from(c[end] == ')');
+            end += 1;
+        }
+        loop {
+            let x = c[end - 1];
+            if ".,:;!?'\"*_~".contains(x) || (x == ')' && shut > opened) {
+                shut -= usize::from(x == ')');
+                end -= 1;
+            } else {
+                break;
+            }
+        }
+        let scheme = if starts("https://") { 8 } else { 7 };
+        (end > at + scheme).then_some(end)
+    }
+
+    /// `<scheme:…>`, and where it ends.
+    fn autolink(&self, at: usize, to: usize) -> Option<usize> {
+        let c = self.c;
+        let mut j = at + 1;
+        let scheme = c[j.min(to)..to].iter().take(33).take_while(|x| x.is_ascii_alphanumeric() || matches!(x, '+' | '.' | '-')).count();
+        if !(2..=32).contains(&scheme) || !c[j].is_ascii_alphabetic() || c.get(j + scheme) != Some(&':') {
+            return None;
+        }
+        j += scheme;
+        while j < to && c[j] != '>' {
+            if c[j].is_whitespace() || c[j] == '<' {
+                return None;
+            }
+            j += 1;
+        }
+        (j < to).then_some(j + 1)
+    }
+
+    fn spans(&mut self, from: usize, to: usize, style: u8, link: Option<&str>, open: bool, depth: usize) {
+        let c = self.c;
+        let mut learnt = Learnt::default();
+        let deep = depth >= DEPTH;
+        // In a text that streams, the first `]` after each place.
+        let mut next_close: Option<Vec<usize>> = None;
+        let mut i = from;
+        while i < to {
+            let x = c[i];
+            match x {
+                '\\' if i + 1 < to && (c[i + 1].is_ascii_punctuation() || c[i + 1] == '\n') => {
+                    self.push(i + 1, style, link);
+                    i += 2;
+                }
+                '`' => {
+                    let n = run_of(c, i, to);
+                    match learnt.code.end(c, i, n, to) {
+                        Some(e) => {
+                            let (mut a, mut b) = (i + n, e);
+                            let inside = &c[a..b];
+                            if inside.len() > 2 && inside[0] == ' ' && inside[inside.len() - 1] == ' ' && inside.iter().any(|y| *y != ' ' && *y != '\n') {
+                                (a, b) = (a + 1, b - 1);
+                            }
+                            for (k, &ch) in c.iter().enumerate().take(b).skip(a) {
+                                if ch == '\n' {
+                                    let at = self.at[k];
+                                    let end = self.at[k + 1].max(at);
+                                    match self.out.last_mut() {
+                                        Some(last) if last.style == style | CODE && last.link.as_deref() == link && last.end == at => {
+                                            last.text.push(' ');
+                                            last.end = end;
+                                        }
+                                        _ => self.out.push(Span { text: " ".into(), style: style | CODE, link: link.map(str::to_owned), src: at, end }),
+                                    }
+                                } else {
+                                    self.push(k, style | CODE, link);
+                                }
+                            }
+                            i = e + n;
+                        }
+                        None if open => {
+                            self.push_all(i + n, to, style | CODE, link);
+                            i = to;
+                        }
+                        None => {
+                            self.push_all(i, i + n, style, link);
+                            i += n;
+                        }
+                    }
+                }
+                '[' | '!' if !deep && link.is_none() && (x == '[' || i + 1 < to && c[i + 1] == '[') => {
+                    let image = x == '!';
+                    let at = i + usize::from(image);
+                    if let Some((close, target, end)) = self.link_at(at, to) {
+                        if image {
+                            if close > at + 1 {
+                                self.push_all(at + 1, close, style, Some(&target));
+                            } else {
+                                // The target itself stands for a picture without words.
+                                let src = self.at[close + 2];
+                                self.out.push(Span { text: target.clone(), style, link: Some(target.clone()), src, end: self.at[end - 1] });
+                            }
+                        } else {
+                            self.spans(at + 1, close, style, Some(&target), false, depth + 1);
+                        }
+                        i = end;
+                    } else if open && !image && (i == 0 || !c[i - 1].is_alphanumeric()) && {
+                        let next = next_close.get_or_insert_with(|| {
+                            let mut next = vec![to; to - from + 1];
+                            for k in (from..to).rev() {
+                                next[k - from] = if c[k] == ']' { k } else { next[k - from + 1] };
+                            }
+                            next
+                        });
+                        let close = next[i + 1 - from];
+                        close >= to.saturating_sub(1) || c[close + 1] == '(' && !c[close + 1..to].contains(&')')
+                    } {
+                        let close = next_close.as_ref().map_or(to, |n| n[i + 1 - from]);
+                        self.spans(i + 1, close, style, Some(""), close == to, depth + 1);
+                        i = to;
+                    } else {
+                        self.push(i, style, link);
+                        i += 1;
+                    }
+                }
+                '<' if !deep && link.is_none() && self.autolink(i, to).is_some() => {
+                    let end = self.autolink(i, to).unwrap();
+                    let target: String = c[i + 1..end - 1].iter().collect();
+                    self.push_all(i + 1, end - 1, style, Some(&target));
+                    i = end;
+                }
+                'h' if !deep && link.is_none() && self.bare(i, to).is_some() => {
+                    let end = self.bare(i, to).unwrap();
+                    let target: String = c[i..end].iter().collect();
+                    self.push_all(i, end, style, Some(&target));
+                    i = end;
+                }
+                '*' | '_' | '~' => {
+                    let n = run_of(c, i, to);
+                    let flag = match (x, n) {
+                        _ if deep => 0,
+                        ('~', 2) => STRIKE,
+                        ('~', _) => 0,
+                        (_, 1) => ITALIC,
+                        (_, 2) => BOLD,
+                        (_, 3) => BOLD | ITALIC,
+                        _ => 0,
+                    };
+                    let opens = flag != 0
+                        && i + n < to
+                        && !c[i + n].is_whitespace()
+                        && (x != '_' || i == 0 || !c[i - 1].is_alphanumeric());
+                    if open && i + n == to {
+                        // A mark at the very end of a text that streams is
+                        // most likely the start of an emphasis.
+                        i = to;
+                    } else if let Some(j) = opens.then(|| self.closer(&mut learnt, i, n, to)).flatten() {
+                        self.spans(i + n, j, style | flag, link, false, depth + 1);
+                        i = j + n;
+                    } else if opens && open {
+                        self.spans(i + n, to, style | flag, link, true, depth + 1);
+                        i = to;
+                    } else {
+                        self.push_all(i, i + n, style, link);
+                        i += n;
+                    }
+                }
+                _ => {
+                    self.push(i, style, link);
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::js::J;
+    use std::time::{Duration, Instant};
+
+    /// Neighbours of one style and link are one span in the shared cases,
+    /// wherever their source lies.
+    fn spans(s: &[Span]) -> J {
+        let mut merged: Vec<&Span> = vec![];
+        let mut texts: Vec<String> = vec![];
+        for span in s {
+            match merged.last() {
+                Some(last) if last.style == span.style && last.link == span.link => texts.last_mut().unwrap().push_str(&span.text),
+                _ => {
+                    merged.push(span);
+                    texts.push(span.text.clone());
+                }
+            }
+        }
+        J::Arr(
+            merged
+                .iter()
+                .zip(texts)
+                .map(|(s, text)| {
+                    let mut j = J::obj().with("text", text);
+                    for (flag, name) in [(BOLD, "bold"), (ITALIC, "italic"), (STRIKE, "strike"), (CODE, "code")] {
+                        if s.style & flag != 0 {
+                            j.set(name, true);
+                        }
+                    }
+                    if let Some(link) = &s.link {
+                        j.set("link", link.as_str());
+                    }
+                    j
+                })
+                .collect(),
+        )
+    }
+
+    fn block(b: &Block) -> J {
+        match b {
+            Block::Paragraph(s) => J::obj().with("kind", "paragraph").with("spans", spans(s)),
+            Block::Heading(level, s) => {
+                J::obj().with("kind", "heading").with("level", f64::from(*level)).with("spans", spans(s))
+            }
+            Block::Code { lang, text, .. } => {
+                J::obj().with("kind", "code").with("lang", lang.as_str()).with("text", text.as_str())
+            }
+            Block::Quote(inner) => J::obj().with("kind", "quote").with("blocks", J::Arr(inner.iter().map(block).collect())),
+            Block::List { ordered, start, items } => {
+                let mut j = J::obj().with("kind", "list").with("ordered", *ordered);
+                if *ordered {
+                    j.set("start", f64::from(*start));
+                }
+                let items = items.iter().map(|item| {
+                    let mut i = J::obj();
+                    if let Some(check) = item.check {
+                        i.set("check", check);
+                    }
+                    i.with("blocks", J::Arr(item.blocks.iter().map(block).collect()))
+                });
+                j.with("items", J::Arr(items.collect()))
+            }
+            Block::Rule => J::obj().with("kind", "rule"),
+            Block::Table { align, head, rows } => {
+                let align = align.iter().map(|a| {
+                    J::from(match a {
+                        Align::None => "none",
+                        Align::Left => "left",
+                        Align::Center => "center",
+                        Align::Right => "right",
+                    })
+                });
+                J::obj()
+                    .with("kind", "table")
+                    .with("align", J::Arr(align.collect()))
+                    .with("head", J::Arr(head.iter().map(|c| spans(c)).collect()))
+                    .with("rows", J::Arr(rows.iter().map(|r| J::Arr(r.iter().map(|c| spans(c)).collect())).collect()))
+            }
+        }
+    }
+
+    fn cases() -> J {
+        J::parse(include_str!("../../../tests/markdown/cases.json")).expect("cases.json is JSON")
+    }
+
+    /// Each platform's tests read the same file: what a text gives.
+    #[test]
+    fn every_shared_case_gives_its_blocks() {
+        let cases = cases();
+        let mut failed = vec![];
+        for case in cases.arr("cases") {
+            let name = case.str("name").unwrap();
+            let got = J::Arr(parse(case.str("md").unwrap(), case.flag("open")).iter().map(block).collect());
+            let want = case.get("blocks").unwrap();
+            if &got != want {
+                failed.push(format!("{name}\n  want {}\n  got  {}", want.text(), got.text()));
+            }
+        }
+        assert!(cases.arr("cases").len() > 90);
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// Every span's text is found, in order, in the source from where it
+    /// says to where it ends: the source may have more, as an escape's
+    /// backslash or the marks of a quote on the line after a break.
+    fn sourced(blocks: &[Block], source: &str) {
+        let check = |spans: &[Span]| {
+            for s in spans {
+                assert!(s.src <= s.end && s.end <= source.len(), "{s:?} in {source:?}");
+                if s.link.as_deref() == Some(s.text.as_str()) && source[s.src..s.end] != s.text {
+                    continue;
+                }
+                let mut slice = source[s.src..s.end].chars();
+                for c in s.text.chars().filter(|c| !c.is_whitespace()) {
+                    assert!(slice.any(|d| d == c), "{c:?} of {s:?} in {source:?}");
+                }
+            }
+        };
+        for b in blocks {
+            match b {
+                Block::Paragraph(s) | Block::Heading(_, s) => check(s),
+                Block::Quote(inner) => sourced(inner, source),
+                Block::List { items, .. } => items.iter().for_each(|i| sourced(&i.blocks, source)),
+                Block::Table { head, rows, .. } => {
+                    head.iter().for_each(|c| check(c));
+                    rows.iter().flatten().for_each(|c| check(c));
+                }
+                Block::Code { text, lines, .. } => {
+                    for (line, at) in text.split('\n').zip(lines) {
+                        assert!(source[*at..].trim_start().starts_with(line.trim_start()), "{line:?} at {at} in {source:?}");
+                    }
+                }
+                Block::Rule => {}
+            }
+        }
+    }
+
+    #[test]
+    fn every_span_knows_where_it_was_written() {
+        for case in cases().arr("cases") {
+            let md = case.str("md").unwrap();
+            sourced(&parse(md, case.flag("open")), md);
+        }
+    }
+
+    /// A text that streams is read at every length it has on its way, and
+    /// so is every text of the long script.
+    #[test]
+    fn every_beginning_of_a_text_reads() {
+        let mut texts: Vec<String> = cases().arr("cases").iter().map(|c| c.str("md").unwrap().to_owned()).collect();
+        for line in include_str!("../../../tests/chat/play/long.jsonl").lines() {
+            let line = J::parse(line).unwrap();
+            for item in line.arr("set") {
+                if let Some(text) = item.str("text") {
+                    texts.push(text.to_owned());
+                }
+            }
+        }
+        for text in &texts {
+            let step = (text.len() / 400).max(1);
+            for (k, _) in text.char_indices().step_by(step) {
+                for open in [true, false] {
+                    sourced(&parse(&text[..k], open), &text[..k]);
+                }
+            }
+            parse(text, false);
+        }
+    }
+
+    /// What no agent writes, but a file shown might: deep nesting, marks
+    /// that never close, brackets with no end. Each is read in a moment
+    /// and none overflows the stack.
+    #[test]
+    fn hostile_texts_read_in_a_moment() {
+        let long_line = "[a *b ".repeat(35_000);
+        let texts = [
+            ">".repeat(50_000),
+            format!("{}x", "- ".repeat(20_000)),
+            "*_".repeat(50_000),
+            format!("{}x{}", "*_".repeat(20_000), "_*".repeat(20_000)),
+            long_line.clone(),
+            format!("{long_line}\n{long_line}"),
+            "`` `` ` ``` ```` `".repeat(10_000),
+            format!("https://x{}", ")".repeat(100_000)),
+            "<a".repeat(50_000),
+            "1. ".repeat(30_000),
+            "| a ".repeat(20_000) + "\n" + &"|---".repeat(20_000),
+            "  - x\n".repeat(20_000),
+            "> - > - > - x\n".repeat(5_000),
+        ];
+        for text in &texts {
+            for open in [false, true] {
+                let started = Instant::now();
+                parse(text, open);
+                assert!(started.elapsed() < Duration::from_millis(1500), "{} bytes of {:?}: {:?}", text.len(), &text[..20], started.elapsed());
+            }
+        }
+        // Nesting stops at its depth, the rest is text.
+        let deep = parse(&">".repeat(40), false);
+        let mut level = &deep;
+        let mut quotes = 0;
+        while let [Block::Quote(inner)] = level.as_slice() {
+            quotes += 1;
+            level = inner;
+        }
+        assert_eq!(quotes, DEPTH);
+    }
+
+    #[test]
+    fn copying_a_stretch_gives_its_source() {
+        let md = "Run **`cargo test`** \\*now\\* and\nsee [the docs](https://x.com).";
+        let blocks = parse(md, false);
+        let Block::Paragraph(spans) = &blocks[0] else { panic!() };
+        let first = spans.first().unwrap();
+        let last = spans.last().unwrap();
+        assert_eq!(&md[first.src..last.end], md);
+        let code = spans.iter().find(|s| s.style & CODE != 0).unwrap();
+        assert_eq!(&md[code.src..code.end], "cargo test");
+    }
+}

@@ -1,0 +1,1032 @@
+//! One chat as a window shows it: where its column and its foot are, how
+//! far it is scrolled and whether it follows the end, what is selected, and
+//! everything drawn, pressed and told of it from the same layout.
+
+use super::feed::{self, Act, Body, Built, Row};
+use super::line::{Heard, Line};
+use super::model::{Changed, Conversation};
+use super::text::{self, Ink};
+use crate::app::{
+    card::{self, Paint, tint},
+    connection::Connection,
+    glyphs::Style,
+    icons::Icon,
+    renderer::{Align, Mark},
+    sidebar::{Rect, Shown},
+    theme::Theme,
+};
+use crate::chat::js::J;
+use desktop::window::View;
+use std::fmt::Write as _;
+use std::time::Instant;
+
+/// The column's widest, and the room beside it, in points.
+pub const COLUMN: f64 = 720.;
+const SIDE: f64 = 24.;
+/// The composer: its height, and the room over and under it.
+const COMPOSER: f64 = 105.;
+const DOCK_TOP: f64 = 14.;
+const DOCK_BOTTOM: f64 = 18.;
+/// Further than this from the end, a round button leads there.
+const FAR: f64 = 48.;
+
+/// Where a chat's parts are, in pixels.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame {
+    pub area: Rect,
+    pub feed: Rect,
+    pub column: Rect,
+    pub dock: Rect,
+    pub scale: f64,
+}
+
+impl Frame {
+    pub fn of(shown: &Shown, scale: f64) -> Frame {
+        let px = |v: f64| (v * scale).round() as i32;
+        let part = shown.part;
+        let top = shown.header.y + shown.header.height;
+        let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
+        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
+        let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
+        let dock_height = px(DOCK_TOP + COMPOSER + DOCK_BOTTOM);
+        let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
+        let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
+        Frame { area, feed, column, dock, scale }
+    }
+
+    pub fn px(&self, v: f64) -> i32 {
+        (v * self.scale).round() as i32
+    }
+
+    fn width(&self) -> f64 {
+        f64::from(self.column.width) / self.scale
+    }
+
+    fn height(&self) -> f64 {
+        f64::from(self.feed.height) / self.scale
+    }
+}
+
+/// A place in the text of the feed: a row, a line of it, a character.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Point {
+    pub row: usize,
+    pub line: usize,
+    pub char: usize,
+}
+
+/// What a press finds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hit {
+    Act(Act),
+    Link(String),
+    File(String, usize),
+    Copy(String),
+    Jump,
+    Text(Point),
+}
+
+pub struct Talk {
+    pub terminal: u32,
+    pub route: Connection,
+    line: Option<Line>,
+    pub conv: Conversation,
+    opened: feed::Opened,
+    cache: feed::Cache,
+    built: Option<((u64, u64, i64, u64), Built)>,
+    /// How far the feed is scrolled, in points from its top; whether it
+    /// follows the end; and the row it keeps in place when it does not.
+    top: f64,
+    follow: bool,
+    anchor: Option<(String, u8, f64)>,
+    /// Requests asked and not answered, by key.
+    asked: Vec<(String, J)>,
+    page: Option<String>,
+    pub lost: Option<String>,
+    pub hover: Option<Hit>,
+    pressed: Option<Hit>,
+    pub selection: Option<(Point, Point)>,
+    selecting: bool,
+    /// When it was last shown: a chat not shown for a while lets its line
+    /// go, and keeps what it holds.
+    pub seen: Instant,
+    /// What was asked of the window, for it to do: open Changes, a link.
+    pub wants: Vec<Want>,
+    keys: u64,
+    /// When it was opened, and how long until its first part was read.
+    opened_at: Instant,
+    ready: Option<std::time::Duration>,
+}
+
+/// What a chat asks the window to do.
+#[derive(Debug, Clone)]
+pub enum Want {
+    Open(String),
+    /// A file of the folder of the chat in a Terminal, at a line.
+    File(u32, String, usize),
+    Changes,
+    Clipboard(String),
+}
+
+impl Talk {
+    pub fn new(view: View, route: &Connection, terminal: u32) -> Talk {
+        Talk {
+            terminal,
+            route: route.clone(),
+            line: Some(Line::open(view, route, terminal)),
+            conv: Conversation::default(),
+            opened: feed::Opened::default(),
+            cache: feed::Cache::default(),
+            built: None,
+            top: 0.,
+            follow: true,
+            anchor: None,
+            asked: vec![],
+            page: None,
+            lost: None,
+            hover: None,
+            pressed: None,
+            selection: None,
+            selecting: false,
+            seen: Instant::now(),
+            wants: vec![],
+            keys: 0,
+            opened_at: Instant::now(),
+            ready: None,
+        }
+    }
+
+    /// Opens the line again after it was let go.
+    pub fn wake(&mut self, view: View) {
+        if self.line.is_none() {
+            let line = Line::open(view, &self.route, self.terminal);
+            line.hold(&self.conv.epoch, self.conv.n);
+            self.line = Some(line);
+        }
+    }
+
+    /// Lets the line go; what is held stays.
+    pub fn rest(&mut self) {
+        self.line = None;
+    }
+
+    pub fn resting(&self) -> bool {
+        self.line.is_none()
+    }
+
+    fn key(&mut self) -> String {
+        self.keys += 1;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        format!("w{:x}-{}-{}", nanos, std::process::id(), self.keys)
+    }
+
+    /// Asks the program; the answer comes back as a line with its key.
+    pub fn ask(&mut self, request: J) -> String {
+        let key = self.key();
+        let request = request.with("key", key.as_str());
+        if let Some(line) = &self.line {
+            line.say(&request);
+        }
+        self.asked.push((key.clone(), request));
+        key
+    }
+
+    /// Takes what the line heard; whether anything changed.
+    pub fn poll(&mut self) -> bool {
+        let Some(line) = &self.line else { return false };
+        let heard = line.take();
+        if heard.is_empty() {
+            return false;
+        }
+        let mut changed = Changed::default();
+        let mut redraw = false;
+        for heard in heard {
+            match heard {
+                Heard::Open => {
+                    self.lost = None;
+                    redraw = true;
+                    // What was asked and not answered is asked again: its
+                    // key makes it count once.
+                    for (_, request) in &self.asked {
+                        if let Some(line) = &self.line {
+                            line.say(request);
+                        }
+                    }
+                }
+                Heard::Lost(why) => {
+                    self.lost = Some(why);
+                    redraw = true;
+                }
+                Heard::Line(value) => {
+                    if let Some(key) = value.str("re").map(str::to_owned) {
+                        self.asked.retain(|(k, _)| *k != key);
+                        if self.page.as_deref() == Some(key.as_str()) {
+                            self.page = None;
+                            changed.older = true;
+                            let c = self.conv.older(&value);
+                            changed.items |= c.items;
+                        } else if value.get("item").is_some() {
+                            changed.items |= self.conv.whole(&value).items;
+                        }
+                    } else {
+                        let c = self.conv.apply(&value);
+                        changed.items |= c.items;
+                        changed.state |= c.state;
+                        changed.epoch |= c.epoch;
+                    }
+                }
+            }
+        }
+        if self.ready.is_none() && self.conv.ready {
+            self.ready = Some(self.opened_at.elapsed());
+        }
+        if changed.epoch {
+            self.opened = feed::Opened::default();
+            self.selection = None;
+            self.follow = true;
+        }
+        for id in std::mem::take(&mut self.conv.stale) {
+            self.ask(J::obj().with("do", "item").with("id", id));
+        }
+        if let Some(line) = &self.line {
+            line.hold(&self.conv.epoch, self.conv.n);
+        }
+        redraw || changed.any()
+    }
+
+    /// The rows, built anew when the items, what is opened, the column or
+    /// a running time changed.
+    fn rows(&mut self, width: f64) -> &Built {
+        let now = crate::chat::js::now_ms();
+        let ticking = self.conv.running().is_some();
+        let tick = if ticking { (now / 1000.) as u64 } else { 0 };
+        let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, tick);
+        if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
+            // Keep the row at the top of the view where it is.
+            if !self.follow
+                && let Some((_, built)) = &self.built
+                && let Some(row) = built.rows.iter().rev().find(|r| r.y <= self.top)
+            {
+                self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
+            }
+            let built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+            if !self.follow
+                && let Some((id, part, offset)) = &self.anchor
+                && let Some(row) = built.rows.iter().find(|r| r.id == *id && r.part == *part)
+            {
+                self.top = row.y + offset;
+            }
+            self.built = Some((key, built));
+        }
+        &self.built.as_ref().unwrap().1
+    }
+
+    /// Where the feed's content starts, in pixels: at the foot of the feed
+    /// while it is shorter.
+    fn origin(&self, frame: &Frame, height: f64) -> f64 {
+        let room = frame.height();
+        if height <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
+    }
+
+    fn settle(&mut self, frame: &Frame) -> (f64, f64) {
+        let width = frame.width();
+        let height = self.rows(width).height;
+        let room = frame.height();
+        let end = (height - room).max(0.);
+        if self.follow {
+            self.top = end;
+        }
+        self.top = self.top.clamp(0., end);
+        (height, end)
+    }
+
+    /// Scrolls by `dy` points; following again at the end.
+    pub fn scroll(&mut self, frame: &Frame, dy: f64) {
+        let (_, end) = self.settle(frame);
+        self.top = (self.top - dy).clamp(0., end);
+        self.follow = end - self.top <= 1.;
+        self.anchor = None;
+    }
+
+    pub fn follow_end(&mut self) {
+        self.follow = true;
+    }
+
+    pub fn scroll_top(&mut self) {
+        self.follow = false;
+        self.top = 0.;
+        self.anchor = None;
+    }
+
+    pub fn page_by(&mut self, frame: &Frame, pages: f64) {
+        self.scroll(frame, pages * frame.height() * 0.85);
+    }
+
+    /// Asks for older items when the view nears the top of those held.
+    pub fn older(&mut self, frame: &Frame) {
+        if self.page.is_some() || !self.conv.more || self.line.is_none() || self.lost.is_some() {
+            return;
+        }
+        let near = (1.25 * frame.height()).max(700.);
+        if self.top > near {
+            return;
+        }
+        let Some(first) = self.conv.items.first().map(|i| i.id.clone()) else { return };
+        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", 60u64));
+        self.page = Some(key);
+    }
+
+    /// What is at a point, in pixels.
+    pub fn hit(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
+        if !rect_has(frame.area, x, y) {
+            return None;
+        }
+        let (height, end) = self.settle(frame);
+        if self.jump_shown(end) && rect_has(jump(frame), x, y) {
+            return Some(Hit::Jump);
+        }
+        if !rect_has(frame.feed, x, y) {
+            return None;
+        }
+        let origin = self.origin(frame, height);
+        let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
+        let built = &self.built.as_ref()?.1;
+        let at = built.rows.partition_point(|r| r.y + r.height < py);
+        for (k, row) in built.rows.iter().enumerate().skip(at.saturating_sub(1)).take(3) {
+            if py < row.y || py > row.y + row.height {
+                continue;
+            }
+            let (rx, ry) = (px - row.x, py - row.y);
+            if let Some(found) = inside(row, k, rx, ry) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn jump_shown(&self, end: f64) -> bool {
+        !self.follow && end - self.top > FAR
+    }
+
+    /// Does what a press on `hit` does.
+    pub fn press(&mut self, hit: &Hit) {
+        match hit {
+            Hit::Act(act) => {
+                if self.opened.toggle(act) {
+                    return;
+                }
+                match act {
+                    Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
+                    Act::Note(id, action) => {
+                        self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
+                    }
+                    _ => {}
+                }
+            }
+            Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
+            Hit::File(path, line) => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
+            Hit::Copy(text) => self.wants.push(Want::Clipboard(text.clone())),
+            Hit::Jump => self.follow_end(),
+            Hit::Text(_) => {}
+        }
+    }
+
+    pub fn mouse_down(&mut self, hit: Option<Hit>, shift: bool) {
+        match hit {
+            Some(Hit::Text(point)) => {
+                self.selection = Some(match (&self.selection, shift) {
+                    (Some((a, _)), true) => (a.clone(), point),
+                    _ => (point.clone(), point),
+                });
+                self.selecting = true;
+                self.pressed = None;
+            }
+            other => {
+                self.pressed = other;
+                if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
+                    self.selection = None;
+                }
+            }
+        }
+    }
+
+    pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
+        if !self.selecting {
+            return false;
+        }
+        let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
+        if let Some(Hit::Text(point)) = self.text_at(frame, x, y)
+            && let Some((_, end)) = &mut self.selection
+        {
+            *end = point;
+        }
+        true
+    }
+
+    pub fn mouse_up(&mut self, hit: Option<Hit>) {
+        if self.selecting {
+            self.selecting = false;
+            if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
+                self.selection = None;
+            }
+            return;
+        }
+        if let Some(pressed) = self.pressed.take()
+            && Some(&pressed) == hit.as_ref()
+        {
+            self.press(&pressed);
+        }
+    }
+
+    /// The nearest place in text to a point, for a selection that is
+    /// dragged past what is drawn.
+    fn text_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
+        let (height, _) = self.settle(frame);
+        let origin = self.origin(frame, height);
+        let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
+        let built = &self.built.as_ref()?.1;
+        let k = built.rows.partition_point(|r| r.y + r.height < py).min(built.rows.len().checked_sub(1)?);
+        let row = &built.rows[k];
+        let laid = laid_of(row)?;
+        let (rx, ry) = (px - row.x - text_left(row), py - row.y - text_top(row));
+        Some(Hit::Text(place(laid, k, rx, ry)))
+    }
+
+    /// The selection, copied as it was written: the source of what it
+    /// covers in each item, whole items whole.
+    pub fn copied(&self) -> Option<String> {
+        let (a, b) = self.selection.clone()?;
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        let built = &self.built.as_ref()?.1;
+        let mut out: Vec<String> = vec![];
+        for k in a.row..=b.row.min(built.rows.len().saturating_sub(1)) {
+            let row = &built.rows[k];
+            let from = if k == a.row { Some((a.line, a.char)) } else { None };
+            let to = if k == b.row { Some((b.line, b.char)) } else { None };
+            let item = self.conv.get(&row.id);
+            let source = item.map(|i| i.str("text")).filter(|_| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }));
+            match (laid_of(row), source) {
+                (Some(laid), Some(source)) => {
+                    let start = from.map_or(0, |(l, c)| src_at(laid, l, c, source));
+                    let end = to.map_or(source.len(), |(l, c)| src_at(laid, l, c, source));
+                    let (start, end) = (start.min(source.len()), end.clamp(start.min(source.len()), source.len()));
+                    out.push(source[start..end].to_owned());
+                }
+                (Some(laid), None) => {
+                    let lines: Vec<String> = laid
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(n, line)| {
+                            let text = feed::line_text(line);
+                            let chars = text.chars().count();
+                            let s = from.filter(|(l, _)| *l == n).map_or(0, |(_, c)| c);
+                            let e = to.filter(|(l, _)| *l == n).map_or(chars, |(_, c)| c);
+                            let inside = from.is_none_or(|(l, _)| n >= l) && to.is_none_or(|(l, _)| n <= l);
+                            inside.then(|| text.chars().skip(s).take(e.saturating_sub(s)).collect())
+                        })
+                        .collect();
+                    out.push(lines.join("\n"));
+                }
+                _ => out.push(feed::words(row)),
+            }
+        }
+        let text = out.join("\n\n");
+        (!text.is_empty()).then_some(text)
+    }
+
+    pub fn select_all(&mut self) {
+        let Some((_, built)) = &self.built else { return };
+        let last = built.rows.len().saturating_sub(1);
+        let end = built.rows.last().and_then(laid_of).map_or(Point { row: last, line: 0, char: usize::MAX }, |laid| {
+            let line = laid.lines.len().saturating_sub(1);
+            Point { row: last, line, char: laid.lines.last().map_or(0, |l| feed::line_text(l).chars().count()) }
+        });
+        self.selection = Some((Point { row: 0, line: 0, char: 0 }, end));
+    }
+
+    /// Draws the chat over its pane.
+    pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
+        let (height, end) = self.settle(frame);
+        let c = &t.chrome;
+        p.fill(frame.area, 0., tint(t.background, 0xff));
+        let origin = self.origin(frame, height);
+        let scale = frame.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        let column_x = frame.column.x;
+        let hover = self.hover.clone();
+        let selection = self.selection.clone().map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+        let Some((_, built)) = &self.built else { return };
+        p.marks.push(Mark::Clip(Some(frame.feed)));
+        let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
+        let first = built.rows.partition_point(|r| r.y + r.height < top);
+        for (k, row) in built.rows.iter().enumerate().skip(first) {
+            let y = px(origin + row.y);
+            if y > frame.feed.y + frame.feed.height {
+                break;
+            }
+            let x = column_x + px(row.x);
+            let lit = match (&hover, &row.act) {
+                (Some(Hit::Act(h)), Some(a)) => h == a,
+                _ => false,
+            };
+            paint_row(row, k, p, t, x, y, frame, spin, lit, selection.as_ref());
+        }
+        p.marks.push(Mark::Clip(None));
+        if self.jump_shown(end) {
+            let r = jump(frame);
+            card::small(r, 17., scale, t, p.marks);
+            p.sized(r, Icon::Down, 16., c.label);
+        }
+        self.paint_dock(frame, p, t);
+    }
+
+    /// The composer at the foot, and what stands over it.
+    fn paint_dock(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
+        let c = &t.chrome;
+        let px = |v: f64| frame.px(v);
+        let card = Rect { x: frame.column.x, y: frame.dock.y + px(DOCK_TOP), width: frame.column.width, height: px(COMPOSER) };
+        let fresh = self.conv.ready && self.conv.items.is_empty();
+        let card = if fresh { Rect { y: frame.area.y + (frame.area.height - card.height) / 2 + px(20.), ..card } } else { card };
+        if fresh {
+            let folder = self.conv.hello.str("folder").unwrap_or_default();
+            let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let lead = format!("{} in ", self.conv.agent_name());
+            let (a, b) = (text::wide(Style::Body, &lead), text::wide(Style::Strong, &name));
+            let x = card.x + (card.width - px(a + b)) / 2;
+            let line = Rect { x, y: card.y - px(36.), width: px(a) + 2, height: px(22.) };
+            p.text(line, &lead, Style::Body, Align::Start, c.secondary);
+            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, Style::Strong, Align::Start, c.label);
+        }
+        paint_card(card, frame.scale, t, p);
+        let words = Rect { x: card.x + px(16.), y: card.y + px(13.), width: card.width - px(26.), height: px(21.) };
+        let working = self.conv.running().is_some();
+        let placeholder = if fresh { "What should it do?" } else if working { "Say something to add" } else { "Ask for the next step" };
+        p.text(words, placeholder, Style::Body, Align::Start, c.tertiary);
+        let low = Rect { x: card.x + px(10.), y: card.y + px(13. + 42. + 8.), width: card.width - px(20.), height: px(32.) };
+        let mut x = low.x;
+        p.sized(Rect { x, width: px(31.), ..low }, Icon::Plus, 15., c.tertiary);
+        x += px(35.);
+        for option in ["model", "mode"] {
+            let Some(o) = self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(option)) else { continue };
+            let shown = o.str("shown").unwrap_or_default().to_owned();
+            let effort = (option == "model").then(|| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("effort")).and_then(|e| e.str("shown")).map(str::to_owned)).flatten();
+            let w = text::wide(Style::Tab, &shown) + effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
+            p.text(Rect { x: x + px(8.), width: px(w) + 4, ..low }, &shown, Style::Tab, Align::Start, c.secondary);
+            if let Some(effort) = &effort {
+                p.text(Rect { x: x + px(8. + text::wide(Style::Tab, &shown) + 6.), width: px(text::wide(Style::Entry, effort)) + 4, ..low }, effort, Style::Entry, Align::Start, c.tertiary);
+            }
+            p.sized(Rect { x: x + px(8. + w + 6.), width: px(11.), ..low }, Icon::Down, 11., c.tertiary);
+            x += px(8. + w + 6. + 11. + 8. + 4.);
+        }
+        let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
+        let button = c.label;
+        if working {
+            p.fill(send, 16., tint(button, 0xff));
+            p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
+        } else {
+            p.fill(send, 16., tint(button, 0x47));
+            p.sized(send, Icon::Send, 16., t.background);
+        }
+        if let Some(why) = &self.lost {
+            let r = Rect { x: card.x, y: card.y - px(26.), width: card.width, height: px(20.) };
+            p.text(r, why, Style::Message, Align::Center, c.tertiary);
+        }
+    }
+
+    /// The chat in words, for the control channel.
+    pub fn describe(&mut self, frame: &Frame, out: &mut String) {
+        let (height, end) = self.settle(frame);
+        let origin = self.origin(frame, height);
+        let _ = writeln!(out, "talk-column {} {} {} {} {}", self.terminal, frame.column.x, frame.column.y, frame.column.width, frame.column.height);
+        let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
+        let _ = writeln!(
+            out,
+            "talk-state {} 0 0 0 0 {} items {} follow {} more {} ready-ms {ready} lost {}",
+            self.terminal,
+            self.conv.phase(),
+            self.conv.items.len(),
+            self.follow,
+            self.conv.more,
+            self.lost.as_deref().unwrap_or("no")
+        );
+        if self.jump_shown(end) {
+            let r = jump(frame);
+            let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
+        }
+        let Some((_, built)) = &self.built else { return };
+        let scale = frame.scale;
+        for row in &built.rows {
+            let y = ((origin + row.y) * scale).round() as i32;
+            let h = (row.height * scale).round() as i32;
+            if y + h < frame.feed.y || y > frame.feed.y + frame.feed.height {
+                continue;
+            }
+            let x = frame.column.x + (row.x * scale).round() as i32;
+            let w = (row.width * scale).round() as i32;
+            let kind = match &row.body {
+                Body::Bubble { .. } => "said",
+                Body::Text { .. } => "text",
+                Body::Fold { open: true, .. } => "fold-open",
+                Body::Fold { .. } => "fold",
+                Body::Step { .. } => "step",
+                Body::Box { .. } => "box",
+                Body::Thought { .. } => "thought",
+                Body::Plan { .. } => "plan",
+                Body::Note { .. } => "note",
+                Body::Answered { .. } => "answered",
+                Body::Summary { .. } => "changes",
+                Body::Failed { .. } => "failed",
+                Body::Other { .. } => "other",
+            };
+            let words = feed::words(row).replace('\n', "⏎");
+            let words: String = words.chars().take(160).collect();
+            let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
+        }
+    }
+}
+
+/// A path in the chat's folder, and a line in it, when `text` reads as
+/// one: `src/render.rs`, `render.rs:42`.
+fn file_of(text: &str) -> Option<(String, usize)> {
+    let (path, line) = match text.rsplit_once(':') {
+        Some((path, line)) if line.chars().all(|c| c.is_ascii_digit()) && !line.is_empty() => (path, line.parse().unwrap_or(1)),
+        _ => (text, 1),
+    };
+    let name = path.rsplit('/').next()?;
+    let (stem, extension) = name.rsplit_once('.')?;
+    let fits = !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains("..")
+        && !path.contains(char::is_whitespace)
+        && !stem.is_empty()
+        && (1..=8).contains(&extension.len())
+        && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        && path.chars().all(|c| c.is_alphanumeric() || "/._-+@".contains(c));
+    fits.then(|| (path.trim_start_matches("./").to_owned(), line.max(1)))
+}
+
+fn rect_has(r: Rect, x: f64, y: f64) -> bool {
+    x >= f64::from(r.x) && x < f64::from(r.x + r.width) && y >= f64::from(r.y) && y < f64::from(r.y + r.height)
+}
+
+/// The round button that leads to the end.
+fn jump(frame: &Frame) -> Rect {
+    let side = frame.px(34.);
+    Rect { x: frame.column.x + (frame.column.width - side) / 2, y: frame.feed.y + frame.feed.height - side - frame.px(10.), width: side, height: side }
+}
+
+/// The composer's card: its ring and shadow, as the drawings have it.
+fn paint_card(r: Rect, scale: f64, t: &Theme, p: &mut Paint<'_, '_>) {
+    let px = |v: f64| (v * scale).round() as i32;
+    let dark = t.is_dark();
+    p.marks.push(Mark::Shadow { x: r.x, y: r.y + px(6.), width: r.width as u16, height: r.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
+    let ring = px(0.5).max(1);
+    p.fill(Rect { x: r.x - ring, y: r.y - ring, width: r.width + 2 * ring, height: r.height + 2 * ring }, 18.5, if dark { t.chrome.edge } else { [0, 0, 0, 0x12] });
+    let face = composer_face(t);
+    p.fill(r, 18., tint(face, 0xff));
+}
+
+/// The face of a card in a chat: the drawings' `--card`.
+pub fn composer_face(t: &Theme) -> [u8; 3] {
+    match (t.is_dark(), t.background == [0, 0, 0]) {
+        (true, true) => [0x16, 0x16, 0x18],
+        (true, false) => [0x2a, 0x2b, 0x31],
+        (false, _) => [0xff, 0xff, 0xff],
+    }
+}
+
+fn laid_of(row: &Row) -> Option<&text::Laid> {
+    match &row.body {
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => Some(laid),
+        _ => None,
+    }
+}
+
+/// Where a row's text starts in it, in points.
+fn text_left(row: &Row) -> f64 {
+    match &row.body {
+        Body::Bubble { .. } => 14.,
+        Body::Note { tone, .. } if tone != "plain" => 24.,
+        _ => 0.,
+    }
+}
+
+fn text_top(row: &Row) -> f64 {
+    match &row.body {
+        Body::Bubble { .. } => 9.,
+        Body::Note { .. } => 4.,
+        _ => 0.,
+    }
+}
+
+/// The place in laid out text nearest a point, in points from its top left.
+fn place(laid: &text::Laid, row: usize, x: f64, y: f64) -> Point {
+    if laid.lines.is_empty() {
+        return Point { row, line: 0, char: 0 };
+    }
+    let line = laid.lines.partition_point(|l| l.y + l.height <= y).min(laid.lines.len() - 1);
+    let l = &laid.lines[line];
+    let mut char = 0;
+    let x = x - l.x;
+    for run in &l.runs {
+        let count = run.text.chars().count();
+        if x < run.x {
+            break;
+        }
+        if x <= run.x + run.width {
+            char += text::char_at(run, x - run.x);
+            return Point { row, line, char };
+        }
+        char += count;
+    }
+    Point { row, line, char }
+}
+
+/// The byte of `source` where the `char`th character of a line was
+/// written.
+fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
+    let Some(l) = laid.lines.get(line) else { return source.len() };
+    let mut left = char;
+    for run in &l.runs {
+        let count = run.text.chars().count();
+        if left <= count {
+            let bytes: usize = run.text.chars().take(left).map(char::len_utf8).sum();
+            return (run.src + bytes).min(source.len());
+        }
+        left -= count;
+    }
+    l.runs.last().map_or(source.len(), |r| (r.src + r.text.len()).min(source.len()))
+}
+
+/// What a point in a row finds, in points from the row's top left.
+fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
+    if let Some(laid) = laid_of(row) {
+        let (tx, ty) = (x - text_left(row), y - text_top(row));
+        for deco in &laid.decos {
+            if let text::Deco::Copy { x: dx, y: dy, width, height, text } = deco
+                && tx >= *dx
+                && tx <= dx + width
+                && ty >= *dy
+                && ty <= dy + height
+            {
+                return Some(Hit::Copy(text.clone()));
+            }
+        }
+        if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
+            && let Some(run) = line.runs.iter().find(|r| tx >= line.x + r.x && tx <= line.x + r.x + r.width)
+        {
+            if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
+                return Some(match file_of(link) {
+                    Some((path, line)) if !link.contains("://") => Hit::File(path, line),
+                    _ => Hit::Link(link.clone()),
+                });
+            }
+            if run.code
+                && let Some((path, line)) = file_of(&run.text)
+            {
+                return Some(Hit::File(path, line));
+            }
+        }
+        if let Body::Note { action: Some(_), laid, .. } = &row.body
+            && y > laid.height + 8.
+        {
+            return row.act.clone().map(Hit::Act);
+        }
+        if let Body::Bubble { laid, .. } = &row.body
+            && y > laid.height + 18.
+        {
+            return row.act.clone().map(Hit::Act);
+        }
+        return Some(Hit::Text(place(laid, k, tx, ty)));
+    }
+    if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
+        return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
+    }
+    if matches!(row.body, Body::Summary { .. }) && x > row.width {
+        return None;
+    }
+    row.act.clone().map(Hit::Act)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, selection: Option<&(Point, Point)>) {
+    let c = &t.chrome;
+    let scale = frame.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    let w = px(row.width);
+    let h = px(row.height);
+    let clip = frame.feed;
+    let hover = None;
+    match &row.body {
+        Body::Bubble { laid, width, unsure, failed } => {
+            let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
+            p.fill(bubble, 16., tint(c.label, 0x14));
+            selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
+            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover);
+            if *unsure || *failed {
+                let words = if *unsure { "It may have arrived." } else { "It was not sent." };
+                let again = "Send Again";
+                let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
+                let right = x + px(*width);
+                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6.), width: px(a) + 2, height: px(16.) };
+                p.text(line, words, Style::Message, Align::Start, c.status[2]);
+                p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
+            }
+        }
+        Body::Text { laid } | Body::Thought { laid } => {
+            selected(laid, k, selection, p, t, x, y, scale);
+            text::paint(laid, p, t, x, y, clip, hover);
+        }
+        Body::Fold { label, open } => {
+            let r = Rect { x, y, width: w, height: h };
+            let width = text::wide(Style::Fold, label);
+            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, if lit { c.label } else { c.secondary });
+            p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, if *open { Icon::Down } else { Icon::Right }, 13., c.tertiary);
+        }
+        Body::Step { icon, ink, verb, what, right, depth, opens, open, spins } => {
+            let r = Rect { x, y, width: w, height: h };
+            if *depth > 0 {
+                p.fill(Rect { x: x - px(12.5), y, width: px(1.5).max(1), height: h }, 0., c.edge);
+            }
+            let icon_box = Rect { width: px(15.), ..r };
+            if *spins {
+                p.sized(icon_box, Icon::Spinner(spin), 15., t.accent());
+            } else {
+                p.sized(icon_box, *icon, 15., ink.rgb(t));
+            }
+            let mut at = x + px(15. + 9.);
+            let verb_w = text::wide(Style::Tab, verb);
+            p.text(Rect { x: at, width: px(verb_w) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
+            at += px(verb_w + 9.);
+            let right_w: f64 = right.iter().map(|(s, _)| text::wide(Style::Figure, s)).sum::<f64>() + 6. * right.len().saturating_sub(1) as f64;
+            let end = x + w - px(right_w);
+            if !what.is_empty() {
+                p.text(Rect { x: at, width: (end - px(12.) - at).max(0), ..r }, what, Style::Mono, Align::Start, if lit { c.label } else { c.secondary });
+            }
+            let mut rx = end;
+            for (s, ink) in right {
+                let sw = px(text::wide(Style::Figure, s));
+                p.text(Rect { x: rx, width: sw + 2, ..r }, s, Style::Figure, Align::Start, ink.rgb(t));
+                rx += sw + px(6.);
+            }
+            let _ = (opens, open);
+        }
+        Body::Box { lines, more, framed, .. } => {
+            let r = Rect { x, y, width: w, height: h };
+            if *framed {
+                p.fill(r, 11., c.edge);
+                p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 10., tint(t.background, 0xff));
+                p.marks.push(Mark::Clip(Some(intersect(r, clip))));
+                for (n, line) in lines.iter().enumerate() {
+                    let band = Rect { x: r.x + 1, y: r.y + 1 + px(n as f64 * 19.), width: r.width - 2, height: px(19.) };
+                    if line.sign != 0 {
+                        let ink = if line.sign > 0 { c.status[3] } else { c.status[4] };
+                        p.fill(band, 0., tint(ink, 0x24));
+                    }
+                    p.text(Rect { width: px(32.), ..band }, &line.number, Style::Mono, Align::End, c.tertiary);
+                    p.text(Rect { x: band.x + px(44.), width: band.width - px(48.), ..band }, &line.text, Style::Mono, Align::Start, c.label);
+                }
+                if let Some(more) = more {
+                    let band = Rect { x: r.x + 1, y: r.y + 1 + px(lines.len() as f64 * 19.), width: r.width - 2, height: px(26.) };
+                    p.fill(Rect { height: 1, ..band }, 0., c.rule);
+                    p.text(Rect { x: band.x + px(14.), width: band.width - px(20.), ..band }, more, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
+                }
+                p.marks.push(Mark::Clip(Some(clip)));
+            } else {
+                p.fill(r, 11., tint(c.label, 0x0d));
+                let mut ly = r.y + px(10.);
+                if let Some(more) = more {
+                    p.text(Rect { x: r.x + px(13.), y: ly, width: r.width - px(26.), height: px(18.) }, more, Style::Note, Align::Start, c.tertiary);
+                    ly += px(18.);
+                }
+                for line in lines {
+                    p.text(Rect { x: r.x + px(13.), y: ly, width: r.width - px(26.), height: px(18.) }, &line.text, Style::Mono, Align::Start, c.secondary);
+                    ly += px(18.);
+                }
+            }
+        }
+        Body::Plan { text, state } => {
+            let r = Rect { x, y, width: w, height: h };
+            let icon_box = Rect { width: px(15.), ..r };
+            match state.as_str() {
+                "done" => p.sized(icon_box, Icon::Complete, 15., c.tertiary),
+                "doing" => p.sized(icon_box, Icon::Spinner(spin), 15., t.accent()),
+                _ => p.sized(icon_box, Icon::Dot, 15., c.tertiary),
+            }
+            p.text(Rect { x: x + px(24.), width: w - px(24.), ..r }, text, Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
+        }
+        Body::Note { laid, tone, action } => {
+            let (icon, ink) = match tone.as_str() {
+                "warn" => (Some(Icon::Question), Ink::Amber),
+                "bad" => (Some(Icon::Warn), Ink::Red),
+                _ => (None, Ink::Secondary),
+            };
+            let left = if icon.is_some() { px(24.) } else { 0 };
+            if let Some(icon) = icon {
+                p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(20.) }, icon, 15., ink.rgb(t));
+            }
+            let tinted = text::Laid {
+                lines: laid.lines.iter().cloned().map(|mut l| {
+                    if l.runs.iter().all(|r| r.ink == Ink::Label) {
+                        for r in &mut l.runs {
+                            r.ink = if icon.is_some() { ink } else { Ink::Secondary };
+                        }
+                    }
+                    l
+                }).collect(),
+                ..(**laid).clone()
+            };
+            text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover);
+            if let Some((_, name)) = action {
+                let bw = text::wide(Style::Heading, name) + 26.;
+                let b = Rect { x, y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
+                p.fill(b, 9., tint(c.label, if lit { 0x24 } else { 0x17 }));
+                p.text(b, name, Style::Heading, Align::Center, c.label);
+            }
+        }
+        Body::Answered { said, code, by, yes } => {
+            let r = Rect { x, y, width: w, height: h };
+            p.sized(Rect { width: px(15.), ..r }, if *yes { Icon::Complete } else { Icon::Close }, 15., if *yes { c.status[3] } else { c.tertiary });
+            let mut at = x + px(23.);
+            let sw = text::wide(Style::Entry, said);
+            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Entry, Align::Start, c.secondary);
+            at += px(sw + 6.);
+            if !code.is_empty() {
+                let cw = text::wide(Style::Mono, code).min(f64::from(w) / scale * 0.5);
+                p.text(Rect { x: at, width: px(cw) + 2, ..r }, code, Style::Mono, Align::Start, c.secondary);
+                at += px(cw + 6.);
+            }
+            if !by.is_empty() {
+                let words = format!("· {by}");
+                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
+            }
+        }
+        Body::Summary { files, add, del } => {
+            let r = Rect { x, y, width: w, height: h };
+            p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
+            let mut at = x + px(11.);
+            p.sized(Rect { x: at, width: px(14.), ..r }, Icon::Branch, 14., c.label);
+            at += px(14. + 8.);
+            for (words, ink) in [(format!("{files} files"), c.label), (format!("+{add}"), c.status[3]), (format!("−{del}"), c.status[4])] {
+                let ww = text::wide(Style::Entry, &words);
+                p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
+                at += px(ww + 8.);
+            }
+        }
+        Body::Failed { title, more } => {
+            p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(15.) }, Icon::Warn, 15., c.status[4]);
+            let line = Rect { x: x + px(24.), y, width: w - px(24.), height: px(20.) };
+            p.text(line, title, Style::Cell, Align::Start, c.label);
+            p.text(Rect { y: y + px(20.), ..line }, more, Style::Cell, Align::Start, c.secondary);
+        }
+        Body::Other { title } => {
+            p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
+        }
+    }
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
+}
+
+/// The part of a row's text a selection covers, under it.
+#[allow(clippy::too_many_arguments)]
+fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, scale: f64) {
+    let Some((a, b)) = selection else { return };
+    if k < a.row || k > b.row {
+        return;
+    }
+    let px = |v: f64| (v * scale).round() as i32;
+    let color = tint(t.accent(), if t.is_dark() { 0x55 } else { 0x40 });
+    for (n, line) in laid.lines.iter().enumerate() {
+        let after_start = k > a.row || n > a.line || n == a.line;
+        let before_end = k < b.row || n < b.line || n == b.line;
+        if !(after_start && before_end) || (k == a.row && n < a.line) || (k == b.row && n > b.line) {
+            continue;
+        }
+        let chars = feed::line_text(line).chars().count();
+        let from = if k == a.row && n == a.line { a.char } else { 0 };
+        let to = if k == b.row && n == b.line { b.char.min(chars) } else { chars };
+        if to <= from && !(to == from && chars == 0 && (k != b.row || n != b.line)) {
+            continue;
+        }
+        let at = |count: usize| -> f64 {
+            let mut left = count;
+            for run in &line.runs {
+                let n = run.text.chars().count();
+                if left <= n {
+                    return run.x + text::x_of(run, left);
+                }
+                left -= n;
+            }
+            line.runs.last().map_or(0., |r| r.x + r.width)
+        };
+        let (x0, x1) = (at(from), if to > from { at(to) } else { at(from) + 4. });
+        p.fill(Rect { x: x + px(line.x + x0), y: y + px(line.y), width: px(x1 - x0).max(1), height: px(line.height) }, 0., color);
+    }
+}
