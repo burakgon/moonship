@@ -245,4 +245,10 @@ fn a_row_says_what_a_shell_was_named_and_else_where_it_is() {
         host.ok(&["rename", "1", name]);
         until(|| app.row("local.Orbit").is_some_and(|row| row.says == says));
     }
+    // Most systems have their shells tell who is where: here that is nothing
+    // new, and of another computer it is all there is to tell.
+    for (title, says, name) in [("ada@server: ~/app", "ada@server: ~/app", "ada@server: ~/app"), ("$USER@$(uname -n): ~/Orbit", "~/Orbit", "sh")] {
+        host.ok(&["write", "1", &format!("printf '\\033]2;%s\\007' \"{title}\"\r")]);
+        until(|| app.row("local.Orbit").is_some_and(|row| row.says == says) && app.scene().lines().any(|line| line.starts_with("tab 1 ") && line.ends_with(&format!(" front {name}"))));
+    }
 }
