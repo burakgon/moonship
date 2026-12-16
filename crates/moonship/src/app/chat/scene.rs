@@ -319,9 +319,13 @@ impl Canvas<'_> {
             let r = rect(feed.x, feed.y + row.y - top, feed.width, row.h);
             let highlight = transcript.matches.binary_search(&(first + n)).ok();
             if let Some(i) = highlight {
+                let (under, round) = match &row.body {
+                    Content::Question { w, .. } => (rect(r.x + r.width - w, r.y, *w, r.height), 14.),
+                    _ => (r, 5.),
+                };
                 self.p.fill(
-                    r,
-                    5.,
+                    under,
+                    round,
                     tint(
                         c.status[2],
                         if i == self.t.match_index % transcript.matches.len() {
