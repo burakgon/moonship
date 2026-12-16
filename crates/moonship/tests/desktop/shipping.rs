@@ -302,6 +302,17 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     assert!(!ship.app.scene().contains("\nship"));
     ship.app.ask("command 67");
     assert!(ship.app.scene().contains("\nship branch "));
+    // What is pushed while it is closed is asked about once somebody looks.
+    ship.app.ask("command 67");
+    ship.git(&["commit", "-qam", "Draw more"]);
+    ship.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    ship.stir();
+    until(|| !ship.app.scene().lines().any(|line| line.starts_with("button panel ") && line.ends_with(" +2")));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let before = ship.asked();
+    assert_eq!(before, asked);
+    ship.app.ask("command 67");
+    until(|| ship.asked() > before);
 }
 
 #[test]
