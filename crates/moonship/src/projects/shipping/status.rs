@@ -87,10 +87,10 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
     Ok(format!(
         concat!(
             r#"{{"version":1,"workspace":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
-            r#""ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
+            r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
             r#""pr":{},"next":"{}","reason":{}}}"#,
         ),
         quoted(id), quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.files, p.added, p.removed,
-        p.ahead, p.published, quoted(remote), quoted(target), quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason),
+        p.lines_complete, p.ahead, p.published, quoted(remote), quoted(target), quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason),
     ))
 }

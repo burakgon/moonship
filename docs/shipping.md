@@ -11,7 +11,9 @@ moonship --on studio projects ship WORKSPACE --refresh
 
 The first command stays local to that computer. It shows the branch,
 base, uncommitted files and line counts. A path edited after staging counts
-once. Binary files contribute to the file count. `published` and `ahead`
+once. Binary files contribute to the file count. If reading untracked
+files would exceed 32 MB or a file can't be read safely, `linesComplete`
+is false and line counts are partial. `published` and `ahead`
 use Git's local copy of the destination branch. For an unpublished topic
 branch the count starts at the base.
 

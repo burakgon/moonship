@@ -11,6 +11,7 @@ pub(crate) struct Progress {
     pub base: String,
     pub chosen: bool,
     pub files: usize,
+    pub lines_complete: bool,
     pub added: usize,
     pub removed: usize,
     pub ahead: usize,
@@ -125,12 +126,16 @@ impl Progress {
         ])?;
         let list = super::super::status(root.into(), rows.as_bytes())?;
         let mut paths = std::collections::HashSet::new();
+        self.lines_complete = true;
         let mut budget = 32 << 20;
         for file in &list.files {
             self.blocked |= file.status == 'U';
             paths.insert(&file.path);
             if file.status == '?' {
-                self.added += untracked(root, &file.path, &mut budget)?;
+                match untracked(root, &file.path, &mut budget) {
+                    Some(count) => self.added += count,
+                    None => self.lines_complete = false,
+                }
             }
         }
         self.files = paths.len();
@@ -170,19 +175,28 @@ impl Progress {
 
 // Never follow a link or read a pipe to count new lines. As with Git's
 // numstat, binary files count as files but contribute no lines.
-fn untracked(root: &str, name: &str, budget: &mut u64) -> Result<usize> {
+fn untracked(root: &str, name: &str, budget: &mut u64) -> Option<usize> {
     let path = Path::new(root).join(name);
-    let dir = document::folder(path.parent().ok_or(READ)?).map_err(|_| READ)?;
-    let Some(file) = document::read(&dir, name.rsplit('/').next().ok_or(READ)?).ok() else { return Ok(0) };
-    let meta = file.metadata().map_err(|_| READ)?;
+    let dir = document::folder(path.parent()?).ok()?;
+    let mut file = document::read(&dir, path.file_name()?.to_str()?).ok()?;
+    let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > *budget {
-        return Ok(0);
+        return None;
     }
-    let mut bytes = Vec::new();
-    file.take(*budget).read_to_end(&mut bytes).map_err(|_| READ)?;
-    *budget -= bytes.len() as u64;
-    if bytes.iter().take(8000).any(|b| *b == 0) {
-        return Ok(0);
+    let mut read = 0;
+    let mut lines = 0;
+    let mut partial = false;
+    let mut bytes = [0; 16384];
+    while read < meta.len() {
+        let n = (meta.len() - read).min(bytes.len() as u64) as usize;
+        file.read_exact(&mut bytes[..n]).ok()?;
+        *budget -= n as u64;
+        if read == 0 && bytes[..n.min(8000)].contains(&0) {
+            return Some(0);
+        }
+        read += n as u64;
+        lines += bytes[..n].iter().filter(|&&b| b == b'\n').count();
+        partial = bytes[n - 1] != b'\n';
     }
-    Ok(bytes.split_inclusive(|b| *b == b'\n').count())
+    Some(lines + usize::from(partial))
 }

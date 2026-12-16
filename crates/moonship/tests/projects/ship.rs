@@ -534,3 +534,22 @@ fn no_pull_request_is_offered_when_the_base_already_contains_every_commit() {
     t.host.fails(&["projects", "pr", &t.id]);
     assert!(!t.host.0.join("writes").exists());
 }
+
+#[test]
+fn large_new_files_are_counted_once_and_incomplete_line_totals_are_explicit() {
+    let t = Topic::new();
+    let path = t.folder.join("data");
+    std::fs::write(&path, "A\nB").unwrap();
+    let status = || t.host.ok(&["projects", "ship", &t.id]);
+    let small = status();
+    assert!(small.contains(r#""linesComplete":true"#));
+    assert_eq!(integer(&small, "added"), 2);
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(1 << 30).unwrap();
+    std::fs::write(t.folder.join("other"), "C\n").unwrap();
+    let large = status();
+    assert_eq!(integer(&large, "files"), 2);
+    assert_eq!(integer(&large, "added"), 1);
+    assert!(large.contains(r#""linesComplete":false"#));
+    assert_eq!(field(&large, "next"), "commit");
+}
