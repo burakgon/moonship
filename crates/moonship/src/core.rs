@@ -219,6 +219,9 @@ enum Source {
 }
 
 struct Core {
+    /// The setup the next Terminal opened runs before its program: the
+    /// command, the project's root, the workspace's folder and its name.
+    begin: Option<[String; 4]>,
     runtime: Runtime,
     /// The path this Core was started from. A Handoff executes whatever
     /// binary is at this path at that moment.
@@ -590,6 +593,7 @@ impl Core {
         let exe = std::env::current_exe()?;
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
         let mut core = Core {
+            begin: None,
             runtime,
             exe,
             kq: Kqueue::new()?,
@@ -1902,7 +1906,16 @@ impl Core {
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         let env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
-        let start = self.launch_argv(argv)?;
+        let mut start = self.launch_argv(argv)?;
+        // A new workspace's setup runs first, in the same Terminal; a chat
+        // runs its own.
+        if chat.is_none()
+            && let Some([command, root, path, name]) = self.begin.take()
+        {
+            let mut begin = vec![exe.to_owned(), "begin".into(), "--setup".into(), command, "--root".into(), root, "--path".into(), path, "--name".into(), name, "--".into()];
+            begin.append(&mut start);
+            start = begin;
+        }
         let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
         })?;

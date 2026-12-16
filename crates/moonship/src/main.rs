@@ -19,6 +19,7 @@ mod handoff;
 mod hooks;
 mod json;
 mod keeper;
+mod begin;
 mod launch;
 mod layout;
 mod link;
@@ -108,6 +109,7 @@ fn main() -> ExitCode {
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
+        ["begin", args @ ..] => begin::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
         ["status"] => status(),

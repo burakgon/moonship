@@ -495,6 +495,31 @@ fn end_provider_on(signals: &[c_int]) {
     }
 }
 
+/// Whether Control-C ends this program: not while it waits for a setup
+/// it ran, which Control-C ends instead.
+pub fn ignore_interrupt(ignore: bool) {
+    const SIGINT: c_int = 2;
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    // SAFETY: signal with SIG_DFL or SIG_IGN installs no handler of ours,
+    // and is async-signal-safe, as a child's pre_exec needs.
+    unsafe { signal(SIGINT, if ignore { SIG_IGN } else { SIG_DFL }) };
+}
+
+/// Lets Control-C end the program `command` starts, where the one that
+/// starts it ignores Control-C itself.
+pub fn interrupt_in_child(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only `signal`, which is async-signal-safe, runs in the child
+    // between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            ignore_interrupt(false);
+            Ok(())
+        });
+    }
+}
+
 pub fn provider_group(group: Pid) {
     PROVIDER.store(group, std::sync::atomic::Ordering::SeqCst);
 }

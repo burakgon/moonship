@@ -67,7 +67,7 @@ impl Core {
                 .map(|id| {
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable, title.get(1).copied())
-                        .and_then(|program| self.open_workspace(&id, program)).unwrap_or(0);
+                        .and_then(|program| self.open_new_workspace(&id, program, title.first().copied().unwrap_or(""))).unwrap_or(0);
                     Reply::Text { text: terminal.to_string() }
                 }),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
@@ -135,6 +135,21 @@ impl Core {
         }
         self.keep_layout_now();
         Ok(Reply::Text { text: groups.iter().map(Pid::to_string).collect::<Vec<_>>().join(" ") })
+    }
+
+    /// A workspace just made: its project's setup runs first, where a
+    /// person saved and ticked one, then its program, in one Terminal.
+    fn open_new_workspace(&mut self, id: &str, program: Startup, title: &str) -> Result<u32, String> {
+        let folder = self.projects.folder(id)?;
+        let setup = crate::projects::setup::root_of(&folder)
+            .filter(|root| *root != folder)
+            .and_then(|root| crate::projects::setup::runs(&root).map(|command| (command, root)));
+        let Some((command, root)) = setup else { return self.open_workspace(id, program) };
+        let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
+        self.begin = Some([command, root, folder, name]);
+        let opened = self.open_workspace(id, program);
+        self.begin = None;
+        opened
     }
 
     fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {

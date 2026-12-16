@@ -348,6 +348,34 @@ pub fn state(root: &str, saved: Option<&Saved>) -> Option<State> {
     }
 }
 
+/// The command that runs where a workspace of the project at `root` is
+/// made: the saved one, ticked, while its source says the same.
+pub fn runs(root: &str) -> Option<String> {
+    let all = load();
+    let state = state(root, all.get(root))?;
+    state.on.then_some(state.command)
+}
+
+/// What a command is called in a line: its first words, before a flag or
+/// what follows them: "pnpm install" of `pnpm install --frozen-lockfile`.
+pub fn short(command: &str) -> String {
+    let line = command.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let mut words = vec![];
+    for word in line.split_whitespace() {
+        if word.starts_with('-') || matches!(word, "&&" | "||" | ";" | "|" | "&") || words.len() == 4 {
+            break;
+        }
+        words.push(word.trim_end_matches(';'));
+    }
+    let short = words.join(" ");
+    if short.is_empty() { line.chars().take(40).collect() } else { short }
+}
+
+/// The main checkout of the project a workspace's folder is in.
+pub fn root_of(folder: &str) -> Option<String> {
+    super::checkout::describe(folder).map(|(root, _)| root)
+}
+
 /// Changes the setup of the project at `root`: `--on`, `--off`, `--set
 /// COMMAND` (one's own words, ticked) or `--clear` (back to what the
 /// project proposes). What the line says then.
@@ -405,5 +433,13 @@ mod tests {
         assert_eq!(cursor(r#"{"setup-worktree-unix":"./setup.sh","setup-worktree":["x"]}"#).as_deref(), Some("./setup.sh"));
         assert_eq!(t3(r#"{"scripts":[{"name":"dev","command":"pnpm dev"},{"name":"setup","command":"pnpm i","runOnWorktreeCreate":true}]}"#).as_deref(), Some("pnpm i"));
         assert_eq!(json_str(r#"{"scripts":{"setup":"bun i"}}"#, &["scripts", "setup"]).as_deref(), Some("bun i"));
+    }
+
+    #[test]
+    fn a_command_is_called_by_its_first_words() {
+        assert_eq!(short("pnpm install --frozen-lockfile"), "pnpm install");
+        assert_eq!(short("pnpm i && cp .env.example .env"), "pnpm i");
+        assert_eq!(short("\n  ./scripts/setup.sh\nmore"), "./scripts/setup.sh");
+        assert_eq!(short("uv sync --frozen"), "uv sync");
     }
 }
