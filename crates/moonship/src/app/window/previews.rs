@@ -128,11 +128,11 @@ impl Viewer {
     }
 
     fn local_preview(&self) -> Option<Local> {
-        if !desktop::browser::available() {
+        if !self.has_browser() {
             return None;
         }
         let (route, bar) = self.local_bar()?;
-        let anchor = bar.browser_target()?;
+        let anchor = bar.focus()?;
         (!route.stale() && !route.remote()).then(|| Local { route: route.clone(), anchor })
     }
 
@@ -178,7 +178,8 @@ impl Viewer {
                 if !self.connection.same(&local.route) || self.connection.remote() {
                     return Err(MISSING);
                 }
-                view.browser(&format!("open {} {url}", local.anchor)).map_err(|_| "The browser is not available.")?;
+                let terminal = local.anchor;
+                self.open_page(view, terminal, Some(&url), crate::app::sidebar::Opening::Link(terminal)).map_err(|_| "The browser is not available.")?;
             }
             Open::Browser if self.control => self.links_opened.push(url),
             Open::Browser => native::open_url(&url).map_err(|_| "Could not open the default browser.")?,

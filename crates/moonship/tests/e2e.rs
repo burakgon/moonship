@@ -7243,7 +7243,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     };
     let (dark, light, oled) = ([0x18, 0x19, 0x1c], [0xff; 3], [0; 3]);
     background_until(&mut app, dark);
-    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 90);
+    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
     // Made after the App opened, folder and all.

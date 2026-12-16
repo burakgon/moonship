@@ -11,7 +11,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
 pub(crate) use deletion::Facts;
-pub(crate) use shipping::{CHANGED, TEXT};
+pub(crate) use shipping::{CHANGED, TEXT, UNSURE};
 pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -25,7 +25,7 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
-const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
+pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
 

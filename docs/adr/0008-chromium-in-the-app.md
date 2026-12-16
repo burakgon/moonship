@@ -16,31 +16,35 @@ CEF needs for event dispatch. The first page loads the framework, starts
 the message pump and launches sandboxed helper processes. CEF runs on
 the AppKit main thread. The Core and Keeper never load it.
 
-CEF's Chrome style on macOS requires a CEF Views window. Each tab
+CEF's Chrome style on macOS requires a CEF Views window. Each page
 has a frameless child window. Chrome owns its toolbar and content.
 Chromium's BridgedContentView intercepted mouse presses on AppKit
-controls placed above that toolbar in the same window. The native
-tab strip now belongs to Moonship’s view. The child starts below it.
-Some Chromium popups omit the toolbar. The tab then shows the address.
+controls placed above that toolbar in the same window, so Moonship
+draws nothing over a page: its tab, and the line over a page beside a
+Terminal, belong to Moonship's own view. Some Chromium popups omit the
+toolbar.
 
-The App gives each browser pane a local row key for the Sidebar,
-switcher and drag handling. A pane can sit beside another pane or in
-its own Sidebar tab. The browser strip forwards drags in window
-coordinates to the same handler as a Terminal header. During a drag
-the native views stay attached and dim so the Metal preview can show
-through. Releasing the pointer changes the layout without recreating
-the BrowserView.
+Since 0.17 a page is a tab of the strip like a Terminal, or it stands
+beside one Terminal as a Pane of its Split (ADR-0018). The App decides
+where each page goes; the adapter only reports what Chromium does and
+obeys, by page number: `open`, `new`, `close`, `focus`, `title`,
+`origin`, `menu`, `perform` and `activity`, and a layout of
+`number,x,y,width,height,corners` for the pages shown. A page has a
+local row key that is never a Terminal's number. It belongs to the
+workspace it was opened in and stays until it is closed, also when the
+Terminal that opened it closes. Dragging a tab or a page's line changes
+the layout without recreating the BrowserView; during a drag the native
+views stay attached and dim so the Metal preview can show through.
 
-The Core still owns the Terminal tree. Row positions sent to it exclude
-standalone browser tabs. The App translates a browser row to its host
-Terminal for Core focus. It sends native rectangles only when the layout
-changes. Browser panes have no PTY or Handoff data.
+The Core still owns the Terminal tree. Positions sent to it count only
+tabs that hold a Terminal, and a page never becomes a Core focus. The
+App sends native rectangles only when the layout changes. Pages have no
+PTY or Handoff data.
 
-Only the selected tab of each visible pane is attached. Switching rows
-or opening an overlay detaches covered pages. Closing the original
-Terminal retires its tabs, including background pages. Closing a different
-Terminal that hosts a moved pane returns it to the original Terminal.
-Moving a pane preserves each page ID and Chromium instance.
+Only the pages the window shows are attached. Switching tabs or opening
+an overlay detaches covered pages. The window's own keys typed in a page
+(the tabs, Search, ⇧⌘B) go to the menu bar, so a page needs no command
+numbers of its own; ⌘T in a page asks the App for another page.
 
 Some Chrome menu commands create a top-level Chromium window outside
 CEF's popup delegate. The App handles the Web Store and browser utility
@@ -107,14 +111,15 @@ address through AppKit. No other application or web content is queried.
 
 ## Who can drive a page
 
-Since 0.1.11 all Moonship terminals can use every browser tab. A single
-persistent request context covers manually opened tabs, agent commands,
-popups and restored tabs. The user and agents can interact concurrently.
-The anchor still governs placement and lifetime. A numeric page ID is
-stable until closure. The current alias uses the caller's selected page
-or, when absent, the only visible page. Multiple possible targets require
-a page ID. The fallback only supports reads. Use the numeric ID to
-act on another pane, even if it is the only visible one.
+Since 0.1.11 all Moonship terminals can use every page. A single
+persistent request context covers manually opened pages, agent commands
+and popups. The user and agents can interact concurrently. An agent's
+`open` puts the page beside its own Terminal where there is room and no
+page stands, else a tab behind; it never takes the keyboard. A numeric
+page ID is stable until closure. The current alias uses the page the
+caller opened and saw last or, when absent, the only page shown. Multiple
+possible targets require a page ID. The fallback only supports reads.
+Use the numeric ID to act on a page another Terminal opened.
 
 The CLI connects to a private Unix socket. The App asks the kernel for
 the peer PID and the Core for its live terminal ancestor. A supplied
@@ -131,14 +136,11 @@ Chrome settings and extension tabs can be shown, navigated and closed.
 Their privileged documents do not accept agent scripts or input.
 Any program in a Moonship terminal can access open pages, including form
 contents and authenticated sites. Use a separate browser for private work.
-The pane indicator uses the verified terminal number and a display
-name from the Sidebar's agent report. The name is advisory. A Helper can
-inherit its opener's name. Short commands remain visible for two seconds.
-The indicator groups concurrent callers and covers background tabs in
-the same pane. Its click target is the agent's actual Terminal. The
-Sidebar shows who is using a pane, even on another row. Tab tooltips
-retain the last caller until the tab closes. Listing tab metadata does
-not light up all panes. There is no polling loop when idle.
+While an agent works with a page, its tab shows the agent's star and the
+name of the verified Terminal's program, from the Sidebar's agent
+report. The name is advisory. A Helper can inherit its opener's name.
+Short commands remain visible for two seconds. Listing pages does not
+mark them. There is no polling loop when idle.
 
 Element selection uses the Chromium inspector overlay on any page.
 The CLI returns the backend node number and identifying attributes,
@@ -147,8 +149,8 @@ A navigation clears the selection.
 
 ## Capture and restore
 
-`Capture.m` uses a separate range of CDP request IDs for the strip. It
-requests one frame at a time. An active capture keeps the external CEF
+`Capture.m` uses a separate range of CDP request IDs for recordings and
+mark-up. It requests one frame at a time. An active capture keeps the external CEF
 pump awake. A delayed frame cannot drive a later recording. PNG frames
 preserve transparency until they are composited for display. The first
 recording loads the signed video library, which uses AVFoundation to
@@ -157,7 +159,8 @@ encode a silent MP4 on a serial queue. The longest side is capped at
 hidden. The temporary movie lives in a private directory until released.
 The CLI creates owner-only files and refuses to replace existing ones.
 The originating terminal can export an agent recording and retry a
-failed export. A user can cancel it from the strip at any time.
+failed export. A user can cancel it from the page's menu at any time;
+a recorded page's tab shows a red dot.
 
 AppKit (`Review.m`) and GTK (`linux/capture.cc`) draw in source pixels.
 Both use `Markup.h` to round covers outward to whole pixels. A tap leaves
@@ -177,12 +180,10 @@ note or marks differ, the editor hides **Copy Request** and identifies
 the previous share. Closing the editor keeps the draft on the tab.
 The clipboard request is opt-in and contains no page-supplied text.
 
-`Tabs.m` keeps the ten most recent eligible closed addresses
-per Terminal in memory. An explicit save replaces one local snapshot of
-up to 24 HTTP(S) addresses and the active index. The file has mode 0600.
-It can contain URL query strings. Programs under the same macOS account
-can read it. The user decides when to restore it. The snapshot includes eligible URLs from any opener.
-The legacy filename is retained for existing users. Launch stays independent of CEF.
+The adapter keeps the ten most recent closed HTTP(S) addresses in
+memory, for Reopen Closed Browser Page. Saved groups of tabs were removed
+in 0.17: nothing of a page goes to disk, and launch stays independent of
+CEF.
 
 ## Shipping and updating
 
@@ -198,9 +199,8 @@ release promptly for Chromium security fixes.
 and exercises the signed app before notarization. Run
 `python3 -I tools/test-chromium.py target/Moonship.app` for the
 local build. It uses a private runtime, home, test keychain and loopback
-fixture. It also sends mouse events through AppKit to the tab strip and
-Chrome navigation controls, checks the resulting page and verifies
-two browser panes can coexist in a split.
+fixture. It also sends mouse events through AppKit to Chrome's navigation
+controls and checks the resulting page.
 
 The disk image and [updates](0007-moonship-updates-itself-with-the-systems-tools.md)
 deliver the browser and terminal in one signed app. The first visit to a page

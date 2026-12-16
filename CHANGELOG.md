@@ -7,6 +7,7 @@
 - Every computer and its workspaces are in one list at the left. Each row says what its agent last told you. An agent that waits for you is amber. Press ⌘J to go to the next one.
 - The row of icons, the status bar, the strip of waiting agents and the inspector are gone. What you work on has the room.
 - The tabs of the workspace in front stand over the terminal. Its + opens a terminal, an agent or the browser.
+- A web page is a tab like any other. Drag it beside a terminal if you want both in view. While an agent works with a page, its tab shows the agent’s name.
 - Right-click a row, a tab or a heading for what can be done with it. Double-click a name to change it where it stands.
 
 ### Say what you want done
@@ -19,6 +20,7 @@
 ### See what changed and ship it
 
 - Changes is beside the terminal. It shows the files and one button with the next step, such as Commit 4 files, Push 2 commits or Open pull request.
+- Choose a file to read what changed in it. Write notes on its lines and send them to the agent together.
 - Commit exactly the files you tick. Open a pull request with its title and text filled in from your commits. You need the GitHub command line tool, gh, for that.
 - Choose Delete when the work is merged. Moonship removes the folder and the branch it made. It keeps a branch with commits that are nowhere else, and it puts uncommitted files in Git’s stash.
 
@@ -30,6 +32,7 @@
 
 - Every question that could lose work looks the same, tells you what would be lost and never takes Return alone for a yes.
 - When a computer disconnects, its last screen stays in view with a button to connect again.
+- Computers, Settings and the other cards are small now. They show what you can do about a problem where it stands.
 - What you type while a terminal is still opening goes to that terminal and never to the one before it.
 
 ### Left out

@@ -68,31 +68,18 @@ struct Json {
 typedef std::function<void(const std::string &data, const std::string &error)> Response;
 typedef std::function<void(const Json &result, const std::string &error)> Completion;
 
-// Kept in sync with app/browser_pane.rs. The App decides the final
-// rectangle in points. Chromium never resizes a Terminal.
-enum PaneAction {
-  PaneShow = 1,
-  PaneHide,
-  PaneClosed,
-  PaneZoom,
-  PaneLeft,
-  PaneRight,
-  PaneAbove,
-  PaneBelow,
-  PaneReset,
-  PaneFocus,
-  PaneRegister,
-  PaneTitle,
-  PaneReturn,
-  PaneTab,
-  FocusLeft,
-  FocusRight,
-  FocusAbove,
-  FocusBelow,
-  PaneReveal,
-  PaneAgent,
-  PaneActivity,
-  PaneReconcile
+// What the browser tells the window of a page, by its number. Kept in
+// sync with app/window/pages.rs. The window decides where each page goes
+// and gives its rectangle in points. Chromium never resizes a Terminal.
+enum PageNews {
+  PageOpened = 1,
+  PageTitle,
+  PageClosed,
+  PagePressed,
+  PageActivity,
+  PageShow,
+  PageNew,
+  PageReconcile
 };
 
 // The address row replaces the toolbar Chrome draws in its own windows.
@@ -105,14 +92,17 @@ struct Page : std::enable_shared_from_this<Page> {
   cef_registration_t *observer = nullptr;
   int number = 0, identifier = -1;
   std::string title, address, status;
-  unsigned anchor = 0, operatorID = 0, lastAgent = 0, side = 1;
-  bool focusWhenShown = false, zoomed = false, forgotten = false, markWhenShown = false;
-  bool standalone = false, loading = false, back = false, forward = false;
-  // Only the selected tab of a visible pane is attached. The others sleep
-  // and keep no pixels.
+  // The Terminal it was opened from, how it came, its size and when it was
+  // last shown.
+  unsigned opener = 0, operatorID = 0, lastAgent = 0;
+  std::string origin, size = "fit";
+  unsigned long shown = 0;
+  bool focusWhenShown = false, markWhenShown = false, reportedRecording = false;
+  bool loading = false, back = false, forward = false;
+  // Only the pages the window shows are attached. The others sleep and
+  // keep no pixels.
   bool attached = false, awake = false, tools = false, internal = false, closing = false;
-  int stripHeight = 36;
-  int width = kDefaultWidth, height = kDefaultHeight - 36 - kToolbar;
+  int width = kDefaultWidth, height = kDefaultHeight - kToolbar;
   double scale = 1, zoomLevel = 0;
   GdkTexture *texture = nullptr, *popup = nullptr;
   GBytes *pixels = nullptr;
@@ -140,10 +130,8 @@ struct Page : std::enable_shared_from_this<Page> {
   ~Page();
   void ensureObserver();
   void perform(const std::string &action);
-  void newTab();
-  void activate(bool focus);
+  void focus();
   void reveal();
-  void visitAgent(unsigned agent);
   void requestClose();
   void inspect();
   bool focusLocation();
@@ -180,34 +168,23 @@ struct Page : std::enable_shared_from_this<Page> {
 };
 typedef std::shared_ptr<Page> P;
 
-struct BrowserActivity {
-  unsigned terminal;
-  std::string name, detail;
-};
-
 // browser.cc
 extern bool browserQuitting;
 const std::vector<P> &allPages();
-std::vector<P> group(unsigned anchor);
-P currentPage(unsigned anchor);
 P selectedPage();
 void selectPage(const P &page);
-void pane(unsigned anchor, PaneAction action);
-void refreshTabs(unsigned anchor);
-void updateBrowserActivity(unsigned anchor);
+void tell(const P &page, PageNews news);
+// A page's capture or selection changed: the window hears of a recording.
+void refreshTabs(const P &page);
+void updateBrowserActivity(const P &page);
 bool browserTesting();
 bool browserIsolated();
 bool browserStarted();
 bool browserBridged();
-P openTab(unsigned anchor, const std::string &address);
 void browserNotice(const P &page, const std::string &message);
-std::vector<BrowserActivity> agentActivity(unsigned anchor, int page);
-std::string lastAgent(const P &page);
 bool webURL(const std::string &url);
 bool webDocument(const std::string &url);
-void hidePane(const P &page);
 void focusTerminal();
-void switchPage(int delta);
 unsigned after(unsigned milliseconds, std::function<void()> work);
 void soon(std::function<void()> work);
 // Runs the work off the main thread, then the result on it.
@@ -240,12 +217,11 @@ void freeStringList(cef_string_list_t list);
 
 // view.cc
 void installOverlay(GtkWidget *overlay);
-void showPane(const P &page, const GdkRectangle &frame);
+void showPane(const P &page, const GdkRectangle &frame, unsigned corners);
 void leavePane(const P &page);
-void removePane(unsigned anchor);
-void drawTabs(unsigned anchor);
+void removePane(unsigned number);
 bool paneAttached(const P &page);
-bool paneHasFocus(unsigned anchor);
+bool paneHasFocus(unsigned number);
 void focusPane(const P &page, bool location);
 bool focusAddress(const P &page);
 void redrawPage(const P &page);
@@ -256,8 +232,6 @@ void setPaneColor(double r, double g, double b);
 void paneColor(double &r, double &g, double &b);
 void setPanesDragging(bool dragging);
 bool panesDragging();
-int stripBarHeight(unsigned anchor);
-bool stripAttached(unsigned anchor);
 bool testClick(const P &page, const std::string &identifier);
 double paneScale();
 int paneRefresh();
@@ -284,6 +258,7 @@ struct MenuItem {
 // The closed callback tells whether an item ran.
 void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem> &items,
                std::function<void(bool)> closed = nullptr);
+// What Chromium's own menu would offer that a page without one needs.
 std::vector<MenuItem> browserMenu(const P &page);
 void drawIcon(cairo_t *cr, const std::string &name, double x, double y, double size);
 
@@ -306,8 +281,6 @@ void captureRevoke(const P &page);
 void capturePainted(const P &page);
 bool captureTest(const P &page, const std::string &action);
 bool flattenPNG(const std::string &png, std::string &out);
-bool hasClosedTab(unsigned anchor);
+// Addresses of pages closed lately, the last first to come back.
 void rememberTab(const P &page);
-void forgetTabs(unsigned anchor);
-void manageTabs(unsigned anchor, const P &page, const std::string &action,
-                const std::vector<P> &tabs);
+std::string reopenAddress();

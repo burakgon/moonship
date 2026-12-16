@@ -379,7 +379,10 @@ fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
     assert_eq!(field(&first, "next"), "commit", "{first}");
     assert_eq!(integer(&first, "added"), 2);
     git(&host.0, &["commit", "-m", "Start"]);
+    git(&host.0, &["switch", "-q", "-c", "first"]);
+    git(&host.0, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
     assert!(field(&read(), "reason").contains("remote"));
+    git(&host.0, &["switch", "-q", "main"]);
     git(&host.0, &["remote", "add", "origin", "https://example.invalid/team/Orbit"]);
     assert_eq!(field(&read(), "next"), "push");
     git(&host.0, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -400,6 +403,81 @@ fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
     assert_eq!(field(&busy, "next"), "none");
     assert!(field(&busy, "reason").contains("Finish"));
     assert_eq!(integer(&busy, "files"), 1);
+}
+
+#[test]
+fn a_reason_is_only_given_for_a_step_somebody_can_want() {
+    let host = Host::new();
+    let repo = host.0.join("Orbit");
+    git(&host.0, &["init", "-q", "-b", "main", "Orbit"]);
+    let id = field(&host.ok(&["projects", "add", repo.to_str().unwrap()]), "id").to_owned();
+    let told = || {
+        let ship = host.ok(&["projects", "ship", &id]);
+        (field(&ship, "next").to_owned(), field(&ship, "reason").to_owned())
+    };
+    let nothing = ("none".to_owned(), String::new());
+    let commit = |name: &str| git(&repo, &["commit", "-q", "--allow-empty", "-m", name]);
+    // Nothing was ever committed, and nothing is there to commit.
+    assert_eq!(told(), nothing);
+    // Nobody asked to push a project that has no remote. Who asks is told.
+    commit("Start");
+    assert_eq!(told(), nothing);
+    let asked = host.run(&["projects", "pr", &id]);
+    assert!(!asked.status.success() && String::from_utf8_lossy(&asked.stderr).contains("Add a Git remote"), "{asked:?}");
+    git(&repo, &["switch", "-q", "-c", "topic"]);
+    assert_eq!(told(), nothing);
+    commit("Mine");
+    assert!(told().1.contains("Add a Git remote"), "{told:?}", told = told());
+    // With a remote it is asked for, also where that cannot be used.
+    git(&repo, &["switch", "-q", "main"]);
+    git(&repo, &["remote", "add", "origin", "http://example.invalid/Orbit"]);
+    assert!(told().1.contains("Use one HTTPS"), "{told:?}", told = told());
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(told(), nothing);
+    commit("More");
+    assert!(told().1.contains("Use one HTTPS"), "{told:?}", told = told());
+    // Looking at an old version needs no branch. What is committed there does.
+    git(&repo, &["checkout", "-q", "--detach", "HEAD~1"]);
+    assert_eq!(told(), nothing);
+    commit("Loose");
+    assert!(told().1.contains("Check out a branch"), "{told:?}", told = told());
+    // So does what this repository may not run by itself.
+    git(&repo, &["config", "http.proxy", "http://example.invalid"]);
+    git(&repo, &["switch", "-q", "main"]);
+    assert!(told().1.contains("external Git command"), "{told:?}", told = told());
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+    assert_eq!(told(), nothing);
+    git(&repo, &["config", "--unset", "http.proxy"]);
+    // What is under way has to be finished, whatever changed.
+    git(&repo, &["switch", "-q", "main"]);
+    std::fs::write(repo.join(".git/MERGE_HEAD"), "busy").unwrap();
+    assert!(told().1.contains("Finish"), "{told:?}", told = told());
+}
+
+#[test]
+fn what_github_would_be_asked_for_is_the_only_thing_to_miss_it_for() {
+    let t = Topic::new();
+    let untold = |why: &str| {
+        let ship = t.refresh();
+        assert_eq!((field(&ship, "next"), field(&ship, "reason")), ("none", ""), "{why}: {ship}");
+    };
+    git(&t.folder, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(&t.folder, &["config", "branch.topic.moonshipbase", "main"]);
+    // The starting branch matters once there is something to open.
+    let without_base = t.reply("").replace(&format!(r#""base":{{"name":"main","target":{{"oid":"{}"}}}}"#, t.base), r#""base":null"#);
+    t.save(&without_base);
+    assert!(field(&t.refresh(), "reason").contains("starting branch"), "{}", t.refresh());
+    git(&t.folder, &["reset", "-q", "--hard", "main"]);
+    t.save(&without_base.replace(&t.tip, &t.base));
+    untold("an empty branch has nothing to open");
+    // Signed out, a branch that is there still has something to ask for.
+    std::fs::write(t.host.0.join("signed-out"), "").unwrap();
+    git(&t.folder, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+    assert!(field(&t.refresh(), "reason").contains("gh auth login"), "{}", t.refresh());
+    git(&t.folder, &["update-ref", "-d", "refs/remotes/origin/topic"]);
+    untold("a branch only this computer has");
+    git(&t.folder, &["switch", "-q", "main"]);
+    untold("the project's own branch");
 }
 
 #[test]

@@ -20,6 +20,7 @@ const STALE: &str = "Git changed since the preview. Refresh Changes and review a
 const UNTRUSTED: &str =
     "This repository configures an external Git command. Review it in Terminal.";
 const IN_PROGRESS: &str = "Finish the current Git operation in Terminal first.";
+const DETACHED: &str = "Check out a branch in Terminal first.";
 const INVALID: &str = "Git cannot show this name safely. Use Terminal instead.";
 const CONFLICT: &str = "Resolve conflicts before committing.";
 const IDENTITY: &str = "Set your Git name and email before committing.";
@@ -319,7 +320,7 @@ fn inspect(root: &str, hooks: &[&str]) -> Result<Checkout> {
         }
     }
     let current = read(root, &["symbolic-ref", "--quiet", "HEAD"])
-        .map_err(|_| if busy { IN_PROGRESS } else { "Check out a branch in Terminal first." })?;
+        .map_err(|_| if busy { IN_PROGRESS } else { DETACHED })?;
     let current = current.trim_end();
     let branch = current
         .strip_prefix("refs/heads/")

@@ -31,6 +31,9 @@ doesn't fetch commits. Refresh again when you want another look. Nothing
 keeps checking after the answer.
 
 Follow `next` and read `reason` for any action needed on that computer.
+It is given once something waits for that action: files to commit, commits
+to push, or a branch GitHub can have a pull request for. A project without
+a remote and with nothing to commit says nothing.
 
 ## Commit and push
 
