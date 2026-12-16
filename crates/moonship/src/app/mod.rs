@@ -36,6 +36,7 @@ mod shipping;
 mod sidebar;
 pub mod sounds;
 mod sprites;
+mod talk;
 mod servers;
 mod trail;
 pub mod updater;

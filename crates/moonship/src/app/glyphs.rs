@@ -141,6 +141,16 @@ pub enum Style {
     Count,
     Age,
     Quiet,
+    /// A chat's words in italics, alone and with bold; what a step works
+    /// on and a command's output, in SF Mono; the line a run of steps folds
+    /// into; figures that tick; a table's cells and its heads.
+    Italic,
+    StrongItalic,
+    Mono,
+    Fold,
+    Figure,
+    Cell,
+    CellHead,
 }
 
 thread_local! {
@@ -157,9 +167,10 @@ impl Style {
     fn make(self) -> Option<Font> {
         let (size, weight) = self.font();
         match self {
-            Style::Code | Style::Diff => Font::monospaced(size).ok(),
             Style::Letter => Font::letter(size).ok(),
-            Style::Pill | Style::Total | Style::Count | Style::Age => Font::figures(size, weight).ok(),
+            Style::Code | Style::Diff | Style::Mono => Font::monospaced(size).ok(),
+            Style::Pill | Style::Total | Style::Count | Style::Age | Style::Figure => Font::figures(size, weight).ok(),
+            Style::Italic | Style::StrongItalic => Font::system(size, weight).ok()?.styled(self == Style::StrongItalic, true),
             _ => Font::system(size, weight).ok(),
         }
     }
@@ -175,7 +186,7 @@ impl Style {
 }
 
 impl Style {
-    const ALL: [Style; 26] = [
+    const ALL: [Style; 33] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -202,6 +213,13 @@ impl Style {
         Style::Count,
         Style::Age,
         Style::Quiet,
+        Style::Italic,
+        Style::StrongItalic,
+        Style::Mono,
+        Style::Fold,
+        Style::Figure,
+        Style::Cell,
+        Style::CellHead,
     ];
 
     /// Its size in points, and its weight.
@@ -232,6 +250,13 @@ impl Style {
             Style::Count => (11.0, 0.23),
             Style::Age => (11.0, 0.0),
             Style::Quiet => (13.0, 0.0),
+            Style::Italic => (14., 0.0),
+            Style::StrongItalic => (14., 0.32),
+            Style::Mono => (12.0, 0.0),
+            Style::Fold => (12.5, 0.1),
+            Style::Figure => (12.0, 0.0),
+            Style::Cell => (13.5, 0.0),
+            Style::CellHead => (13.5, 0.3),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;
@@ -330,9 +355,9 @@ impl Glyphs {
             cache: HashMap::new(),
             fitted: HashMap::new(),
             clusters: Default::default(),
-            ui: Default::default(),
+            ui: std::array::from_fn(|_| None),
             labels: HashMap::new(),
-            wholes: Default::default(),
+            wholes: std::array::from_fn(|_| HashMap::new()),
             icons: HashMap::new(),
             emptied: 0,
             emptied_this_frame: false,
@@ -583,6 +608,15 @@ impl Glyphs {
             return Ok(None);
         }
         self.store(&bitmap, 0, 0)
+    }
+
+    /// Empties the atlases now, back to their first size: what is drawn
+    /// next is drawn into them anew. For a page that drew much and is gone.
+    pub fn empty(&mut self) {
+        self.mono.empty();
+        self.color.empty();
+        self.forget();
+        self.emptied += 1;
     }
 
     /// Forgets where every glyph was, once the atlases are emptied.

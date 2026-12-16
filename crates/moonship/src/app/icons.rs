@@ -51,6 +51,12 @@ pub enum Icon {
     Right,
     Up,
     Down,
+    /// In a chat: what an agent thought, Send, a turn
+    /// that failed, and a step of a plan to come.
+    Thought,
+    Send,
+    Warn,
+    Dot,
 }
 
 /// The side of every icon's box, in points.
@@ -314,6 +320,20 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
         Icon::Up => vec![line([(4.8, 9.6), (8.0, 6.4), (11.2, 9.6)])],
         Icon::Down => vec![line([(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)])],
+        Icon::Thought => {
+            let left = curve((7.8, 3.9), (7.2, 3.3), (6.6, 3.2), (6.2, 3.2));
+            let mut lobe = left;
+            lobe.extend(curve((6.2, 3.2), (4.5, 3.2), (3.4, 4.4), (3.4, 5.8)));
+            lobe.extend(curve((3.4, 5.8), (2.5, 6.3), (2.0, 7.1), (2.0, 8.1)));
+            lobe.extend(curve((2.0, 8.1), (2.0, 9.3), (2.8, 10.3), (4.0, 10.6)));
+            lobe.extend(curve((4.0, 10.6), (4.2, 11.9), (5.2, 12.8), (6.5, 12.8)));
+            lobe.extend(curve((6.5, 12.8), (7.1, 12.8), (7.6, 12.6), (8.0, 12.3)));
+            let other: Vec<Point> = lobe.iter().map(|&(x, y)| (16.0 - x, y)).collect();
+            vec![stroke(lobe), stroke(other), line([(8.0, 3.9), (8.0, 12.3)])]
+        }
+        Icon::Send => vec![line([(8.0, 13.0), (8.0, 3.4)]), line([(3.9, 7.4), (8.0, 3.3), (12.1, 7.4)])],
+        Icon::Warn => vec![ring((8.0, 8.0), 5.7), line([(8.0, 5.0), (8.0, 8.6)]), disc((8.0, 10.95), 0.75)],
+        Icon::Dot => vec![thick(ring((8.0, 8.0), 4.6), 1.4)],
     }
 }
 
@@ -321,7 +341,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 34] = [
+    const ALL: [Icon; 38] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -356,6 +376,10 @@ mod tests {
         Icon::Up,
         Icon::Down,
         Icon::Spinner(9),
+        Icon::Thought,
+        Icon::Send,
+        Icon::Warn,
+        Icon::Dot,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

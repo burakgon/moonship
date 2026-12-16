@@ -499,6 +499,7 @@ fn open(
         shipping: Default::default(),
         starting: Default::default(),
         chats: Default::default(),
+        talks: Default::default(),
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
@@ -1101,6 +1102,8 @@ struct Viewer {
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
     chats: super::chat::Chats,
+    /// The chats of `moonship chat`, drawn in place of their Terminals.
+    talks: super::talk::Talks,
     notebooks: Notebooks,
     /// Diffs are read in two columns.
     review_split: bool,
@@ -1220,6 +1223,13 @@ impl Handler for Viewer {
         }
         if let Some(bar) = &mut self.bar && self.chats.sync(view, &self.connection, bar, wake) {
             self.place();
+            view.request_frame();
+        }
+        if let Some(bar) = &self.bar && self.talks.sync(view, &self.connection, bar, wake) {
+            view.request_frame();
+        }
+        if self.talks.take_closed() {
+            self.glyphs.empty();
             view.request_frame();
         }
         if claim_after && !navigating {
@@ -1365,6 +1375,21 @@ impl Viewer {
         if bar.dragging() || self.held.is_some() {return false;}
         if let Some(select) = self.chats.input(view, &self.connection, bar, event, self.glyphs.scale, &self.theme) {
             if let Some(id) = select { self.look_at(view, id); }
+            return true;
+        }
+        if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale) {
+            if let Some(id) = select { self.look_at(view, id); }
+            for want in self.talks.take_wants() {
+                match want {
+                    super::talk::Want::Open(uri) => self.open(&uri),
+                    super::talk::Want::Changes => self.toggle_changes(view),
+                    super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                    super::talk::Want::Clipboard(_) => {}
+                }
+            }
+            if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+                reply_text(&view.pasteboard_text().unwrap_or_default());
+            }
             return true;
         }
         false
@@ -2851,6 +2876,7 @@ impl Viewer {
         self.describe_link(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
+            self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
         if let Some(key) = self.behind() {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
@@ -3070,6 +3096,8 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
+                    &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
+                self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
             over.extend(bar.over(&self.theme));

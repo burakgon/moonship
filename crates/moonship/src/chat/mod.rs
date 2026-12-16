@@ -38,6 +38,10 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
             let mut new = New { agent, ..New::default() };
             let mut rest = rest.iter();
             while let Some(&flag) = rest.next() {
+                if flag == "--unproven" {
+                    new.unproven = true;
+                    continue;
+                }
                 let value = rest.next().map(|v| v.to_string()).ok_or_else(|| format!("{flag} takes a value"))?;
                 match flag {
                     "--model" => new.model = Some(value),
@@ -84,6 +88,8 @@ struct New<'a> {
     /// the agent starts here only once it is gone.
     after: Option<i32>,
     message: Option<String>,
+    /// An agent not yet proven with a real turn, started for tests.
+    unproven: bool,
 }
 
 /// The program of a chat's Terminal.
@@ -140,10 +146,37 @@ fn program(start: Start) -> Result<(), String> {
                     // in the mode of the person's own settings (rule 7).
                     Box::new(drive::claude::Claude::new(&talk.chat, &place, &session, talk.head.str("model").map(str::to_owned), None, None))
                 }
+                Some("codex") => {
+                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
+                    let session = talk.head.str("session").unwrap_or_default().to_owned();
+                    Box::new(drive::codex::Codex::new(&talk.chat, &place, &session, None, None, None))
+                }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
                 None => return Err("this conversation names no agent".into()),
             };
             (talk, driver)
+        }
+        Start::New(new) if new.agent == "codex" => {
+            if !drive::codex::PROVEN && !new.unproven {
+                return Err("a chat with Codex comes once a real turn has run through it; Codex goes on as a Terminal".into());
+            }
+            let chat = journal::new_id()?;
+            let session = new.resume.clone().unwrap_or_default();
+            let head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", "codex")
+                .with("name", "Codex")
+                .with("folder", folder.as_str())
+                .with("session", session.as_str())
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms());
+            let talk = talk::Talk::create(&chat, head)?;
+            let mut codex = drive::codex::Codex::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
+            if let Err(why) = codex.start() {
+                eprintln!("moonship: {why}");
+            }
+            first = new.message.filter(|m| !m.trim().is_empty());
+            (talk, Box::new(codex))
         }
         Start::New(new) => {
             if new.agent != "claude" {

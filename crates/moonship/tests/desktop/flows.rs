@@ -37,6 +37,8 @@ mod servers;
 mod shipping;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "talking.rs"]
+mod talking;
 #[path = "upkeep.rs"]
 mod upkeep;
 
