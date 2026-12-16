@@ -277,6 +277,9 @@ impl Finder {
                 self.find();
                 Outcome::Stay
             }
+            // Only Escape leaves from here. One Backspace too many would
+            // delete in the prompt behind it.
+            Pick::Back if !matches!(event, Event::Key(key) if key.code == 0x35) => Outcome::Stay,
             Pick::Close | Pick::Back => Outcome::Close,
             Pick::Take(at) => match self.rows.get(at) {
                 Some(Row::Place(at)) => Outcome::Go(self.places[*at].goal.clone()),

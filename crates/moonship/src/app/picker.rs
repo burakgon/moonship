@@ -177,7 +177,9 @@ impl Picker {
                         0x79 => return self.step(page, layout),
                         // There is one field: Tab goes on in the list.
                         0x30 => return self.step(if key.modifiers & modifiers::SHIFT != 0 { -1 } else { 1 }, layout),
-                        0x33 | 0x7b if self.text.value.is_empty() => return Pick::Back,
+                        // Held to clear the text, it stops there: what is
+                        // behind this list may be text as well.
+                        0x33 | 0x7b if self.text.value.is_empty() => return if key.repeat { Pick::Stay } else { Pick::Back },
                         _ => {}
                     }
                 }

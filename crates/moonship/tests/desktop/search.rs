@@ -2,13 +2,6 @@
 //! one field, and what it leads to.
 use super::*;
 
-/// The keys of the rows Search shows, the chosen one marked.
-fn found(app: &mut App) -> Vec<String> {
-    let scene = app.scene();
-    let rows = scene.lines().filter_map(|line| line.strip_prefix("choice "));
-    rows.map(|line| line.split(' ').next().unwrap().to_owned() + if line.ends_with(" chosen") { "*" } else { "" }).collect()
-}
-
 /// A Terminal whose program is an agent: it works until it reads a line,
 /// and is `then` after it.
 fn agent(host: &Client, folder: &str, title: &str, then: &str) -> String {
@@ -20,6 +13,14 @@ fn agent(host: &Client, folder: &str, title: &str, then: &str) -> String {
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     host.ok(&["rename", &id, title]);
     id
+}
+
+/// Where the rows of a Mac and of another system's computer say it is.
+const HERE: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+
+/// The workspaces found, without files and commands.
+fn places(app: &mut App) -> Vec<String> {
+    app.picks().into_iter().skip_while(|row| row != "[Workspaces]").skip(1).take_while(|row| !row.starts_with('[')).collect()
 }
 
 #[test]
@@ -34,81 +35,63 @@ fn search_finds_a_closed_project_on_the_right_computer_without_running_it_as_you
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1250 790");
     until(|| app.row("studio.Orbit").is_some() && app.row("local.Orbit").is_some());
-    app.ask("go-to-terminal");
-    app.ask("commit studio orbit");
-    let choices = app.scene();
-    assert_eq!(
-        choices.lines().filter(|s| s.starts_with("choice ")).count(),
-        1,
-        "{choices}"
-    );
-    assert!(choices.contains("choice studio.workspace-"), "{choices}");
+    app.search("studio orbit");
+    assert_eq!(places(&mut app), ["*Orbit | studio"]);
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
     send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 2 "));
+    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("\npane 2 "));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
     assert_terminal_folder(&pair.there, "2", "Orbit");
 }
 
 #[test]
-fn a_closed_search_result_becomes_unavailable_if_the_workspace_is_forgotten() {
+fn a_workspace_forgotten_while_search_shows_it_opens_nothing_elsewhere() {
     let host = Client::new();
     terminal_in(&host, "Atlas", "Notes");
     let path = host.0.join("Orbit");
     std::fs::create_dir_all(&path).unwrap();
-    host.ok(&["projects", "add", path.to_str().unwrap()]);
+    let list = host.ok(&["projects", "add", path.to_str().unwrap()]);
+    let id = list.rsplit_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1250 790");
     until(|| app.row("local.Orbit").is_some());
-    app.ask("go-to-terminal");
-    app.ask("commit orbit");
-    let choices = app.scene();
-    let id = choices
-        .split_once("choice workspace-")
-        .unwrap_or_else(|| panic!("{choices}"))
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap();
+    app.search("orbit");
+    assert_eq!(places(&mut app), ["*Orbit"]);
     host.ok(&["projects", "forget", id]);
-    until(|| {
-        app.scene()
-            .lines()
-            .any(|l| l.starts_with("choice workspace-") && l.contains("unavailable"))
-    });
+    until(|| app.row("local.Orbit").is_none());
     send_key(&mut app, 0x24, 0);
-    assert!(app.scene().contains("choice workspace-"));
-    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1, "{}", app.scene());
+    assert!(app.scene().contains("\npane 1 "), "{}", app.scene());
 }
 
 #[test]
-fn search_finds_who_needs_a_permission_in_any_language_and_goes_there() {
+fn search_finds_who_waits_in_two_languages_and_goes_there() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Shell");
-    let titles = [("Sync docs", "done"), ("Deploy preview", "blocked:kind=permission"), ("Build release", "done"), ("Review changes", "blocked:kind=question"), ("Run tests", "blocked:kind=permission")];
-    let ids = titles.map(|(title, then)| agent(&host, "Orbit", title, then));
+    agent(&host, "Atlas", "Deploy preview", "blocked:kind=permission");
+    agent(&host, "Labs", "Sync docs", "done");
     host.ok(&["focus", "1"]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 960 620");
-    until(|| app.row("local.Orbit").is_some() && app.scene().contains("\npane 1 "));
-    for id in &ids {
+    until(|| app.row("local.Labs").is_some() && app.scene().contains("\npane 1 "));
+    for id in ["2", "3"] {
         host.ok(&["write", id, "\r"]);
     }
-    until(|| app.ask("badge").trim() == "ok 5");
-    for (words, wanted) in [("izin", vec!["3*", "6"]), ("approval", vec!["3*", "6"]), ("question", vec!["5*"]), ("bitti", vec!["2*", "4"])] {
-        app.ask("go-to-terminal");
-        app.ask(&format!("commit {words}"));
-        let places: Vec<_> = found(&mut app).into_iter().filter(|key| !key.starts_with("command-")).collect();
-        assert_eq!(places, wanted, "{words}");
+    until(|| app.ask("badge").trim() == "ok 2");
+    for (words, wanted) in [("onay", "Atlas"), ("waiting", "Atlas"), ("bitti", "Labs"), ("done", "Labs")] {
+        app.search(words);
+        assert!(matches!(places(&mut app).as_slice(), [one] if one.trim_start_matches('*') == wanted), "{words}: {:?}", app.picks());
+        send_key(&mut app, 0x35, 0);
         send_key(&mut app, 0x35, 0);
     }
-    app.ask("go-to-terminal");
-    app.ask("commit izin");
-    app.click("choice 6");
-    see(&mut app, "\npane 6 ");
-    assert!(!app.scene().contains("switcher card "));
-    // The next that waits is the first in the list's order.
-    app.ask("show-waiting-agent");
+    app.search("onay");
+    app.pick("Atlas");
+    see(&mut app, "\npane 2 ");
+    assert!(!app.scene().contains("picker card "));
+    // A tab is found by its own name too.
+    app.search("sync");
+    app.pick("Sync docs | Labs");
     see(&mut app, "\npane 3 ");
 }
 
@@ -139,83 +122,131 @@ fn a_question_on_a_folded_computer_is_answered_before_a_result_on_this_one() {
 }
 
 #[test]
-fn search_leads_to_equal_numbers_on_two_computers_and_leaves_out_a_lost_one() {
+fn search_leads_to_equal_names_and_numbers_on_two_computers_and_not_to_a_lost_one() {
     let pair = Pair::new();
-    terminal_in(&pair.here, "Orbit", "Payment review");
-    let script = r"printf '\033]7501;state=blocked:kind=question:app=codex\033\\'; exec cat";
-    std::fs::create_dir_all(pair.there.0.join("Atlas")).unwrap();
-    assert!(pair.there.command(&["open", "--", "sh", "-c", script]).current_dir(pair.there.0.join("Atlas")).output().unwrap().status.success());
-    pair.there.ok(&["rename", "1", "Ödeme review"]);
+    for host in [&pair.here, &pair.there] {
+        terminal_in(host, "Orbit", "Payment review");
+    }
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 990 700");
-    until(|| app.row("studio.Atlas").is_some() && app.row("local.Orbit").is_some());
-    app.ask("go-to-terminal");
-    assert_eq!(found(&mut app), ["1*", "studio.1"]);
+    until(|| app.row("studio.Orbit").is_some() && app.row("local.Orbit").is_some());
+    app.search("orbit");
+    assert_eq!(places(&mut app), [format!("*Orbit | {HERE}"), "Orbit | studio".into()]);
     maybe_save_frame(&mut app, &pair.here.0, "search-all");
-    app.ask("commit studio codex bekliyor odeme #1");
-    assert_eq!(found(&mut app), ["studio.1*"]);
+    app.ask("commit  studio");
+    assert_eq!(places(&mut app), ["*Orbit | studio"]);
     send_key(&mut app, 0x24, 0);
     see(&mut app, "active-computer studio ");
     app.ask("commit on-studio");
     until(|| pair.there.ok(&["read", "1"]).contains("on-studio"));
     assert!(pair.here.ok(&["read", "1"]).trim().is_empty());
-    assert!(!pair.there.ok(&["read", "1"]).contains("bekliyor"));
-    app.ask("go-to-terminal");
-    app.ask("commit local payment");
-    app.click("choice local.1");
+    app.search("payment");
+    app.pick(&format!("Payment review | Orbit | {HERE}"));
     see(&mut app, "active-computer local ");
     app.ask("commit on-local");
     until(|| pair.here.ok(&["read", "1"]).contains("on-local"));
     assert!(!pair.there.ok(&["read", "1"]).contains("on-local"));
-    // Chosen already when its computer is lost, it leads nowhere.
-    app.ask("go-to-terminal");
-    app.ask("commit review");
-    send_key(&mut app, 0x7d, 0);
-    assert!(found(&mut app).contains(&"studio.1*".to_owned()), "{:?}", found(&mut app));
+    // Chosen already when its computer is lost, it leads nowhere, and what
+    // is typed after it goes nowhere else.
+    app.search("orbit studio");
+    assert_eq!(places(&mut app), ["*Orbit | studio"]);
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline ")));
     send_key(&mut app, 0x24, 0);
-    let scene = app.scene();
-    assert!(scene.contains("switcher card ") && scene.contains("active-computer local "), "{scene}");
-    send_key(&mut app, 0x35, 0);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
     app.ask("go-to-terminal");
-    app.ask("commit odeme");
-    assert!(!found(&mut app).iter().any(|key| key.starts_with("studio.")), "{:?}", found(&mut app));
+    app.ask("select-all");
+    app.ask("commit orbit");
+    assert!(!places(&mut app).iter().any(|row| row.contains("studio")), "{:?}", app.picks());
 }
 
 #[test]
 fn search_fits_short_and_narrow_windows() {
     let host = Client::new();
-    for (title, state) in [("Check iPhone layout", "working"), ("Review build", "blocked:kind=question"), ("Test the new search on Linux and macOS", "working")] {
-        let folder = host.0.join("Orbit");
-        std::fs::create_dir_all(&folder).unwrap();
-        let script = format!(r"printf '\033]7501;state={state}:app=codex\033\\'; exec cat");
-        let out = host.command(&["open", "--", "sh", "-c", &script]).current_dir(folder).output().unwrap();
-        host.ok(&["rename", String::from_utf8(out.stdout).unwrap().trim(), title]);
+    for n in 1..=9 {
+        terminal_in(&host, &format!("Project-{n}"), "Shell");
     }
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/settings"), "theme = light\n").unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
-    until(|| app.row("local.Orbit").is_some_and(|row| row.state == "waiting"));
+    until(|| app.row("local.Project-9").is_some());
     app.ask("go-to-terminal");
     for (w, h) in [(960, 544), (640, 318), (492, 620), (332, 480), (320, 220), (278, 215), (720, 185)] {
         app.ask(&format!("resize {w} {h}"));
         let scene = app.scene();
         maybe_save_frame(&mut app, &host.0, &format!("search_{w}_{h}"));
-        let [x, y, width, height] = rect_of(&scene, "switcher card ");
-        assert!(x >= 0 && y >= 0 && x + width <= 2 * w && y + height <= 2 * h, "{scene}");
-        for choice in scene.lines().filter(|s| s.starts_with("choice ")) {
-            let [left, top, wide, high] = rect_of(choice, "choice ");
-            assert!(left >= x && left + wide <= x + width && wide > 0 && high > 0 && top >= y && top + high <= y + height, "{scene}");
+        let [x, y, width, height] = rect_of(&scene, "picker card ");
+        assert!(x >= 0 && y >= 0 && x + width <= 2 * w && y + height <= 2 * h, "{w} by {h}: {scene}");
+        let rows: Vec<_> = scene.lines().filter(|line| line.starts_with("pick ")).collect();
+        assert!(!rows.is_empty(), "{w} by {h}: {scene}");
+        for row in rows {
+            let [left, top, wide, high] = rect_of(row, "pick ");
+            assert!(left >= x && left + wide <= x + width && wide > 0 && high > 0 && top >= y && top + high <= y + height, "{w} by {h}: {scene}");
         }
-        // The last one can be reached.
-        send_key(&mut app, 0x77, 0);
-        assert!(found(&mut app).contains(&"3*".to_owned()), "{w} by {h}: {}", app.scene());
-        send_key(&mut app, 0x73, 0);
+        // The last one can be reached, a page at a time, and the first again.
+        for (page, at) in [(0x79, "Project-1"), (0x74, "Project-2")] {
+            for _ in 0..10 {
+                send_key(&mut app, page, 0);
+            }
+            assert!(app.picks().contains(&format!("*{at}")), "{w} by {h}: {:?}", app.picks());
+        }
     }
-    app.ask("resize 320 220");
-    app.ask("commit a long search across computers and agents #275");
-    assert!(app.scene().contains("agents #275") && found(&mut app).is_empty(), "{}", app.scene());
+    app.ask("commit a long search across computers and agents");
+    assert!(app.scene().contains("\nsearch-note ") && app.picks().is_empty(), "{}", app.scene());
+}
+
+#[test]
+fn holding_backspace_in_search_deletes_nothing_in_the_terminal_behind_it() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    until(|| app.row("local.Orbit").is_some() && app.scene().contains("\npane 1 "));
+    app.ask("commit a draft");
+    until(|| host.ok(&["read", "1"]).contains("a draft"));
+    app.search("ab");
+    // Held, and then pressed once more.
+    app.ask("key down 33 0 7f 7f 7f");
+    for _ in 0..6 {
+        app.ask("key repeat 33 0 7f 7f 7f");
+    }
+    app.ask("key up 33 0 7f 7f 7f");
+    app.ask("key down 33 0 7f 7f 7f");
+    assert!(app.scene().contains("\nsearch everything "), "{}", app.scene());
     send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("switcher card "));
+    assert!(!app.scene().contains("\nsearch everything "));
+    app.ask("commit  kept");
+    until(|| host.ok(&["read", "1"]).contains("kept"));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "a draft kept");
+}
+
+#[test]
+fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
+    let host = Client::new();
+    github_fixture(&host);
+    for args in [&["commit", "-q", "--allow-empty", "-m", "First"][..], &["branch", "other"]] {
+        let out = Command::new("git").args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]).args(args).current_dir(host.0.join("Orbit")).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some());
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace card ");
+    app.ask("commit Keep this task");
+    until(|| app.scene().contains(" New branch from main"));
+    app.click("chip place");
+    let items = app.menu();
+    let other = items.iter().find(|item| item.ends_with('…')).unwrap_or_else(|| panic!("{items:?}")).clone();
+    app.choose(&other);
+    see(&mut app, "picker card ");
+    app.ask("commit ot");
+    app.ask("key down 33 0 7f 7f 7f");
+    for _ in 0..6 {
+        app.ask("key repeat 33 0 7f 7f 7f");
+    }
+    app.ask("key up 33 0 7f 7f 7f");
+    assert!(app.scene().contains("picker card "), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Keep this task")), "{}", app.scene());
 }

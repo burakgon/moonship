@@ -1045,6 +1045,42 @@ impl App {
         self.click("button files");
         see(self, &format!("\nexplorer-{wanted} "));
     }
+    /// Opens Search and types in it.
+    #[track_caller]
+    fn search(&mut self, words: &str) {
+        self.ask("go-to-terminal");
+        see(self, "\nsearch everything ");
+        self.ask(&format!("commit {words}"));
+    }
+    /// The rows of a list to choose from as they read, its headings in
+    /// brackets and a star before the one that is chosen.
+    fn picks(&mut self) -> Vec<String> {
+        let scene = self.scene();
+        let rows = scene.lines().filter_map(|line| {
+            if let Some(head) = line.strip_prefix("pick-head ") {
+                return Some(format!("[{}]", head.splitn(6, ' ').nth(5)?));
+            }
+            let reads = line.strip_prefix("pick ")?.splitn(6, ' ').nth(5)?;
+            Some(reads.strip_prefix("chosen ").map_or_else(|| reads.to_owned(), |reads| format!("*{reads}")))
+        });
+        rows.collect()
+    }
+    /// Waits for the row that reads so, and presses it.
+    #[track_caller]
+    fn pick(&mut self, reads: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let at = loop {
+            if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(|row| row.trim_start_matches('*') == reads) {
+                break at;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {reads:?} in {:?}", self.picks());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let scene = self.scene();
+        let line = scene.lines().filter_map(|line| line.strip_prefix("pick ")).nth(at).unwrap();
+        let r: Vec<i32> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
+        self.ask(&format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
+    }
     /// A workspace in the list, by its computer and its name.
     fn row(&mut self, name: &str) -> Option<Row> {
         let scene = self.scene();

@@ -49,6 +49,8 @@ impl Viewer {
                     self.put_search_away(view);
                     return true;
                 }
+                // A history is never emptied out of sight.
+                Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                 Some(_) => {
                     self.put_search_away(view);
