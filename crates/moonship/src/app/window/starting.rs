@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::{
     folders::{self, Folders},
-    new_workspace::{self, Change, NewWorkspace, Source},
+    new_workspace::{self, Change, NewWorkspace, Place, Source},
     projects::{self, Workspace},
     starts::{News, Start},
 };
@@ -256,8 +256,23 @@ impl Viewer {
 
     fn start_card(&mut self, view: View) {
         let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
+        let order = card.order();
+        // Without a word to tell it by, work in the project's folder is a
+        // tab of the row that folder has.
+        if order.place == Place::Folder
+            && order.words.trim().is_empty()
+            && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
+        {
+            native::set_pointer(Pointer::Arrow);
+            view.tool_tip(None);
+            view.request_frame();
+            return match agents::Agent::named(&order.agent) {
+                Some(agent) => self.open_agent_in(view, Some(ws), agent),
+                None => self.open_workspace_tab(view, ws.id),
+            };
+        }
         self.starting.count += 1;
-        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, card.order());
+        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, order);
         let name = start.name();
         self.starting.starts.push(start);
         self.await_start(view, self.starting.count, name);
