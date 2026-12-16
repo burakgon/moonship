@@ -39,7 +39,7 @@ const UPLOADS: usize = 64;
 #[derive(Debug, Clone, Default)]
 pub struct Who {
     pub inside: bool,
-    /// How an answer names them: "Burak's iPhone".
+    /// How an answer names them: "Ada's iPhone".
     pub by: String,
 }
 
@@ -1426,7 +1426,7 @@ mod tests {
     }
 
     fn person() -> Who {
-        Who { inside: false, by: "Burak's iPhone".into() }
+        Who { inside: false, by: "Ada's iPhone".into() }
     }
 
     fn last_state(talk: &Talk) -> J {
@@ -1481,7 +1481,7 @@ mod tests {
         let phone = t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","choice":"allow"}"#), &mut d);
         let desk = t.request(&Who { inside: false, by: "MacBook".into() }, &request(r#"{"key":"b","do":"answer","ask":"i40","choice":"deny"}"#), &mut d);
         assert!(phone.contains(r#""ok":true"#), "{phone}");
-        assert!(desk.contains("Burak's iPhone answered it already"), "{desk}");
+        assert!(desk.contains("Ada's iPhone answered it already"), "{desk}");
         assert_eq!(d.answered.len(), 1);
         assert_eq!(t.item("i40").unwrap().str("state"), Some("answered"));
         assert!(last_state(&t).arr("asks").is_empty());

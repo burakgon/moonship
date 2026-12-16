@@ -394,7 +394,7 @@ impl<'a> Builder<'a> {
             };
             // A turn that did nothing but answer folds to nothing; one that
             // was stopped, failed or was lost says so, steps or not.
-            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user"));
+            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
             }
@@ -403,7 +403,7 @@ impl<'a> Builder<'a> {
             } else {
                 // Folded: what the person said into it, its last words, and
                 // what asks for a hand.
-                let last = inside.iter().rposition(|i| i.kind == "text");
+                let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
                         "user" => true,
@@ -442,7 +442,7 @@ impl<'a> Builder<'a> {
         // line of its own; the live one is.
         let kept: Vec<&'a Item>;
         let inside = if live {
-            kept = inside.iter().copied().filter(|i| !(i.kind == "thought" && !i.open() && i.j.num("ms").unwrap_or(0.) < 5000.)).collect();
+            kept = inside.iter().copied().filter(|i| !brief(i)).collect();
             &kept[..]
         } else {
             inside
@@ -828,6 +828,11 @@ fn doing(item: &Item) -> bool {
     item.str("state") == "doing" || item.open()
 }
 
+/// A finished thought of under five seconds: no work of its own.
+fn brief(item: &Item) -> bool {
+    item.kind == "thought" && !item.open() && item.j.num("ms").unwrap_or(0.) < 5000.
+}
+
 /// What a run of steps did, in words: "Read 6 files, searched 2 times".
 fn summary<'b>(steps: impl Iterator<Item = &'b Item>) -> String {
     let mut counts: Vec<(&str, usize)> = vec![];
@@ -1117,6 +1122,23 @@ mod tests {
         let rows = |state: &str| kinds(&build(&conversation(&[&line(state)]), &mut Cache::default(), &Opened::default(), 600., 0.));
         assert_eq!(rows("doing"), ["fold Worked for 11 s", "text", "step Asking a sub-agent Look around"]);
         assert_eq!(rows("done"), ["fold Worked for 11 s", "text"]);
+        // What the sub-agent says afterwards is never the turn's last word.
+        let later = r#"{"n":2,"set":[{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}]}"#;
+        let built = build(&conversation(&[&line("done"), later]), &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s", "It runs."]);
+    }
+
+    #[test]
+    fn a_turn_that_only_answered_has_no_line_of_its_own() {
+        let turn = |ms: u32, end: &str| {
+            let set = format!(
+                r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0,"ms":4000,"end":"{end}"}},{{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm.","ms":{ms}}},{{"id":"x","kind":"text","turn":"t","at":3,"text":"Both are back."}}]}}"#
+            );
+            kinds(&build(&conversation(&[&set]), &mut Cache::default(), &Opened::default(), 600., 0.))
+        };
+        assert_eq!(turn(1200, "done"), ["text"]);
+        assert_eq!(turn(9000, "done"), ["fold Worked for 4 s", "text"]);
+        assert_eq!(turn(1200, "stopped"), ["fold Stopped after 4 s", "text"]);
     }
 
     #[test]

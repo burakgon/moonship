@@ -10,7 +10,7 @@ pub(super) fn claude_chat() -> (Moonship, String, Client) {
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
-    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Burak's iPhone","last":40}"#);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Ada's iPhone","last":40}"#);
     if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
         client.until(|l| l.contains(r#""id":"model""#));
     }
@@ -122,7 +122,7 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     answered.push(quiet(&mut client));
     let turn = answered.join("\n");
     assert!(turn.contains(r#""id":"toolu_1","kind":"step""#) && turn.contains(r#""title":"Ran""#) && turn.contains("bench ok"), "{turn}");
-    assert!(turn.contains(r#""answer":{"by":"Burak's iPhone","choice":"always""#), "{turn}");
+    assert!(turn.contains(r#""answer":{"by":"Ada's iPhone","choice":"always""#), "{turn}");
 }
 
 #[test]

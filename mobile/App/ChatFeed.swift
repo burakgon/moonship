@@ -114,7 +114,8 @@ final class ChatFeed {
         case text(ChatItem)
         case thought(ChatItem)
         /// Steps in a row: those folded into one line, "Read 3 files, ran 2
-        /// commands ›", then the ones shown.
+        /// commands ›", then the ones shown. What is inside one, a
+        /// sub-agent's work, comes after it and names it as `in`.
         case steps(id: String, folded: [ChatItem], shown: [ChatItem])
         case note(ChatItem)
         case ask(ChatItem)
@@ -132,18 +133,47 @@ final class ChatFeed {
         }
     }
 
-    /// The feed in rows: a finished turn folds to its head and its last
-    /// words; a running one shows what comes, with steps beyond the last
-    /// three of a row folded. Messages waiting in the queue stand above the
-    /// composer, not here.
+    /// The feed in rows: a finished turn folds to its head, its last words
+    /// and what it left running in the background; a running one shows what
+    /// comes, with steps beyond the last three of a row folded. Messages
+    /// waiting in the queue stand above the composer, not here.
     var rows: [Row] { Self.rows(items, state: state, opened: opened) }
 
-    static func rows(_ items: [ChatItem], state: ChatState?, opened: Set<String>) -> [Row] {
+    static func rows(_ all: [ChatItem], state: ChatState?, opened: Set<String>) -> [Row] {
         var rows = [Row]()
+        // What is inside a step, by that step, apart from the rest.
+        var inside = [String: [ChatItem]]()
+        var items = [ChatItem]()
+        items.reserveCapacity(all.count)
+        for item in all {
+            if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
+        }
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Of each turn its last words, what it left running, and whether it
+        // did anything but answer.
         var lastWords = [String: String]()
-        for item in items where item.kind == "text" {
-            if let turn = item.turn { lastWords[turn] = item.id }
+        var running = [String: [ChatItem]]()
+        var worked = Set<String>()
+        for item in items {
+            guard let turn = item.turn else { continue }
+            if item.kind == "text" { lastWords[turn] = item.id }
+            if item.kind == "step" && item.state == "doing" { running[turn, default: []].append(item) }
+            if item.kind != "text" && item.kind != "user" && !quick(item) { worked.insert(turn) }
+        }
+        /// A step and, under it, a sub-agent's work in it: all of it once
+        /// opened, the last step while it goes on.
+        func lines(_ step: ChatItem) -> [ChatItem] {
+            let work = inside[step.id] ?? []
+            if opened.contains(step.id) { return [step] + work.flatMap(lines) }
+            guard step.state == "doing", let last = work.last(where: { $0.kind == "step" }) else { return [step] }
+            return [step] + lines(last)
+        }
+        /// What stays under a folded turn's last words.
+        func foot(_ turn: ChatItem) {
+            if !opened.contains(turn.id), let left = running[turn.id] {
+                rows.append(.steps(id: left[0].id, folded: [], shown: left.flatMap(lines)))
+            }
+            if (turn["files"]?.int ?? 0) > 0 { rows.append(.files(turn)) }
         }
         var steps = [ChatItem]()
         // A step whose approval is still open isn't drawn as running: the card is it.
@@ -153,9 +183,9 @@ final class ChatFeed {
             defer { steps = [] }
             let id = steps[0].id
             if !open && steps.count > 3 && !opened.contains("fold-" + id) {
-                rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: Array(steps.suffix(3))))
+                rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: steps.suffix(3).flatMap(lines)))
             } else {
-                rows.append(.steps(id: id, folded: [], shown: steps))
+                rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
             }
         }
         for item in items {
@@ -167,7 +197,11 @@ final class ChatFeed {
             switch item.kind {
             case "user": rows.append(.user(item))
             case "turn":
-                rows.append(.turn(item, open: item["end"] == nil || opened.contains(item.id)))
+                // One that did nothing but answer has no head.
+                if item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id) {
+                    rows.append(.turn(item, open: item["end"] == nil || opened.contains(item.id)))
+                }
+                if item["end"]?.string != nil, lastWords[item.id] == nil, !opened.contains(item.id) { foot(item) }
             case _ where folded:
                 // Folded: only the turn's last words, its failure and its files.
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
@@ -175,8 +209,7 @@ final class ChatFeed {
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
-                let quick = !item.open && (item["ms"]?.int ?? 0) < 5000
-                if !(quick && turn != nil && !finished) { rows.append(.thought(item)) }
+                if !(quick(item) && turn != nil && !finished) { rows.append(.thought(item)) }
             case "step":
                 if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
             case "plan": break
@@ -185,12 +218,18 @@ final class ChatFeed {
             default:
                 if item["title"]?.string != nil { rows.append(.note(item)) }
             }
-            if let turn, finished, item.id == lastWords[turn.id] ?? "", (turn["files"]?.int ?? 0) > 0 {
-                rows.append(.files(turn))
+            if let turn, finished, item.id == lastWords[turn.id] {
+                flushSteps(open: false)
+                foot(turn)
             }
         }
         flushSteps(open: state?.phase == "working")
         return rows
+    }
+
+    /// A finished thought of under five seconds: no work of its own.
+    private static func quick(_ item: ChatItem) -> Bool {
+        item.kind == "thought" && !item.open && (item["ms"]?.int ?? 0) < 5000
     }
 
     /// The plan of the running turn, over the composer.

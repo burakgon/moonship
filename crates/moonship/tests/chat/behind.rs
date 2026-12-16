@@ -53,6 +53,16 @@ fn once(ms: &Moonship, terminal: &str, word: &str, wanted: impl Fn(&[String]) ->
     }
 }
 
+/// How long ago a turn ended, in milliseconds.
+fn since(turn: &str) -> f64 {
+    let number = |name: &str| {
+        let rest = &turn[turn.find(&format!(r#""{name}":"#)).unwrap() + name.len() + 3..];
+        rest[..rest.find([',', '}']).unwrap()].parse::<f64>().unwrap()
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
+    now - number("began") - number("ms")
+}
+
 /// Whether `items` hold `count` turns, all ended.
 fn ended(items: &[String], count: usize) -> bool {
     let turns = turns(items);
@@ -259,8 +269,15 @@ fn while_sub_agents_work_after_the_turn_the_chat_is_quiet_and_its_terminal_says_
     assert!(state.contains(r#""phase":"quiet""#) && state.contains(r#""background":3"#) && !state.contains(r#""doing""#), "{state}");
     status(&ms, &terminal, "\tworking\t-\tclaude\tAsking a sub-agent: Run environment inspection commands");
     go_on(&ms, "p1");
-    // All back; Claude went on by itself once, and once told nothing.
+    // All back; Claude went on by itself once, and once told nothing. It may
+    // go on once more: done is told when it doesn't.
     let (items, state) = once(&ms, &terminal, "waiting p2", |items| ended(items, 2));
+    let over = items.iter().rev().find_map(|i| field(i, "kind").filter(|kind| kind == "turn").map(|_| i.clone())).unwrap();
+    let told = ms.ok(&["status"]);
+    if since(&over) < 1500. {
+        assert!(told.contains(&format!("{terminal}\tworking\t")), "{told}");
+    }
+    status(&ms, &terminal, "\tdone\t");
     for agent in agents {
         let agent = item(&items, agent);
         assert!(agent.contains(r#""state":"done""#) && agent.contains(r#""ms":"#) && !agent.contains(r#""out""#), "{agent}");

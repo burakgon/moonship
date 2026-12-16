@@ -456,7 +456,9 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                 val finished = item.json.has("end") || (item.json.has("ms") && !(working && item.id == lastTurn))
                 if (finished) {
                     val open = opened[item.id] == true
-                    rows.add(ChatRow.Fold(item, open))
+                    // One that did nothing but answer has no line of its own.
+                    val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || quick(it) }
+                    if (!plain || open) rows.add(ChatRow.Fold(item, open))
                     if (open) addAll(rows, own, agents, opened, running = false)
                     else {
                         // Folded: its notes and its last words stay, and a failure of the turn itself.
@@ -474,6 +476,9 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     }
     return rows
 }
+
+/** A finished thought of under five seconds: no work of its own. */
+private fun quick(item: ChatItem) = item.kind == "thought" && !item.open && item.json.optLong("ms", 0) < 5_000
 
 private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>): ChatRow? = when (item.kind) {
     "text" -> ChatRow.Words(item)
@@ -500,7 +505,7 @@ private fun addAll(
             var j = i
             while (j < own.size && (own[j].kind == "step" || own[j].kind == "thought")) j++
             // While a turn runs, a finished thought of under five seconds is no line of its own.
-            val run = own.subList(i, j).filterNot { it.kind == "thought" && !it.open && it.json.optLong("ms", 0) < 5_000 }
+            val run = own.subList(i, j).filterNot(::quick)
             val shown = if (run.size > 3 && opened["run" + run.first().id] != true) {
                 rows.add(ChatRow.Run(run.first().id, run.dropLast(3)))
                 run.takeLast(3)

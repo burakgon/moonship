@@ -30,6 +30,48 @@ import Testing
         #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "files-t1"])
     }
 
+    @Test func aSubAgentsStepsLieUnderItsLineAndItsWordsAreNotTheTurns() {
+        let work: (String, Bool) -> [ChatItem] = { state, ended in
+            [
+                item(["id": "t", "kind": "turn", "at": 1, "began": 0].merging(ended ? ["ms": 9000, "end": "done"] : [:]) { $1 }),
+                item(["id": "a", "kind": "step", "at": 2, "turn": "t", "verb": "agent", "state": state]),
+                item(["id": "r", "kind": "step", "at": 3, "turn": "t", "in": "a", "verb": "read", "state": "done"]),
+                item(["id": "x", "kind": "text", "at": 4, "turn": "t", "text": "It runs."]),
+                item(["id": "q", "kind": "step", "at": 5, "turn": "t", "in": "a", "verb": "run", "state": state]),
+                item(["id": "y", "kind": "text", "at": 6, "turn": "t", "in": "a", "text": "Two callers."]),
+            ]
+        }
+        func shown(_ rows: [ChatFeed.Row]) -> [String] {
+            rows.flatMap { row -> [String] in
+                guard case .steps(_, _, let steps) = row else { return [row.id] }
+                return steps.map(\.id)
+            }
+        }
+        // While it works, the last thing it did; its words never among the main agent's.
+        #expect(shown(ChatFeed.rows(work("doing", false), state: nil, opened: [])) == ["turn-t", "a", "q", "x"])
+        // The turn is over and it works on in the background: in sight under the turn's last words.
+        #expect(shown(ChatFeed.rows(work("doing", true), state: nil, opened: [])) == ["turn-t", "x", "a", "q"])
+        // Back: its line is folded away with the turn, and opens to all it did.
+        #expect(shown(ChatFeed.rows(work("done", true), state: nil, opened: [])) == ["turn-t", "x"])
+        #expect(
+            shown(ChatFeed.rows(work("done", true), state: nil, opened: ["t", "a"])) == ["turn-t", "a", "r", "q", "y", "x"])
+    }
+
+    @Test func aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {
+        let turn: (Int, String) -> [String] = { ms, end in
+            ids(
+                ChatFeed.rows(
+                    [
+                        item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 4000, "end": end]),
+                        item(["id": "h", "kind": "thought", "at": 2, "turn": "t", "text": "Hm.", "ms": ms]),
+                        item(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Both are back."]),
+                    ], state: nil, opened: []))
+        }
+        #expect(turn(1200, "done") == ["x"])
+        #expect(turn(9000, "done") == ["turn-t", "x"])
+        #expect(turn(1200, "stopped") == ["turn-t", "x"])
+    }
+
     @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
         var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
         for n in 0..<5 {

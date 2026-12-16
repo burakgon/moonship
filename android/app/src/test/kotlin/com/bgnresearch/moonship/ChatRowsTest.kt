@@ -47,5 +47,19 @@ class ChatRowsTest {
         ).joinToString(",")
         assertEquals(listOf("fold", "words It runs.", "step a"), rows(turn("doing")))
         assertEquals(listOf("fold", "words It runs."), rows(turn("done")))
+        // What the sub-agent says afterwards is never the turn's last word.
+        val later = turn("done") + "," + """{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}"""
+        assertEquals(listOf("fold", "words It runs."), rows(later))
+    }
+
+    @Test fun aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {
+        fun turn(ms: Int, end: String) = rows(listOf(
+            """{"id":"t","kind":"turn","at":1,"began":0,"ms":4000,"end":"$end"}""",
+            """{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm.","ms":$ms}""",
+            """{"id":"x","kind":"text","turn":"t","at":3,"text":"Both are back."}""",
+        ).joinToString(","))
+        assertEquals(listOf("words Both are back."), turn(1200, "done"))
+        assertEquals(listOf("fold", "words Both are back."), turn(9000, "done"))
+        assertEquals(listOf("fold", "words Both are back."), turn(1200, "stopped"))
     }
 }

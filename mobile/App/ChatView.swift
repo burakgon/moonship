@@ -221,8 +221,14 @@ struct ChatRowView: View {
                     .buttonStyle(.plain)
                 }
                 ForEach(shown) { item in
-                    ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal) {
-                        toggle(item.id)
+                    if item["in"]?.string == nil {
+                        step(item)
+                    } else {
+                        // A sub-agent's work, under its line.
+                        step(item).padding(.leading, 28)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(Ink.tertiary.opacity(0.4)).frame(width: 1).padding(.leading, 9)
+                            }
                     }
                 }
             }
@@ -250,6 +256,20 @@ struct ChatRowView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens Changes")
+        }
+    }
+
+    /// A line of work: a step, or what a sub-agent thought and said in one.
+    @ViewBuilder private func step(_ item: ChatItem) -> some View {
+        switch item.kind {
+        case "text":
+            ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open)).padding(.vertical, 6)
+        case "thought":
+            ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
+        default:
+            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal) {
+                toggle(item.id)
+            }
         }
     }
 
