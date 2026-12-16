@@ -112,6 +112,21 @@ impl Fleet {
         self.after = None;
     }
 
+    pub(super) fn bar_mut(&mut self, route: &Connection) -> Option<&mut Bar> {
+        self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
+    }
+
+    pub(super) fn routes(&self) -> Vec<Connection> {
+        self.others.values().map(|parked| parked.connection.clone()).collect()
+    }
+
+    /// The other computers that answer, in the order of the list.
+    pub(super) fn ready_bars(&self) -> impl Iterator<Item = (&str, &Bar)> {
+        std::iter::once("local")
+            .chain(self.hosts.iter().map(|host| host.name.as_str()))
+            .filter_map(|name| self.others.get(name).filter(|parked| parked.ready()).map(|parked| (name, &parked.bar)))
+    }
+
     pub(super) fn bar(&self, route: &Connection) -> Option<&Bar> {
         self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| &p.bar)
     }
@@ -567,6 +582,7 @@ impl Viewer {
             Action::Helper { computer, terminal } => {
                 self.show_on(view, &computer, terminal);
             }
+            Action::Starting(id) => self.open_start(view, id),
         }
         view.request_frame();
     }
@@ -581,6 +597,11 @@ impl Viewer {
             return there;
         }
         self.activate(view, computer, Some(id))
+    }
+
+    /// Shows a computer that is connected.
+    pub(super) fn go_to(&mut self, view: View, name: &str) -> bool {
+        self.activate(view, name, None)
     }
 
     /// Goes to a computer, connecting to it first if it has to.
@@ -601,7 +622,7 @@ impl Viewer {
         match then {
             Then::Show => {}
             Then::Start => self.new_selected_workspace(view),
-            Then::Folder => self.open_workspaces(view, 0, true),
+            Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
         }
     }
 

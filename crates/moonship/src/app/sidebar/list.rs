@@ -74,6 +74,8 @@ pub struct Entry {
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
+    /// It was asked for here and is not made yet.
+    pub start: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +128,8 @@ pub enum Action {
     Start(String),
     Open { computer: String, workspace: String, terminal: Option<u32> },
     Helper { computer: String, terminal: u32 },
+    /// One that is being made, or could not be.
+    Starting(u64),
     Folder(String),
     Notice,
     Computers,
@@ -191,6 +195,9 @@ impl List {
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
+                if let Some(id) = row.start {
+                    return Some(Action::Starting(id));
+                }
                 Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal: row.terminal }
             }
             Kind::Helper(_, _, at) => {
@@ -306,7 +313,45 @@ impl Bar {
         if !pins.is_empty() {
             rows.sort_by_key(|ws| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX));
         }
-        rows.into_iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect()
+        let mut entries: Vec<_> = rows.iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect();
+        // One on its way stands where it will be: last of its project.
+        for start in &self.starting {
+            let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
+            let after = rows.iter().rposition(|ws| ws.root == start.root);
+            let at = after.map_or(entries.len(), |at| {
+                let last = &rows[at].id;
+                let at = entries.iter().position(|entry| &entry.workspace == last).unwrap_or(at);
+                at + 1 + entries[at + 1..].iter().take_while(|entry| entry.start.is_some()).count()
+            });
+            entries.insert(at, entry);
+        }
+        entries
+    }
+
+    fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
+        Entry {
+            workspace: String::new(),
+            terminal: None,
+            letters: letters(&start.project),
+            hue,
+            name: start.name.clone(),
+            shared: 0,
+            aside: start.project.clone(),
+            folder: String::new(),
+            line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
+            state: if start.failed.is_some() { State::Failed } else { State::Working },
+            inferred: false,
+            helpers: vec![],
+            waiting: 0,
+            start: Some(start.id),
+        }
+    }
+
+    /// The letters and the color a project goes by here.
+    pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
+        let mut seen = HashSet::new();
+        let roots = self.projects.workspaces.iter().filter(|ws| seen.insert(ws.root.as_str()));
+        (letters(project), hues(roots).get(root).copied().unwrap_or(0))
     }
 
     fn entry(&self, ws: &Workspace, hue: usize) -> Entry {
@@ -344,6 +389,7 @@ impl Bar {
             inferred: speaks.is_some_and(|id| self.guessed(id)),
             helpers,
             waiting,
+            start: None,
         }
     }
 
@@ -394,13 +440,11 @@ impl Bar {
         (self.size.1 as i32 - self.px(44. + notice)).max(self.list_top())
     }
 
-    /// What a line above the foot says: what became of a new workspace, an
-    /// update, or that there is something to read about the last one.
+    /// What a line above the foot says: an update, or that there is
+    /// something to read about the last one.
     pub fn notice(&self) -> Option<(Icon, Cow<'_, str>, Notice)> {
-        match self.making {
-            Some(Making::Failed) => return Some((Icon::Problem, "Workspace not created".into(), Notice::Creation)),
-            Some(Making::Underway) => return Some((Icon::Spinner(self.spin), "Creating workspace…".into(), Notice::Creation)),
-            None => {}
+        if let Some(word) = &self.word {
+            return Some((Icon::Problem, word.as_str().into(), Notice::Word));
         }
         if let Some((stage, text, _)) = &self.update {
             let icon = match *stage {
@@ -556,6 +600,9 @@ impl Bar {
                 }
                 Kind::Entry(..) => {
                     let (_, entry) = self.list.entry(place.kind)?;
+                    if entry.start.is_some() {
+                        return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
+                    }
                     [&entry.name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
                 }
                 Kind::Helper(_, _, at) => {
@@ -571,7 +618,7 @@ impl Bar {
             Action::Computers => "Connect computers and phones",
             Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
             Action::Notice => match self.notice()?.2 {
-                Notice::Creation => "See how the new workspace stands",
+                Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
                 Notice::News => "See what changed in this version",
             },
@@ -693,7 +740,7 @@ impl Bar {
         let (ink, under) = theme.hue(entry.hue);
         let side = p.px(30.);
         let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - side) / 2, width: side, height: side };
-        let closed = entry.terminal.is_none();
+        let closed = entry.terminal.is_none() && entry.start.is_none();
         p.fill(tile, 8.5, if closed { c.hover } else { under });
         p.text(tile, &entry.letters, Style::Tile, Align::Center, if closed { c.secondary } else { ink });
         let x = tile.x + side + p.px(11.);
@@ -813,6 +860,10 @@ impl Bar {
                 }
                 Kind::Entry(..) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    if let Some(id) = entry.start {
+                        let _ = writeln!(out, "starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line);
+                        continue;
+                    }
                     let front = if self.in_front(place.kind) { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
@@ -830,7 +881,7 @@ impl Bar {
 /// What the line above the foot is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    Creation,
+    Word,
     Update,
     News,
 }

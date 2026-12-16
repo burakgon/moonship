@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use crate::block::{BlockPtr, HeapBlock};
 use crate::cf::{self, Cf};
 use crate::frameworks::{CGPoint, CGRect, CGSize, loaded, os};
 use crate::metal::{Buffer, Device, Frame};
@@ -212,6 +213,16 @@ methods! {
     fn add_item_with_title(title: Id, action: Sel, key: Id) -> Id = Instance c"NSMenu" c"addItemWithTitle:action:keyEquivalent:";
     fn separator_item() -> Id = Class c"NSMenuItem" c"separatorItem";
     fn pop_up_context_menu(menu: Id, event: Id, view: Id) = Class c"NSMenu" c"popUpContextMenu:withEvent:forView:";
+    fn pop_up_at(item: Id, at: CGPoint, view: Id) -> bool = Instance c"NSMenu" c"popUpMenuPositioningItem:atLocation:inView:";
+    fn section_header(title: Id) -> Id = Class c"NSMenuItem" c"sectionHeaderWithTitle:";
+    fn open_panel() -> Id = Class c"NSOpenPanel" c"openPanel";
+    fn set_can_choose_directories(can: bool) = Instance c"NSOpenPanel" c"setCanChooseDirectories:";
+    fn set_can_choose_files(can: bool) = Instance c"NSOpenPanel" c"setCanChooseFiles:";
+    fn set_can_create_directories(can: bool) = Instance c"NSSavePanel" c"setCanCreateDirectories:";
+    fn set_panel_message(text: Id) = Instance c"NSSavePanel" c"setMessage:";
+    fn set_panel_prompt(text: Id) = Instance c"NSSavePanel" c"setPrompt:";
+    fn begin_sheet(window: Id, done: BlockPtr) = Instance c"NSSavePanel" c"beginSheetModalForWindow:completionHandler:";
+    fn panel_url() -> Id = Instance c"NSSavePanel" c"URL";
     fn item_title() -> Id = Instance c"NSMenuItem" c"title";
     fn is_separator_item() -> bool = Instance c"NSMenuItem" c"isSeparatorItem";
     fn item_action() -> Sel = Instance c"NSMenuItem" c"action";
@@ -879,7 +890,7 @@ impl View {
                             }
                             MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
                             MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
-                            MenuItem::Choice(..) => continue,
+                            MenuItem::Choice(..) | MenuItem::Chosen(..) | MenuItem::Heading(_) => continue,
                             MenuItem::Hidden(_, key, mask) => ("", c"command:", key, mask),
                         };
                         let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());
@@ -998,7 +1009,41 @@ impl View {
     /// once the event being handled is: AppKit's actions go to whatever
     /// responds to them, the application's commands to this view.
     pub fn pop_up_menu(self, items: Vec<MenuItem>) {
-        *state_of(self.0).menu.borrow_mut() = Some(items);
+        *state_of(self.0).menu.borrow_mut() = Some((items, None));
+    }
+
+    /// The same with the menu's top left at a pixel, as under a button.
+    pub fn pop_up_menu_at(self, items: Vec<MenuItem>, x: f64, y: f64) {
+        *state_of(self.0).menu.borrow_mut() = Some((items, Some((x, y))));
+    }
+
+    /// Asks for a folder of this computer in the system's own panel, which
+    /// `says` what it is for. [`Event::Folder`] tells the answer.
+    pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {
+        let class = objc::class(c"NSOpenPanel").ok_or("no NSOpenPanel")?;
+        let view = self.0 as usize;
+        // SAFETY: the main thread's panel, which AppKit keeps while it
+        // shows on the live window of a live view. The block runs on the
+        // main thread and reads the panel it is given back by `open`.
+        objc::autoreleasepool(|| unsafe {
+            let panel = open_panel(class);
+            if panel.is_null() {
+                return Err("no panel".into());
+            }
+            set_can_choose_files(panel, false);
+            set_can_choose_directories(panel, true);
+            set_can_create_directories(panel, true);
+            set_panel_message(panel, cf::string(says)?.as_id());
+            set_panel_prompt(panel, cf::string(choose)?.as_id());
+            let open = panel as usize;
+            let done = HeapBlock::once1(move |answer: isize| {
+                let url = panel_url(open as Id);
+                let path = (answer == 1 && !url.is_null()).then(|| cf::text(url_path(url)));
+                deliver(view as Id, Event::Folder(path.filter(|path| !path.is_empty())));
+            });
+            begin_sheet(panel, view_window(self.0), done.as_ptr());
+            Ok(())
+        })
     }
 
     /// Describes the application's live menu bar as AppKit holds it, after
@@ -1470,7 +1515,7 @@ struct State {
     /// Shift alone, in place of what the user's layout makes of it.
     pretended: RefCell<Option<(String, String)>>,
     /// A menu to show where the mouse is once the event being handled is.
-    menu: RefCell<Option<Vec<MenuItem>>>,
+    menu: RefCell<Option<(Vec<MenuItem>, Option<(f64, f64)>)>>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -1493,8 +1538,8 @@ fn deliver(view: Id, event: Event) {
     // while it shows, and what comes meanwhile, frames too, is handled.
     drop(handler);
     let menu = state.menu.borrow_mut().take();
-    if let Some(items) = menu
-        && let Err(reason) = show_menu(view, &items)
+    if let Some((items, at)) = menu
+        && let Err(reason) = show_menu(view, &items, at)
     {
         eprintln!("moonship: cannot show a menu: {reason}");
     }
@@ -1594,7 +1639,7 @@ extern "C" fn dock_menu(this: Id, _: Sel, _: Id) -> Id {
                             set_tag(added, command);
                             set_target(added, this);
                         }
-                        MenuItem::Choice(..) | MenuItem::Action(..) | MenuItem::Hidden(..) | MenuItem::Services => {}
+                        _ => {}
                     }
                 }
                 menu as usize
@@ -1816,10 +1861,11 @@ pub fn remember_number(key: &str, number: Option<f64>) {
     }
 }
 
-/// Shows a menu of `items` where the mouse is, for the event being
-/// handled: AppKit's actions go to whatever responds to them, the
-/// application's commands to `view`. It returns once the menu is put away.
-fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
+/// Shows a menu of `items`, its top left at a pixel `at` of the view or
+/// where the mouse is for the event being handled: AppKit's actions go to
+/// whatever responds to them, the application's commands to `view`. It
+/// returns once the menu is put away.
+fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(), String> {
     let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
     let menu_class = objc::class(c"NSMenu").ok_or("no NSMenu")?;
     let item_class = objc::class(c"NSMenuItem").ok_or("no NSMenuItem")?;
@@ -1829,19 +1875,25 @@ fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
         // AppKit handles it; the view is live, held by its window.
         unsafe {
             let event = current_event(shared_application(app));
-            if event.is_null() {
+            if event.is_null() && at.is_none() {
                 return Err("no event to show a menu for".into());
             }
             let menu = Retained::take(init_menu(cf::alloc(menu_class), cf::string("")?.as_id())).ok_or("no menu")?;
             for item in items {
                 let (title, action, tag) = match *item {
+                    MenuItem::Heading(ref title) => {
+                        add_item(menu.id(), section_header(item_class, cf::string(title)?.as_id()));
+                        continue;
+                    }
                     MenuItem::Separator => {
                         add_item(menu.id(), separator_item(item_class));
                         continue;
                     }
                     MenuItem::Action(title, action, ..) => (title, action, None),
                     MenuItem::Command(title, command, ..) => (title, c"command:", Some(command)),
-                    MenuItem::Choice(ref title, command) => (title.as_str(), c"command:", Some(command)),
+                    MenuItem::Choice(ref title, command) | MenuItem::Chosen(ref title, command) => {
+                        (title.as_str(), c"command:", Some(command))
+                    }
                     MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
@@ -1849,8 +1901,17 @@ fn show_menu(view: Id, items: &[MenuItem]) -> Result<(), String> {
                     set_tag(added, tag);
                     set_target(added, view);
                 }
+                if matches!(item, MenuItem::Chosen(..)) {
+                    set_item_state(added, 1);
+                }
             }
-            pop_up_context_menu(menu_class, menu.id(), event, view);
+            match at {
+                Some((x, y)) => {
+                    let scale = state_of(view).fixed_scale.unwrap_or(backing_scale_factor(view_window(view)));
+                    pop_up_at(menu.id(), std::ptr::null_mut(), CGPoint { x: x / scale, y: y / scale }, view);
+                }
+                None => pop_up_context_menu(menu_class, menu.id(), event, view),
+            }
             Ok(())
         }
     })

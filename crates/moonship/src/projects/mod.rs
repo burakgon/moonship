@@ -11,6 +11,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
 pub(crate) use deletion::Facts;
+pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -18,7 +19,6 @@ const REQUEST_LIMIT: usize = 32 << 10;
 /// A commit of chosen files names each of them.
 pub const FILES_LIMIT: usize = 1 << 20;
 pub(crate) const TASK_LIMIT: usize = 16 << 10;
-pub(crate) use catalog::FULL;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
 const UNKNOWN: &str = "Unknown Projects command.";

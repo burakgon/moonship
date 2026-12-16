@@ -1,0 +1,228 @@
+//! Workspaces on their way: each was asked for on the card, and is made by a
+//! worker while the user goes on. The list shows it from the first moment,
+//! under the name it will have.
+use super::{
+    connection::Connection,
+    new_workspace::{self, Order, Place},
+    projects::{self, Projects},
+};
+use crate::{
+    projects::{NAME_USED, first_line},
+    review::workspaces::Issue,
+};
+use desktop::window::View;
+use std::{collections::HashSet, sync::mpsc};
+
+/// What the computer answered: the first Terminal, and what it wants the
+/// user to know.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Made {
+    pub terminal: u32,
+    pub warning: Option<String>,
+}
+
+enum State {
+    Underway(mpsc::Receiver<Result<Made, String>>),
+    /// Until the list has it.
+    Made(u32),
+    Failed(String),
+}
+
+pub struct Start {
+    pub id: u64,
+    pub connection: Connection,
+    pub order: Order,
+    state: State,
+    /// What the list had of this project before.
+    before: HashSet<String>,
+}
+
+/// How the list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: u64,
+    pub root: String,
+    pub project: String,
+    pub name: String,
+    /// Why it was not made.
+    pub failed: Option<String>,
+}
+
+/// What became of one since the last look.
+pub enum News {
+    Made { id: u64, terminal: u32, warning: Option<String> },
+    Failed(u64),
+}
+
+impl Start {
+    pub fn new(view: View, id: u64, connection: Connection, projects: &Projects, order: Order) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let used: Vec<_> = projects.workspaces.iter().filter(|ws| ws.root == order.source.root).collect();
+        let names: HashSet<String> = used.iter().map(|ws| ws.name.to_lowercase()).collect();
+        let before = used.iter().map(|ws| ws.id.clone()).collect();
+        let (route, job, waker) = (connection.clone(), order.clone(), view.waker());
+        let latest = projects.tasks;
+        let working = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
+            if tx.send(make(&route, &job, latest, &names)).is_ok() {
+                waker.wake();
+            }
+        });
+        Self {
+            id,
+            connection,
+            order,
+            state: match working {
+                Ok(_) => State::Underway(rx),
+                Err(_) => State::Failed("This computer has no room for another task right now.".into()),
+            },
+            before,
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<News> {
+        let State::Underway(answer) = &self.state else { return None };
+        let answer = match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            // It may have been made all the same.
+            Err(mpsc::TryRecvError::Disconnected) => Err(Issue::Check.message().to_owned()),
+            Ok(answer) => answer,
+        };
+        Some(match answer {
+            Ok(Made { terminal, warning }) => {
+                self.state = State::Made(terminal);
+                News::Made { id: self.id, terminal, warning }
+            }
+            Err(reason) => {
+                self.state = State::Failed(reason);
+                News::Failed(self.id)
+            }
+        })
+    }
+
+    pub fn underway(&self) -> bool {
+        matches!(self.state, State::Underway(_))
+    }
+
+    pub fn failed(&self) -> Option<&str> {
+        match &self.state {
+            State::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// What it is called before the computer says so: the same rule names
+    /// it there.
+    pub fn name(&self) -> String {
+        if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
+    }
+
+    /// Whether the list has it by itself now.
+    pub fn listed(&self, projects: &Projects) -> bool {
+        match self.state {
+            State::Made(terminal) => projects.workspace(terminal).is_some(),
+            State::Failed(_) => false,
+            // The list can be faster than the answer.
+            State::Underway(_) => {
+                let name = self.name();
+                let mut rows = projects.workspaces.iter().filter(|ws| ws.root == self.order.source.root);
+                rows.any(|ws| !self.before.contains(&ws.id) && ws.name.starts_with(&name))
+            }
+        }
+    }
+
+    /// Whether it is over and the list tells the rest.
+    pub fn settled(&self, projects: &Projects) -> bool {
+        matches!(self.state, State::Made(_)) && self.listed(projects)
+    }
+
+    pub fn row(&self) -> Row {
+        Row {
+            id: self.id,
+            root: self.order.source.root.clone(),
+            project: self.order.source.project.clone(),
+            name: self.name(),
+            failed: self.failed().map(str::to_owned),
+        }
+    }
+}
+
+/// The names to try for a workspace the computer does not name itself.
+fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
+    let (base, first) = if words.trim().is_empty() { ("Workspace".to_owned(), 1) } else { (first_line(words), 0) };
+    let free = move |name: &String| !used.contains(&name.to_lowercase());
+    // The list here may be older than the computer's.
+    (first..first + 200)
+        .map(move |n| match n {
+            0 => base.clone(),
+            1 if first == 0 => format!("{base} 2"),
+            n if first == 0 => format!("{base} {}", n + 1),
+            n => format!("{base} {n}"),
+        })
+        .filter(free)
+        .take(20)
+}
+
+/// Asks the computer for it. Only a name that is taken is tried again with
+/// another: nothing was made then.
+fn make(connection: &Connection, order: &Order, latest: bool, used: &HashSet<String>) -> Result<Made, String> {
+    let key = match order.place {
+        Place::Folder => None,
+        _ => {
+            let project = new_workspace::branches(connection, &order.source.id, &order.source.folder).map_err(|issue| issue.message().to_owned())?;
+            let Some(base) = order.place.find(&project) else {
+                return Err("That branch is gone. Choose another one to start from.".into());
+            };
+            Some(base.key.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+        }
+    };
+    let names: Vec<_> = if order.task { vec![String::new()] } else { names(&order.words, used).collect() };
+    let mut reason = NAME_USED.to_owned();
+    for name in names {
+        let mut args = match &key {
+            Some(key) => vec!["create", &order.source.id, &name, if latest { "--latest" } else { "--base" }, key],
+            None => vec!["share", &order.source.id, &name],
+        };
+        if !order.agent.is_empty() {
+            args.extend(["--agent", &order.agent]);
+        }
+        if order.task {
+            args.extend(["--task", &order.words]);
+        }
+        match projects::request(connection, &args) {
+            Ok(body) => return read(&body).ok_or_else(|| Issue::Check.message().into()),
+            Err(why) if why == NAME_USED || why == Issue::Conflict.message() => reason = why,
+            Err(why) => return Err(why),
+        }
+    }
+    Err(reason)
+}
+
+fn read(body: &str) -> Option<Made> {
+    let answer = projects::read(body)?;
+    let terminal = projects::number(body, answer.get("terminal")?).filter(|id| *id != 0)?;
+    Some(Made { terminal, warning: projects::text(&answer, "warning") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_with_nothing_to_say_gets_the_next_free_number() {
+        let used = ["workspace 1", "workspace 2", "login"].map(str::to_owned).into();
+        assert_eq!(names("", &used).next().unwrap(), "Workspace 3");
+        assert_eq!(names("Login", &used).next().unwrap(), "Login 2");
+        assert_eq!(names("Search", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
+        assert_eq!(names("Search", &used).count(), 20, "it gives up in the end");
+    }
+
+    #[test]
+    fn an_answer_tells_the_terminal_and_what_went_wrong_on_the_way() {
+        let made = read(r#"{"version":1,"terminal":7,"name":"Search","head":"12","baseStatus":"cached","warning":"Some files stayed."}"#);
+        assert_eq!(made, Some(Made { terminal: 7, warning: Some("Some files stayed.".into()) }));
+        assert_eq!(read(r#"{"version":1,"terminal":8}"#), Some(Made { terminal: 8, warning: None }));
+        for wrong in ["", "{}", r#"{"version":1}"#, r#"{"version":1,"terminal":0}"#, r#"{"version":2,"terminal":8}"#] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+    }
+}

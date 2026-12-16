@@ -17,10 +17,9 @@ impl Viewer {
     /// looked at first, and whether each waits for the user.
     pub(super) fn agents_beside(&self, id: u32) -> Vec<(u32, bool)> {
         let Some(bar) = &self.bar else { return Vec::new() };
-        let here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| ws.terminals.clone());
-        bar.projects
-            .most_recent(&here)
-            .into_iter()
+        let mut here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| ws.terminals.clone());
+        bar.projects.latest_first(&mut here);
+        here.into_iter()
             .filter_map(|id| {
                 let facts = bar.terminal_facts(id)?;
                 let runs = !facts.status.is_empty() && facts.exited.is_none() && !facts.conversation;
@@ -46,6 +45,7 @@ impl Viewer {
     pub(super) fn hand(&mut self, view: View, id: u32, words: Words) {
         let Some(facts) = self.bar.as_ref().and_then(|bar| bar.terminal_facts(id)) else { return };
         let blocked = facts.attention_status() == "blocked";
+        self.set_aside();
         self.leave_document();
         self.look_at(view, id);
         if blocked {
@@ -57,7 +57,7 @@ impl Viewer {
     }
 
     pub(super) fn hand_to_new(&mut self, view: View, agent: agents::Agent, words: Words) {
-        self.leave_document();
+        self.set_aside();
         self.open_agent(view, agent);
         self.hold_words(view, words);
     }

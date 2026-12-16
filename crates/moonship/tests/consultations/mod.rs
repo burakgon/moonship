@@ -233,145 +233,30 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
 }
 
 #[test]
-fn pi_thinking_levels_follow_the_model_including_unsupported_and_extended_levels() {
+fn a_model_and_its_effort_reach_each_agent_in_its_own_words_and_stay_with_the_conversation() {
     let ms = Moonship::with_agents();
-    std::fs::write(ms.dir.join("bin/pi"), r#"#!/bin/sh
-case "$*" in
-  *"--mode rpc"*)
-    read -r request
-    echo '{"type":"response","command":"get_available_models","success":true,"data":{"models":[{"id":"simple","provider":"example","reasoning":false},{"id":"deep","provider":"example","reasoning":true,"thinkingLevelMap":{"low":null,"max":"max"}}]}}'
-    exit;;
-  *"--model example/deep --thinking max"*) ;;
-  *) exit 93;;
-esac
-cat >/dev/null
-echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Pi answered."}]}}'
-echo '{"type":"agent_settled","aborted":false}'
-"#).unwrap();
+    let pi = r#"echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fine."}]}}'
+echo '{"type":"agent_settled","aborted":false}'"#;
+    for (name, answers) in [("codex", "echo Fine."), ("pi", pi)] {
+        let script = format!("#!/bin/sh\nprintf '%s ' \"$@\" > \"$HOME/{name}-told\"\ncat >/dev/null\n{answers}\n");
+        std::fs::write(ms.dir.join("bin").join(name), script).unwrap();
+    }
     let parent = ms.open(&["cat"]);
-    let mut app = AppWindow::open_app(&ms);
-    let button = "nav-new-task";
-    let scene = app.describe_until(|s| s.find("pane", &parent).is_some() && s.find("button", button).is_some());
-    right_click(&mut app, scene.center("button", button), "");
-    assert_eq!(app.ask("context-choose Message Pi…"), "ok");
-    assert_eq!(app.ask("paste Query"), "ok");
-    app.describe_until(|s| s.find("composer", "model").is_some() || s.find("composer", "retry").is_some());
-    let scene = described_text(&mut app);
-    assert!(scene.contains("pi example/simple") && !scene.contains("composer effort"), "{scene}");
-    let click = |app: &mut AppWindow, kind, name| {
-        let scene = app.describe_until(|s| s.find(kind, name).is_some());
-        app.click_at(scene.center(kind, name));
-    };
-    click(&mut app, "composer", "model");
-    click(&mut app, "option", "example/deep");
-    click(&mut app, "composer", "effort");
-    let levels = described_text(&mut app);
-    assert!(levels.contains("option max ") && !levels.contains("option low ") && !levels.contains("option xhigh "), "{levels}");
-    click(&mut app, "option", "max");
-    click(&mut app, "composer", "send");
-    let shown = app.describe_until(|d| tabs(d).len() == 2);
-    ms.wait_for_screen(&tabs(&shown)[1], |rows| rows.iter().any(|s| s.contains("Pi answered.")));
-}
-
-#[test]
-fn a_model_and_its_effort_reach_codex_and_the_same_conversation() {
-    let ms = Moonship::with_agents();
-    std::fs::write(ms.dir.join("bin/codex"), r#"#!/bin/sh
-if [ "$1" = app-server ]; then
-    read -r init; read -r ready; read -r list
-    while [ ! -f "$HOME/release-list" ]; do sleep .05; done
-    echo '{"id":2,"result":{"data":[{"model":"first","displayName":"First","supportedReasoningEfforts":[{"reasoningEffort":"low"}]},{"model":"second","displayName":"Second","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}],"defaultReasoningEffort":"medium"}]}}'
-    exit
-fi
-data=$(cat)
-case "$*::$data" in
- *"--model second"*"model_reasoning_effort"*"high"*"Explain the error"*) echo "Selected model answered.";;
- *) exit 93;;
-esac
-"#).unwrap();
-    let parent = ms.open(&["cat"]);
-    let mut app = AppWindow::open_app(&ms);
-    let button = "nav-new-task";
-    let scene = app.describe_until(|s| s.find("pane", &parent).is_some() && s.find("button", button).is_some());
-    right_click(&mut app, scene.center("button", button), "");
-    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
-    assert_eq!(app.ask("paste Explain the errr"), "ok");
-    key(&mut app, "down", 0x7b, 0, LEFT);
-    assert_eq!(app.ask("paste o"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    assert!(described_text(&mut app).contains("ask card"), "a pending model list sent the draft");
-    std::fs::write(ms.dir.join("home/release-list"), "").unwrap();
-    let mut click = |kind, name| {
-        let scene = app.describe_until(|s| s.find(kind, name).is_some());
-        app.click_at(scene.center(kind, name));
-    };
-    click("composer", "model");
-    click("option", "second");
-    click("composer", "effort");
-    click("option", "high");
-    click("composer", "send");
-    let shown = app.describe_until(|d| tabs(d).len() == 2);
-    let helper = tabs(&shown)[1].clone();
-    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Selected model answered.")));
-    assert!(ms.ok(&["read", &helper, "--all"]).contains("Advice only"));
-    assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "Continue"]), "Selected model answered.\n");
-    assert!(ms.ok(&["read", &parent]).trim().is_empty());
-    let hide = format!("{helper}.hide");
-    let shown = app.describe_until(|s| s.find("button", &hide).is_some());
-    app.click_at(shown.center("button", &hide));
-    let shown = app.describe_until(|s| s.find("button", button).is_some());
-    right_click(&mut app, shown.center("button", button), "");
-    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
-    app.describe_until(|s| s.find("composer", "model").is_some());
-    assert!(described_text(&mut app).contains("codex second@high"));
-    assert!(described_text(&mut app).contains("ask card"));
-}
-
-#[test]
-fn the_header_starts_a_conversation_and_the_same_card_takes_follow_ups() {
-    let ms = Moonship::with_agents();
-    std::fs::write(
-        ms.dir.join("bin/codex"),
-        r#"#!/bin/sh
-[ "$1" = app-server ] && exit 1
-data=$(cat)
-case "$*::$data" in
- *workspace-write*"Prepare example"*) echo 'Example ready.';;
- *read-only*"Example ready."*"Why here?"*) echo 'Because this is your folder.';;
- *) exit 97;;
-esac
-"#,
-    )
-    .unwrap();
-    let parent = ms.open(&["cat"]);
-    let mut app = AppWindow::open_app(&ms);
-    let button = format!("{parent}.new-helper");
-    let shown = app.describe_until(|d| d.find("button", &button).is_some());
-    right_click(&mut app, shown.center("button", &button), "");
-    assert!(context_shown(&mut app).contains(&"Message Codex…".to_owned()));
-    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
-    assert!(described_text(&mut app).contains("ask card"));
-    assert_eq!(app.ask("paste Prepare example"), "ok");
-    app.describe_until(|s| s.find("composer", "retry").is_some());
-    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
-    assert!(described_text(&mut app).contains("assign card"));
-    key(&mut app, "down", 0x24, 0, RETURN);
-    let shown = app.describe_until(|d| tabs(d).len() == 2 && d.0.iter().any(|(kind, _, _)| kind == "popup"));
-    let helper = tabs(&shown)[1].clone();
-    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Example ready.")));
-    assert_eq!(app.ask("paste Why here?"), "ok");
-    let send = format!("{helper}.send");
-    let scene = app.describe_until(|s| s.find("button", &send).is_some());
-    app.click_at(scene.center("button", &send));
-    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Because this is your folder.")));
-    let mode = format!("{helper}.mode");
-    let shown = app.describe_until(|d| d.find("button", &mode).is_some());
-    app.click_at(shown.center("button", &mode));
-    ms.wait_for_screen(&helper, |rows| rows.iter().any(|s| s.contains("Task ›")));
-    let transcript = ms.ok(&["read", &helper, "--all"]);
-    assert_eq!(transcript.matches("Why here?").count(), 1, "{transcript}");
-    assert!(transcript.contains("You") && transcript.contains("Task") && transcript.contains("Ask"), "{transcript}");
-    assert!(!ms.ok(&["read", &parent]).contains("Why here?"));
+    let told = |name: &str| std::fs::read_to_string(ms.dir.join(format!("home/{name}-told"))).unwrap();
+    for (name, model, words) in [
+        ("codex", "second@high", "--model second -c model_reasoning_effort=\"high\""),
+        ("pi", "example/deep@max", "--model example/deep --thinking max"),
+    ] {
+        assert_eq!(ms.ok(&["ask", "--parent", &parent, "--model", model, name, "Explain the error"]), "Fine.\n");
+        assert!(told(name).contains(words), "{}", told(name));
+        let layout = ms.ok(&["layout"]);
+        let helper = layout.lines().rev().find_map(|line| line.strip_prefix("helper ")).unwrap().split(' ').next().unwrap();
+        assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "Go on"]), "Fine.\n");
+        assert!(told(name).contains(words), "a follow-up forgot the model: {}", told(name));
+        // Without one, it keeps the model the user set it up with.
+        assert_eq!(ms.ok(&["ask", "--parent", &parent, name, "Explain the error"]), "Fine.\n");
+        assert!(!told(name).contains("--model"), "{}", told(name));
+    }
 }
 
 #[test]
@@ -593,33 +478,6 @@ printf '%s\n' '{suffix}'
             target = format!("@{id}");
         }
     }
-}
-
-#[test]
-fn rejected_first_message_stays_in_the_card_with_the_reason() {
-    let ms = Moonship::with_agents();
-    std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\nexit 1\n").unwrap();
-    let parent = ms.open(&["/usr/bin/true"]);
-    assert_eq!(ms.exit_code(&parent), Some(0));
-    let mut app = AppWindow::open_app(&ms);
-    let button = format!("{parent}.new-helper");
-    let shown = app.describe_until(|d| d.find("button", &button).is_some());
-    right_click(&mut app, shown.center("button", &button), "");
-    assert_eq!(app.ask("context-choose Message Codex…"), "ok");
-    assert_eq!(app.ask("paste my draft"), "ok");
-    app.describe_until(|s| s.find("composer", "retry").is_some());
-    key(&mut app, "down", 0x24, 0, RETURN);
-    let deadline = Instant::now() + Duration::from_secs(6);
-    loop {
-        let text = described_text(&mut app);
-        if text.contains("running Terminal") {
-            assert!(text.contains("my draft"), "{text}");
-            break;
-        }
-        assert!(Instant::now() < deadline, "{text}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!ms.ok(&["layout"]).contains("helper "));
 }
 
 #[test]

@@ -18,19 +18,20 @@ use std::{
     ops::Range,
 };
 
-const LINE: f64 = 21.;
-thread_local! {
-    static FONT: Option<Font>=Font::system(Style::Entry.font().0,0.0).ok();
+/// How its text looks: the letters, how far apart the lines are and how far
+/// they keep from the edges of the field, in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    style: Style,
+    line: f64,
+    inset: (f64, f64),
 }
+
+const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.) };
+const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.) };
+
 pub(super) fn width(s: &str) -> f64 {
-    if s.is_empty() {
-        return 0.;
-    }
-    FONT.with(|font| {
-        font.as_ref()
-            .and_then(|f| f.line(s))
-            .map_or_else(|| s.chars().count() as f64 * 7., |l| l.bounds().0)
-    })
+    Style::Entry.wide(s)
 }
 
 #[derive(Default, Debug)]
@@ -39,6 +40,7 @@ struct Layout {
     room: i32,
     scale: f64,
     rows: Vec<Range<usize>>,
+    style: Option<Style>,
 }
 
 #[derive(Debug)]
@@ -51,6 +53,7 @@ pub(super) struct Editor {
     undo: Vec<TextField>,
     redo: Vec<TextField>,
     run: Run,
+    look: Look,
 }
 
 #[derive(Clone, Copy)]
@@ -60,10 +63,10 @@ struct Area {
     line: i32,
 }
 impl Area {
-    fn new(r: Rect, scale: f64) -> Self {
-        let line = (scale * LINE).round() as i32;
-        let dx = (scale * 12.).round() as i32;
-        let dy = (scale * 9.).round() as i32;
+    fn new(r: Rect, scale: f64, look: Look) -> Self {
+        let line = (scale * look.line).round() as i32;
+        let dx = (scale * look.inset.0).round() as i32;
+        let dy = (scale * look.inset.1).round() as i32;
         let y = dy.min(((r.height - line) / 2).max(0));
         Self {
             r: Rect {
@@ -84,7 +87,7 @@ impl Area {
 /// Read-only messages can use native line breaking. Keep byte ranges in
 /// the original string so a large transcript only copies the visible rows.
 pub(super) fn display_lines(text: &str, room: f64) -> Vec<Range<usize>> {
-    FONT.with(|font| lines_in(text, room, font.as_ref(), width))
+    Style::Entry.face(|font| lines_in(text, room, font, |s| font.and_then(|f| f.line(s)).map_or(0., |l| l.bounds().0)))
 }
 
 pub(super) fn lines_in(text: &str, room: f64, font: Option<&Font>, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
@@ -176,7 +179,7 @@ impl Layout {
     }
     fn x(&self, i: usize, pos: usize) -> f64 {
         let r = &self.rows[i];
-        width(&self.text[r.start..pos.clamp(r.start, r.end)]) * self.scale
+        self.style.unwrap_or(Style::Entry).wide(&self.text[r.start..pos.clamp(r.start, r.end)]) * self.scale
     }
     fn pos(&self, i: usize, x: f64) -> usize {
         let r = &self.rows[i];
@@ -215,7 +218,20 @@ impl Editor {
             undo: vec![],
             redo: vec![],
             run: Run::default(),
+            look: MESSAGE,
         }
+    }
+    /// Larger, without a frame around it: the one thing its card is for.
+    pub fn task(text: String) -> Self {
+        Self { look: TASK, ..Self::new(text) }
+    }
+    fn area(&self, rect: Rect, scale: f64) -> Area {
+        Area::new(rect, scale, self.look)
+    }
+    /// How high it is with every line in sight, in pixels.
+    pub fn height(&self, width: i32, scale: f64) -> i32 {
+        let px = |n: f64| (scale * n).round() as i32;
+        self.rows(width, scale) as i32 * px(self.look.line).max(1) + 2 * px(self.look.inset.1)
     }
     fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
         let f = &self.field;
@@ -234,12 +250,14 @@ impl Editor {
             {
                 let mut text = f.value.clone();
                 text.insert_str(f.cursor, &f.composing);
-                let rows = wrap(&text, (a.r.width as f64 / a.scale - 3.).max(3.), width);
+                let style = self.look.style;
+                let rows = wrap(&text, (a.r.width as f64 / a.scale - 3.).max(3.), |s| style.wide(s));
                 *cached = Layout {
                     text,
                     room: a.r.width,
                     scale: a.scale,
                     rows,
+                    style: Some(style),
                 };
                 self.reveal.set(true);
             }
@@ -257,7 +275,7 @@ impl Editor {
         (self.layout.borrow(), cursor)
     }
     pub fn rows(&self, width: i32, scale: f64) -> usize {
-        self.layout(Area::new(Rect {width, height: 0, ..Rect::default()},scale)).0.rows.len()
+        self.layout(self.area(Rect {width, height: 0, ..Rect::default()},scale)).0.rows.len()
     }
     fn changed(&mut self) {
         self.column = None;
@@ -319,7 +337,7 @@ impl Editor {
     fn edge(&self, left: bool, whole: bool, deleting: bool, rect: Rect, scale: f64) -> usize {
         let at = self.field.cursor;
         let line = self.line(at);
-        let (l, _) = self.layout(Area::new(rect, scale));
+        let (l, _) = self.layout(self.area(rect, scale));
         let row = l.rows[l.row(at)].clone();
         let edge = if left {
             row.start
@@ -341,9 +359,9 @@ impl Editor {
         self.field.select_all();
     }
     pub fn scroll(&self, dy: f64, precise: bool, rect: Rect, scale: f64) {
-        let a = Area::new(rect, scale);
+        let a = self.area(rect, scale);
         let (l, _) = self.layout(a);
-        let by = if precise { dy / LINE } else { dy };
+        let by = if precise { dy / self.look.line } else { dy };
         self.offset
             .set((self.offset.get() - by).clamp(0., (l.rows.len() as f64 - a.page()).max(0.)));
     }
@@ -359,7 +377,7 @@ impl Editor {
         if !drag && !(m.kind == MouseKind::Down && rect.contains(m.x, m.y)) {
             return false;
         }
-        let a = Area::new(rect, scale);
+        let a = self.area(rect, scale);
         self.field.clear_composing();
         let (l, _) = self.layout(a);
         let y = (m.y - a.r.y as f64) / a.line as f64;
@@ -383,7 +401,7 @@ impl Editor {
         true
     }
     fn vertical(&mut self, dir: isize, extend: bool, rect: Rect, scale: f64) {
-        let (l, pos) = self.layout(Area::new(rect, scale));
+        let (l, pos) = self.layout(self.area(rect, scale));
         let row = l.row(pos);
         let x = self.column.unwrap_or_else(|| l.x(row, pos));
         let at = if dir < 0 && row == 0 {
@@ -521,7 +539,7 @@ impl Editor {
         self.draw_focused(p, rect, theme, placeholder, true)
     }
     pub fn draw_focused(&self, p: &mut Paint<'_, '_>, rect:Rect, theme:&Theme, placeholder:&str, focused:bool) -> Rect {
-        let a = Area::new(rect, p.scale);
+        let a = self.area(rect, p.scale);
         let (l, pos) = self.layout(a);
         let top = self.offset.get();
         let accent = theme.chrome.status[1];
@@ -529,7 +547,7 @@ impl Editor {
             x: a.r.x,
             y: a.r.y,
             width: p.px(1.5).max(1),
-            height: p.px(17.).min(a.line),
+            height: p.px(self.look.style.font().0 + 4.5).min(a.line),
         };
         p.marks.push(super::renderer::Mark::Clip(Some(a.r)));
         let first = top.floor() as usize;
@@ -579,7 +597,7 @@ impl Editor {
                         ..r
                     },
                     placeholder,
-                    Style::Entry,
+                    self.look.style,
                     Align::Start,
                     theme.chrome.secondary,
                 );
@@ -587,7 +605,7 @@ impl Editor {
                 p.text(
                     r,
                     &l.text[row.clone()],
-                    Style::Entry,
+                    self.look.style,
                     Align::Start,
                     theme.chrome.label,
                 );

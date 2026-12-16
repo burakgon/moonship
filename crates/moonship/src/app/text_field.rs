@@ -340,19 +340,8 @@ pub(super) fn visible(s: &str) -> String {
     text
 }
 
-thread_local! {
-    static MONO:Option<desktop::font::Font>=desktop::font::Font::monospaced(Style::Diff.font().0).ok();
-}
 pub(super) fn measure(text: &str, scale: f64) -> i32 {
-    if text.is_empty() {
-        return 0;
-    }
-    let w = MONO.with(|f| {
-        f.as_ref()
-            .and_then(|f| f.line(text))
-            .map_or_else(|| text.chars().count() as f64 * 7.6, |l| l.bounds().0)
-    });
-    (w * scale).round() as i32
+    (Style::Diff.wide(text) * scale).round() as i32
 }
 
 impl TextField {
@@ -364,8 +353,21 @@ impl TextField {
         focused: bool,
         placeholder: &str,
     ) -> Option<Rect> {
+        self.paint_in(Style::Diff, p, theme, field, focused, placeholder)
+    }
+
+    pub(super) fn paint_in(
+        &self,
+        style: Style,
+        p: &mut Paint<'_, '_>,
+        theme: &Theme,
+        field: Rect,
+        focused: bool,
+        placeholder: &str,
+    ) -> Option<Rect> {
         let f = self;
         let scale = p.scale;
+        let measure = |text: &str, scale: f64| (style.wide(text) * scale).round() as i32;
         let px = |n: f64| (n * scale).round() as i32;
         let chrome = &theme.chrome;
         let mut v = f.value.clone();
@@ -383,17 +385,19 @@ impl TextField {
                     ..field
                 },
                 placeholder,
-                Style::Entry,
+                if style == Style::Diff { Style::Entry } else { style },
                 Align::Start,
                 chrome.secondary,
             );
         }
-        let start = f.start_in(field, &v, cursor, scale);
+        let start = f.start_in(style, field, &v, cursor, scale);
+        // A caret is as high as the text, not as a tall field.
+        let height = (field.height - px(14.)).clamp(0, px(style.font().0 + 5.5));
         let caret = |i: usize| Rect {
             x: field.x + measure(&v[start..i.max(start)], scale).min(field.width),
-            y: field.y + px(7.),
+            y: field.y + (field.height - height) / 2,
             width: px(1.5).max(1),
-            height: (field.height - px(14.)).max(0),
+            height,
         };
         let pos = caret(cursor);
         if focused {
@@ -415,7 +419,7 @@ impl TextField {
             width: measure(&v[start..], scale) + px(5.),
             ..field
         };
-        p.text(line, &v[start..], Style::Diff, Align::Start, chrome.label);
+        p.text(line, &v[start..], style, Align::Start, chrome.label);
         p.marks.push(Mark::Clip(None));
         focused.then_some(pos)
     }
@@ -508,16 +512,21 @@ impl TextField {
         false
     }
     /// Where it shows `text` from in a field painted in `r`.
-    fn start_in(&self, r: Rect, text: &str, cursor: usize, scale: f64) -> usize {
+    fn start_in(&self, style: Style, r: Rect, text: &str, cursor: usize, scale: f64) -> usize {
         let room = (r.width - (7. * scale).round() as i32).max(1);
-        let start = shown_from(text, cursor, self.scrolled.0.get(), room, |from, to| measure(&text[from..to], scale));
+        let start = shown_from(text, cursor, self.scrolled.0.get(), room, |from, to| (style.wide(&text[from..to]) * scale).round() as i32);
         self.scrolled.0.set(start);
         start
     }
 
     pub(super) fn locate(&mut self, x: f64, r: Rect, scale: f64, extend: bool, clicks: usize) {
+        self.locate_in(Style::Diff, x, r, scale, extend, clicks)
+    }
+
+    pub(super) fn locate_in(&mut self, style: Style, x: f64, r: Rect, scale: f64, extend: bool, clicks: usize) {
         let offset = x - r.x as f64;
-        let start = self.start_in(r, &self.value, self.cursor, scale);
+        let start = self.start_in(style, r, &self.value, self.cursor, scale);
+        let measure = |text: &str, scale: f64| (style.wide(text) * scale).round() as i32;
         let points: Vec<usize> = edges(&self.value[start..]).iter().map(|at| start + at).collect();
         let pos = |i: usize| measure(&self.value[start..i], scale) as f64;
         let right = points

@@ -125,10 +125,45 @@ pub enum Style {
     Diff,
     Body,
     Strong,
+    /// What a person writes or looks for in a card of its own.
+    Task,
+    /// The letters on a tile as small as an icon.
+    Chip,
+}
+
+thread_local! {
+    static FACES: std::cell::RefCell<HashMap<Style, Option<Font>>> = std::cell::RefCell::default();
 }
 
 impl Style {
-    const ALL: [Style; 16] = [
+    /// Its font without a scale, for what needs a text's size before it is
+    /// drawn.
+    pub(super) fn face<T>(self, with: impl FnOnce(Option<&Font>) -> T) -> T {
+        FACES.with_borrow_mut(|faces| {
+            let face = faces.entry(self).or_insert_with(|| {
+                let (size, weight) = self.font();
+                match self {
+                    Style::Code | Style::Diff => Font::monospaced(size),
+                    _ => Font::system(size, weight),
+                }
+                .ok()
+            });
+            with(face.as_ref())
+        })
+    }
+
+    /// How wide it draws a line of text, in points.
+    pub(super) fn wide(self, text: &str) -> f64 {
+        if text.is_empty() {
+            return 0.;
+        }
+        self.face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0))
+            .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56)
+    }
+}
+
+impl Style {
+    const ALL: [Style; 18] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -145,6 +180,8 @@ impl Style {
         Style::Diff,
         Style::Body,
         Style::Strong,
+        Style::Task,
+        Style::Chip,
     ];
 
     /// Its size in points, and its weight.
@@ -166,6 +203,8 @@ impl Style {
             Style::Diff => (12.5, 0.0),
             Style::Body => (14., 0.0),
             Style::Strong => (14., 0.32),
+            Style::Task => (15., 0.0),
+            Style::Chip => (8.5, 0.35),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;

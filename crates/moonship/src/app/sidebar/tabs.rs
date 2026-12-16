@@ -78,7 +78,7 @@ impl Bar {
     }
 
     /// The Pane of a tab that a press on it goes to: the one used last.
-    fn tab_choice(&self, ids: &[u32]) -> u32 {
+    pub fn tab_choice(&self, ids: &[u32]) -> u32 {
         let selected = self.selection().filter(|id| ids.contains(id));
         selected.or_else(|| self.projects.most_recent(ids)).unwrap_or(ids[0])
     }
