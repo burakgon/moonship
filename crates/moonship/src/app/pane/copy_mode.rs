@@ -8,8 +8,9 @@ use desktop::window::{Key, KeyKind, View, modifiers};
 use vt::{Motion, Shape};
 
 use super::{Asker, Live, Pane, Place, Reply, Request, lock};
-use crate::app::find_bar::Labels;
+use crate::app::find_bar::Says;
 use crate::app::renderer;
+use crate::app::text_field::TextField;
 
 /// A row as the Core numbers it, then a column.
 type Point = (u64, u32);
@@ -28,7 +29,8 @@ struct Jump {
 /// What waits while the Core answers a motion or a search.
 enum Input {
     Key(Key),
-    Text(String),
+    /// Text, and whether it was pasted.
+    Text(String, bool),
     Scroll(i64),
     Copy,
     Find,
@@ -46,6 +48,8 @@ enum Action {
     Nothing,
     Leave,
     Ask(Request),
+    /// A key for the text of the search being typed.
+    Edit(Key),
     /// Open the Find bar with the first line selected, at its first cell.
     Find(String, Point),
 }
@@ -71,7 +75,7 @@ pub(super) struct CopyMode {
     /// The jump to repeat with semicolon or comma.
     jump: Option<Jump>,
     /// While typing a search, whether it goes backwards and its text.
-    prompt: Option<(bool, String)>,
+    prompt: Option<(bool, TextField)>,
     /// The direction and text of the last search submitted, for n and N.
     search: Option<(bool, String)>,
     /// The first and last cells of the current match, if it still holds.
@@ -111,12 +115,13 @@ impl CopyMode {
         }
     }
 
-    fn labels(&self, composing: &str) -> Labels {
+    /// What the bar says: the search being typed, after its sign, or what
+    /// the mode does.
+    pub(super) fn says(&self) -> Says<'_> {
         if let Some((backwards, text)) = &self.prompt {
-            let prefix = if *backwards { '?' } else { '/' };
-            return Labels::entry(format!("{prefix}{text}{composing}").into(), None);
+            return Says { name: if *backwards { "?" } else { "/" }, text: Some(text), status: None };
         }
-        let label = match self.anchor {
+        let name = match self.anchor {
             None => "Copy mode",
             Some((_, Shape::Cells)) => "Select",
             Some((_, Shape::Rows)) => "Select lines",
@@ -129,7 +134,12 @@ impl CopyMode {
         } else {
             (self.count > 0).then(|| self.count.to_string().into())
         };
-        Labels::mode(label, status)
+        Says { name, text: None, status }
+    }
+
+    /// The text of the search being typed.
+    pub(super) fn sought(&mut self) -> Option<&mut TextField> {
+        self.prompt.as_mut().map(|(_, text)| text)
     }
 
     fn clamp(&mut self, live: &Live) {
@@ -176,12 +186,11 @@ impl CopyMode {
         Action::Ask(Request::CopyFind { id: self.id, from, text: text.clone(), backwards })
     }
 
-    fn typed(&mut self, text: &str) -> Action {
-        let line = text.lines().next().unwrap_or_default();
+    fn typed(&mut self, text: &str, pasted: bool) -> Action {
         if let Some((_, query)) = &mut self.prompt {
-            query.extend(line.chars().filter(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(c)));
+            query.insert(text, pasted);
         } else if let Some(key) = self.waiting
-            && let Some(text) = vt::graphemes(line).next()
+            && let Some(text) = vt::graphemes(text.lines().next().unwrap_or_default()).next()
             && !text.chars().any(char::is_control)
         {
             self.waiting = None;
@@ -225,7 +234,7 @@ impl CopyMode {
         while self.pending.is_none() && let Some(input) = self.queue.pop_front() {
             let action = match input {
                 Input::Key(key) => self.key(&key, live),
-                Input::Text(text) => self.typed(&text),
+                Input::Text(text, pasted) => self.typed(&text, pasted),
                 Input::Copy => self.yank(false, true),
                 Input::Find => {
                     let Some((a, shape)) = self.anchor else { continue };
@@ -289,26 +298,24 @@ impl CopyMode {
             // it; otherwise a character alone is a key as any other, as
             // the ^ that a dead key and Space type on many keyboards.
             if self.prompt.is_some() || self.waiting.is_some() {
-                return self.typed(typed);
+                return self.typed(typed, false);
             }
             let Some(c) = one(typed) else { return Action::Nothing };
             self.missing = false;
             return self.command(c, live);
         }
         self.missing = false;
-        if let Some((_, text)) = &mut self.prompt {
+        if self.prompt.is_some() {
             match key.code {
                 0x35 => self.prompt = None,
                 0x24 | 0x4c => {
-                    if let Some((backwards, text)) = self.prompt.take() && !text.is_empty() {
-                        self.search = Some((backwards, text));
+                    if let Some((backwards, text)) = self.prompt.take() && !text.value.is_empty() {
+                        self.search = Some((backwards, text.value));
                         self.found = None;
                         return self.repeat_search(false);
                     }
                 }
-                0x33 => super::delete_text(text, held),
-                _ if held & (COMMAND | CONTROL) == 0 => return self.typed(typed),
-                _ => {}
+                _ => return Action::Edit(key.clone()),
             }
             return Action::Nothing;
         }
@@ -316,7 +323,7 @@ impl CopyMode {
             return Action::Leave;
         }
         if self.waiting.is_some() {
-            return if held & (COMMAND | CONTROL) == 0 { self.typed(typed) } else { Action::Nothing };
+            return if held & (COMMAND | CONTROL) == 0 { self.typed(typed, false) } else { Action::Nothing };
         }
         let rows = u64::from(live.screen.size().1);
         let count = i64::from(self.count.max(1));
@@ -402,7 +409,7 @@ impl CopyMode {
             }
             ';' | ',' => return self.repeat_jump(c == ','),
             '/' | '?' => {
-                self.prompt = Some((c == '?', String::new()));
+                self.prompt = Some((c == '?', TextField::default()));
                 return Action::Nothing;
             }
             'n' | 'N' => return self.repeat_search(c == 'N'),
@@ -435,18 +442,14 @@ impl Pane {
         self.copy.is_some()
     }
 
-    /// The ends of the bar, including text an input method is composing.
-    pub fn copy_labels(&self, composing: &str) -> Option<Labels> {
-        Some(self.copy.as_ref()?.labels(composing))
-    }
-
     /// The cursor, top row and bar as the control channel tells them.
     pub fn describe_copy(&self) -> Option<String> {
         let copy = self.copy.as_ref()?;
-        let labels = copy.labels("");
-        let status = labels.status.map_or(String::new(), |s| format!(" {s}"));
+        let Says { name, text, status } = copy.says();
+        let text = text.map_or("", |text| &text.value);
+        let status = status.map_or(String::new(), |s| format!(" {s}"));
         let busy = if copy.pending.is_some() { " pending" } else { "" };
-        Some(format!("{} {} {} {}{status}{busy}", copy.cursor.0, copy.cursor.1, copy.top, labels.text))
+        Some(format!("{} {} {} {name}{text}{status}{busy}", copy.cursor.0, copy.cursor.1, copy.top))
     }
 
     /// Start where the program's cursor is shown, else at bottom left.
@@ -479,8 +482,8 @@ impl Pane {
     }
 
     /// Take text pasted or committed by an input method.
-    pub fn copy_typed(&mut self, view: View, text: String) {
-        self.copy_input(view, Input::Text(text));
+    pub fn copy_typed(&mut self, view: View, text: String, pasted: bool) {
+        self.copy_input(view, Input::Text(text, pasted));
     }
 
     /// Copy from the Edit menu, keeping the selection and the mode.
@@ -509,9 +512,15 @@ impl Pane {
         self.advance_copy(view, action);
     }
 
-    fn advance_copy(&mut self, view: View, action: Action) {
+    fn advance_copy(&mut self, view: View, mut action: Action) {
         view.request_frame();
         let Some(copy) = &mut self.copy else { return };
+        while let Action::Edit(key) = &action {
+            if let Some(text) = copy.sought() {
+                text.edit_key(view, key);
+            }
+            action = copy.next(&lock(&self.live), None);
+        }
         match action {
             Action::Leave => return self.leave_copy(view),
             Action::Find(text, from) => return self.find_at(view, text, from),
@@ -522,7 +531,7 @@ impl Pane {
                 }
                 copy.pending = Some(receive);
             }
-            Action::Nothing => {}
+            Action::Nothing | Action::Edit(_) => {}
         }
         let top = copy.top;
         let screen = lock(&self.live).top();
@@ -738,7 +747,7 @@ fn copy_mode_goes_by_what_a_key_types_with_option_a_dead_key_or_control() {
     assert_eq!(asked(copy.key(&composing(0x31, "^"), &live)), Some((Motion::Char { forward: true, till: false }, "^".to_owned())));
     assert!(matches!(copy.key(&plain("/"), &live), Action::Nothing));
     assert!(matches!(copy.key(&composing(0x31, "^"), &live), Action::Nothing));
-    assert_eq!(copy.prompt, Some((false, "^".to_owned())));
+    assert_eq!(copy.prompt, Some((false, TextField::new("^".into(), false))));
     copy.prompt = None;
     // Return types nothing, and is known by its character all the same.
     let key = Key { code: 0x24, characters: "\r".into(), ..Key::default() };

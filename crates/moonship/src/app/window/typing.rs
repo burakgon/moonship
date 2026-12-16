@@ -51,12 +51,13 @@ impl Viewer {
         }
         let Some(pane) = self.panes.get_mut(self.focused) else { return false };
         if pane.copying() {
-            pane.copy_typed(view, text.to_owned());
+            pane.copy_typed(view, text.to_owned(), pasted);
             return true;
         }
-        let Some(finding) = pane.finding() else { return false };
-        let text = finding.text.chars().chain(line).collect();
-        pane.find_text(view, text);
+        if pane.finding().is_none() {
+            return false;
+        }
+        pane.edit_finding(view, |field| field.insert(text, pasted));
         true
     }
 
@@ -102,7 +103,7 @@ impl Viewer {
             return renaming.message.as_ref().is_none_or(|m| !m.picking());
         }
         self.bar.as_ref().is_some_and(|bar| self.chats.typing(&self.connection, bar))
-            || self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some())
+            || self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some())
     }
 
     /// Whether the keyboard moves through text that nothing can be typed

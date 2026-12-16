@@ -11,8 +11,10 @@ use desktop::window::{self, MouseKind, View, Waker, modifiers};
 
 mod copy_mode;
 
+use super::find_bar::{FindBar, Says};
 use super::keys;
 use super::renderer;
+use super::text_field::TextField;
 use crate::cli;
 use crate::wire::{self, Queue, Reply, Request};
 
@@ -129,7 +131,7 @@ impl Count {
 /// The text the find bar looks for in a Pane's Terminal, and what it found.
 #[derive(Debug, Default)]
 pub struct Finding {
-    pub text: String,
+    pub text: TextField,
     /// Where the text was found last; none once it was found nowhere.
     pub place: Option<Place>,
     /// Which match is shown and how many there are; none before a counted
@@ -749,13 +751,32 @@ impl Pane {
         self.finding.as_ref()
     }
 
-    /// Opens its find bar, if it is not open.
+    /// What the bar over it says, if it has one.
+    pub fn says(&self) -> Option<Says<'_>> {
+        if let Some(copy) = &self.copy {
+            return Some(copy.says());
+        }
+        let finding = self.finding.as_ref()?;
+        Some(Says { name: "", text: Some(&finding.text), status: FindBar::status(finding) })
+    }
+
+    /// The text that is typed in that bar, if any is.
+    pub fn sought(&mut self) -> Option<&mut TextField> {
+        match &mut self.copy {
+            Some(copy) => copy.sought(),
+            None => self.finding.as_mut().map(|finding| &mut finding.text),
+        }
+    }
+
+    /// Opens its find bar. All that an open one says is selected, for other
+    /// text to be typed in its place.
     pub fn open_finding(&mut self, view: View) {
         self.leave_copy(view);
-        if self.finding.is_none() {
-            self.finding = Some(Finding { resized: lock(&self.live).resized, ..Finding::default() });
-            view.request_frame();
+        match &mut self.finding {
+            Some(finding) => finding.text.select_all(),
+            None => self.finding = Some(Finding { resized: lock(&self.live).resized, ..Finding::default() }),
         }
+        view.request_frame();
     }
 
     /// Closes its find bar, leaving the history shown as it is.
@@ -765,24 +786,26 @@ impl Pane {
         }
     }
 
-    /// Looks for `text` in place of what the bar looked for: from where it
-    /// was found on, up, as the text is typed; from the end if it was not.
-    pub fn find_text(&mut self, view: View, text: String) {
-        if self.set_find_text(text) {
-            view.request_frame();
+    /// Changes the text its find bar looks for, or moves in it, and looks
+    /// for what it says then, if that is something else.
+    pub fn edit_finding(&mut self, view: View, change: impl FnOnce(&mut TextField) -> bool) {
+        let Some(finding) = &mut self.finding else { return };
+        if change(&mut finding.text) {
+            self.find_changed();
         }
+        view.request_frame();
     }
 
-    fn set_find_text(&mut self, text: String) -> bool {
-        let Some(finding) = &mut self.finding else { return false };
+    /// Looks for the text the bar has now: from where the text before it was
+    /// found on, up, as it is typed; from the end if it was not.
+    fn find_changed(&mut self) {
+        let Some(finding) = &mut self.finding else { return };
         let from = finding.place.map_or((u64::MAX, 0), |((row, col), _)| (row, col + 1));
-        finding.text = text;
-        if finding.text.trim().is_empty() {
+        if finding.text.value.trim().is_empty() {
             (finding.place, finding.count, finding.missing, finding.look) = (None, None, false, None);
-            return true;
+            return;
         }
         self.look(Look { from, backwards: true, round: true });
-        true
     }
 
     /// Looks in its find bar for what is selected, as Terminal.app's,
@@ -815,7 +838,7 @@ impl Pane {
         }
         self.open_finding(view);
         let Some(finding) = &mut self.finding else { return };
-        finding.text = text;
+        finding.text = TextField::new(text, true);
         (finding.place, finding.count, finding.missing) = (None, None, false);
         self.look(Look { from, backwards: true, round: true });
         view.request_frame();
@@ -825,7 +848,7 @@ impl Pane {
     /// from the far end if it is not there.
     pub fn find_further(&mut self, older: bool) {
         let Some(finding) = &self.finding else { return };
-        if finding.text.trim().is_empty() {
+        if finding.text.value.trim().is_empty() {
             return;
         }
         let from = match finding.place {
@@ -843,7 +866,7 @@ impl Pane {
         finding.asked += 1;
         finding.look = Some(look);
         let (row, col) = look.from;
-        let request = Request::Find { id: self.id, text: finding.text.clone(), row, col, backwards: look.backwards, count: true };
+        let request = Request::Find { id: self.id, text: finding.text.value.clone(), row, col, backwards: look.backwards, count: true };
         let _ = self.requests.send((request, Some(Asker::Found(self.live.clone(), finding.asked))));
     }
 
@@ -1612,18 +1635,6 @@ impl Pane {
     }
 }
 
-/// Delete at the caret of either bar, by character, word or whole entry.
-pub fn delete_text(text: &mut String, held: usize) {
-    if held & modifiers::COMMAND != 0 {
-        text.clear();
-    } else if held & modifiers::OPTION != 0 {
-        let word = text.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches(char::is_alphanumeric);
-        text.truncate(word.len());
-    } else {
-        text.pop();
-    }
-}
-
 impl Drop for Pane {
     /// Stops the thread that reads its changes: it is shown no more.
     fn drop(&mut self) {
@@ -2144,6 +2155,12 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    /// Types `text` in the find bar, in place of what it says.
+    fn look_for(pane: &mut Pane, text: &str) {
+        pane.finding.as_mut().unwrap().text = TextField::new(text.into(), false);
+        pane.find_changed();
+    }
+
     #[test]
     fn finding_tracks_match_count_wraps_around_and_handles_older_core_replies() {
         let live = test_live(0, false);
@@ -2152,7 +2169,7 @@ mod tests {
         pane.finding = Some(Finding::default());
 
         // Typing asks the Core for a counted find from the end.
-        pane.set_find_text("apple".into());
+        look_for(&mut pane, "apple");
         let (req, asker) = rx.try_recv().expect("expected Find request");
         assert_eq!(req, Request::Find { id: 7, text: "apple".into(), row: u64::MAX, col: 0, backwards: true, count: true });
         let asked = match asker {
@@ -2204,7 +2221,7 @@ mod tests {
         assert_eq!(pane.finding().unwrap().count, Some(Count { index: 2, total: 2 }));
 
         // Zero matches reported by the Core marks missing without wrapping around.
-        pane.set_find_text("apples".into());
+        look_for(&mut pane, "apples");
         let (_, asker) = rx.try_recv().expect("expected Find for apples");
         let asked = match asker {
             Some(Asker::Found(_, asked)) => asked,
@@ -2221,7 +2238,7 @@ mod tests {
         assert!(f.missing);
 
         // Older Core (count: None) still highlights matches without a count.
-        pane.set_find_text("apple".into());
+        look_for(&mut pane, "apple");
         let (_, asker) = rx.try_recv().expect("expected Find");
         let asked = match asker {
             Some(Asker::Found(_, asked)) => asked,
@@ -2237,7 +2254,7 @@ mod tests {
         assert!(!f.missing);
 
         // Blank text clears place, count and missing.
-        pane.set_find_text("   ".into());
+        look_for(&mut pane, "   ");
         let f = pane.finding().unwrap();
         assert_eq!(f.place, None);
         assert_eq!(f.count, None);
@@ -2250,7 +2267,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
         pane.finding = Some(Finding::default());
-        pane.set_find_text("apple".into());
+        look_for(&mut pane, "apple");
         let asked = match rx.try_recv().expect("expected a Find").1 {
             Some(Asker::Found(_, asked)) => asked,
             _ => panic!("expected Asker::Found"),

@@ -42,7 +42,7 @@ use desktop::notify::{self, Auth};
 
 use super::alerts::{self, Alert, Alerts};
 use super::close_card::{CloseCard, CloseControl};
-use super::find_bar::{FindBar, Labels};
+use super::find_bar::FindBar;
 use super::switcher::{Card, Switcher};
 use super::rename_card::{self, Prompt};
 use super::changes::{Changes, Notebooks, Outcome};
@@ -1798,8 +1798,9 @@ impl Viewer {
                 // While a card is typed in, Select All is the card's, as in
                 // any text field, and selects nothing of the Terminal
                 // behind it: a field of the settings screen and the card
-                // that names a Terminal select what they say again; the
-                // switcher, which has no selection, does nothing.
+                // that names a Terminal select what they say again, as the
+                // find bar does; the switcher, which has no selection, does
+                // nothing.
                 Some(Command::SelectAll) if let Some(screen) = self.screen.as_mut().filter(|screen| screen.typing().is_some()) => {
                     screen.select_all();
                     view.request_frame();
@@ -1809,6 +1810,13 @@ impl Viewer {
                     view.request_frame();
                 }
                 Some(Command::SelectAll) if self.switching.is_some() => {}
+                Some(Command::SelectAll)
+                    if self.screen.is_none() && self.closing.is_none() && self.hooking.is_none()
+                        && let Some(text) = self.panes.get_mut(self.focused).and_then(Pane::sought) =>
+                {
+                    text.select_all();
+                    view.request_frame();
+                }
                 Some(command) => {
                     // Every other command puts the cards away: the one
                     // that asks, and the one the user opened.
@@ -2501,7 +2509,15 @@ impl Viewer {
                             view.request_frame();
                         }
                     }
-                    Some(Pressed::Find) => {}
+                    Some(Pressed::Find) => {
+                        if let Some(bar) = self.find_bar()
+                            && let Some(pane) = self.panes.get_mut(self.focused)
+                            && let Some(place) = pane.says().map(|says| bar.place(&mut self.glyphs, &says))
+                            && pane.sought().is_some_and(|text| bar.mouse(&mut self.glyphs, place, text, &mouse))
+                        {
+                            view.request_frame();
+                        }
+                    }
                     Some(Pressed::Pane(i)) => {
                         // A press on a Pane closes the find bar of the one keys
                         // go to: keys go to the Pane again.
@@ -3399,6 +3415,7 @@ impl Viewer {
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
             // Over a field of the settings screen, as over any text field.
             Some(Pressed::Setting(Some(control))) if control.is_field() => Pointer::Text,
+            Some(Pressed::Find) if self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some()) => Pointer::Text,
             Some(Pressed::Setting(Some(Control::OpenFile | Control::Values(_) | Control::Pick(_)))) => Pointer::Link,
             _ => Pointer::Arrow,
         };
@@ -4098,10 +4115,11 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// What Copy copies while a card is typed in: all the card says, while
-    /// all of it is selected, else nothing. `None` while no card is: a
-    /// field of the settings screen, the card that names a Terminal, or the
-    /// switcher, which has no selection.
+    /// What Copy copies where text is typed: what is selected in a field of
+    /// the settings screen or in the card that names a Terminal, and nothing
+    /// where nothing is, as in the switcher, which has no selection. `None`
+    /// where Copy is the Terminal's: with no card in front, and nothing
+    /// selected in the find bar.
     fn typed_in(&self) -> Option<Option<&str>> {
         if let Some(screen) = &self.screen {
             return screen.typing().map(|_| screen.selected());
@@ -4109,7 +4127,11 @@ impl Viewer {
         if let Some(renaming) = &self.renaming {
             return Some(renaming.copied());
         }
-        self.switching.as_ref().map(|_| None)
+        if self.switching.is_some() {
+            return Some(None);
+        }
+        let sought = self.panes.get(self.focused).and_then(Pane::says)?.text?;
+        sought.selected_text().map(Some)
     }
 
     /// The card that names a Terminal, laid out over the Main area, while
@@ -4546,19 +4568,10 @@ impl Viewer {
             view.request_frame();
         }
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
-            && let Some(labels) = pane.copy_labels(&self.marked.0).or_else(|| {
-                let finding = pane.finding()?;
-                Some(Labels::entry((finding.text.clone() + &self.marked.0).into(), FindBar::status(finding)))
-            })
+            && let Some(says) = pane.says()
+            && let Some(caret) = bar.draw(says, (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
         {
-            let status_width = labels.status.as_deref().and_then(|s| self.glyphs.label(s, Style::Entry, bar.status_max(), self.theme.chrome.secondary)).map_or(0, |glyph| i32::from(glyph.width));
-            let (_, room) = bar.text_room(status_width);
-            let width = self.glyphs.label(&labels.text, Style::Entry, room as usize, self.theme.chrome.label).map_or(0, |glyph| i32::from(glyph.width));
-            if labels.editing {
-                let caret = bar.caret(width, status_width);
-                view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
-            }
-            bar.marks(&self.theme, labels, status_width, width, &mut over);
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
         // What a tool or a message to an agent covers stays in view behind.
         if let Some(file) = self.files.as_mut().filter(|_| self.renaming.is_some()) {
@@ -4829,34 +4842,17 @@ impl Viewer {
     }
 
     /// A key pressed while the find bar is open: return finds further up,
-    /// with shift further down; escape closes the bar; delete takes back
-    /// the last character, with ⌥ the last word and what follows it, with
-    /// ⌘ all of it, as in any text field, whose caret is at the end; what
-    /// keys type is looked for after the rest.
+    /// with shift further down; escape closes the bar; any other edits the
+    /// text looked for, as in any field.
     fn find_key(&mut self, view: View, key: &native::Key) {
         let Some(pane) = self.panes.get_mut(self.focused) else { return };
-        let Some(text) = pane.finding().map(|finding| finding.text.clone()) else { return };
         if key.kind != Some(KeyKind::Down) {
             return;
         }
-        let typed: String = key.text.chars().filter(|c| !c.is_control()).collect();
-        // What an input method composed is all a key sends.
-        if key.composing {
-            if !typed.is_empty() {
-                pane.find_text(view, text + &typed);
-            }
-            return;
-        }
         match key.code {
-            ESCAPE => pane.close_finding(view),
-            RETURN | ENTER => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
-            DELETE => {
-                let mut text = text;
-                pane::delete_text(&mut text, key.modifiers);
-                pane.find_text(view, text);
-            }
-            _ if !typed.is_empty() && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => pane.find_text(view, text + &typed),
-            _ => {}
+            ESCAPE if !key.composing => pane.close_finding(view),
+            RETURN | ENTER if !key.composing => pane.find_further(key.modifiers & modifiers::SHIFT == 0),
+            _ => pane.edit_finding(view, |text| text.edit_key(view, key)),
         }
     }
 

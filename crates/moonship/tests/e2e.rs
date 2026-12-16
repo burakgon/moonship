@@ -13434,7 +13434,8 @@ fn copy_mode_gives_the_find_bar_the_text_selected_in_history() {
     copy_keys(&mut app, "v6jve");
     copy_until(&mut app, "6 4 0 Select");
     key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
-    find_bar_until(&mut app, "found 6 0 6 4 3 of 3 text apple");
+    // All of it is selected there, to be typed over.
+    find_bar_until(&mut app, "found 6 0 6 4 3 of 3 selected@0-5 text apple");
     assert!(copy_says(&mut app).is_none());
 }
 
@@ -13593,7 +13594,11 @@ fn command_e_looks_in_the_find_bar_for_what_is_selected_from_where_it_is() {
     let pie = place(&ms.ok(&["find", &id, "apple", "--before", &format!("{}:{}", jam.0, jam.1)]));
     let sweet = place(&ms.ok(&["find", &id, "pear"]));
     let tart = place(&ms.ok(&["find", &id, "pear", "--before", &format!("{}:{}", sweet.0, sweet.1)]));
-    let says = |(row, col): (u64, usize), index: u32, total: u32, text: &str| format!("found {row} {col} {row} {} {index} of {total} text {text}", col + text.chars().count() - 1);
+    // All of what it looks for is selected in the bar, to be typed over.
+    let says = |(row, col): (u64, usize), index: u32, total: u32, text: &str| {
+        let length = text.chars().count();
+        format!("found {row} {col} {row} {} {index} of {total} selected@0-{length} text {text}", col + length - 1)
+    };
     let (cw, ch) = Picture::render(&ms, &id, 30, 4).cell;
     let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
     let mut app = AppWindow::open(&ms, &id);
@@ -13631,6 +13636,11 @@ fn command_e_looks_in_the_find_bar_for_what_is_selected_from_where_it_is() {
     assert_eq!(app.ask("copy"), "ok jam\\nswee");
     key(&mut app, "down", 0x0e, COMMAND, ["e", "e", "E"]);
     find_bar_until(&mut app, &says((jam.0, 6), 1, 1, "jam"));
+    // That is what Copy copies then, and with nothing selected in the bar
+    // what is in the Terminal.
+    assert_eq!(app.ask("copy"), "ok jam");
+    key(&mut app, "down", 0x7c, 0, RIGHT);
+    assert_eq!(app.ask("copy"), "ok jam\\nswee");
 }
 
 #[test]

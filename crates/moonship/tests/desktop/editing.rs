@@ -275,6 +275,15 @@ fn a_setting_answers_the_keys_text_has_everywhere() {
     check(&mut app, "a setting", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
+#[test]
+fn finding_in_a_terminal_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 8");
+    until(|| app.scene().contains("find bar "));
+    check(&mut app, "finding in a terminal", &LINE_OF_TEXT, "alpha be".len(), FIELD);
+}
+
 /// Selects to the start of a line of text, with a key that only text has:
 /// AppKit keeps the Mac's, and on Linux it scrolls to the top.
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
@@ -631,4 +640,53 @@ fn a_setting_is_clicked_in_and_return_keeps_what_was_changed_inside_it() {
     until(|| !app.scene().contains("field folder "));
     let settings = std::fs::read_to_string(host.0.join("config/settings")).unwrap();
     assert!(settings.contains("folder = /usr/bin"), "{settings}");
+}
+
+#[test]
+fn the_find_bar_is_edited_and_copied_from_as_any_field() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 8");
+    until(|| app.scene().contains("find bar "));
+    let says = |app: &mut App| said_in(&app.scene(), "find bar ");
+    app.ask("commit alpha beta gamma");
+    // A click puts the cursor where it is, two select a word, a drag what
+    // it goes over, and typing replaces that.
+    click_in(&mut app, "find bar ", (26, 30), 1);
+    assert_eq!(says(&mut app), "|alpha beta gamma");
+    click_in(&mut app, "find bar ", (40, 30), 2);
+    assert_eq!(says(&mut app), "[alpha] beta gamma");
+    assert_eq!(copied(&mut app), "alpha");
+    app.ask("commit delta");
+    assert_eq!(says(&mut app), "delta| beta gamma");
+    let [x, y, width, _] = rect_of(&app.scene(), "find bar ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 26, y + 30));
+    app.ask(&format!("mouse drag 0 {} {} 1", x + width + 200, y + 300));
+    app.ask(&format!("mouse up 0 {} {} 1", x + width + 200, y + 300));
+    assert_eq!(says(&mut app), "[delta beta gamma]");
+    // Select All is the bar's too. With nothing selected in it, Copy has
+    // nothing of it to copy.
+    press(&mut app, 0, LEFT);
+    assert_eq!(says(&mut app), "|delta beta gamma");
+    assert_eq!(copied(&mut app), "alpha");
+    app.ask("select-all");
+    assert_eq!(copied(&mut app), "delta beta gamma");
+    // Find, while the bar is open, is for something else: what it says is
+    // selected, to be typed over.
+    press(&mut app, 0, RIGHT);
+    app.ask("command 8");
+    assert_eq!(says(&mut app), "[delta beta gamma]");
+    app.ask("commit zeta");
+    assert_eq!(says(&mut app), "zeta|");
+}
+
+#[test]
+fn a_search_in_copy_mode_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start_bare(&host);
+    app.ask("command 53");
+    until(|| app.scene().contains("Copy mode"));
+    app.ask("key down 2c 0 2f 2f 3f");
+    until(|| app.scene().lines().any(|line| line.starts_with("copy bar ") && line.ends_with(" /")));
+    check(&mut app, "a search in copy mode", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
