@@ -24,6 +24,7 @@ pub use os::*;
 #[path = "sys/document.rs"]
 pub mod document;
 #[cfg(any(target_os = "linux", test))]
+#[path = "sys/sha256.rs"]
 mod sha256;
 #[cfg(target_os = "linux")]
 pub use sha256::sha256;
