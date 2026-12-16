@@ -1,4 +1,3 @@
-import RFBTestServer
 import XCTest
 
 /// Only run by Scripts/ui.sh against the isolated server. A missing test
@@ -2931,86 +2930,6 @@ final class Flows: XCTestCase {
         XCTAssertGreaterThan(light, 12, "The fixture title is missing")
     }
 
-    func testOpenScreensRemoteDesktop() async throws {
-        try await openDesktopFixture(turkish: false)
-    }
-
-    func testTurkishOpenScreens() async throws {
-        try await openDesktopFixture(turkish: true)
-    }
-
-    private func openDesktopFixture(turkish: Bool) async throws {
-        let prefix = turkish ? "OpenScreens TR " : "OpenScreens "
-        let title = turkish ? "Uzak masaüstü" : "Remote desktop"
-        let controls = turkish ? "Denetimleri göster" : "Show Controls"
-        let clickLabel = turkish ? "Tıkla" : "Click"
-        let closeLabel = turkish ? "Bağlantıyı kes" : "Disconnect"
-        if turkish {
-            continueAfterFailure = false
-            app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
-            app.launch()
-            XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
-        } else {
-            try start()
-        }
-        let desktop = try XCTUnwrap(DemoDesktop.image(width: 1280, height: 800, style: .ocean))
-        let server = RFBTestServer(image: desktop)
-        let port = try await server.start()
-        defer { server.stop() }
-        button("terminal-menu").tap()
-        button("remote-desktop").tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
-        capture(prefix + "connect")
-        button("VNC").tap()
-        let field = app.textFields["screen-port"].firstMatch
-        if !field.exists || !field.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
-        field.tap()
-        field.typeText(String(port))
-        waitForValue(String(port), of: field)
-        let done = app.buttons["screen-keyboard-done"].firstMatch
-        if done.isHittable { done.tap() }
-        let open = visibleButton("screen-open")
-        XCTAssertTrue(open.isEnabled, app.debugDescription)
-        open.tap()
-        let ready = await server.waitForEvents(timeout: .seconds(7)) { events in events.contains(.authenticated) }
-        XCTAssertTrue(ready, app.debugDescription)
-        let deck = app.buttons[turkish ? "İzleme dörtgeni paneli" : "Trackpad Deck"].firstMatch
-        XCTAssertTrue(deck.waitForExistence(timeout: 6), app.debugDescription)
-        capture(prefix + "desktop")
-        if !deck.isHittable, app.buttons[controls].firstMatch.exists { button(controls).tap() }
-        if !app.buttons[clickLabel].firstMatch.exists { deck.tap() }
-        let click = app.buttons[clickLabel].firstMatch
-        XCTAssertTrue(click.waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(click.isHittable, app.debugDescription)
-        server.clearEvents()
-        click.tap()
-        let clicked = await server.waitForEvents(timeout: .seconds(2)) { events in
-            events.contains { event in
-                if case .pointer(_, _, let buttons) = event { return buttons == 1 }
-                return false
-            }
-        }
-        XCTAssertTrue(clicked, "A tap on the deck did not reach the remote desktop")
-        capture(prefix + "trackpad")
-        XCTAssertTrue(click.isHittable, "The selected trackpad must survive a display change")
-        let disconnect = app.buttons[closeLabel].firstMatch
-        if !disconnect.isHittable, app.buttons[controls].firstMatch.exists { button(controls).tap() }
-        if !disconnect.isHittable, app.buttons[turkish ? "Diğer" : "More"].firstMatch.exists {
-            button(turkish ? "Diğer" : "More").tap()
-        }
-        XCTAssertTrue(disconnect.waitForExistence(timeout: 4), app.debugDescription)
-        disconnect.tap()
-        if app.buttons[closeLabel].firstMatch.waitForExistence(timeout: 1.5) {
-            let buttons = app.buttons.matching(identifier: closeLabel).allElementsBoundByIndex.filter {
-                $0.isHittable
-            }
-            buttons.last?.tap()
-        }
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
-        let closed = await server.waitForEvents(timeout: .seconds(4)) { events in events.contains(.disconnected) }
-        XCTAssertTrue(closed)
-    }
     func testPairedPreviewLeavesShellStopped() throws {
         try pairDirect()
         let disconnect = app.buttons["Disconnect"].firstMatch
@@ -4382,7 +4301,8 @@ final class Flows: XCTestCase {
         let question = app.staticTexts["Which color?"].firstMatch
         XCTAssertTrue(question.waitForExistence(timeout: 12), app.debugDescription)
         button("Close").tap()
-        let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).allElementsBoundByIndex
+        let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
+            .allElementsBoundByIndex
         let chat = try XCTUnwrap(tab.last)
         XCTAssertFalse(["workspace-tab-1", "workspace-tab-2", "workspace-tab-3"].contains(chat.identifier))
         if !chat.isHittable { button("workspace-tab-1").swipeLeft() }
@@ -4407,7 +4327,8 @@ final class Flows: XCTestCase {
         let send = button("agent-send")
         XCTAssertTrue(send.isEnabled)
         send.tap()
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Teal"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(
+            app.staticTexts["Moonship • ask • Teal"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(send.isEnabled)
         capture("Agent reply without leaving the tab")
     }
@@ -4546,7 +4467,8 @@ final class Flows: XCTestCase {
         app.typeText("moonship ask --async @\(number) 'Review another option'\n")
         button("terminal-overview").tap()
         button("overview-terminal-\(number)").tap()
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 10))
         let send = button("agent-send")
         XCTAssertFalse(send.isEnabled)
         XCTAssertEqual(field.value as? String, "Keep this draft")

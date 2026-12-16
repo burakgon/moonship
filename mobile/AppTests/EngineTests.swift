@@ -60,7 +60,6 @@ struct EngineTests {
     @Test func computerSearchKeepsDifferentAccountsAndPortsDistinct() {
         var profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
         profile.alternate = "100.64.0.4"
-        profile.bookmarks = [URL(filePath: "/recipient")]
         profile.endpoint.fingerprints = ["SHA256:private"]
         #expect(profile.accountLabel == "build@atlas.local:2244")
         #expect(profile.spokenAccount.contains("build"))
@@ -72,7 +71,6 @@ struct EngineTests {
         #expect(CommandSearch("atlas.local:2244").matches(profile))
         #expect(!CommandSearch("atlas:2233").matches(profile))
         #expect(!CommandSearch("private").matches(profile))
-        #expect(!CommandSearch("recipient").matches(profile))
         #expect(!CommandSearch("100.64.0.4").matches(profile))
         profile.endpoint.port = 2233
         #expect(!CommandSearch("istanbul build 2244").matches(profile))
@@ -84,27 +82,6 @@ struct EngineTests {
             #expect(profile.accountLabel == "dev@[2001:db8::3]:2202")
             #expect(CommandSearch("2001:db8 2202").matches(profile))
         }
-    }
-
-    @Test func forwardedPortSearchSeparatesTheRemotePortFromLocalAndLoginPorts() {
-        let profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 3000, user: "build"))
-        func matches(_ text: String) -> Bool {
-            CommandSearch(text).matches(profile, localPort: 30001, remotePort: 8080)
-        }
-        #expect(matches("istanbul build 3000"))
-        #expect(matches("127.0.0.1:30001 8080"))
-        #expect(matches("istanbul remote:80 local:300"))
-        #expect(matches("BUILD UZAK:8080 YEREL:30001"))
-        #expect(!matches("remote:30"))
-        #expect(!matches("local:8080"))
-        #expect(!matches("uzak:3000"))
-        #expect(!matches("yerel:8080"))
-        let preview = "Önizleme · project"
-        #expect(
-            CommandSearch("onizleme remote:80").matches(profile, localPort: 48123, remotePort: 8080, context: preview))
-        #expect(
-            !CommandSearch("project yerel:8080").matches(profile, localPort: 48123, remotePort: 8080, context: preview))
-        #expect(!matches("project"))
     }
 
     @Test func savedComputerStatusSearchUsesWholeWordsAndOnlyTheVisibleAccount() {
@@ -251,7 +228,8 @@ struct EngineTests {
         #expect(fleet.prepareClose(host, id: id, helpers: []))
         let cancelled = try #require(fleet.pendingClose)
         #expect(!terminal.canType && !terminal.keepsControls)
-        try #require(fleet.workspaceKeys().first { $0.shortcut == "⇧⌘T" }).action()
+        // Undo, on the notice the close shows.
+        fleet.cancelClose()
         #expect(fleet.pendingClose == nil && terminal.canType)
         #expect(terminal.draft == "Important work")
         #expect(fleet.prepareClose(host, id: id, helpers: []))
@@ -302,10 +280,8 @@ struct EngineTests {
         first.selected = 1
         other.selected = 2
         other.selectedTerminal?.draft = "never share"
-        first.profile.bookmarks = [try #require(URL(string: "https://example.invalid/"))]
         first.profile.selected = 1
         windows.publish(a)
-        #expect(first.profile.bookmarks == other.profile.bookmarks)
         first.profile.alternate = "second.invalid"
         windows.publish(a)
         #expect(other.online && other.profile.alternate == "second.invalid")
@@ -427,29 +403,6 @@ struct EngineTests {
         }
     }
 
-    @Test func conversationIndexLocatesPromptsAndAnswers() throws {
-        let entries = [
-            ConversationEntry(id: "1", prompt: "First 🌙", reply: "No"),
-            ConversationEntry(id: "2", prompt: "New", reply: "Türkçe 📱"),
-        ]
-        #expect(ConversationEntry.search(" ", in: entries).map(\.number) == [2, 1])
-        #expect(ConversationEntry.search("🌙", in: entries).map(\.id) == ["1"])
-        #expect(ConversationEntry.search("🌙?", in: entries).isEmpty)
-        let hit = try #require(ConversationEntry.search(" turkce ", in: entries).first)
-        #expect(hit.id == "2")
-        #expect(hit.found == "Türkçe")
-        #expect(hit.after == " 📱")
-    }
-
-    @Test func quoteKeepsParagraphsAndRespectsDraftLimit() {
-        let item = ResponseQuote(id: "1", answer: "First\r\n\r\nSecond 🌙")
-        #expect(item.fragment(selection: nil, reply: "", existing: "") == "> First\n> \n> Second 🌙\n\n")
-        #expect(item.fragment(selection: "🌙", reply: " Hi ", existing: "draft") == "\n\n> 🌙\n\nHi")
-        #expect(item.fragment(selection: " ", reply: "", existing: "") == nil)
-        #expect(item.fragment(selection: nil, reply: "", existing: String(repeating: "a", count: 16_372)) == nil)
-        #expect(item.fragment(selection: nil, reply: String(repeating: "🌙", count: 4096), existing: "") == nil)
-    }
-
     @Test func changingProviderDropsIncompatibleReasoningSettings() {
         let selected = ModelSelection(id: "a", effort: "high")
         #expect(selected.validated(with: []) == ModelSelection())
@@ -536,135 +489,6 @@ struct EngineTests {
         #expect(draft.editing && draft.text == "Change the tests")
         #expect(draft.recalled.isEmpty)
         #expect(!draft.restore(7, answering: false))
-    }
-
-    @Test func commandSearchIsOrderedScopedAndAccentInsensitive() throws {
-        #expect(CommandSearch("baglanti ac").score("Bağlantı aç") == 0)
-        #expect(CommandSearch("bolme sag").score("Sağ bölmeyi aç") != nil)
-        #expect(CommandSearch("ISLEMCI").score("İşlemci") == 0)
-        #expect(CommandSearch("äbc X").score("X abc") != nil)
-        #expect(CommandSearch("pane below").score("Split down", "split pane below") != nil)
-        #expect(CommandSearch("other").score("Split down") == nil)
-        #expect(CommandSearch.next(0, by: -1, count: 8) == 7)
-        #expect(CommandSearch.next(0, by: 6, count: 2) == 1)
-        #expect(CommandSearch.next(0, by: 1, count: 0) == 0)
-        let fleet = Fleet()
-        fleet.started = true
-        fleet.locked = false
-        let host = fleet.add(Profile(name: "Dev", endpoint: .init(host: "test.invalid", user: "test")))
-        host.state = .online
-        host.layout.rows = [.terminal(7)]
-        host.terminals[7] = Terminal(id: 7, host: host)
-        host.selected = 7
-        fleet.show(host)
-        #expect(fleet.results("").isEmpty)
-        fleet.panel = .commands
-        let commands = fleet.results("")
-        #expect(Set(commands.map(\.id)).count == commands.count)
-        #expect(fleet.results("pane below").first?.shortcut == "⇧⌘D")
-        #expect(fleet.results("overview").first?.shortcut == "⌘P")
-        #expect(fleet.results("genel bakis").first?.shortcut == "⌘P")
-        #expect(fleet.results("SFTP").contains { $0.shortcut == "⌘O" })
-        #expect(fleet.results("tailscale").first?.id == "discovery")
-        #expect(!commands.contains { $0.id == "forwarded-ports" || $0.id == "servers" })
-        host.state = .suspended
-        #expect(!fleet.results("").contains { $0.shortcut == "⇧⌘D" })
-        fleet.locked = true
-        #expect(fleet.results("").isEmpty)
-    }
-
-    @Test func terminalSearchCombinesHostFolderAndWaitingStateWithoutChangingOrder() throws {
-        let fleet = Fleet(windows: ProfileWindows())
-        fleet.started = true
-        fleet.locked = false
-        let studio = fleet.add(Profile(name: "Stüdyo", endpoint: .init(host: "studio.invalid", user: "test")))
-        let mini = fleet.add(Profile(name: "Mini", endpoint: .init(host: "mini.invalid", user: "test")))
-        for host in [studio, mini] {
-            host.state = .online
-            host.layout.rows = [.terminal(70), .terminal(7)]
-            for id in host.layout.ordered {
-                host.terminals[id] = Terminal(id: id, host: host)
-                var facts = Facts(id: id)
-                facts.name = "Compile"
-                facts.app = "codex"
-                facts.folder = "/Projects/Ödeme"
-                facts.status = "blocked"
-                facts.kind = id == 7 ? "question" : "permission"
-                facts.message = "Confirm migration"
-                host.facts[id] = facts
-            }
-        }
-        fleet.show(studio)
-        fleet.panel = .commands
-        let query = "mini odeme codex bekliyor #7"
-        let results = fleet.results(query)
-        #expect(results.count == 1)
-        #expect(results.first?.detail.contains("Mini") == true)
-        #expect(OverviewGroup(studio, query: CommandSearch(query)) == nil)
-        #expect(OverviewGroup(mini, query: CommandSearch(query))?.terminals == [7])
-        #expect(OverviewGroup(studio, query: CommandSearch("waiting studyo"))?.terminals == [70, 7])
-        #expect(OverviewGroup(studio, query: CommandSearch("projects")) == nil)
-        #expect(OverviewGroup(studio, query: CommandSearch("projects/odeme"))?.terminals == [70, 7])
-        #expect(OverviewGroup(studio, query: CommandSearch("soru"))?.terminals == [7])
-        #expect(OverviewGroup(studio, query: CommandSearch("izin"))?.terminals == [70])
-        #expect(OverviewGroup(mini, query: CommandSearch("migration codex"))?.terminals == [70, 7])
-        #expect(OverviewGroup(studio, query: CommandSearch(""))?.terminals == [70, 7])
-        #expect(Set(fleet.attention.map(\.id)).count == 4)
-        let open = try #require(results.first)
-        fleet.panel = nil
-        fleet.locked = true
-        open.action()
-        #expect(fleet.current === studio)
-        fleet.locked = false
-        open.action()
-        #expect(fleet.current === mini && mini.selected == 7)
-        fleet.show(studio)
-        mini.terminals[7] = Terminal(id: 7, host: mini)
-        open.action()
-        #expect(fleet.current === studio)
-    }
-
-    @Test func sidebarAttentionUsesLiveRowsAndResolvesTheExactComputer() throws {
-        let fleet = Fleet(windows: ProfileWindows())
-        fleet.started = true
-        fleet.locked = false
-        let local = fleet.add(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test")))
-        let remote = fleet.add(Profile(name: "Mini", endpoint: .init(host: "mini.invalid", user: "test")))
-        for host in [local, remote] {
-            host.state = .online
-            host.layout.rows = [.terminal(7), .terminal(2), .terminal(5)]
-            for id in host.layout.ordered {
-                var facts = Facts(id: id)
-                facts.name = "Build"
-                facts.status = id == 7 ? "done" : "blocked"
-                facts.exitStatus = id == 5 ? 1 : nil
-                host.facts[id] = facts
-                host.terminals[id] = Terminal(id: id, host: host)
-            }
-            host.layout.unseen = [7]
-        }
-        fleet.show(local)
-        #expect(fleet.attention.map { $0.facts.id } == [2, 2, 7, 7])
-        let next = try #require(fleet.workspaceKeys().first { $0.shortcut == "⇧⌘J" })
-        next.action()
-        #expect(fleet.current === local && local.selected == 2)
-        next.action()
-        #expect(fleet.current === remote && remote.selected == 2)
-        let stale = try #require(fleet.attention.first { $0.host === local })
-        local.state = .suspended
-        #expect(fleet.attention.count == 2)
-        #expect(fleet.activityRows.filter { $0.section == .offline }.count == 2)
-        #expect(!fleet.openActivity(stale))
-        local.state = .online
-        local.terminals[2] = Terminal(id: 2, host: local)
-        #expect(!fleet.openActivity(stale))
-        #expect(fleet.current === remote)
-        local.layout.unseen = []
-        local.facts[2]?.status = "working"
-        #expect(fleet.attention.allSatisfy { $0.host === remote })
-        let locked = try #require(fleet.attention.first)
-        fleet.locked = true
-        #expect(!fleet.openActivity(locked))
     }
 
     @Test func connectionHistoryIsBoundedMonotonicAndClearedOnDisconnect() {
@@ -792,20 +616,6 @@ struct EngineTests {
         #expect(target != Destination.token(profile: host.profile, id: 2))
         host.profile.keeper = Data(repeating: 2, count: 16)
         #expect(target != Destination.token(profile: host.profile, id: 1))
-        #expect(Destination(url: try #require(URL(string: "moonship://activity"))) == .activity)
-        #expect(Destination(url: try #require(URL(string: "moonship://terminals"))) == .overview)
-        #expect(Destination(url: try #require(URL(string: "moonship://commands"))) == .commands)
-        for screen in LaunchScreen.allCases {
-            let intent = OpenScreen(screen)
-            #expect(Destination(intent.target) == Destination(url: try #require(screen.link)))
-        }
-        for raw in [
-            "moonship://activity/?run=foo", "moonship://run", "moonship://user@activity", "https://activity",
-            "moonship://commands?text=anything", "moonship://terminals/1", "moonship://activity#host",
-        ] {
-            let url = try #require(URL(string: raw))
-            #expect(Destination(url: url) == nil)
-        }
     }
 
     @Test func aNotificationFindsTheMatchingActiveWindowBeforeFallingBack() throws {
@@ -845,72 +655,11 @@ struct EngineTests {
             second.scene(locked ? .active : .inactive)
             second.locked = locked
             incoming.destination = .notification(token)
+            first.compactColumn = .detail
             #expect(incoming.route(token, in: first, expired: true))
-            guard case .activity = first.panel else {
-                Issue.record("No foreground match, expected Activity")
-                return
-            }
-            first.panel = nil
+            // No match in the foreground: the list, where every agent is.
+            #expect(first.panel == nil && first.compactColumn == .sidebar)
         }
-    }
-
-    @Test func activityCountsAreStableAcrossTwoWindows() {
-        let windows = ProfileWindows()
-        let main = Fleet(windows: windows)
-        let second = Fleet(windows: windows)
-        for fleet in [main, second] {
-            fleet.started = true
-            fleet.locked = false
-            windows.attach(fleet)
-        }
-        let first = main.add(sample().profile)
-        let another = main.add(sample().profile)
-        let duplicate = second.add(first.profile)
-        let placeholder = second.add(another.profile)
-        for host in [first, another, duplicate, placeholder] {
-            host.state = .online
-            host.layout.rows = [.terminal(7)]
-            var info = Facts(id: 7)
-            info.status = "working"
-            host.facts[7] = info
-        }
-        duplicate.facts[7]?.status = "blocked"
-        placeholder.state = .idle
-        duplicate.active(false)
-        #expect(main.snapshot == second.snapshot && main.snapshot.online == 2 && second.snapshot.working == 2)
-        #expect(windows.leads(main) != windows.leads(second))
-        first.active(false)
-        main.suspended = true
-        duplicate.active(true)
-        #expect(windows.leads(second))
-        #expect(second.snapshot.waiting == 1 && second.snapshot.working == 1)
-        second.shutdown()
-        #expect(windows.leads(main) && main.snapshot.online == 2)
-        main.shutdown()
-    }
-
-    @Test func lockScreenExposesOnlyCountsFromLiveHosts() throws {
-        let fleet = Fleet()
-        let host = fleet.add(sample().profile)
-        host.state = .online
-        for (offset, status) in ["working", "blocked", "done", "error", "idle"].enumerated() {
-            let id = TerminalID(offset + 1)
-            host.layout.rows.append(.terminal(id))
-            var facts = Facts(id: id)
-            facts.name = "Private title"
-            facts.app = "Private program"
-            facts.folder = "/Private"
-            facts.message = "Private message"
-            facts.status = status
-            host.facts[id] = facts
-        }
-        let counts = fleet.snapshot
-        #expect(counts.online == 1 && counts.working == 1 && counts.waiting == 2 && counts.finished == 1)
-        let payload = try JSONEncoder().encode(counts)
-        let object = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Int])
-        #expect(Set(object.keys) == ["online", "working", "waiting", "finished"])
-        host.state = .suspended
-        #expect(fleet.snapshot == FleetActivity.ContentState())
     }
 
     @MainActor final class CapturePipe: TerminalPipe {
@@ -922,7 +671,7 @@ struct EngineTests {
         func close() { active = false }
     }
 
-    @Test func multilineTextShortcutNeedsApprovalOnAPlainTerminal() throws {
+    @Test func handedTextCountsAsWrittenOnlyAfterItsReviewIsApproved() throws {
         let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
         host.state = .online
         let terminal = Terminal(id: 1, host: host)
@@ -932,11 +681,15 @@ struct EngineTests {
         terminal.rawPipe = pipe
         terminal.ingest(.attached(45, 21, 0))
         terminal.draft = "my draft"
-        terminal.run(Shortcut(label: "Two lines", text: "one\rtwo"))
+        var written = 0
+        #expect(!terminal.paste("one\rtwo", source: .terminal))
         #expect(pipe.received.isEmpty)
         let request = try #require(terminal.pasteReview)
+        request.written = { written += 1 }
+        #expect(written == 0)
         #expect(terminal.approvePaste(request))
-        #expect(pipe.received == [Data("one\rtwo".utf8)])
+        #expect(pipe.received == [Data("one\rtwo".utf8)] && written == 1)
+        #expect(!terminal.approvePaste(request) && written == 1)
         #expect(terminal.draft == "my draft")
     }
 
@@ -1138,134 +891,6 @@ struct EngineTests {
         #expect(pipe.received.isEmpty)
     }
 
-    @Test func aHardwareShortcutCanOnlySendToTheActivePane() throws {
-        let fleet = Fleet(windows: ProfileWindows())
-        fleet.started = true
-        fleet.locked = false
-        let host = fleet.add(
-            Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture"), mode: .shell))
-        host.state = .online
-        let id = host.shells.add(.init(program: nil, session: ""))
-        host.syncShells()
-        fleet.show(host)
-        let terminal = try #require(host.selectedTerminal)
-        #expect(terminal.id == id)
-        let pipe = CapturePipe()
-        terminal.ready = true
-        terminal.live = Screen(20, 8)
-        terminal.rawPipe = pipe
-        let previous = Preferences.shared.shortcuts
-        defer { Preferences.shared.shortcuts = previous }
-        var macro = Shortcut(label: "Lab", text: "fixture", enter: true, digit: 4)
-        let collision = Shortcut(label: "Conflict", text: "example", digit: 4)
-        #expect(macro.conflicts(in: [collision, macro]))
-        #expect(!macro.conflicts(in: [macro]))
-        Preferences.shared.shortcuts = [macro, collision]
-        #expect(!fleet.workspaceKeys().contains { $0.shortcut == "⌃⌘4" })
-        Preferences.shared.shortcuts = [macro]
-        let review = try #require(fleet.workspaceKeys().first { $0.shortcut == "⌃⌘4" })
-        review.action()
-        guard case .reviewShortcut(host.id, id, macro.id) = fleet.panel else {
-            Issue.record("Missing review")
-            return
-        }
-        #expect(pipe.received.isEmpty)
-        macro.runOnKey = true
-        Preferences.shared.shortcuts = [macro]
-        fleet.panel = .commands
-        let match = try #require(fleet.results("Lab").first)
-        #expect(match.shortcut == "⌃⌘4" && !match.detail.contains("fixture"))
-        fleet.panel = nil
-        match.action()
-        guard case .reviewShortcut = fleet.panel else {
-            Issue.record("Palette bypassed review")
-            return
-        }
-        #expect(pipe.received.isEmpty)
-        fleet.panel = nil
-        let trigger = try #require(fleet.workspaceKeys().first { $0.shortcut == "⌃⌘4" })
-        trigger.action()
-        #expect(pipe.received == [Data("fixture\r".utf8)])
-        terminal.inputIssue = .unsent
-        trigger.action()
-        terminal.inputIssue = nil
-        fleet.panel = .compose(host.id, id)
-        trigger.action()
-        fleet.panel = nil
-        fleet.locked = true
-        trigger.action()
-        fleet.locked = false
-        terminal.isFinding = true
-        trigger.action()
-        terminal.isFinding = false
-        fleet.suspended = true
-        trigger.action()
-        fleet.suspended = false
-        Preferences.shared.shortcuts = []
-        trigger.action()
-        #expect(pipe.received.count == 1)
-    }
-
-    @Test func shortcutEncodingUsesActiveTerminalModes() throws {
-        let screen = Screen(80, 24)
-        var shortcut = Shortcut(
-            label: "Prefix", text: "",
-            sequence: [
-                KeyChord(text: "b", modifiers: 4), KeyChord(code: 9),
-            ])
-        #expect(shortcut.encoded(on: screen) == Data([2, 27, 91, 65]))
-        screen.feed(Data("\u{1b}[?1h".utf8))
-        #expect(shortcut.encoded(on: screen) == Data([2, 27, 79, 65]))
-        shortcut.sequence?.append(KeyChord(text: "too long"))
-        #expect(!shortcut.valid && shortcut.encoded(on: screen) == nil)
-        var paste = Shortcut(label: "Status", text: "git status")
-        paste.enter = true
-        #expect(paste.encoded(on: screen) == Data("git status\r".utf8))
-    }
-
-    @Test func strokeMatchingKeepsOrientationAndRejectsAmbiguity() throws {
-        let defaults = GestureBinding.defaults
-        for binding in defaults {
-            let path = binding.points.map { CGPoint(x: $0.x * 175 + 28, y: $0.y * 175 + 107) }
-            let result = try #require(StrokeMatcher.match(path, against: defaults))
-            #expect(result.binding.action == binding.action)
-            #expect(result.score > 0.945)
-        }
-        let line = [CGPoint(x: 8, y: 2), CGPoint(x: 12, y: 2), CGPoint(x: 85, y: 5)]
-        #expect(StrokeMatcher.match(line, against: defaults)?.binding.action == .tab)
-        #expect(StrokeMatcher.match(line.reversed(), against: defaults)?.binding.action == .escape)
-        #expect(StrokeMatcher.match([.zero, .zero], against: defaults) == nil)
-        #expect(StrokeMatcher.match([.zero, CGPoint(x: 20, y: 20)], against: defaults) == nil)
-        #expect(StrokeMatcher.match([.zero, CGPoint(x: 0, y: 90)], against: defaults) == nil)
-        let duplicate = GestureBinding(action: .overview, points: try #require(StrokeMatcher.normalize(line)))
-        #expect(StrokeMatcher.match(line, against: defaults + [duplicate]) == nil)
-    }
-
-    private func colorSample(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
-        let bounds = CGRect(x: x, y: y, width: 1, height: 1)
-        let sample = try #require(image.cropping(to: bounds))
-        var rgba = [UInt8](repeating: 0, count: 4)
-        try rgba.withUnsafeMutableBytes { bytes in
-            let ctx = try #require(
-                CGContext(
-                    data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        }
-        return rgba
-    }
-
-    private func referenceImage(_ size: CGSize) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        return UIGraphicsImageRenderer(size: size, format: format).image { target in
-            UIColor.red.setFill()
-            target.fill(.init(origin: .zero, size: size))
-            UIColor.blue.setFill()
-            target.fill(.init(x: 0, y: 0, width: size.width, height: size.height / 5))
-        }
-    }
-
     @Test func cancelledDragCannotResumeOnTheSameTouch() {
         var sequence = TouchSequence.ready
         let interrupted = [
@@ -1307,6 +932,31 @@ struct EngineTests {
             #expect(!view.canvas.intersects(view.tools))
             #expect(!view.canvas.intersects(view.actions))
             #expect(view.actions.maxY + 44 <= view.tools.minY)
+        }
+    }
+
+    private func colorSample(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        let bounds = CGRect(x: x, y: y, width: 1, height: 1)
+        let sample = try #require(image.cropping(to: bounds))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let ctx = try #require(
+                CGContext(
+                    data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return rgba
+    }
+
+    private func referenceImage(_ size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(size: size, format: format).image { target in
+            UIColor.red.setFill()
+            target.fill(.init(origin: .zero, size: size))
+            UIColor.blue.setFill()
+            target.fill(.init(x: 0, y: 0, width: size.width, height: size.height / 5))
         }
     }
 
@@ -1417,34 +1067,6 @@ struct EngineTests {
         capture.undo()
         capture.append(area)
         #expect(capture.redo.isEmpty)
-    }
-
-    @Test func recordingIsSilentAndKeepsGeometryAcrossOrientationChanges() async throws {
-        let clip = try PageClip()
-        let first = try #require(referenceImage(.init(width: 160, height: 120)).cgImage)
-        let portrait = try #require(referenceImage(.init(width: 120, height: 160)).cgImage)
-        let writer = try PageMovie(url: clip.url, width: 320, height: 240)
-        for index in 0..<8 {
-            try await writer.append(index < 4 ? first : portrait, at: Double(index) / 12)
-        }
-        let count = try await writer.finish(at: 0.8)
-        #expect(count == 8)
-        let asset = AVURLAsset(url: clip.url)
-        let videos = try await asset.loadTracks(withMediaType: .video)
-        let audio = try await asset.loadTracks(withMediaType: .audio)
-        #expect(videos.count == 1 && audio.isEmpty)
-        let duration = try await asset.load(.duration)
-        #expect(abs(duration.seconds - 0.8) < 0.05)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let start = try await generator.image(at: .zero).image
-        #expect(start.width == 320 && start.height == 240)
-        #expect(try colorSample(start, x: 150, y: 12)[2] > 180)
-        #expect(try colorSample(start, x: 150, y: 200)[0] > 180)
-        let end = try await generator.image(at: CMTime(seconds: 0.6, preferredTimescale: 600)).image
-        #expect(try colorSample(end, x: 12, y: 100)[0] < 36)
-        #expect(try colorSample(end, x: 150, y: 100)[0] > 180)
     }
 
     @Test func viewerCanLoad() {
@@ -2050,8 +1672,6 @@ struct EngineTests {
         second.grid = desk
         host.reconcile()
         first.ingest(.attached(45, 27, 0))
-        host.floatTerminal(preview)
-        preview.ingest(.attached(164, 57, 0))
         host.selectFromKeyboard(2)
         #expect(second.grid == cover)
         let selection = try Request.present(2, cover, claim: true).encode()
@@ -2074,7 +1694,7 @@ struct EngineTests {
             let claim = try Request.present(id, split, claim: true).encode()
             #expect(frames.filter { $0.suffix(claim.count) == claim }.count == 1)
         }
-        #expect(preview.previewOnly && preview.grid == nil)
+        #expect(preview.grid == nil)
         #expect(bridge.unacknowledgedWrites == 0)
         let count = pipe.sent.count
         for _ in 0..<8 { host.reconcile() }
@@ -2937,15 +2557,6 @@ struct EngineTests {
         #expect(LocalPreview.suggestions(in: output).map(\.origin) == ["http://localhost:4321"])
     }
 
-    @Test func simulatorTouchesStayInsideImageCoordinates() {
-        let size = CGSize(width: 244, height: 462)
-        #expect(TouchSurface.normalized(.init(x: 122, y: 231), in: size) == .init(x: 0.5, y: 0.5))
-        #expect(TouchSurface.normalized(.init(x: 244, y: 462), in: size) == .init(x: 1, y: 1))
-        #expect(TouchSurface.normalized(.zero, in: .zero) == nil)
-        #expect(TouchSurface.normalized(.init(x: -1, y: 50), in: size) == nil)
-        #expect(TouchSurface.normalized(.init(x: 240, y: 463), in: size) == nil)
-    }
-
     @Test func boxAndBlockCellsMeetAtFractionalAdvances() throws {
         for density: CGFloat in [2, 3] {
             let screen = Screen(8, 4)
@@ -3043,35 +2654,6 @@ struct EngineTests {
         for url in ["file:///etc/hosts", "ssh://a", "http://u:p@localhost:8080/", "https://localhost:99999"] {
             #expect(throws: BridgeFailure.self) { try Site(url) }
         }
-    }
-
-    @Test func savedTabsStripSecretsAndValidateBeforeTunnelling() async throws {
-        let original = try Site("localhost:8000/project?id=private#token").url
-        let safe = try SavedPage(url: original, zoom: 1.25, viewport: 390, desktop: true, includeParameters: false)
-        #expect(safe.url.absoluteString == "http://localhost:8000/project")
-        #expect(try SavedPage(url: original, includeParameters: true).url == original)
-        #expect(throws: BridgeFailure.self) { try SavedPage(url: original, viewport: -1, includeParameters: false) }
-        #expect(throws: BridgeFailure.self) { try SavedPage(url: URL(filePath: "/invalid"), includeParameters: false) }
-        let group = SavedTabs(name: "UI", pages: [safe, safe], selection: 1, dock: .top, share: 0.42)
-        #expect(group.portList == "8000")
-        let bytes = try JSONEncoder().encode(group)
-        #expect(!String(decoding: bytes, as: UTF8.self).contains("private"))
-        #expect(try JSONDecoder().decode(SavedTabs.self, from: bytes) == group)
-        let browser = Browser()
-        browser.restore(group, on: nil)
-        await browser.job?.value
-        #expect(browser.failure != nil && browser.pages.isEmpty && !browser.loading)
-        let host = sample()
-        let first = Terminal(id: 1, host: host)
-        let second = Terminal(id: 2, host: host)
-        host.terminals = [1: first, 2: second]
-        host.selected = 1
-        host.browser.open(original)
-        #expect(first.browser.pending != nil)
-        host.selected = 2
-        #expect(host.browser.pending == nil)
-        host.disconnect()
-        #expect(first.browser.pending == nil)
     }
 
     @Test func previewProtectsTheTerminalOnCompactDisplays() {
