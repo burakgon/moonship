@@ -1,5 +1,5 @@
 //! Deleting a workspace through the CLI, with real Git. What is nowhere
-//! else must be found again afterwards. ADR 0013 has the rules.
+//! else must be found again afterwards. ADR 0014 has the rules.
 use super::*;
 
 const SAFE_DAY: &str = "202001010000";

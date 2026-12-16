@@ -1,7 +1,7 @@
 //! Deletes a workspace: its Terminals, its card, and its folder where
 //! Moonship made it. The first call tells what goes and what is kept, the
 //! second brings the key of that answer back. The computer that has the
-//! folder does all of it, for every client. ADR 0013 has the rules.
+//! folder does all of it, for every client. ADR 0014 has the rules.
 use crate::json::quoted;
 use crate::review::workspaces::{home, removal};
 use crate::sys;

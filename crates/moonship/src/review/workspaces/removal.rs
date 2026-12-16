@@ -1,6 +1,6 @@
 //! Deletes a worktree that Moonship made, without ever forcing Git. What is
 //! nowhere else is kept: uncommitted files in the stash, commits on their
-//! branch. ADR 0013 has the rules.
+//! branch. ADR 0014 has the rules.
 use super::super::{FAILED, MANY, git, git_with_limit};
 use super::{FOLDER, checkouts, repository, sys};
 use std::ffi::OsStr;
