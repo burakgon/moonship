@@ -167,6 +167,23 @@ sub turn {
         }
         return;
     }
+    if ($word eq 'behind') {
+        # A sub-agent in the background asks while the main turn ends: the
+        # answer comes after the turn's result.
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'Started a sub-agent in the background.');
+        my $id = 'req-' . ++$asked;
+        out({ type => 'control_request', request_id => $id, request => { subtype => 'can_use_tool', tool_name => 'Bash', input => { command => 'npm run lint' }, tool_use_id => 'toolu_bg', permission_suggestions => [] } });
+        finish($uuid);
+        while (defined(my $next = take())) {
+            if (($next->{type} // '') eq 'control_response' && ($next->{response}{request_id} // '') eq $id) {
+                logged('answer behind', $json->encode($next->{response}{response}));
+                last;
+            }
+            push @later, $next;
+        }
+        return;
+    }
     if ($word eq 'late') {
         # Claude says it is idle only once the next message came, as when
         # the next one is sent the moment the turn ended.

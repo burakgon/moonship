@@ -50,6 +50,12 @@ while (defined(my $in = take())) {
         my ($word) = $text =~ /^(\S+)/;
         $word //= '';
         exit 4 if $word eq 'unsure';
+        # What it can do, told before it read the prompt; then it is lost.
+        if ($word eq 'commands') {
+            update({ sessionUpdate => 'available_commands_update', availableCommands => [{ name => 'goal', description => 'Run until done.' }] });
+            update({ sessionUpdate => 'current_mode_update', currentModeId => 'default' });
+            exit 4;
+        }
         update({ sessionUpdate => 'user_message_chunk', content => { type => 'text', text => $text } });
         if ($word eq 'approve') {
             my $call = { toolCallId => 'call_1', title => 'cargo bench', kind => 'execute', status => 'pending', rawInput => { CommandLine => 'cargo bench', toolSummary => 'Measure it' } };

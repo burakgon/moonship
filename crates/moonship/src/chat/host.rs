@@ -77,6 +77,27 @@ fn moonship(pid: sys::Pid) -> bool {
     sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
 }
 
+/// Whether process `pid` speaks for a program in one of the Terminals of
+/// `keeper`, and so may read, send and stop only. It does if it descends
+/// from the Keeper; if its session was begun by a Terminal's program, or its
+/// controlling terminal is a Terminal's (a program put in the background
+/// with `&` or `nohup` keeps both, even once its shell has ended); or if it
+/// runs any program but Moonship's own, through which a person's windows,
+/// phones and commands speak. A program that starts a session of its own
+/// on purpose (`setsid`) escapes this: it is no wall against one out to
+/// deceive, only against accidents and simple tricks.
+pub fn inside(pid: sys::Pid, keeper: sys::Pid) -> bool {
+    if descends(pid, keeper) || !moonship(pid) {
+        return true;
+    }
+    let terminals = sys::children(keeper);
+    if sys::session(pid).is_some_and(|sid| terminals.contains(&sid)) {
+        return true;
+    }
+    let tty = sys::process(pid).and_then(|p| p.tty);
+    tty.is_some_and(|tty| terminals.iter().any(|&t| sys::process(t).and_then(|p| p.tty) == Some(tty)))
+}
+
 /// Whether process `pid` is `ancestor` or below it.
 fn descends(pid: sys::Pid, ancestor: sys::Pid) -> bool {
     let mut at = pid;
@@ -112,10 +133,20 @@ pub struct Host {
     exe: Option<(PathBuf, u64)>,
     /// What keeps the computer from sleeping while a turn runs.
     awake: Option<std::process::Child>,
+    /// This program's end of what that reads, on Linux.
+    awake_pipe: Option<std::os::unix::net::UnixStream>,
     /// The Terminal's own mode, kept while the chat reads its keys.
     raw: Option<sys::RawMode>,
     /// While the form is Terminal: the agent's own program, in front.
     front: Option<std::process::Child>,
+    /// The agent's own program, to start once the chat's agent is proven
+    /// gone.
+    going: Option<std::process::Command>,
+    /// Coming back: the Terminal's program was told to go at the first, and
+    /// is killed at the second, if still there.
+    leaving_front: Option<Instant>,
+    /// What was said in the Terminal, read on a thread of its own.
+    reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -149,8 +180,12 @@ impl Host {
             rested: false,
             exe,
             awake: None,
+            awake_pipe: None,
             raw,
             front: None,
+            going: None,
+            leaving_front: None,
+            reading: None,
         })
     }
 
@@ -159,15 +194,18 @@ impl Host {
         self.settle();
         loop {
             self.watch_driver();
-            let rest = self.quiet_since.filter(|_| !self.rested).map(|since| since + self.quiet);
-            let wake = [self.talk.wake(), self.driver.wake(), rest].into_iter().flatten().min();
+            // Nothing rests or renews while the agent's own program runs in
+            // front: it is not this program's to end.
+            let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
+            let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked()).then(|| Instant::now() + Duration::from_millis(20));
+            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, soon].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
                 let fd = event.ident as RawFd;
                 if event.filter == sys::EVFILT_PROC {
                     if self.front.as_ref().is_some_and(|f| f.id() as usize == event.ident) {
-                        self.come_back();
+                        self.leaving_front = Some(Instant::now());
                     }
                 } else if fd == self.listener.as_raw_fd() {
                     self.accept();
@@ -187,10 +225,12 @@ impl Host {
                 }
             }
             let now = Instant::now();
+            super::drive::process::reap(now);
             self.driver.tick(now);
             self.talk.tick(now);
+            self.forms(now);
             self.settle();
-            if !self.rested && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
+            if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
                 self.driver.rest();
                 self.settle();
@@ -228,7 +268,10 @@ impl Host {
         if self.talk.working() {
             return Err("It works now: stop it first.".into());
         }
-        let mut command = self.driver.terminal()?;
+        if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() {
+            return Err("It changes form now: a moment.".into());
+        }
+        let command = self.driver.terminal()?;
         self.settle();
         if self.raw.is_some() {
             let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
@@ -236,26 +279,82 @@ impl Host {
         self.raw = None;
         self.show.items(vec![J::obj().with("id", "to-terminal").with("kind", "note").with("tone", "plain").with("text", "It goes on here as its own program; a window or a phone can bring the chat back.")]);
         self.show.pause(true);
-        let child = sys::in_front(&mut command).map_err(|e| format!("It did not start ({e})."))?;
-        let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
-        self.front = Some(child);
+        // The form is Terminal from now on; its program starts once the
+        // chat's agent is proven gone (`forms`).
+        self.going = Some(command);
         self.talk.apply(super::drive::Event::State(J::obj().with("form", "terminal")), self.driver.as_mut());
         self.settle();
+        self.forms(Instant::now());
         Ok(())
+    }
+
+    /// What a change of form waits for, looked at from the loop: the
+    /// chat's agent gone, the Terminal's program gone, what was said there
+    /// read.
+    fn forms(&mut self, now: Instant) {
+        if self.going.is_some() && !super::drive::process::leaving() {
+            let mut command = self.going.take().unwrap();
+            match sys::in_front(&mut command) {
+                Ok(child) => {
+                    let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
+                    self.front = Some(child);
+                }
+                Err(e) => {
+                    self.show.pause(false);
+                    self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", format!("It did not start ({e})."))]);
+                    self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+                }
+            }
+        }
+        if let Some(until) = self.leaving_front {
+            let gone = self.front.as_mut().is_none_or(|child| child.try_wait().ok().flatten().is_some());
+            if gone || now >= until {
+                self.leaving_front = None;
+                self.finish_back();
+            }
+        }
+        if let Some(reading) = &self.reading {
+            match reading.try_recv() {
+                Ok(items) => {
+                    self.reading = None;
+                    self.talk.import(items);
+                    self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+                    self.settle();
+                    // An update that came meanwhile takes over now.
+                    self.replace_if_updated();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.reading = None;
+                    self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+                }
+            }
+        }
     }
 
     /// Back to the chat: the Terminal's program is ended the same way, the
     /// Terminal taken back, and what was said there read in.
     fn come_back(&mut self) {
+        if self.going.take().is_some() {
+            // It had not started yet: the chat it stays.
+            self.show.pause(false);
+            self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+            return;
+        }
+        let Some(child) = self.front.as_mut() else { return };
+        if self.leaving_front.is_none() {
+            // TERM now; the loop kills it after the grace, if need be.
+            let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGTERM);
+            self.leaving_front = Some(Instant::now() + super::drive::process::GRACE);
+        }
+    }
+
+    /// The Terminal's program is gone, or past its grace: the Terminal is
+    /// taken back, and what was said there is read on a thread.
+    fn finish_back(&mut self) {
         let Some(mut child) = self.front.take() else { return };
-        let group = child.id() as sys::Pid;
         if child.try_wait().ok().flatten().is_none() {
-            let _ = sys::signal_group(group, sys::SIGTERM);
-            let until = Instant::now() + super::drive::process::GRACE;
-            while Instant::now() < until && child.try_wait().ok().flatten().is_none() {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let _ = sys::signal_group(group, sys::SIGKILL);
+            let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
             let _ = child.wait();
         }
         let _ = sys::foreground(0, sys::own_group());
@@ -267,10 +366,12 @@ impl Host {
             }
         }
         self.show.pause(false);
-        let items = self.driver.back(self.talk.last_key().as_deref());
-        self.talk.import(items);
-        self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
-        self.settle();
+        let read = self.driver.reader(self.talk.last_key().as_deref());
+        let (tell, heard) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("chat-back".into()).spawn(move || {
+            let _ = tell.send(read());
+        });
+        self.reading = Some(heard);
     }
 
     /// Quiet, and the app was updated meanwhile: the program goes on as the
@@ -283,7 +384,7 @@ impl Host {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
         let (Ok(program), Ok(chat)) = (CString::new(path.as_os_str().as_bytes()), CString::new(self.talk.chat.as_str())) else { return };
-        let argv = [program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat];
+        let argv = [program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat, CString::new("--renew").unwrap()];
         let env: Vec<CString> = std::env::vars_os()
             .filter_map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
             .collect();
@@ -302,6 +403,7 @@ impl Host {
     /// its lid is closed on battery.
     fn awake(&mut self, on: bool) {
         if !on {
+            self.awake_pipe = None;
             if let Some(mut child) = self.awake.take() {
                 let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
                 let _ = child.kill();
@@ -319,12 +421,23 @@ impl Host {
             c.args(["-i", "-w", &me]);
             c
         } else {
-            let Some(inhibit) = ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().find(|p| Path::new(p).exists()) else { return };
+            let on_path = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("systemd-inhibit")).find(|p| p.is_file()));
+            let Some(inhibit) = on_path.or_else(|| ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().map(PathBuf::from).find(|p| p.exists())) else { return };
             let mut c = std::process::Command::new(inhibit);
-            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "sleep", "infinity"]);
+            // It holds while `cat` reads from this program: when the program
+            // ends, however it ends, its end of the pipe closes, and so does
+            // the hold (caffeinate -w does the same on macOS).
+            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "cat"]);
             c
         };
-        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+        let stdin = if cfg!(target_os = "macos") {
+            std::process::Stdio::null()
+        } else {
+            let Ok((ours, theirs)) = std::os::unix::net::UnixStream::pair() else { return };
+            self.awake_pipe = Some(ours);
+            std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs))
+        };
+        command.stdin(stdin).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
         self.awake = command.spawn().ok();
     }
 
@@ -344,6 +457,10 @@ impl Host {
 
     /// Takes in what the driver told, then tells everyone what changed.
     fn settle(&mut self) {
+        // A message held for the last agent to be gone goes once it is.
+        if !self.driver.blocked() {
+            self.talk.next(self.driver.as_mut());
+        }
         for _ in 0..64 {
             let events = self.driver.events();
             if events.is_empty() {
@@ -354,7 +471,8 @@ impl Host {
             }
         }
         let working = self.talk.working();
-        if working || self.driver.busy() {
+        // A card that waits keeps the agent: it is asked of a person.
+        if working || self.driver.busy() || !self.talk.asks().is_empty() {
             self.quiet_since = None;
             self.rested = false;
         } else if self.quiet_since.is_none() {
@@ -396,10 +514,7 @@ impl Host {
             }
             let fd = stream.as_raw_fd();
             let inside = match (self.keeper, sys::peer_pid(fd)) {
-                // A program in a Terminal; or one that left its parents, as
-                // a double fork does: a person's window, phone or shell
-                // speaks through Moonship's own program.
-                (Some(keeper), Some(pid)) => descends(pid as sys::Pid, keeper) || !moonship(pid as sys::Pid),
+                (Some(keeper), Some(pid)) => inside(pid as sys::Pid, keeper),
                 // A peer that cannot be told is no person's window.
                 (Some(_), None) => true,
                 (None, _) => false,
@@ -573,6 +688,7 @@ impl Drop for Host {
         self.come_back();
         self.awake(false);
         self.driver.end();
+        self.talk.forget_unsent();
         let _ = std::fs::remove_file(&self.path);
     }
 }

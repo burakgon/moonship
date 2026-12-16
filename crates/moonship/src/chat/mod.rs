@@ -19,14 +19,14 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|- | --first TEXT]
+const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID";
 
 /// The agents a chat can be held with, by the names clients use.
-const AGENTS: [&str; 5] = ["claude", "antigravity", "codex", "opencode", "pi"];
+const AGENTS: [&str; 3] = ["claude", "antigravity", "codex"];
 
 /// `chat:claude` and the like, wherever a client names the agent to start:
 /// the agent named, as a chat. The one place such a name is read.
@@ -41,7 +41,6 @@ fn proven(agent: &str) -> bool {
     match agent {
         "claude" => true,
         "codex" => drive::codex::PROVEN,
-        "pi" => drive::pi::PROVEN,
         _ => drive::acp::PROVEN.contains(&agent),
     }
 }
@@ -61,7 +60,6 @@ pub fn refused(agent: &str) -> String {
     let name = match agent {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "pi" => "Pi",
         agent => drive::acp::Acp::name(agent),
     };
     if !installed(agent) {
@@ -72,9 +70,8 @@ pub fn refused(agent: &str) -> String {
 }
 
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
-/// its first words (`--message TEXT`): `moonship chat --agent AGENT`, the
-/// words after `--first`, which takes them literally. None for any other
-/// program.
+/// its first words (`--first TEXT`): `moonship chat --agent AGENT`, the
+/// words taken literally. None for any other program.
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
     let agent = named(argv.first()?)?;
     if !agents().contains(&agent) {
@@ -84,12 +81,57 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     match &argv[1..] {
         [] => {}
         // The words as they are, even "-".
-        [flag, text] if flag == "--message" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
-            program.extend(["--first".to_owned(), text.clone()]);
+        [flag, text] if flag == "--first" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
+            program.extend([flag.clone(), text.clone()]);
         }
-        _ => return Some(Err(format!("Name {} alone, or with --message and the first words.", argv[0]))),
+        _ => return Some(Err(format!("Name {} alone, or with --first and the first words.", argv[0]))),
     }
     Some(Ok(program))
+}
+
+/// Lets go of conversations whose tab closed more than 30 days ago, once
+/// now and then every day: the Core's, which knows the layout kept for a
+/// reboot (`restore`), with every tab that may come back.
+pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
+    let _ = std::thread::Builder::new().name("chat-sweep".into()).spawn(move || {
+        loop {
+            let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+            journal::sweep(&saved);
+            std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+        }
+    });
+}
+
+/// Whether the peer of socket `fd` speaks for a program in one of this
+/// computer's Terminals (`host::inside`), by this computer's Keeper. A peer
+/// that cannot be told counts as inside.
+pub fn inside_peer(fd: std::os::fd::RawFd) -> bool {
+    let keeper = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok().and_then(|t| t.trim().parse().ok());
+    match (keeper, crate::sys::peer_pid(fd)) {
+        (Some(keeper), Some(pid)) => host::inside(pid as crate::sys::Pid, keeper),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// The Terminal whose program holds chat `chat`, asked of every chat's
+/// socket here.
+pub fn holder(chat: &str) -> Option<String> {
+    let folder = host::socket_path("0").parent()?.to_owned();
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(terminal) = name.strip_suffix(".sock") else { continue };
+        let Ok(mut stream) = UnixStream::connect(entry.path()) else { continue };
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        if stream.write_all(b"{\"hello\":1,\"app\":\"moonship\",\"last\":0}\n").is_err() {
+            continue;
+        }
+        let mut first = String::new();
+        if BufReader::new(stream).read_line(&mut first).is_ok() && J::parse(&first).is_some_and(|h| h.str("chat") == Some(chat)) {
+            return Some(terminal.to_owned());
+        }
+    }
+    None
 }
 
 /// A random id, for what has no id of its own.
@@ -100,7 +142,10 @@ pub(crate) fn journal_id() -> String {
 pub fn run(args: &[&str]) -> Result<u8, String> {
     match args {
         ["--play", file] => program(Start::Play(file)).map(|()| 0),
-        ["--open", chat] => program(Start::Open(chat)).map(|()| 0),
+        ["--open", chat] => program(Start::Open(chat, false)).map(|()| 0),
+        // The same program renewed after an update: it goes on with all the
+        // person chose, the mode too.
+        ["--open", chat, "--renew"] => program(Start::Open(chat, true)).map(|()| 0),
         ["--guard", group, chat] => drive::process::watch(group, chat).map(|()| 0),
         ["--agent", agent, rest @ ..] => {
             let mut new = New { agent, ..New::default() };
@@ -117,12 +162,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--mode" => new.mode = Some(value),
                     "--resume" if crate::resume::uuid(&value) => new.resume = Some(value),
                     "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
-                    "--message" if value == "-" => {
-                        let mut text = String::new();
-                        std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
-                        new.message = Some(text);
-                    }
-                    "--message" | "--first" => new.message = Some(value),
+                    // The first words, as they are: also "-".
+                    "--first" => new.message = Some(value),
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -149,7 +190,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
 
 enum Start<'a> {
     Play(&'a str),
-    Open(&'a str),
+    Open(&'a str, bool),
     New(New<'a>),
 }
 
@@ -179,8 +220,6 @@ fn program(start: Start) -> Result<(), String> {
             let agent = head.str("agent").unwrap_or("claude");
             let name = head.str("name").unwrap_or(match agent {
                 "codex" => "Codex",
-                "pi" => "Pi",
-                "opencode" => "OpenCode",
                 "antigravity" => "Antigravity",
                 _ => "Claude Code",
             });
@@ -195,7 +234,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("play", true);
             (talk::Talk::create(&chat, head)?, Box::new(player))
         }
-        Start::Open(chat) => {
+        Start::Open(chat, renewed) => {
             if !journal::valid(chat) {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
             }
@@ -214,29 +253,27 @@ fn program(start: Start) -> Result<(), String> {
                 talk.finish_lost(&turn, items, end);
             })?;
             let agent = talk.head.str("agent").map(str::to_owned);
+            let chosen = |id: &str| talk.head.str(id).filter(|v| !v.is_empty()).map(str::to_owned);
+            let mode = if renewed { chosen("mode") } else { None };
             let driver: Box<dyn drive::Driver> = match agent.as_deref() {
                 _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
                 Some("claude") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     // Opening never starts the agent: the next message does,
-                    // in the mode of the person's own settings (rule 7).
-                    Box::new(drive::claude::Claude::new(&talk.chat, &place, &session, talk.head.str("model").map(str::to_owned), None, None))
+                    // with the model and effort chosen, and after a reboot in
+                    // the mode of the person's own settings (rule 7).
+                    Box::new(drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode))
                 }
                 Some("codex") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::codex::Codex::new(&talk.chat, &place, &session, None, None, None))
+                    Box::new(drive::codex::Codex::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode))
                 }
-                Some("pi") => {
+                Some(agent @ "antigravity") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::pi::Pi::new(&talk.chat, &place, &session))
-                }
-                Some(agent @ ("antigravity" | "opencode")) => {
-                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
-                    let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::acp::Acp::new(agent, &talk.chat, &place, &session, None, None))
+                    Box::new(drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode))
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
                 None => return Err("this conversation names no agent".into()),
@@ -267,26 +304,7 @@ fn program(start: Start) -> Result<(), String> {
             }
             (talk, Box::new(codex))
         }
-        Start::New(new) if new.agent == "pi" => {
-            if !drive::pi::PROVEN && !new.unproven {
-                return Err("a chat with Pi comes once a real turn has run through it; Pi goes on as a Terminal".into());
-            }
-            let chat = journal::new_id()?;
-            let session = new.resume.clone().unwrap_or_default();
-            let head = J::obj()
-                .with("chat", chat.as_str())
-                .with("agent", "pi")
-                .with("name", "Pi")
-                .with("folder", folder.as_str())
-                .with("session", session.as_str())
-                .with("version", env!("CARGO_PKG_VERSION"))
-                .with("created", js::now_ms());
-            let talk = talk::Talk::create(&chat, head)?;
-            let pi = drive::pi::Pi::new(&chat, &folder, &session);
-            first = new.message.filter(|m| !m.trim().is_empty());
-            (talk, Box::new(pi))
-        }
-        Start::New(new) if matches!(new.agent, "antigravity" | "opencode") => {
+        Start::New(new) if new.agent == "antigravity" => {
             if !drive::acp::PROVEN.contains(&new.agent) && !new.unproven {
                 return Err(format!("a chat with {} comes once a real turn has run through it; it goes on as a Terminal", drive::acp::Acp::name(new.agent)));
             }
@@ -390,7 +408,7 @@ pub fn opened_by(argv: &[String]) -> Option<&str> {
 /// Over a Bridge, the host's end of a `Chat` stream: the chat's own socket,
 /// its bytes passed through both ways. A Terminal with no chat is told so
 /// in a line, and the stream ends.
-pub fn bridge(mut channel: UnixStream, terminal: u32) {
+pub fn bridge(mut channel: UnixStream, terminal: u32, inside: bool) {
     let _ = std::thread::Builder::new().name("chat-bridge".into()).spawn(move || {
         let chat = match UnixStream::connect(host::socket_path(&terminal.to_string())) {
             Ok(chat) => chat,
@@ -401,6 +419,11 @@ pub fn bridge(mut channel: UnixStream, terminal: u32) {
             }
         };
         let (Ok(mut to_chat), Ok(mut from_channel)) = (chat.try_clone(), channel.try_clone()) else { return };
+        // The first hop found the caller inside a Terminal: the chat hears
+        // so before anything the caller says.
+        if inside && to_chat.write_all(b"{\"inside\":true}\n").is_err() {
+            return;
+        }
         let upload = std::thread::spawn(move || {
             let _ = std::io::copy(&mut from_channel, &mut to_chat);
             let _ = to_chat.shutdown(std::net::Shutdown::Both);
@@ -476,7 +499,7 @@ fn stream(id: &str) -> Result<UnixStream, String> {
         Some(host) => {
             let terminal: u32 = id.parse().map_err(|_| "over a Bridge, name a chat by its Terminal")?;
             let mut stream = host.stream().map_err(|e| e.to_string())?;
-            crate::wire::send(&mut stream, &crate::wire::Request::Chat { id: terminal }.encode()).map_err(|e| e.to_string())?;
+            crate::wire::send(&mut stream, &crate::wire::Request::Chat { id: terminal, inside: in_terminal() }.encode()).map_err(|e| e.to_string())?;
             stream
         }
         None => {
@@ -501,6 +524,10 @@ fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
         Err(_) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
     };
     let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", env!("CARGO_PKG_VERSION"))).with("by", by).with("last", last);
+    // In a Terminal it says so first: then it may read, send and stop only.
+    if in_terminal() {
+        writer.write_all(b"{\"inside\":true}\n").map_err(|e| e.to_string())?;
+    }
     writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
     let mut line = Line { reader: BufReader::new(stream), writer, hello: J::Null, items: Vec::new(), state: J::Null };
     loop {

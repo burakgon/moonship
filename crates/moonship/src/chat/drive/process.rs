@@ -29,10 +29,61 @@ const LINE_MAX: usize = 64 << 20;
 const ERR_KEPT: usize = 4096;
 /// How long an agent has to leave once told to, before it is killed.
 pub const GRACE: Duration = Duration::from_secs(2);
+/// How much of an agent's output is read at one wake (a quarter of a
+/// megabyte, a few milliseconds of work): then the clients and
+/// the timers have their turn, and a full pipe holds the agent back.
+const READ_MAX: usize = 256 << 10;
+
+/// An agent told to go: TERM went at once, KILL goes at `until`. Kept here,
+/// so that the program's loop never waits for one to leave.
+struct Leaving {
+    child: Child,
+    pid: sys::Pid,
+    until: Instant,
+    killed: bool,
+}
+
+thread_local! {
+    static LEAVING: std::cell::RefCell<Vec<Leaving>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Guards told what to leave, collected once they are done.
+    static GUARDS: std::cell::RefCell<Vec<Child>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether an agent of this program is still on its way out: no other
+/// starts until it is proven gone.
+pub fn leaving() -> bool {
+    LEAVING.with(|l| !l.borrow().is_empty())
+}
+
+/// Collects what left, and kills what is past its grace.
+pub fn reap(now: Instant) {
+    LEAVING.with(|l| {
+        l.borrow_mut().retain_mut(|leaving| {
+            if let Ok(Some(_)) = leaving.child.try_wait() {
+                return false;
+            }
+            if now >= leaving.until && !leaving.killed {
+                let _ = sys::signal_group(leaving.pid, sys::SIGKILL);
+                leaving.killed = true;
+            }
+            true
+        });
+    });
+    GUARDS.with(|g| g.borrow_mut().retain_mut(|guard| !matches!(guard.try_wait(), Ok(Some(_)))));
+}
+
+/// When `reap` should look again: soon while something leaves.
+pub fn wake() -> Option<Instant> {
+    let now = Instant::now();
+    let leaving = LEAVING.with(|l| l.borrow().iter().map(|l| if l.killed { now + Duration::from_millis(10) } else { l.until.min(now + Duration::from_millis(20)) }).min());
+    let guards = GUARDS.with(|g| (!g.borrow().is_empty()).then(|| now + Duration::from_millis(200)));
+    [leaving, guards].into_iter().flatten().min()
+}
 
 #[derive(Debug)]
 pub struct Process {
-    child: Child,
+    /// Until it is told to go: then it is the `LEAVING`'s.
+    child: Option<Child>,
     pub pid: sys::Pid,
     out: Option<ChildStdout>,
     err: Option<ChildStderr>,
@@ -83,9 +134,16 @@ impl Process {
                 }
             }
         })?;
-        let record = std::env::var_os("MOONSHIP_CHAT_RECORD").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok());
+        // A recorder of both sides, for debugging only: never in a release,
+        // and only for its owner, as it holds what the agent was told.
+        let record = if cfg!(debug_assertions) {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::env::var_os("MOONSHIP_CHAT_RECORD").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path).ok())
+        } else {
+            None
+        };
         let guard = guard(pid, chat, &run).ok();
-        Ok(Process { child, pid, out, err, writer: Some(send), line: Vec::new(), long: false, said: Vec::new(), status: None, closed: None, record, began: Instant::now(), guard })
+        Ok(Process { child: Some(child), pid, out, err, writer: Some(send), line: Vec::new(), long: false, said: Vec::new(), status: None, closed: None, record, began: Instant::now(), guard })
     }
 
     fn keep(&mut self, from: &str, line: &str) {
@@ -140,7 +198,11 @@ impl Process {
             }
             return lines;
         }
+        let mut taken = 0;
         while let Some(out) = self.out.as_mut() {
+            if taken >= READ_MAX {
+                break;
+            }
             match out.read(&mut buffer) {
                 Ok(0) => {
                     self.out = None;
@@ -148,6 +210,7 @@ impl Process {
                     break;
                 }
                 Ok(n) => {
+                    taken += n;
                     for &byte in &buffer[..n] {
                         if byte == b'\n' {
                             if !std::mem::take(&mut self.long) {
@@ -184,7 +247,7 @@ impl Process {
             return true;
         }
         if self.out.is_none()
-            && let Ok(Some(status)) = self.child.try_wait()
+            && let Some(Ok(Some(status))) = self.child.as_mut().map(Child::try_wait)
         {
             use std::os::unix::process::ExitStatusExt;
             self.status = Some(status.into_raw());
@@ -213,39 +276,31 @@ impl Process {
         self.end();
     }
 
-    /// Ends it and all of its group: TERM, a grace, then KILL; waits for
-    /// it, so that it is proven gone when this returns.
+    /// Ends it and all of its group: TERM now, KILL after a grace, from the
+    /// program's loop (`reap`), which never waits for it; `leaving` says
+    /// when it is proven gone. The guard is told to end what it left.
     pub fn end(&mut self) {
         self.close_input();
-        if self.status.is_some() {
+        self.tell_guard(b"end");
+        let Some(mut child) = self.child.take() else { return };
+        if let Ok(Some(status)) = child.try_wait() {
+            use std::os::unix::process::ExitStatusExt;
+            self.status = Some(status.into_raw());
             let _ = sys::signal_group(self.pid, sys::SIGKILL);
             return;
         }
         let _ = sys::signal_group(self.pid, sys::SIGTERM);
-        let until = Instant::now() + GRACE;
-        while Instant::now() < until {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                use std::os::unix::process::ExitStatusExt;
-                self.status = Some(status.into_raw());
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let _ = sys::signal_group(self.pid, sys::SIGKILL);
-        if self.status.is_none() {
-            use std::os::unix::process::ExitStatusExt;
-            self.status = self.child.wait().ok().map(|s| s.into_raw());
-        }
-        self.tell_guard(b"end");
+        LEAVING.with(|l| l.borrow_mut().push(Leaving { child, pid: self.pid, until: Instant::now() + GRACE, killed: false }));
     }
 
     /// Tells the guard the program goes on, and what to leave: "end" ends
-    /// what this run of the agent left, "rest" leaves it.
+    /// what this run of the agent left, "rest" leaves it. Its own TERM and
+    /// KILL take the guard a while: it is collected later, not waited for.
     fn tell_guard(&mut self, word: &[u8]) {
-        if let Some((mut socket, mut guard)) = self.guard.take() {
+        if let Some((mut socket, guard)) = self.guard.take() {
             let _ = socket.write_all(word);
             drop(socket);
-            let _ = guard.wait();
+            GUARDS.with(|g| g.borrow_mut().push(guard));
         }
     }
 
@@ -428,13 +483,10 @@ pub fn marked(run: &str) -> Vec<(sys::Pid, sys::Pid)> {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        if self.status.is_none() {
-            self.end();
-        }
         // The program lives on: the guard ends what this run left, and no
         // other run's (a socket closed without a word means the program
         // is gone).
-        self.tell_guard(b"end");
+        self.end();
     }
 }
 
