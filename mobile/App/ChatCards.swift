@@ -311,6 +311,7 @@ struct ChatQuestionCard: View {
         let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
         let id = question["id"]?.string ?? ""
         let many = question["many"]?.bool ?? false
+        let none = (chosen[id] ?? []).isEmpty && (own[id] ?? "").isEmpty
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
@@ -357,6 +358,7 @@ struct ChatQuestionCard: View {
                                 ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
                         )
                         .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("ask-choice-" + choiceID)
                     }
                     if question["own"]?.bool == true {
                         HStack(spacing: 12) {
@@ -401,9 +403,10 @@ struct ChatQuestionCard: View {
                 }
                 .buttonStyle(.plain).chatFont(size: 16, weight: .semibold)
                 .foregroundStyle(Color(rgb: theme.background))
-                .background(Color.primary, in: .rect(cornerRadius: 14))
+                // Nothing chosen yet: it looks as unready as it is.
+                .background(Color.primary.opacity(none ? 0.3 : 1), in: .rect(cornerRadius: 14))
                 .keyboardShortcut(.defaultAction)
-                .disabled((chosen[id] ?? []).isEmpty && (own[id] ?? "").isEmpty)
+                .disabled(none)
                 .accessibilityIdentifier("ask-answer")
             }
         }
