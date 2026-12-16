@@ -14855,10 +14855,19 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     assert_eq!(app.ask("links"), "ok https://github.com/burakgon/moonship/releases");
     key(&mut app, "down", 0x07, 0, ["x", "x", "X"]);
     key(&mut app, "down", 0x77, 0, ["", "", ""]);
-    let end = app.describe();
     let oldest = include_str!("../../../CHANGELOG.md").lines()
         .filter_map(|line| line.strip_prefix("## ")?.split_whitespace().next())
         .take(6).last().unwrap();
+    // The end is the oldest one's, whose title may be some pages up.
+    let mut end = app.describe();
+    for _ in 0..6 {
+        if end.find("release", oldest).is_some() {
+            break;
+        }
+        assert!(end.0.iter().all(|(kind, ..)| kind != "release"), "another release ends the notes");
+        key(&mut app, "down", 0x74, 0, ["", "", ""]);
+        end = app.describe();
+    }
     assert!(end.find("release", oldest).is_some());
     key(&mut app, "down", 0x35, 0, ["", "", ""]);
     assert!(app.describe().find("notes", "installed").is_none());

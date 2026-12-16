@@ -1,5 +1,20 @@
 # Moonship release notes
 
+## 0.15.10 · 2026-12-16
+
+### Type as you do everywhere
+
+- Use the keys you know from other apps in files, messages and every field. On Mac, hold ⌥ with an arrow or Delete to go by words and ⌘ to reach an end. On Linux, hold Ctrl to go by words. Add Shift to select.
+- Click or drag in a terminal’s name, a setting, the find bar or Quick open. Then copy, cut or type over what you selected. In 0.15.8, you could only type at the end.
+- Undo in a file or message takes back a word at a time and stops where you moved the cursor or saved. In 0.15.8, it took back one letter.
+- In a long message, Home and End go to the ends of the row you see. Press again for the ends of the paragraph. Click three times to select the paragraph.
+- In Quick open and the command search, Home and End go to the ends of your text. For the first and last result, press ⌘↑ and ⌘↓ on Mac or Ctrl+Home and Ctrl+End on Linux.
+- Long text in a field stays still while you move the cursor through it.
+
+### On Linux
+
+- While you type, Ctrl+Shift with an arrow, Home or End selects text. In 0.15.8, Ctrl+Shift with an arrow went to another pane.
+
 ## 0.15.9 · 2026-12-16
 
 ### Keep your place
