@@ -1,0 +1,355 @@
+{
+  "about": [
+    "The Markdown of a chat, as every Moonship client reads it: the desktop's, the iPhone's and Android's tests all run these cases.",
+    "Each case: `md`, read while it still streams when `open` is true, gives `blocks`. Members that are false or empty-by-absence are left out: compare after decoding.",
+    "Blocks, by `kind`: paragraph {spans}; heading {level 1-6, spans}; code {lang: the first word after the fence or \"\", text: its lines joined by \\n}; quote {blocks}; list {ordered, start (ordered only), items: [{check?: true|false, blocks}]}; rule; table {align: [none|left|center|right], head: [cell], rows: [[cell]]}, a cell being spans.",
+    "Spans: {text, bold?, italic?, strike?, code?, link?}. Neighbours with the same style and link are one span; no span is empty. A link of \"\" is one still being written.",
+    "Lines end at \\n; a \\r before it goes. A tab in a line's leading space counts to the next multiple of four columns. Marks of blocks may have up to 3 spaces before them.",
+    "Paragraph: lines up to a blank line or a block that interrupts it (a fence, heading, rule, quote, a list item with text, if numbered only when its number is 1, a table's head). Each line is trimmed and they are joined by \\n: a line break stays one. No setext headings (--- is always a rule, === is text), no indented code, no lazy quote lines.",
+    "Heading: 1 to 6 # then a space or the end; a closing run of # after a space goes.",
+    "Rule: 3 or more of one of - * _, nothing else but spaces; it wins over a list item.",
+    "Fence: 3 or more ` or ~ (no ` after a ` fence); it closes at a line of the same mark, at least as many, nothing after them; unclosed it runs to the end. Its lines lose up to the fence's own indent.",
+    "Quote: lines that start with >, one space after it going; what is inside is read again as blocks. A line without > ends it.",
+    "List item: - * + or 1 to 9 digits and . or ), then a space or the end. Its content starts after the mark and 1 to 4 spaces (more: 1). Lines indented to that column are its own, dedented; a list mark indented further than its own mark nests; a plain line right after a line of text goes on with it; anything else ends it. A mark as far in or less ends the item; the list goes on, past blank lines too, while the next mark is of the same kind (numbered or not; - * + alike). [ ], [x] or [X] then a space or the end make a box. Items hold blocks.",
+    "Table: a line with a pipe, then a line of as many cells of :?-+:? (outer pipes may be left out; \\| is a pipe; cells are trimmed). Rows are the lines after it that have a pipe, padded or cut to the head; a blank line or a line without a pipe ends it.",
+    "Spans: \\ before ASCII punctuation is that character; \\ before a line break goes. Code: a run of n ` up to the next run of exactly n; its line breaks become spaces, one space at each end goes when both are there and it is not all spaces, nothing inside is read; unclosed, the run is text.",
+    "Emphasis: a run of 1, 2 or 3 * or _ (italic, bold, both), or exactly 2 ~ (struck; one ~ is text). It opens when the next character is no space (for _, also when the one before is no letter or digit), and closes at the first later run of as many that follows no space (for _, and is followed by no letter or digit), else at the first longer such run, whose last marks it takes. Code spans are skipped while looking; the inside is read again. Else the marks are text.",
+    "Links: [label](target) or (<target>); a title in quotes after it goes; the label is read again, with no links inside. ![alt](src) is a link to src with its alt text, or src when it has none. <scheme:...> without spaces is a link. A bare http:// or https:// address not inside a word is a link up to a space or <, without a last . , : ; ! ? ' \" * _ ~ and without a ) it did not open. Raw HTML, entities and references stay as written.",
+    "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet."
+  ],
+  "cases": [
+    {"name": "a paragraph", "md": "Idle frames cost nothing now.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Idle frames cost nothing now."}]}
+    ]},
+    {"name": "two paragraphs", "md": "One.\n\nTwo.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "One."}]},
+      {"kind": "paragraph", "spans": [{"text": "Two."}]}
+    ]},
+    {"name": "the lines of a paragraph keep their breaks", "md": "First line\nsecond line", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "First line\nsecond line"}]}
+    ]},
+    {"name": "a backslash or two spaces at a line's end change nothing more", "md": "one\\\ntwo  \nthree", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "one\ntwo\nthree"}]}
+    ]},
+    {"name": "space around a line goes", "md": "   indented\n\tand tabbed  ", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "indented\nand tabbed"}]}
+    ]},
+    {"name": "empty text", "md": "", "blocks": []},
+    {"name": "only blank lines", "md": "   \n\n\t\n", "blocks": []},
+    {"name": "carriage returns", "md": "one\r\ntwo\r\n\r\nthree", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "one\ntwo"}]},
+      {"kind": "paragraph", "spans": [{"text": "three"}]}
+    ]},
+    {"name": "bold, italic, both, struck", "md": "**bold** *italic* __bold__ _italic_ ***both*** ~~gone~~", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "bold", "bold": true}, {"text": " "}, {"text": "italic", "italic": true}, {"text": " "}, {"text": "bold", "bold": true}, {"text": " "}, {"text": "italic", "italic": true}, {"text": " "}, {"text": "both", "bold": true, "italic": true}, {"text": " "}, {"text": "gone", "strike": true}]}
+    ]},
+    {"name": "emphasis inside emphasis", "md": "**bold *and italic* text** and *italic **and bold** text*", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "bold ", "bold": true}, {"text": "and italic", "bold": true, "italic": true}, {"text": " text", "bold": true}, {"text": " and "}, {"text": "italic ", "italic": true}, {"text": "and bold", "bold": true, "italic": true}, {"text": " text", "italic": true}]}
+    ]},
+    {"name": "a run that ends two at once", "md": "**bold *mixed*** and *italic **bold***", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "bold ", "bold": true}, {"text": "mixed", "bold": true, "italic": true}, {"text": " and "}, {"text": "italic ", "italic": true}, {"text": "bold", "bold": true, "italic": true}]}
+    ]},
+    {"name": "emphasis over lines", "md": "**one\ntwo**", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "one\ntwo", "bold": true}]}
+    ]},
+    {"name": "underscores inside words stay", "md": "snake_case_name, file_name_ and __init__", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "snake_case_name, file_name_ and "}, {"text": "init", "bold": true}]}
+    ]},
+    {"name": "a mark between spaces stays", "md": "2 * 3 * 4 = 24 and a _ b", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "2 * 3 * 4 = 24 and a _ b"}]}
+    ]},
+    {"name": "a mark before a space opens nothing", "md": "** not bold** and * not italic*", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "** not bold** and * not italic*"}]}
+    ]},
+    {"name": "one tilde is not struck", "md": "takes ~5 ms, not ~8 ms; ~~this~~ is", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "takes ~5 ms, not ~8 ms; "}, {"text": "this", "strike": true}, {"text": " is"}]}
+    ]},
+    {"name": "marks that never close stay", "md": "**not closed and *also not", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "**not closed and *also not"}]}
+    ]},
+    {"name": "four marks stay", "md": "****four**** and ~~~three~~~", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "****four**** and ~~~three~~~"}]}
+    ]},
+    {"name": "code", "md": "Run `cargo test` now.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Run "}, {"text": "cargo test", "code": true}, {"text": " now."}]}
+    ]},
+    {"name": "code with backticks inside", "md": "``a ` b`` and ` `` ` and `` `x` ``", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a ` b", "code": true}, {"text": " and "}, {"text": "``", "code": true}, {"text": " and "}, {"text": "`x`", "code": true}]}
+    ]},
+    {"name": "marks inside code stay", "md": "`**not bold**` and `a_b` and `[x](y)`", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "**not bold**", "code": true}, {"text": " and "}, {"text": "a_b", "code": true}, {"text": " and "}, {"text": "[x](y)", "code": true}]}
+    ]},
+    {"name": "code over lines is one line", "md": "`a\nb`", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a b", "code": true}]}
+    ]},
+    {"name": "code ends at a run of as many; unclosed it stays", "md": "a `b and ``c` and `d", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a "}, {"text": "b and ``c", "code": true}, {"text": " and `d"}]}
+    ]},
+    {"name": "escapes", "md": "\\*not italic\\* and \\`not code\\` and \\[not a link\\] and a \\ alone and C:\\Users", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "*not italic* and `not code` and [not a link] and a \\ alone and C:\\Users"}]}
+    ]},
+    {"name": "links", "md": "See [the docs](https://example.com/docs) and [**bold** link](https://x.com \"title\").", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}, {"text": "the docs", "link": "https://example.com/docs"}, {"text": " and "}, {"text": "bold", "bold": true, "link": "https://x.com"}, {"text": " link", "link": "https://x.com"}, {"text": "."}]}
+    ]},
+    {"name": "a link with parentheses and angle brackets", "md": "[a](https://x.com/a_(b)) and [b](<https://x.com/c d>)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a", "link": "https://x.com/a_(b)"}, {"text": " and "}, {"text": "b", "link": "https://x.com/c d"}]}
+    ]},
+    {"name": "a link's label in code", "md": "[`draw`](src/render.rs) opens a file.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "draw", "code": true, "link": "src/render.rs"}, {"text": " opens a file."}]}
+    ]},
+    {"name": "brackets that are no link", "md": "[a] and [b] (c) and array[0] and [x](no closing", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "[a] and [b] (c) and array[0] and [x](no closing"}]}
+    ]},
+    {"name": "addresses in angle brackets", "md": "<https://example.com> and <mailto:a@b.c> but not <a@b.c> or <x>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "https://example.com", "link": "https://example.com"}, {"text": " and "}, {"text": "mailto:a@b.c", "link": "mailto:a@b.c"}, {"text": " but not <a@b.c> or <x>"}]}
+    ]},
+    {"name": "bare addresses", "md": "Open https://example.com/a_(b) and (https://x.com/y). Or http://a.b/c?d=1, or https://.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Open "}, {"text": "https://example.com/a_(b)", "link": "https://example.com/a_(b)"}, {"text": " and ("}, {"text": "https://x.com/y", "link": "https://x.com/y"}, {"text": "). Or "}, {"text": "http://a.b/c?d=1", "link": "http://a.b/c?d=1"}, {"text": ", or https://."}]}
+    ]},
+    {"name": "an address in bold", "md": "**https://example.com**", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "https://example.com", "bold": true, "link": "https://example.com"}]}
+    ]},
+    {"name": "an address inside a word is text", "md": "xhttps://example.com", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "xhttps://example.com"}]}
+    ]},
+    {"name": "an image is a link to its source", "md": "![diagram](img/d.png) and ![](img/e.png)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "diagram", "link": "img/d.png"}, {"text": " and "}, {"text": "img/e.png", "link": "img/e.png"}]}
+    ]},
+    {"name": "raw HTML is text", "md": "<b>bold</b> <br> &amp; stays", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<b>bold</b> <br> &amp; stays"}]}
+    ]},
+    {"name": "an HTML block is text", "md": "<details>\n<summary>More</summary>\n</details>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<details>\n<summary>More</summary>\n</details>"}]}
+    ]},
+    {"name": "references stay as written", "md": "[text][1]\n\n[1]: https://x.com", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "[text][1]"}]},
+      {"kind": "paragraph", "spans": [{"text": "[1]: "}, {"text": "https://x.com", "link": "https://x.com"}]}
+    ]},
+    {"name": "headings", "md": "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n####### Seven", "blocks": [
+      {"kind": "heading", "level": 1, "spans": [{"text": "One"}]},
+      {"kind": "heading", "level": 2, "spans": [{"text": "Two"}]},
+      {"kind": "heading", "level": 3, "spans": [{"text": "Three"}]},
+      {"kind": "heading", "level": 4, "spans": [{"text": "Four"}]},
+      {"kind": "heading", "level": 5, "spans": [{"text": "Five"}]},
+      {"kind": "heading", "level": 6, "spans": [{"text": "Six"}]},
+      {"kind": "paragraph", "spans": [{"text": "####### Seven"}]}
+    ]},
+    {"name": "a heading needs a space, loses closing marks, may be empty", "md": "#tag\n## Title ##\n### C# ###\n#\nafter", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "#tag"}]},
+      {"kind": "heading", "level": 2, "spans": [{"text": "Title"}]},
+      {"kind": "heading", "level": 3, "spans": [{"text": "C#"}]},
+      {"kind": "heading", "level": 1, "spans": []},
+      {"kind": "paragraph", "spans": [{"text": "after"}]}
+    ]},
+    {"name": "a heading with spans", "md": "## The `draw` loop is **fast**", "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "The "}, {"text": "draw", "code": true}, {"text": " loop is "}, {"text": "fast", "bold": true}]}
+    ]},
+    {"name": "a heading ends a paragraph", "md": "text\n# Heading\nmore", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "text"}]},
+      {"kind": "heading", "level": 1, "spans": [{"text": "Heading"}]},
+      {"kind": "paragraph", "spans": [{"text": "more"}]}
+    ]},
+    {"name": "rules", "md": "a\n\n---\n\n***\n\n_ _ _\n\nb", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a"}]},
+      {"kind": "rule"},
+      {"kind": "rule"},
+      {"kind": "rule"},
+      {"kind": "paragraph", "spans": [{"text": "b"}]}
+    ]},
+    {"name": "dashes under a line are a rule, not a heading", "md": "Title\n---\nText\n===", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Title"}]},
+      {"kind": "rule"},
+      {"kind": "paragraph", "spans": [{"text": "Text\n==="}]}
+    ]},
+    {"name": "fenced code with its language", "md": "```rust\nlet mut dirty = false;\nfor pane in &mut self.panes {\n    dirty |= pane.take_dirty();\n}\n```", "blocks": [
+      {"kind": "code", "lang": "rust", "text": "let mut dirty = false;\nfor pane in &mut self.panes {\n    dirty |= pane.take_dirty();\n}"}
+    ]},
+    {"name": "tildes, no language, a longer fence", "md": "~~~\nplain\n~~~\n\n````md\n```\ninner\n```\n````", "blocks": [
+      {"kind": "code", "lang": "", "text": "plain"},
+      {"kind": "code", "lang": "md", "text": "```\ninner\n```"}
+    ]},
+    {"name": "code keeps tabs, blank lines and marks", "md": "```go\nfunc main() {\n\tx := 1\n\n\t// **not bold** <b>\n}\n```", "blocks": [
+      {"kind": "code", "lang": "go", "text": "func main() {\n\tx := 1\n\n\t// **not bold** <b>\n}"}
+    ]},
+    {"name": "a fence that never closes runs to the end", "md": "```sh\ncargo test\n\nmore", "blocks": [
+      {"kind": "code", "lang": "sh", "text": "cargo test\n\nmore"}
+    ]},
+    {"name": "only the first word after a fence is its language", "md": "```rust title=\"a.rs\"\nfn a() {}\n```", "blocks": [
+      {"kind": "code", "lang": "rust", "text": "fn a() {}"}
+    ]},
+    {"name": "an indented fence", "md": "  ```\n  two spaces\n    four\n one\n  ```", "blocks": [
+      {"kind": "code", "lang": "", "text": "two spaces\n  four\none"}
+    ]},
+    {"name": "a fence ends a paragraph", "md": "Run:\n```\ncargo test\n```\nDone.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Run:"}]},
+      {"kind": "code", "lang": "", "text": "cargo test"},
+      {"kind": "paragraph", "spans": [{"text": "Done."}]}
+    ]},
+    {"name": "an empty fence", "md": "```\n```", "blocks": [
+      {"kind": "code", "lang": "", "text": ""}
+    ]},
+    {"name": "a quote", "md": "> Measured with three panes.\n> On this Mac.", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "Measured with three panes.\nOn this Mac."}]}]}
+    ]},
+    {"name": "a quote holds blocks", "md": "> # Title\n>\n> - one\n> - two\n\nafter", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "heading", "level": 1, "spans": [{"text": "Title"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "after"}]}
+    ]},
+    {"name": "a quote in a quote", "md": "> a\n>> b", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}, {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "a line without its mark ends a quote", "md": "> quoted\nnot quoted", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "quoted"}]}]},
+      {"kind": "paragraph", "spans": [{"text": "not quoted"}]}
+    ]},
+    {"name": "a list", "md": "- one\n- two\n- three", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "three"}]}]}]}
+    ]},
+    {"name": "an item that starts in bold", "md": "- **Note:** the `x` flag\n- *Then* more", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Note:", "bold": true}, {"text": " the "}, {"text": "x", "code": true}, {"text": " flag"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "Then", "italic": true}, {"text": " more"}]}]}]}
+    ]},
+    {"name": "-, * and + make one list", "md": "- a\n* b\n+ c", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "c"}]}]}]}
+    ]},
+    {"name": "a numbered list keeps its first number", "md": "3. three\n4. four\n9. nine", "blocks": [
+      {"kind": "list", "ordered": true, "start": 3, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "three"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "four"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "nine"}]}]}]}
+    ]},
+    {"name": "numbers with a parenthesis", "md": "1) a\n2) b", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "lists in lists by their indent", "md": "- top\n  - inner\n    - deeper\n- next", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "top"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "inner"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "deeper"}]}]}]}]}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "next"}]}]}]}
+    ]},
+    {"name": "bullets under numbers, two spaces in", "md": "1. Step\n  - detail\n  - more\n2. Step two", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Step"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "detail"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "more"}]}]}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "Step two"}]}]}]}
+    ]},
+    {"name": "boxes", "md": "- [ ] open\n- [x] done\n- [X] also done\n- [] no box\n- [ ]", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"check": false, "blocks": [{"kind": "paragraph", "spans": [{"text": "open"}]}]}, {"check": true, "blocks": [{"kind": "paragraph", "spans": [{"text": "done"}]}]}, {"check": true, "blocks": [{"kind": "paragraph", "spans": [{"text": "also done"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "[] no box"}]}]}, {"check": false, "blocks": []}]}
+    ]},
+    {"name": "an item goes on over lines", "md": "1. Run the tests\nand read the output\n   all of it\n2. Fix", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Run the tests\nand read the output\nall of it"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "Fix"}]}]}]}
+    ]},
+    {"name": "an item with paragraphs and code", "md": "1. Build it:\n\n   ```sh\n   cargo build\n   ```\n\n   Then run it.\n2. Done", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Build it:"}]}, {"kind": "code", "lang": "sh", "text": "cargo build"}, {"kind": "paragraph", "spans": [{"text": "Then run it."}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "Done"}]}]}]}
+    ]},
+    {"name": "a blank line between items keeps one list", "md": "- a\n\n- b", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "a blank line and text end a list", "md": "- a\n\nafter", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "after"}]}
+    ]},
+    {"name": "bullets then numbers are two lists", "md": "- a\n1. b", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}]},
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "a number in a paragraph is not a list", "md": "It was measured in\n2024. The result held.\nSteps:\n1. one\n2. two", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It was measured in\n2024. The result held.\nSteps:"}]},
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}]}
+    ]},
+    {"name": "an empty item", "md": "-\n- b", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": []}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "a rule is no list", "md": "* a\n* * *\n- - -", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}]},
+      {"kind": "rule"},
+      {"kind": "rule"}
+    ]},
+    {"name": "a fence at the margin ends a list", "md": "1. Build:\n```sh\ncargo build\n```\n2. Run", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Build:"}]}]}]},
+      {"kind": "code", "lang": "sh", "text": "cargo build"},
+      {"kind": "list", "ordered": true, "start": 2, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Run"}]}]}]}
+    ]},
+    {"name": "a heading after an item", "md": "- a\n## B\ntext", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}]},
+      {"kind": "heading", "level": 2, "spans": [{"text": "B"}]},
+      {"kind": "paragraph", "spans": [{"text": "text"}]}
+    ]},
+    {"name": "a table", "md": "| Build | Frames a second | CPU |\n|---|---:|:-:|\n| Before | 120 | 3.1 % |\n| Now | 0 | 0.0 % |", "blocks": [
+      {"kind": "table", "align": ["none", "right", "center"], "head": [[{"text": "Build"}], [{"text": "Frames a second"}], [{"text": "CPU"}]], "rows": [[[{"text": "Before"}], [{"text": "120"}], [{"text": "3.1 %"}]], [[{"text": "Now"}], [{"text": "0"}], [{"text": "0.0 %"}]]]}
+    ]},
+    {"name": "a table without its outer pipes, rows short and long", "md": "a | b\n:-- | ---\n1 |\n1 | 2 | 3\nafter", "blocks": [
+      {"kind": "table", "align": ["left", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], []], [[{"text": "1"}], [{"text": "2"}]]]},
+      {"kind": "paragraph", "spans": [{"text": "after"}]}
+    ]},
+    {"name": "pipes inside cells", "md": "| a | b |\n|---|---|\n| `x \\| y` | **z** [l](u) |", "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "x | y", "code": true}], [{"text": "z", "bold": true}, {"text": " "}, {"text": "l", "link": "u"}]]]}
+    ]},
+    {"name": "a table ends a paragraph", "md": "Results:\n| a | b |\n|---|---|\n| 1 | 2 |", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Results:"}]},
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2"}]]]}
+    ]},
+    {"name": "dashes of another count make no table", "md": "| a | b |\n|---|", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "| a | b |\n|---|"}]}
+    ]},
+    {"name": "a blank line ends a table", "md": "| a |\n|---|\n| 1 |\n\n| 2 |", "blocks": [
+      {"kind": "table", "align": ["none"], "head": [[{"text": "a"}]], "rows": [[[{"text": "1"}]]]},
+      {"kind": "paragraph", "spans": [{"text": "| 2 |"}]}
+    ]},
+    {"name": "Turkish and wide letters", "md": "**Değişiklikleri** _kaydedemiyoruz_: ğüşiöç İı 你好 🚀", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Değişiklikleri", "bold": true}, {"text": " "}, {"text": "kaydedemiyoruz", "italic": true}, {"text": ": ğüşiöç İı 你好 🚀"}]}
+    ]},
+    {"name": "streaming: an unclosed bold is bold", "md": "The result is **fast", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "The result is "}, {"text": "fast", "bold": true}]}
+    ]},
+    {"name": "finished: the same text stays as written", "md": "The result is **fast", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "The result is **fast"}]}
+    ]},
+    {"name": "streaming: a mark at the very end is not drawn", "md": "The result is **", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "The result is "}]}
+    ]},
+    {"name": "streaming: emphasis in emphasis", "md": "**bold *and ital", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "bold ", "bold": true}, {"text": "and ital", "bold": true, "italic": true}]}
+    ]},
+    {"name": "streaming: unclosed code is code", "md": "Run `cargo te", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Run "}, {"text": "cargo te", "code": true}]}
+    ]},
+    {"name": "streaming: a link being written", "md": "See [the do", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}, {"text": "the do", "link": ""}]}
+    ]},
+    {"name": "streaming: a link's target being written", "md": "See [the docs](https://exa", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}, {"text": "the docs", "link": ""}]}
+    ]},
+    {"name": "streaming: a bracket inside a word is no link", "md": "array[0", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "array[0"}]}
+    ]},
+    {"name": "streaming: an address being written", "md": "see https://exa", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "see "}, {"text": "https://exa", "link": "https://exa"}]}
+    ]},
+    {"name": "streaming: only the end is open", "md": "**a\n\nb **c", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "**a"}]},
+      {"kind": "paragraph", "spans": [{"text": "b "}, {"text": "c", "bold": true}]}
+    ]},
+    {"name": "streaming: a fence being typed is not drawn", "md": "Done.\n``", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Done."}]}
+    ]},
+    {"name": "streaming: an unclosed fence is code", "md": "```rust\nlet a", "open": true, "blocks": [
+      {"kind": "code", "lang": "rust", "text": "let a"}
+    ]},
+    {"name": "streaming: a closing fence being typed is not drawn", "md": "```\na\n``", "open": true, "blocks": [
+      {"kind": "code", "lang": "", "text": "a"}
+    ]},
+    {"name": "streaming: a mark of a list or rule being typed is not drawn", "md": "- one\n-", "open": true, "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}]}
+    ]},
+    {"name": "streaming: an item at the end", "md": "- one\n- **two", "open": true, "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two", "bold": true}]}]}]}
+    ]},
+    {"name": "streaming: a heading", "md": "## Wor", "open": true, "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "Wor"}]}
+    ]},
+    {"name": "streaming: a table's head before its dashes", "md": "| Build | CPU |", "open": true, "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "Build"}], [{"text": "CPU"}]], "rows": []}
+    ]},
+    {"name": "streaming: a table's dashes being typed", "md": "Results:\n| Build | CPU |\n|---|-", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Results:"}]},
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "Build"}], [{"text": "CPU"}]], "rows": []}
+    ]},
+    {"name": "streaming: a row being written", "md": "| a | b |\n|---|---|\n| 1 | **2", "open": true, "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2", "bold": true}]]]}
+    ]},
+    {"name": "finished: a head without dashes is a paragraph", "md": "| Build | CPU |", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "| Build | CPU |"}]}
+    ]}
+  ]
+}
