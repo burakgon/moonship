@@ -1463,7 +1463,7 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     until(|| file().contains("command = /bin/sh -l"));
     assert!(!app.scene().contains("field command "));
     // What the settings do not take stays in its field, said under it,
-    // however often Return is pressed; a second Escape lets it go.
+    // however often Return is pressed; Escape leaves it as it was.
     app.click("setting command");
     app.ask("commit /nowhere/at/all");
     for _ in 0..2 {

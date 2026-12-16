@@ -121,7 +121,9 @@ pub struct Files {
     outside: Option<Editor>,
     on_disk: bool,
     dialog: Dialog,
-    question: Option<Question>,
+    /// The question about what was written, and whether it offered to
+    /// save it: its answer means what it said, whatever changed since.
+    question: Option<(Question, bool)>,
     hover: Option<Action>,
     pressed: Option<Action>,
     /// The window's size, for a question over all of it.
@@ -502,7 +504,6 @@ impl Files {
             view.waker().wake_after(super::icons::STEP);
             view.request_frame();
         }
-        self.wake_for_notice(view);
         if let Some(work) = &self.pending {
             let job = work.job;
             let reply = match work.rx.try_recv() {
@@ -544,12 +545,18 @@ impl Files {
                 }
             }
         }
+        // What was just done is said for a while, then no more.
+        if self.notice.is_some_and(|(_, when)| when.elapsed() >= NOTICE) {
+            self.notice = None;
+            view.request_frame();
+        }
+        self.wake_for_notice(view);
         Outcome::Stay
     }
     fn leave(&mut self, goal: Goal) -> Outcome {
         if self.dirty() {
             self.dialog = Dialog::Confirm(goal);
-            self.question = Some(self.asking());
+            self.question = Some((self.asking(), self.can_save()));
             Outcome::Stay
         } else {
             self.proceed(goal)

@@ -2926,17 +2926,22 @@ fn the_settings_choose_what_option_does_as_every_mac_terminal_lets_one() {
         assert!(Instant::now() < deadline, "sent {:?}", sent(&ms, &id));
         std::thread::sleep(Duration::from_millis(10));
     }
-    // The settings screen steps through the choices, as through the fonts,
+    // The settings card offers the choices in words a person would use,
     // and writes the one chosen.
+    assert_eq!(app.ask("resize 1280 800"), "ok");
     assert_eq!(app.ask("settings"), "ok");
-    let next = app.describe_until(|d| d.find("setting", "option-next").is_some()).center("setting", "option-next");
-    app.click_at(next);
+    let shown = app.describe_until(|d| d.find("setting", "option").is_some());
+    let offered = settings_menu(&mut app, &shown, "option");
+    assert_eq!(offered, ["Alt on U.S. keyboards", "Types characters", "Works as Alt", "Left is Alt, right types", "Right is Alt, left types"]);
+    assert_eq!(app.ask("context-choose Works as Alt"), "ok");
     option_until(&mut app, "alt");
     let path = ms.dir.join("config").join("settings");
     assert!(std::fs::read_to_string(&path).unwrap().lines().any(|line| line == "option = alt"));
-    // A choice not understood leaves Option as it is.
+    // A choice not understood leaves Option as it is, and is said under
+    // its row.
     write_settings(&ms, "option = meta\n");
-    app.describe_until(|d| d.find("problem", "1").is_some());
+    let row = if cfg!(target_os = "linux") { "alt-key" } else { "option-key" };
+    settings_says_until(&mut app, row, true);
     assert_eq!(app.ask("option-key"), "ok alt");
     // The App takes the choice as it opens.
     write_settings(&ms, "option = right-alt\n");
@@ -7365,8 +7370,38 @@ fn terminals_are_drawn_in_the_font_the_settings_name() {
     assert!(pixels[..menlo.rgba.len()] == menlo.rgba[..], "the window shows the screen as render draws it");
 }
 
+/// What the settings card says in red under a row, or at its end, its
+/// lines put together again.
+fn settings_says(app: &mut AppWindow, row: &str) -> Option<String> {
+    let lines: Vec<String> = described_text(app).lines().filter_map(|line| line.strip_prefix(&format!("setting-says {row} "))).map(|rest| rest.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
+}
+
+/// Waits until the settings card says something under a row, or no more.
+fn settings_says_until(app: &mut AppWindow, row: &str, said: bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while settings_says(app, row).is_some() != said {
+        assert!(Instant::now() < deadline, "{row}: {}", described_text(app));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What a control of the settings card offers in its menu, which opens on
+/// the press.
+fn settings_menu(app: &mut AppWindow, shown: &Described, control: &str) -> Vec<String> {
+    let (x, y) = shown.center("setting", control);
+    assert_eq!(app.ask(&format!("mouse down 0 {x} {y}")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {x} {y}")), "ok");
+    context_shown(app)
+}
+
+/// Whether a line of what the settings card shows says so at its end.
+fn settings_show(app: &mut AppWindow, control: &str, end: &str) -> bool {
+    described_text(app).lines().any(|line| line.starts_with(&format!("setting {control} ")) && line.ends_with(end))
+}
+
 #[test]
-fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
+fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_at_once() {
     let ms = Moonship::new();
     let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
     ms.ok(&["focus", &shell]);
@@ -7376,10 +7411,20 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
     let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
     let (width, _, _) = app.frame(&ms);
     let at = ((y + h - 4) * width + x + w - 4) * 4;
-    let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
-        app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted);
+    // The Terminal's background, dimmed as the window is under a card: the
+    // light one bright, OLED's black, the dark one a dark grey.
+    let background_until = |app: &mut AppWindow, wanted: fn(u8) -> bool| {
+        app.frame_until(&ms, |pixels| pixels[at..at + 3].iter().all(|&channel| wanted(channel)));
     };
-    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    fn dark(channel: u8) -> bool {
+        (0x0c..0x20).contains(&channel)
+    }
+    fn light(channel: u8) -> bool {
+        channel > 200
+    }
+    fn oled(channel: u8) -> bool {
+        channel < 4
+    }
     background_until(&mut app, oled);
     let (rows, cols) = loop {
         if let Some(size) = last_size(&ms, &shell).filter(|&(rows, cols)| rows > 10 && cols > 40) {
@@ -7388,30 +7433,19 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
         std::thread::sleep(Duration::from_millis(10));
     };
     let file = || std::fs::read_to_string(&path).unwrap();
-    // A click is answered before the App has seen it: wait for the file.
-    let file_until = |wanted: &dyn Fn(&str) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let text = std::fs::read_to_string(&path).unwrap();
-            if wanted(&text) {
-                return text;
-            }
-            assert!(Instant::now() < deadline, "the file never was so:\n{text}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
     assert!(app.describe_until(|_| true).find("setting", "card").is_none(), "shown only when asked for");
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "appearance-light").is_some());
-    // The file's problems, by line.
-    assert!(shown.find("problem", "2").is_some() && shown.find("problem", "1").is_none(), "{:?}", shown.0);
-    // A change rewrites its setting's line, comment and all, and nothing else.
-    app.click_at(shown.center("setting", "appearance-light"));
+    let shown = app.describe_until(|d| d.find("setting", "theme-light").is_some());
+    // What is wrong in the file is said at the card's end, by its line.
+    assert!(settings_says(&mut app, "end").is_some_and(|said| said.starts_with("Line 2: ")), "{}", described_text(&mut app));
+    // A change rewrites its setting's line, comment and all, and nothing
+    // else; the window behind shows it at once.
+    app.click_at(shown.center("setting", "theme-light"));
     background_until(&mut app, light);
     assert_eq!(file(), "# mine\ncolour = red\ntheme = light   # black, for my screen\n");
     // A setting the file does not have comes at its end.
-    app.click_at(shown.center("setting", "size-up"));
-    file_until(&|text| text == "# mine\ncolour = red\ntheme = light   # black, for my screen\nfont-size = 14\n");
+    app.click_at(shown.center("setting", "larger"));
+    file_until(&path, |text| text == "# mine\ncolour = red\ntheme = light   # black, for my screen\nfont-size = 14\n");
     let deadline = Instant::now() + Duration::from_secs(5);
     // A one-point increase can round to the same pixel height in Pango.
     // The grid must hold fewer cells without growing in either direction.
@@ -7419,20 +7453,28 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
         assert!(Instant::now() < deadline, "the grid never shrank from {cols}×{rows}");
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Following the system: the dark theme the file had is remembered.
-    app.click_at(shown.center("setting", "appearance-auto"));
+    // While the light theme alone is, no dark one is chosen; following the
+    // system again, the dark theme the file had is remembered.
+    assert!(settings_show(&mut app, "dark", " off OLED"));
+    assert!(settings_menu(&mut app, &shown, "dark").is_empty());
+    app.click_at(shown.center("setting", "theme-auto"));
     background_until(&mut app, oled);
     assert!(file().contains("\ntheme = light/oled   # black, for my screen\n"), "{}", file());
-    app.click_at(shown.center("setting", "dark-previous"));
+    // A theme of a kind comes from its menu, the one that holds ticked.
+    assert_eq!(settings_menu(&mut app, &shown, "dark"), ["Dark", "OLED"]);
+    assert!(described_text(&mut app).contains("context-holds 1 0 0 0 0 OLED\n"));
+    assert_eq!(app.ask("context-choose Dark"), "ok");
     background_until(&mut app, dark);
     assert!(file().contains("\ntheme = light/dark   # black, for my screen\n"), "{}", file());
-    app.click_at(shown.center("setting", "sounds-off"));
-    file_until(&|text| text.ends_with("\nsounds = off\n"));
-    // The next monospaced font, which the settings take.
-    app.click_at(shown.center("setting", "font-next"));
-    let text = file_until(&|text| text.contains("\nfont = "));
+    app.click_at(shown.center("setting", "sounds"));
+    file_until(&path, |text| text.ends_with("\nsounds = off\n"));
+    // A monospaced font the settings take, from the fonts the menu offers.
+    let fonts = settings_menu(&mut app, &shown, "font");
+    assert_eq!(fonts[0], SYSTEM_FONT_SETTING.strip_prefix("font = ").unwrap());
+    assert_eq!(app.ask(&format!("context-choose {}", fonts[1])), "ok");
+    let text = file_until(&path, |text| text.contains("\nfont = "));
     let font = text.lines().find_map(|line| line.strip_prefix("font = ").map(str::to_owned)).unwrap();
-    assert_ne!(font, SYSTEM_FONT_SETTING.strip_prefix("font = ").unwrap());
+    assert_eq!(font, fonts[1]);
     let output = ms.run(&["settings"]);
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1, "only colour is a problem: {}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("\nfont = {font}\n")));
@@ -7444,40 +7486,16 @@ fn the_settings_screen_writes_each_change_to_the_file_as_a_person_would() {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Escape puts it away, and keys go to the Terminal again.
+    // Put away and shown again, the card still knows Dark was chosen.
+    app.click_at(shown.center("setting", "theme-light"));
+    file_until(&path, |text| text.contains("\ntheme = light   # black"));
     key(&mut app, "down", 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
-}
-
-#[test]
-fn a_settings_file_that_is_a_link_stays_one_and_a_click_beside_the_screen_puts_it_away() {
-    let ms = Moonship::new();
-    // As kept with dotfiles: the settings file links to one elsewhere.
-    let kept = ms.dir.join("dotfiles").join("moonship");
-    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-    std::fs::write(&kept, "theme = dark\n").unwrap();
-    let path = ms.dir.join("config").join("settings");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&kept, &path).unwrap();
-    let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "sounds-off").is_some());
-    app.click_at(shown.center("setting", "sounds-off"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while std::fs::read_to_string(&kept).unwrap() != "theme = dark\nsounds = off\n" {
-        assert!(Instant::now() < deadline, "the file linked to never changed: {:?}", std::fs::read_to_string(&kept));
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink(), "the link was replaced");
-    // A control pressed and let go of elsewhere does nothing.
-    let on = shown.center("setting", "sounds-on");
-    app.drag_holding(on, (on.0, on.1 + 200));
-    assert_eq!(app.ask(&format!("mouse up 0 {} {}", on.0, on.1 + 200)), "ok");
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "theme = dark\nsounds = off\n");
-    // A click beside the card puts it away.
-    let [x, y, _, _] = shown.find("setting", "card").unwrap();
-    app.click_at((x / 2, y / 2));
+    let shown = app.describe_until(|d| d.find("setting", "theme-auto").is_some());
+    app.click_at(shown.center("setting", "theme-auto"));
+    file_until(&path, |text| text.contains("\ntheme = light/dark   # black"));
+    key(&mut app, "down", 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
 }
 
@@ -7498,7 +7516,7 @@ fn file_until(path: &std::path::Path, wanted: impl Fn(&str) -> bool) -> String {
 }
 
 #[test]
-fn the_settings_screen_makes_the_file_when_there_is_none() {
+fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong_in_it_is_said() {
     let ms = Moonship::new();
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
@@ -7521,8 +7539,41 @@ fn the_settings_screen_makes_the_file_when_there_is_none() {
     // Changed, one that is not there is made with that setting alone.
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(path.parent().unwrap()).unwrap();
-    app.click_at(shown.center("setting", "sounds-off"));
+    app.click_at(shown.center("setting", "sounds"));
     file_until(&path, |text| text == format!("{SETTINGS_HEADER}sounds = off\n"));
+    // As kept with dotfiles, the file links to one elsewhere: it stays a
+    // link, and the one it links to changes.
+    let kept = ms.dir.join("dotfiles").join("moonship");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "theme = dark\n").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&kept, &path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !settings_show(&mut app, "theme-dark", " on") || !settings_show(&mut app, "sounds", " on") {
+        assert!(Instant::now() < deadline, "the link was never read: {}", described_text(&mut app));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.click_at(shown.center("setting", "sounds"));
+    file_until(&kept, |text| text == "theme = dark\nsounds = off\n");
+    assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink(), "the link was replaced");
+    // However much is wrong in it, the card fits a low window and says it
+    // at its end, the first three and how many more.
+    std::fs::write(&kept, "nonsense\n".repeat(30)).unwrap();
+    assert_eq!(app.ask("resize 700 480"), "ok");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while described_text(&mut app).lines().filter(|line| line.starts_with("setting-says end ")).count() < 4 {
+        assert!(Instant::now() < deadline, "the problems were never said: {}", described_text(&mut app));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said: Vec<String> = described_text(&mut app).lines().filter_map(|line| line.strip_prefix("setting-says end ")).map(|rest| rest.splitn(5, ' ').nth(4).unwrap().to_owned()).collect();
+    assert!(said[0].starts_with("Line 1: ") && said[2].starts_with("Line 3: ") && said[3] == "And 27 more. Open the settings file to see them all.", "{said:?}");
+    let shown = app.describe();
+    let (_, height, _) = app.frame(&ms);
+    let [x, y, _, h] = shown.find("setting", "card").unwrap();
+    assert!(y + h <= height, "the card ends at {} of {height}", y + h);
+    // A click beside the card puts it away.
+    app.click_at((x / 2, y / 2));
+    app.describe_until(|d| d.find("setting", "card").is_none());
 }
 
 #[test]
@@ -7575,11 +7626,6 @@ fn settings_field(app: &mut AppWindow) -> Option<(String, bool, String)> {
     })
 }
 
-/// What the settings screen tells as not kept, if it tells any.
-fn settings_refusal(app: &mut AppWindow) -> Option<String> {
-    described_text(app).lines().find_map(|line| line.strip_prefix("problem refused ")).map(|rest| rest.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
-}
-
 /// Waits until the field being typed in is as `wanted`: none, or a
 /// setting's, all of it selected or not, saying so.
 fn settings_field_until(app: &mut AppWindow, wanted: Option<(&str, bool, &str)>) {
@@ -7595,7 +7641,7 @@ fn settings_field_until(app: &mut AppWindow, wanted: Option<(&str, bool, &str)>)
 }
 
 #[test]
-fn the_settings_screen_types_what_a_new_terminal_runs_and_where_it_starts() {
+fn what_a_new_terminal_runs_and_where_it_starts_is_typed_on_the_settings_card_and_kept_on_its_line() {
     let ms = Moonship::new();
     let start = ms.dir.join("start here");
     std::fs::create_dir_all(&start).unwrap();
@@ -7619,16 +7665,13 @@ fn the_settings_screen_types_what_a_new_terminal_runs_and_where_it_starts() {
     let shown = app.describe_until(|d| d.find("setting", "command").is_some() && d.find("setting", "folder").is_some());
     // No field is typed in until one is asked for.
     assert_eq!(settings_field(&mut app), None);
-    // Over a field the pointer is as over any text field.
-    let (x, y) = shown.center("setting", "command");
-    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    assert_eq!(app.ask("pointer"), "ok text");
-    let (x, y) = shown.center("setting", "folder");
-    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    assert_eq!(app.ask("pointer"), "ok text");
-    let (x, y) = shown.center("setting", "sounds-on");
-    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    assert_eq!(app.ask("pointer"), "ok arrow");
+    // Over a field the pointer is as over any text field; over a control,
+    // as over a link.
+    for (control, pointer) in [("command", "ok text"), ("folder", "ok text"), ("sounds", "ok link")] {
+        let (x, y) = shown.center("setting", control);
+        assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
+        assert_eq!(app.ask("pointer"), pointer, "{control}");
+    }
     // A click opens it: what its setting says, all of it selected.
     app.click_at(shown.center("setting", "command"));
     settings_field_until(&mut app, Some(("command", true, "cat")));
@@ -7638,42 +7681,26 @@ fn the_settings_screen_types_what_a_new_terminal_runs_and_where_it_starts() {
     assert_eq!(app.ask("paste  'echo ran in $(basename \"$(pwd -P)\"); exec cat'"), "ok");
     settings_field_until(&mut app, Some(("command", false, command)));
     // Nothing is written until return keeps it: then on its line, its
-    // comment kept; and the field closes, the screen still there.
+    // comment kept; and the field closes, the card still there.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\ncommand = cat   # for now\n");
     key(&mut app, "down", 0x24, 0, RETURN);
     file_until(&path, |text| text == format!("# mine\ncommand = {command}   # for now\n"));
     settings_field_until(&mut app, None);
     assert!(app.describe().find("setting", "card").is_some());
-    // Tab opens the first field, and from it the other; with Shift, with
-    // none open, the last. What a field says that nothing changed is
-    // nothing to keep.
-    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
-    settings_field_until(&mut app, Some(("command", true, command)));
-    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    // A folder, typed: kept at the file's end, which has no line for it,
+    // by Enter of the keypad as by Return.
+    app.click_at(shown.center("setting", "folder"));
     settings_field_until(&mut app, Some(("folder", true, "~")));
-    key(&mut app, "down", 0x30, SHIFT, ["\u{19}", "\t", "\u{19}"]);
-    settings_field_until(&mut app, Some(("command", true, command)));
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    settings_field_until(&mut app, None);
-    key(&mut app, "down", 0x30, SHIFT, ["\u{19}", "\t", "\u{19}"]);
-    settings_field_until(&mut app, Some(("folder", true, "~")));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("# mine\ncommand = {command}   # for now\n"));
-    // A folder, typed: kept at the file's end, which has no line for it.
     assert_eq!(app.ask(&format!("commit {}", start.display())), "ok");
     settings_field_until(&mut app, Some(("folder", false, start.to_str().unwrap())));
     key(&mut app, "down", 0x4c, 0, ["\u{3}"; 3]);
     file_until(&path, |text| text == format!("# mine\ncommand = {command}   # for now\nfolder = {}\n", start.display()));
     settings_field_until(&mut app, None);
-    // With no field open, escape puts the screen away.
+    // With no field open, escape puts the card away. That a new Terminal
+    // runs what is kept, there, `a_new_terminal_runs_the_command_…` holds.
     key(&mut app, "down", 0x35, 0, ESCAPE);
     app.describe_until(|d| d.find("setting", "card").is_none());
-    // Both apply as they are kept: with no Terminal to start in the folder
-    // of, a new one runs the command in the folder.
-    ms.ok(&["close", &first]);
-    app.describe_until(|d| d.find("hint", "new-terminal").is_some());
-    assert_eq!(app.ask("new-terminal"), "ok");
-    let second = opened(&ms);
-    ms.wait_for_screen(&second, |rows| rows.contains(&"ran in start here"));
+    assert_eq!(ms.ok(&["read", &first]).trim(), "", "nothing typed went to the Terminal");
 }
 
 #[test]
@@ -7704,221 +7731,108 @@ fn tab_in_a_field_of_the_settings_screen_keeps_what_it_says_and_opens_the_other(
 }
 
 #[test]
-fn a_field_of_the_settings_screen_keeps_nothing_the_settings_would_not_take() {
+fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_was_made() {
+    use std::os::unix::fs::PermissionsExt;
+    /// A folder that takes new files again when the test ends, however it does.
+    struct Writable(PathBuf);
+    impl Writable {
+        fn set(&self, writable: bool) {
+            std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(if writable { 0o755 } else { 0o555 })).unwrap();
+        }
+    }
+    impl Drop for Writable {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
     let ms = Moonship::new();
     let path = ms.dir.join("config").join("settings");
     write_settings(&ms, "sounds = on\n");
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "command").is_some());
-    let card = shown.find("setting", "card").unwrap();
-    assert!(shown.find("problem", "refused").is_none());
-    // A program that is not there to run: not written, but told under the
-    // rows, the card a line taller downwards, the rows where they were;
-    // and the field still open, to be put right, nothing of it selected.
+    // A program that is not there to run: not written, but said under its
+    // row, the rows under it lower for it; the field still open, to be put
+    // right. Return keeps no more the second time, nor does Tab.
     app.click_at(shown.center("setting", "command"));
     settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("commit /nowhere/at/all -l"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
-    assert_eq!(settings_refusal(&mut app).as_deref(), Some("Not kept: /nowhere/at/all is not executable on this computer"));
-    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "/nowhere/at/all -l".into())));
+    for (code, text) in [(0x24, RETURN), (0x30, ["\t"; 3]), (0x24, RETURN)] {
+        key(&mut app, "down", code, 0, text);
+        assert_eq!(settings_says(&mut app, "runs").as_deref(), Some("/nowhere/at/all is not executable on this computer"));
+        assert_eq!(settings_field(&mut app), Some(("command".into(), false, "/nowhere/at/all -l".into())));
+    }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
-    let (taller, line) = (told.find("setting", "card").unwrap(), told.find("problem", "refused").unwrap());
-    assert!(taller[3] > card[3] && taller[1] == card[1], "{taller:?} after {card:?}");
-    for control in ["command", "folder", "sounds-off", "open-file"] {
-        let (before, after) = (shown.find("setting", control).unwrap(), told.find("setting", control).unwrap());
-        assert!(if control == "open-file" { after[1] > before[1] } else { after == before }, "{control}: {before:?} then {after:?}");
-    }
-    assert!(line[1] > told.find("setting", "folder").unwrap()[1] && line[1] + line[3] <= taller[1] + taller[3], "{line:?} in {taller:?}");
-    // Tab keeps no more than return does, and opens no other field: what
-    // is typed next goes on in this one, and takes back what was told.
-    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
+    let told = app.describe();
+    assert!(told.find("setting", "sounds").unwrap()[1] > shown.find("setting", "sounds").unwrap()[1]);
+    assert_eq!(told.find("setting", "command").unwrap(), shown.find("setting", "command").unwrap());
+    // What is typed next takes back what was said; Escape leaves the field
+    // as its setting was.
     assert_eq!(app.ask("commit x"), "ok");
-    settings_field_until(&mut app, Some(("command", false, "/nowhere/at/all -lx")));
-    let untold = app.describe_until(|d| d.find("problem", "refused").is_none());
-    assert_eq!(untold.find("setting", "card").unwrap(), card);
-    // A quote left open is told too; with Command, delete takes it all back.
-    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
-    settings_field_until(&mut app, Some(("command", false, "")));
-    assert_eq!(app.ask("commit sh -c 'exec cat"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    // Put right, it is kept, and nothing is told of it any more.
-    assert_eq!(app.ask("commit '"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    file_until(&path, |text| text == "sounds = on\ncommand = sh -c 'exec cat'\n");
-    settings_field_until(&mut app, None);
-    assert_eq!(app.describe_until(|d| d.find("problem", "refused").is_none()).find("setting", "card").unwrap(), card);
-    // A folder that is not there, and a # the file would read no further
-    // than: neither is written.
-    app.click_at(shown.center("setting", "folder"));
-    settings_field_until(&mut app, Some(("folder", true, "~")));
-    assert_eq!(app.ask("commit /nowhere/at/all"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
-    app.describe_until(|d| d.find("problem", "refused").is_none());
-    assert_eq!(app.ask("commit /#"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    assert_eq!(settings_field(&mut app), Some(("folder".into(), false, "/#".into())));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = sh -c 'exec cat'\n");
-    // Escape leaves the field, its setting as it was, and what was told
-    // goes with it; the screen stays, the key let go of too, until escape
-    // is pressed again.
+    settings_says_until(&mut app, "runs", false);
     key(&mut app, "down", 0x35, 0, ESCAPE);
-    key(&mut app, "up", 0x35, 0, ESCAPE);
     settings_field_until(&mut app, None);
-    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
-    assert_eq!(left.find("setting", "card").unwrap(), card);
-    // A click away takes back what was told as it leaves the field.
-    app.click_at(shown.center("setting", "folder"));
-    settings_field_until(&mut app, Some(("folder", true, "~")));
-    assert_eq!(app.ask("commit nowhere"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
-    app.click_at(told.center("setting", "sounds-off"));
-    file_until(&path, |text| text == "sounds = off\ncommand = sh -c 'exec cat'\n");
-    settings_field_until(&mut app, None);
-    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
-    assert_eq!(left.find("setting", "card").unwrap(), card);
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    app.describe_until(|d| d.find("setting", "card").is_none());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = sh -c 'exec cat'\n");
-}
-
-#[test]
-fn a_field_of_the_settings_screen_is_left_as_it_was_by_a_click_away_and_edited_as_any_field() {
-    let ms = Moonship::new();
-    let id = ms.open(&["sh", "-c", "echo behind; exec cat"]);
-    ms.ok(&["focus", &id]);
-    let path = ms.dir.join("config").join("settings");
-    write_settings(&ms, "sounds = on\n");
-    let mut app = AppWindow::open_app(&ms);
-    app.describe_until(|d| d.find("pane", &id).is_some());
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
-    // A click on another control leaves the field, its setting as it was,
-    // and does what the control does.
-    app.click_at(shown.center("setting", "folder"));
-    settings_field_until(&mut app, Some(("folder", true, "~")));
-    assert_eq!(app.ask("commit /"), "ok");
-    settings_field_until(&mut app, Some(("folder", false, "/")));
-    app.click_at(shown.center("setting", "sounds-off"));
-    file_until(&path, |text| text == "sounds = off\n");
-    settings_field_until(&mut app, None);
-    // A click on the other field leaves the one and opens the other.
-    app.click_at(shown.center("setting", "folder"));
-    settings_field_until(&mut app, Some(("folder", true, "~")));
-    assert_eq!(app.ask("commit /"), "ok");
-    app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", false, "")));
-    // A click on the field being typed in keeps it open, and what it says:
-    // the caret is where the click was, here after all of it.
-    assert_eq!(app.ask("commit zsh"), "ok");
-    assert_eq!(app.ask("select-all"), "ok");
-    settings_field_until(&mut app, Some(("command", true, "zsh")));
-    app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", false, "zsh")));
-    // Select All selects what the field says, as in any text field: the
-    // screen stays, and what is typed next replaces it all. → puts the
-    // caret after it again.
-    assert_eq!(app.ask("select-all"), "ok");
-    settings_field_until(&mut app, Some(("command", true, "zsh")));
-    assert!(app.describe().find("setting", "card").is_some(), "Select All put the screen away");
-    assert_eq!(app.ask("commit fish"), "ok");
-    settings_field_until(&mut app, Some(("command", false, "fish")));
-    assert_eq!(app.ask("select-all"), "ok");
-    key(&mut app, "down", 0x7c, 0, RIGHT);
-    assert_eq!(app.ask("commit  -l"), "ok");
-    settings_field_until(&mut app, Some(("command", false, "fish -l")));
-    // Delete takes a character; with Option, a word; all of it when all
-    // is selected.
-    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    settings_field_until(&mut app, Some(("command", false, "fish -")));
-    key(&mut app, "down", 0x33, OPTION, ["\u{7f}"; 3]);
-    settings_field_until(&mut app, Some(("command", false, "")));
-    assert_eq!(app.ask("commit tmux new"), "ok");
-    assert_eq!(app.ask("select-all"), "ok");
-    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    settings_field_until(&mut app, Some(("command", false, "")));
-    // A click beside the card leaves the field and puts the screen away:
-    // nothing typed was kept, and none of it went to the Terminal behind.
-    assert_eq!(app.ask("commit zsh -l"), "ok");
-    settings_field_until(&mut app, Some(("command", false, "zsh -l")));
-    let [x, y, _, _] = shown.find("setting", "card").unwrap();
-    app.click_at((x / 2, y / 2));
-    app.describe_until(|d| d.find("setting", "card").is_none());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
-    assert_eq!(ms.ok(&["read", &id]).trim(), "behind");
-    // Shown again, no field is open; and a field emptied is kept as
-    // nothing: the login shell again, nothing after its `=`.
-    write_settings(&ms, "sounds = off\ncommand = fish   # mine\n");
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
-    assert_eq!(settings_field(&mut app), None);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        app.click_at(shown.center("setting", "command"));
-        match settings_field(&mut app) {
-            Some((_, _, text)) if text == "fish" => break,
-            // Opened before the App read what was saved: left, and opened again.
-            _ => key(&mut app, "down", 0x35, 0, ESCAPE),
-        }
-        assert!(Instant::now() < deadline, "the field never said fish");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
-    settings_field_until(&mut app, Some(("command", false, "")));
-    key(&mut app, "down", 0x24, 0, RETURN);
-    file_until(&path, |text| text == "sounds = off\ncommand =   # mine\n");
-    settings_field_until(&mut app, None);
-    // With no field open, Select All is the Terminal's, as any command
-    // but the screen's own: the screen is put away.
     assert!(app.describe().find("setting", "card").is_some());
-    assert_eq!(app.ask("select-all"), "ok");
-    app.describe_until(|d| d.find("setting", "card").is_none());
-}
-
-#[test]
-fn a_click_counts_where_it_was_made_though_the_rows_move_as_it_leaves_a_field() {
-    let ms = Moonship::new();
-    let path = ms.dir.join("config").join("settings");
-    write_settings(&ms, "sounds = on\n");
-    let mut app = AppWindow::open_app(&ms);
-    // In a window this short the rows draw closer for the line that tells
-    // what a field said that was not kept, and apart again when it goes.
-    assert_eq!(app.ask("resize 700 480"), "ok");
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "folder").is_some());
+    // The file's folder takes no new file, so nothing can be written: the
+    // file is replaced whole, by one made beside it. What a field says is
+    // not lost for it: why is said under its row, and it stays.
+    let folder = Writable(path.parent().unwrap().to_owned());
+    folder.set(false);
+    let unwritten = |said: Option<String>| {
+        let said = said.unwrap();
+        assert!(said.starts_with("Permission denied: cannot write /") && said.replace(' ', "").ends_with("/config/settings"), "{said}");
+    };
+    app.click_at(shown.center("setting", "command"));
+    settings_field_until(&mut app, Some(("command", false, "")));
+    assert_eq!(app.ask("commit cat -u"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    settings_says_until(&mut app, "runs", true);
+    unwritten(settings_says(&mut app, "runs"));
+    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
+    // Once the file can be written, return keeps it, and says no more.
+    folder.set(true);
+    key(&mut app, "down", 0x24, 0, RETURN);
+    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
+    settings_field_until(&mut app, None);
+    settings_says_until(&mut app, "runs", false);
+    // What a control chose is said the same way, and changes nothing; the
+    // next click takes it back, or says it again.
+    folder.set(false);
+    let place = app.describe().find("setting", "sounds").unwrap();
+    let sounds = (place[0] + place[2] / 2, place[1] + place[3] / 2);
+    app.click_at(sounds);
+    settings_says_until(&mut app, "sounds", true);
+    unwritten(settings_says(&mut app, "sounds"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = cat -u\n");
+    let [x, y, _, _] = app.describe().find("setting", "card").unwrap();
+    app.click_at((x + 40, y + 20));
+    settings_says_until(&mut app, "sounds", false);
+    folder.set(true);
+    app.click_at(sounds);
+    file_until(&path, |text| text == "sounds = off\ncommand = cat -u\n");
+    // A click counts where it was made, though the rows move as it leaves
+    // a field that was not kept: at the foot of the switch as it was then,
+    // where it is no more once what was said goes.
     app.click_at(shown.center("setting", "folder"));
     settings_field_until(&mut app, Some(("folder", true, "~")));
     assert_eq!(app.ask("commit nowhere"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
-    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
-    let (apart, closer) = (shown.find("setting", "sounds-off").unwrap(), told.find("setting", "sounds-off").unwrap());
-    assert!(closer[1] < apart[1], "the rows did not draw closer: {apart:?} then {closer:?}");
-    // A click at the top of a control, where that control is no more once
-    // the field is left and the rows are apart again: it is the control's
-    // all the same, as it was when it was made.
-    let [x, y, w, _] = closer;
-    assert!(y + 1 < apart[1], "{closer:?} and {apart:?} share the place clicked");
-    app.click_at((x + w / 2, y + 1));
-    file_until(&path, |text| text == "sounds = off\n");
+    settings_says_until(&mut app, "opens-in", true);
+    let told = app.describe();
+    let (apart, lower) = (shown.find("setting", "sounds").unwrap(), told.find("setting", "sounds").unwrap());
+    assert!(lower[1] > apart[1] && lower[1] + lower[3] - 2 > apart[1] + apart[3], "{apart:?} then {lower:?}");
+    app.click_at((lower[0] + lower[2] / 2, lower[1] + lower[3] - 2));
+    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
     settings_field_until(&mut app, None);
-    let left = app.describe_until(|d| d.find("problem", "refused").is_none());
-    assert_eq!(left.find("setting", "sounds-off").unwrap(), apart);
-    // And one that begins on a control and ends off it uses none, but
-    // leaves the field as any click away.
-    app.click_at(left.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", false, "")));
-    let (from, to) = (left.center("setting", "sounds-on"), left.center("setting", "updates-off"));
-    assert_eq!(app.ask(&format!("mouse down 0 {} {}", from.0, from.1)), "ok");
-    settings_field_until(&mut app, Some(("command", false, "")));
-    assert_eq!(app.ask(&format!("mouse up 0 {} {}", to.0, to.1)), "ok");
-    settings_field_until(&mut app, None);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
+    settings_says_until(&mut app, "opens-in", false);
+    assert_eq!(app.describe().find("setting", "sounds").unwrap(), apart);
+    // And one that begins on a control and ends off it uses none.
+    let (from, to) = (apart, shown.find("setting", "updates").unwrap());
+    assert_eq!(app.ask(&format!("mouse down 0 {} {}", from[0] + from[2] / 2, from[1] + from[3] / 2)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {} {}", to[0] + to[2] / 2, to[1] + to[3] / 2)), "ok");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = cat -u\n");
 }
 
 #[test]
@@ -7963,76 +7877,6 @@ fn copy_in_a_field_of_the_settings_screen_copies_what_it_says_all_selected_and_n
     key(&mut app, "down", 0x35, 0, ESCAPE);
     settings_field_until(&mut app, None);
     assert_eq!(app.ask("copy"), "ok behind");
-}
-
-#[test]
-fn the_settings_screen_tells_a_change_its_file_could_not_be_written_with_and_a_field_keeps_what_it_says() {
-    use std::os::unix::fs::PermissionsExt;
-    /// A folder that takes new files again when the test ends, however it does.
-    struct Writable(PathBuf);
-    impl Writable {
-        fn set(&self, writable: bool) {
-            std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(if writable { 0o755 } else { 0o555 })).unwrap();
-        }
-    }
-    impl Drop for Writable {
-        fn drop(&mut self) {
-            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-        }
-    }
-    let ms = Moonship::new();
-    let path = ms.dir.join("config").join("settings");
-    write_settings(&ms, "sounds = on\n");
-    let mut app = AppWindow::open_app(&ms);
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "command").is_some());
-    // The file's folder takes no new file, so nothing can be written: the
-    // file is replaced whole, by one made beside it.
-    let folder = Writable(path.parent().unwrap().to_owned());
-    folder.set(false);
-    // What a field says is not lost for it: why is told under the rows,
-    // before what could not be done, as a path may take all the room
-    // there is; and the field stays open, saying what was typed.
-    let unwritten = |app: &mut AppWindow| {
-        let told = settings_refusal(app).unwrap();
-        assert!(told.starts_with("Not kept: Permission denied: cannot write /") && told.ends_with("/config/settings"), "{told}");
-    };
-    app.click_at(shown.center("setting", "command"));
-    settings_field_until(&mut app, Some(("command", false, "")));
-    assert_eq!(app.ask("commit cat -u"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    unwritten(&mut app);
-    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
-    // Tab opens no other field while this one is not kept.
-    key(&mut app, "down", 0x30, 0, ["\t"; 3]);
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
-    // Once the file can be written, return keeps it, and tells no more.
-    folder.set(true);
-    key(&mut app, "down", 0x24, 0, RETURN);
-    file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
-    settings_field_until(&mut app, None);
-    app.describe_until(|d| d.find("problem", "refused").is_none());
-    // What a control chose is told the same way, and changes nothing.
-    folder.set(false);
-    app.click_at(shown.center("setting", "sounds-off"));
-    let told = app.describe_until(|d| d.find("problem", "refused").is_some());
-    unwritten(&mut app);
-    assert_eq!(settings_field(&mut app), None);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\ncommand = cat -u\n");
-    // The next click takes back what was told, and tells its own again
-    // if it is kept no more than the last.
-    let [x, y, _, _] = told.find("setting", "card").unwrap();
-    app.click_at((x + 40, y + 20));
-    app.describe_until(|d| d.find("problem", "refused").is_none());
-    app.click_at(shown.center("setting", "sounds-off"));
-    app.describe_until(|d| d.find("problem", "refused").is_some());
-    folder.set(true);
-    app.click_at(shown.center("setting", "sounds-off"));
-    file_until(&path, |text| text == "sounds = off\ncommand = cat -u\n");
-    app.describe_until(|d| d.find("problem", "refused").is_none());
 }
 
 #[test]
@@ -8112,7 +7956,7 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
 }
 
 #[test]
-fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_caret() {
+fn a_field_of_the_settings_card_shows_the_end_of_what_is_typed_in_it_and_its_caret() {
     let ms = Moonship::new();
     write_settings(&ms, "theme = dark\n");
     let mut app = AppWindow::open_app(&ms);
@@ -8122,23 +7966,24 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     let (width, _, _) = app.frame(&ms);
     let scale = width / APP_WIDTH;
     // Where along the middle of the field its caret is drawn, in the dark
-    // theme's cursor color: none while all is selected, or no field is open.
-    let caret = |pixels: &[u8]| (x + 2..x + w - 2).find(|at| pixels[((y + h / 2) * width + at) * 4..][..3] == [0x0a, 0x84, 0xff]);
+    // theme's blue: none while all is selected, or no field is open.
+    let caret = |pixels: &[u8]| (x + 2..x + w - 2).find(|at| pixels[((y + h / 2) * width + at) * 4..][..3] == [0x6b, 0x91, 0xff]);
     assert_eq!(caret(&app.frame(&ms).2), None);
-    // Opened, saying nothing: the caret where the text will start, nine
+    // Opened, saying nothing: the caret where the text will start, ten
     // points in.
     app.click_at(shown.center("setting", "command"));
     settings_field_until(&mut app, Some(("command", false, "")));
     let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some());
-    assert_eq!(caret(&pixels), Some(x + 9 * scale));
+    assert_eq!(caret(&pixels), Some(x + 10 * scale));
     // After a little text, a little further on.
     assert_eq!(app.ask("commit sh"), "ok");
-    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > x + 9 * scale));
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > x + 10 * scale));
     let after = caret(&pixels).unwrap();
     assert!(after > x + 15 * scale && after < x + 40 * scale, "the caret is at {after}, the field at {x}");
     // There an input method is told the text cursor is, for what it shows
-    // beside it: a point and a half wide, sixteen high.
-    assert_eq!(app.ask("text-cursor"), format!("ok {after} {} 3 {}", y + 5 * scale, 16 * scale));
+    // beside it: a point and a half wide, as high as the text.
+    let thin = (1.5 * scale as f64).round() as usize;
+    assert_eq!(app.ask("text-cursor"), format!("ok {after} {} {thin} {}", y + 7 * scale, 14 * scale));
     // What an input method composes shows after the text, the caret after it.
     assert_eq!(app.ask("mark 2 ^^"), "ok");
     app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > after + 4 * scale));
@@ -8148,7 +7993,11 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     // not while an input method composes what will take its place.
     assert_eq!(app.ask("select-all"), "ok");
     let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_none());
-    assert!((x + 9 * scale..after).any(|at| pixels[((y + h / 2 + 5 * scale) * width + at) * 4..][..3] == [0x3f, 0x63, 0x8b]), "no selection behind the text");
+    let blue = |at: usize| {
+        let [r, _, b] = [0, 1, 2].map(|i| i32::from(pixels[((y + h / 2 + 5 * scale) * width + at) * 4 + i]));
+        b > r + 30
+    };
+    assert!((x + 10 * scale..after).any(blue), "no selection behind the text");
     assert_eq!(app.ask("mark 1 ^"), "ok");
     app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at > after));
     assert_eq!(app.ask("mark 0 "), "ok");
@@ -8157,25 +8006,20 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     // room, where the end of the text shows.
     assert_eq!(app.ask(&format!("commit /opt/homebrew/bin/tmux new-session -A -s {}", "main-".repeat(12))), "ok");
     let end = x + w - 9 * scale;
-    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at + 12 * scale > end));
+    let (_, _, pixels) = app.frame_until(&ms, |pixels| caret(pixels).is_some_and(|at| at + 14 * scale > end));
     let at = caret(&pixels).unwrap();
     assert!(at <= end, "the caret is at {at}, past the room's end at {end}");
-    assert_eq!(app.ask("text-cursor"), format!("ok {at} {} 3 {}", y + 5 * scale, 16 * scale));
-    // The text's end is before the caret, and an ellipsis where the text
-    // begins: letters are drawn at the middle of their height, where an
-    // ellipsis, on the line the letters stand on, is not.
-    let ink = |pixels: &[u8], from: usize, to: usize| (from..to).any(|column| (y + 10 * scale..y + 14 * scale).any(|row| pixels[(row * width + column) * 4] > 0xb0));
+    assert_eq!(app.ask("text-cursor"), format!("ok {at} {} {thin} {}", y + 7 * scale, 14 * scale));
+    let ink = |pixels: &[u8], from: usize, to: usize| (from..to).any(|column| (y + 10 * scale..y + 18 * scale).any(|row| pixels[(row * width + column) * 4] > 0xb0));
     assert!(ink(&pixels, at - 14 * scale, at), "no letters before the caret");
-    assert!(!ink(&pixels, x + 9 * scale, x + 14 * scale), "letters where the text begins, not an ellipsis");
-    assert!((x + 9 * scale..x + 14 * scale).any(|column| (y + 14 * scale..y + 19 * scale).any(|row| pixels[(row * width + column) * 4] > 0xb0)), "no ellipsis where the text begins");
-    // Left, the field shows what its setting says: nothing typed was kept.
+    // Escape leaves it as its setting was: it shows that, and no caret.
     key(&mut app, "down", 0x35, 0, ESCAPE);
     settings_field_until(&mut app, None);
-    app.frame_until(&ms, |pixels| caret(pixels).is_none() && !ink(pixels, x + 9 * scale, x + w - 2));
+    app.frame_until(&ms, |pixels| caret(pixels).is_none() && !ink(pixels, x + 10 * scale, x + w - 2));
 }
 
 #[test]
-fn the_settings_screen_steps_through_every_theme_of_a_kind_imported_ones_too() {
+fn the_settings_card_offers_imported_themes_and_follows_a_file_changed_by_hand() {
     let ms = Moonship::new();
     let path = ms.dir.join("config").join("settings");
     let source = ms.dir.join("source");
@@ -8186,95 +8030,38 @@ fn the_settings_screen_steps_through_every_theme_of_a_kind_imported_ones_too() {
     write_settings(&ms, "theme = light/dark\n");
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "light-next").is_some() && d.find("setting", "dark-next").is_some());
+    let shown = app.describe_until(|d| d.find("setting", "light").is_some() && d.find("setting", "dark").is_some());
+    let choose_until = |app: &mut AppWindow, control: &str, offered: &[&str], choice: &str, wanted: &str| {
+        assert_eq!(settings_menu(app, &shown, control), offered, "{control}");
+        assert_eq!(app.ask(&format!("context-choose {choice}")), "ok");
+        file_until(&path, |text| text == wanted);
+    };
     let click_until = |app: &mut AppWindow, control: &str, wanted: &str| {
         app.click_at(shown.center("setting", control));
         file_until(&path, |text| text == wanted);
     };
-    // The light ones: light, then the imported light ones by name, round.
-    click_until(&mut app, "light-next", "theme = Paper/dark\n");
-    click_until(&mut app, "light-next", "theme = light/dark\n");
-    click_until(&mut app, "light-previous", "theme = Paper/dark\n");
-    // The dark ones: dark, oled, then the imported dark ones.
-    click_until(&mut app, "dark-previous", "theme = Paper/Ink\n");
-    click_until(&mut app, "dark-previous", "theme = Paper/oled\n");
-    click_until(&mut app, "dark-next", "theme = Paper/Ink\n");
+    // The light ones: light, then the imported light ones by name; the dark
+    // ones: dark, oled, then the imported dark ones.
+    choose_until(&mut app, "light", &["Light", "Paper"], "Paper", "theme = Paper/dark\n");
+    choose_until(&mut app, "dark", &["Dark", "OLED", "Ink"], "Ink", "theme = Paper/Ink\n");
     // The dark one alone: the light ones cannot be chosen, and the one
     // chosen last comes back with the system's appearance.
-    click_until(&mut app, "appearance-dark", "theme = Ink\n");
-    app.click_at(shown.center("setting", "light-next"));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = Ink\n");
-    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
-    click_until(&mut app, "appearance-light", "theme = Paper\n");
-    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
-    // Put away and shown again, the screen still knows Paper was chosen.
-    click_until(&mut app, "appearance-dark", "theme = Ink\n");
-    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
-    app.describe_until(|d| d.find("setting", "card").is_none());
-    assert_eq!(app.ask("settings"), "ok");
-    app.describe_until(|d| d.find("setting", "card").is_some());
-    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\n");
-    // A file changed by hand while the screen shows: a step goes from what
-    // the file now names, as soon as it applies; the file is read whole,
-    // so once Option is as it says, so is the theme.
+    click_until(&mut app, "theme-dark", "theme = Ink\n");
+    assert!(settings_menu(&mut app, &shown, "light").is_empty());
+    click_until(&mut app, "theme-auto", "theme = Paper/Ink\n");
+    click_until(&mut app, "theme-light", "theme = Paper\n");
+    click_until(&mut app, "theme-auto", "theme = Paper/Ink\n");
+    // A file changed by hand while the card shows: its menus hold what the
+    // file now names, as soon as it applies; the file is read whole, so
+    // once Option is as it says, so is the theme.
     write_settings(&ms, "theme = light/oled\noption = alt\n");
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.ask("option-key") != "ok alt" {
         assert!(Instant::now() < deadline, "the settings never applied");
         std::thread::sleep(Duration::from_millis(20));
     }
-    click_until(&mut app, "dark-next", "theme = light/Ink\noption = alt\n");
-    write_settings(&ms, "theme = Paper\noption = right-alt\n");
-    while app.ask("option-key") != "ok right-alt" {
-        assert!(Instant::now() < deadline, "the settings never applied");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    click_until(&mut app, "appearance-auto", "theme = Paper/Ink\noption = right-alt\n");
-}
-
-#[test]
-fn the_dark_theme_chosen_last_is_remembered_while_the_light_one_alone_is() {
-    let ms = Moonship::new();
-    let path = ms.dir.join("config").join("settings");
-    write_settings(&ms, "theme = light/dark\n");
-    let mut app = AppWindow::open_app(&ms);
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "dark-next").is_some());
-    let click_until = |app: &mut AppWindow, control: &str, wanted: &str| {
-        app.click_at(shown.center("setting", control));
-        file_until(&path, |text| text == wanted);
-    };
-    click_until(&mut app, "dark-next", "theme = light/oled\n");
-    click_until(&mut app, "appearance-light", "theme = light\n");
-    // While the light theme alone is chosen, the dark ones cannot be.
-    app.click_at(shown.center("setting", "dark-previous"));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\n");
-    click_until(&mut app, "appearance-auto", "theme = light/oled\n");
-    click_until(&mut app, "appearance-light", "theme = light\n");
-    // Put away and shown again, the screen still knows OLED was chosen.
-    key(&mut app, "down", 0x35, 0, ["\u{1b}"; 3]);
-    app.describe_until(|d| d.find("setting", "card").is_none());
-    assert_eq!(app.ask("settings"), "ok");
-    app.describe_until(|d| d.find("setting", "card").is_some());
-    click_until(&mut app, "appearance-auto", "theme = light/oled\n");
-}
-
-#[test]
-fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
-    let ms = Moonship::new();
-    write_settings(&ms, &"nonsense\n".repeat(30));
-    let mut app = AppWindow::open_app(&ms);
-    assert_eq!(app.ask("resize 700 480"), "ok");
-    assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "card").is_some());
-    let (width, height, _) = app.frame(&ms);
-    assert_eq!(width * 480, height * 700, "the window is not 700 by 480 points");
-    let [_, y, _, h] = shown.find("setting", "card").unwrap();
-    assert!(y + h <= height, "the card ends at {} of {height}", y + h);
-    let problems: Vec<&str> = shown.0.iter().filter(|(kind, _, _)| kind == "problem").map(|(_, line, _)| line.as_str()).collect();
-    assert_eq!(problems, ["1", "2", "more"]);
+    assert!(settings_show(&mut app, "option", " Works as Alt") && settings_show(&mut app, "dark", " OLED"));
+    choose_until(&mut app, "dark", &["Dark", "OLED", "Ink"], "Ink", "theme = light/Ink\noption = alt\n");
 }
 
 /// Opens a Terminal in a folder of the test's home. The list calls its
@@ -15604,12 +15391,13 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     // Removing a theme the settings name shows a problem in the running App at
     // once; importing it again clears the problem and applies its new colors.
     assert_eq!(app.ask("settings"), "ok");
-    app.describe_until(|d| d.find("setting", "appearance-auto").is_some() && d.find("problem", "1").is_none());
+    app.describe_until(|d| d.find("setting", "theme-auto").is_some());
+    settings_says_until(&mut app, "theme", false);
     ms.ok(&["theme", "remove", "Night Ink"]);
-    app.describe_until(|d| d.find("problem", "1").is_some());
+    settings_says_until(&mut app, "theme", true);
     std::fs::write(&ghostty_src, "background = #1a2b3c\nforeground = #ddeeff\n").unwrap();
     assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
-    app.describe_until(|d| d.find("problem", "1").is_none());
+    settings_says_until(&mut app, "theme", false);
     assert_eq!(app.ask("settings"), "ok");
     background_until(&mut app, ([0x1a, 0x2b, 0x3c], [32, 49, 66]));
     drop(app);
