@@ -4,18 +4,20 @@ use crate::app::menus::Reach;
 
 impl Viewer {
     pub(super) fn file_area(&self) -> Rect {
-        if self.files.as_ref().is_some_and(|f| f.arriving()) {
-            Rect {
-                x: 0,
-                y: 0,
-                width: self.size.0 as i32,
-                height: self.size.1 as i32,
-            }
-        } else {
-            self.bar
-                .as_ref()
-                .map(Bar::file_area)
-                .unwrap_or_else(|| self.main_workspace())
+        self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace())
+    }
+
+    /// What the button that gives chosen lines to an agent says: the one
+    /// agent of the workspace by its name, or a choice still to make.
+    pub(super) fn ask_label(&self, id: u32) -> String {
+        let agents = self.agents_beside(id);
+        let app = match agents.as_slice() {
+            [(agent, _)] => self.bar.as_ref().and_then(|bar| bar.terminal_facts(*agent)).map(|facts| facts.app.clone()),
+            _ => None,
+        };
+        match app.filter(|app| !app.is_empty()) {
+            Some(app) => format!("Ask {}", crate::app::new_workspace::title(&app)),
+            None => "Ask an agent".into(),
         }
     }
 
@@ -119,6 +121,10 @@ impl Viewer {
             Outcome::Ask(text) => {
                 let id = f.id;
                 self.ask_agent(view, id, super::handing::Words { text, notes: None });
+            }
+            Outcome::Menu(under) => {
+                self.more_menu(view, under);
+                return handled;
             }
         }
         native::set_pointer(Pointer::Arrow);

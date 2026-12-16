@@ -159,5 +159,5 @@ A command an agent runs at moments of its own, as its settings say. Moonship add
 _Avoid_: plugin, integration
 
 **Skill**:
-A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
+A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu or Set Up… in the settings, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
 _Avoid_: plugin, extension, prompt

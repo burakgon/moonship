@@ -1,0 +1,171 @@
+//! The settings card over the window: what it asks is written to the
+//! settings file, its own line and no other, and shows at once behind it.
+use super::*;
+use crate::app::settings_screen::{Answer, Now, Outcome, Part, SettingsScreen};
+
+impl Viewer {
+    /// Shows the settings card, or puts it away as the user asked.
+    pub(super) fn toggle_settings(&mut self, view: View) {
+        if self.screen.is_some() {
+            self.close_settings(view, false);
+            return;
+        }
+        self.pressed = None;
+        self.context = None;
+        if let Some(bar) = &mut self.bar {
+            bar.cancel_drag();
+        }
+        let mut card = SettingsScreen::new();
+        card.problems(&self.problems);
+        self.screen = Some(card);
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    /// Puts the card away, keeping what a field says. What cannot be kept
+    /// keeps the card, the first time, to say why; unless something else
+    /// takes the window.
+    pub(super) fn close_settings(&mut self, view: View, forced: bool) {
+        let Some(card) = &mut self.screen else { return };
+        let kept = card.closing(&Now { settings: &self.settings, chosen: self.remembered });
+        view.request_frame();
+        match kept {
+            Err(()) if !forced => return,
+            Ok(Some((name, value))) if self.write_setting(view, name, &value).is_err() && !forced => return,
+            _ => {}
+        }
+        self.screen = None;
+        native::set_pointer(Pointer::Arrow);
+        self.forget_pointer(view);
+    }
+
+    /// Every event for what is in front, while the card shows.
+    pub(super) fn settings_input(&mut self, view: View, event: &Event) -> bool {
+        // A question asked over it comes first.
+        let Some(card) = self.screen.as_mut().filter(|_| self.hooking.is_none()) else { return false };
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
+            Event::Drop { .. } => return true,
+            Event::Copy => {
+                if let Some(text) = card.selected() {
+                    let _ = view.set_pasteboard_text(text);
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
+                return true;
+            }
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => card.select_all(),
+                    Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    // Anything else takes the window.
+                    Some(_) => {
+                        self.close_settings(view, true);
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        let Answer { writes, then } = card.input(view, event, &now, self.size, self.glyphs.scale);
+        view.request_frame();
+        for (name, value) in writes {
+            if self.write_setting(view, name, &value).is_err() {
+                return true;
+            }
+        }
+        match then {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_settings(view, false),
+            Outcome::Menu(part, under) => self.settings_menu(view, part, under),
+            Outcome::Agents => self.ask_about_agents(view),
+            Outcome::File => self.open_settings_file(view),
+        }
+        true
+    }
+
+    /// Writes a setting to the file, its own line and no other, and applies
+    /// what the file says then. Why it could not is said on the card.
+    pub(super) fn write_setting(&mut self, view: View, name: &'static str, value: &str) -> Result<(), ()> {
+        let written = match settings::path() {
+            Some(path) => settings::write_setting(&path, name, value).map_err(|problem| problem.briefly()),
+            None => Err("there is no home folder to keep a settings file in".into()),
+        };
+        match written {
+            Ok(text) => {
+                let (settings, problems) = Settings::parse(&text, &self.settings);
+                self.problems = problems;
+                self.apply(view, settings);
+                self.place();
+                view.request_frame();
+                Ok(())
+            }
+            Err(why) => {
+                if let Some(card) = &mut self.screen {
+                    card.refuse(name, why);
+                }
+                view.request_frame();
+                Err(())
+            }
+        }
+    }
+
+    /// Opens the settings file in the editor the system has for text,
+    /// making it first.
+    fn open_settings_file(&mut self, view: View) {
+        let Some(path) = settings::path() else { return };
+        if let Err(reason) = settings::make(&path, &self.settings) {
+            if let Some(card) = &mut self.screen {
+                card.refuse("", reason.briefly());
+            }
+            return;
+        }
+        if self.control {
+            self.opened = Some(path);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let mut editor = std::process::Command::new("/usr/bin/open");
+        #[cfg(target_os = "macos")]
+        editor.arg("-t");
+        #[cfg(target_os = "linux")]
+        let mut editor = std::process::Command::new("xdg-open");
+        match editor.arg(&path).spawn() {
+            // Waited for, so that it leaves nothing behind.
+            Ok(mut open) => drop(std::thread::spawn(move || open.wait())),
+            Err(e) => {
+                if let Some(card) = &mut self.screen {
+                    card.refuse("", format!("the settings file could not be opened ({e})"));
+                }
+            }
+        }
+        view.request_frame();
+    }
+
+    /// Draws the card, and tells an input method where its caret is.
+    pub(super) fn draw_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let Some(card) = &self.screen else { return };
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        if let Some(at) = card.draw(&now, self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_settings(&self) -> String {
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        self.screen.as_ref().map(|card| card.describe(&now, self.size, self.glyphs.scale)).unwrap_or_default()
+    }
+
+    /// The menu of a control, ticked where it holds.
+    pub(super) fn settings_choices(&mut self, part: Part) -> Vec<(String, bool, &'static str, String)> {
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        self.screen.as_mut().map(|card| card.menu(part, &now)).unwrap_or_default()
+    }
+}
