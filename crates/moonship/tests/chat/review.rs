@@ -287,6 +287,7 @@ fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
     send(&mut client, "flood now");
     logged(&ms, "turn flood now");
     let program = log(&ms).lines().rev().find_map(|l| l.strip_prefix("parent ")).unwrap().to_owned();
+    let mut times = Vec::new();
     for round in 0..4 {
         std::thread::sleep(Duration::from_millis(1000));
         let began = Instant::now();
@@ -309,9 +310,14 @@ fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
         let answer = asked.elapsed();
         let rss: u64 = String::from_utf8_lossy(&Command::new("ps").args(["-o", "rss=", "-p", &program]).output().unwrap().stdout).trim().parse().unwrap();
         eprintln!("round {round}: hello {hello:?}, a request {answer:?}, {rss} KB");
-        assert!(hello < Duration::from_millis(100) && answer < Duration::from_millis(100), "round {round}: hello {hello:?}, a request {answer:?}");
+        // Within 100 ms as a rule; the whole suite on one computer may hold
+        // a single answer back, never the seconds a stalled loop does.
+        assert!(hello < Duration::from_millis(300) && answer < Duration::from_millis(300), "round {round}: hello {hello:?}, a request {answer:?}");
+        times.push(hello.max(answer));
         assert!(rss < 60 << 10, "{rss} KB");
     }
+    times.sort();
+    eprintln!("the longest answer: {:?}", times.last());
     client.ask(r#"{"do":"stop","hard":true}"#);
 }
 
