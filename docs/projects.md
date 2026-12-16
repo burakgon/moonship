@@ -23,7 +23,7 @@ left open in this window appears separately from its Terminal. Check the
 computer in the result, or narrow the search with `studio Orbit`. Type
 `studio #1` to go straight to Terminal 1 on that computer.
 
-If you quit with an unsent agent or bot draft, Moonship asks before discarding
+If you quit with an unsent draft to an agent, Moonship asks before discarding
 it. **Cancel** or Escape leaves the window open. For a single conversation,
 use the computer and Terminal number in the warning to find it in Quick open.
 The draft stays in this window's memory. It cannot survive a forced quit.
@@ -48,8 +48,8 @@ If you also edited a file, saving the file leaves the reply unsent.
   reading, even if more output arrived. Typing returns to live output.
   The position lasts for that Terminal and depends on the rows the host
   still has. A program that took over the screen opens live.
-- On desktop, a file or review stays in its tab while you use Settings, the
-  Board, Agents or another tool. It comes back when you leave the tool.
+- On desktop, a file or review stays in its tab while you use Settings,
+  Agents or another tool. It comes back when you leave the tool.
   Choose a Terminal, tab or project and it waits in its tab instead. While
   it covers the Terminal, Clear Scrollback and the commands that change a
   split do nothing. With only a tool in front of a split, such a command
@@ -68,8 +68,8 @@ If you also edited a file, saving the file leaves the reply unsent.
   membership. For Terminals opened by an older Core, Moonship uses the first
   known folder. If a saved folder moves, put it back or add its new location.
 - `moonship projects forget WORKSPACE` removes a closed workspace from
-  Projects. Close its Terminals and remove its bots first. Its files, worktree,
-  branch and GitHub issues stay where they are.
+  Projects. Close its Terminals first. Its files, worktree and branch stay
+  where they are.
 
 ## Start a workspace
 
@@ -78,9 +78,8 @@ usually gets its own branch and folder as well.
 
 On desktop, choose **New workspace** in the Sidebar. The form opens for the
 project of the Terminal in front, or else for the one you used last. Use the
-**+** on another project to start there. You also find **New workspace** on the
-Workspace board, in the File menu, behind the **+** beside the tabs and in
-Quick open.
+**+** on another project to start there. You also find **New workspace** in the
+File menu, behind the **+** beside the tabs and in Quick open.
 
 - **Workspace name.** Type over the suggestion. The line under it shows the
   branch the workspace gets, and the form shows its folder.
@@ -112,7 +111,7 @@ moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Improve search"
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship --on studio projects bases WORKSPACE
-moonship --on studio projects create WORKSPACE "Index cleanup" --base KEY --agent codex --link 'owner/repo#12'
+moonship --on studio projects create WORKSPACE "Index cleanup" --base KEY --agent codex
 ```
 
 `share` starts a workspace in the same folder. `bases` lists the available
@@ -134,148 +133,6 @@ workspace again from Projects. After a lost connection, check Projects and
 A connected computer with an earlier Moonship starts from the branch of the
 selected checkout, calls the workspace by its new branch and can’t share a
 folder. Update Moonship there for the rest.
-
-## Board and GitHub Tasks
-
-`moonship projects move WORKSPACE review` changes the workspace card on this
-computer. The stages are `todo`, `doing`, `review` and `done`. New cards start in
-`doing`. Moving a card never updates GitHub.
-
-`moonship projects link WORKSPACE 'owner/repo#12'` saves a local reference
-to an issue or pull request. Use `""` to clear it. Moonship checks the repository
-against the checkout's local `origin`. This operation makes no service request.
-
-```sh
-moonship projects github WORKSPACE
-```
-
-Tasks uses the [GitHub CLI](https://cli.github.com/) and its account on the
-selected computer. Check [gh auth status](https://cli.github.com/manual/gh_auth_status)
-there if a request fails. Use a single github.com `origin` in HTTPS or Git SSH
-form. Requests specify the repository, disable interactive prompts and
-[disable CLI telemetry](https://cli.github.com/manual/gh_help_environment).
-A refresh reads up to 100 [issues](https://cli.github.com/manual/gh_issue_list)
-and 100 [pull requests](https://cli.github.com/manual/gh_pr_list) across all
-states. Opening Projects or moving a card does not fetch Tasks.
-
-On desktop, choose the workspace beside **GitHub tasks** to check a saved
-folder without opening another Terminal. Search by title, number, author or
-linked workspace name. Filter by issue, pull request, local link or state,
-or switch between board and list using the results already on screen.
-Use **Refresh** for a new report.
-
-Choose **Start** on an issue or pull request to preview a new workspace with
-the task name filled in. Creating it links the task to the new workspace on
-this computer. The original workspace keeps its own link. For a pull request,
-choose the starting branch explicitly if you need a different base. Moonship
-uses the selected commit without fetching the pull request head, pushing a
-branch or updating GitHub.
-
-**Resume** returns to the linked workspace’s last terminal, file or review.
-An unsaved file keeps its draft and cursor. **Open** reopens a closed workspace.
-Select a task to start another workspace or link it to the current
-one. If an issue falls outside the results or you lose access to GitHub,
-select its workspace on the Workspace board and choose **Unlink task**.
-Only the local reference is removed.
-
-Use Up and Down to select cards in the order you see them, down each column
-or through the list on a narrow screen. Return opens the selected workspace
-or the GitHub page for a selected item. Tab and
-Shift+Tab move between the selected card’s actions and the page controls.
-On the Workspace board, Left and Right move a selected card one stage
-while the search field is inactive. Escape cancels a pending confirmation.
-
-**These commands change GitHub.** Confirm the computer, repository, issue
-number and desired state before choosing one.
-
-```sh
-moonship projects github-state WORKSPACE owner/repo issue 12 closed confirm
-moonship projects github-state WORKSPACE owner/repo issue 12 open confirm
-```
-
-Moonship checks the [current issue](https://cli.github.com/manual/gh_issue_view)
-and repository again before [closing](https://cli.github.com/manual/gh_issue_close)
-or [reopening](https://cli.github.com/manual/gh_issue_reopen) it. Pull requests
-are read-only. After an interrupted write, refresh Tasks to check the result.
-Moonship never retries a change for you.
-
-## Ask bots
-
-A bot saves a name, a workspace, instructions and an installed Ask agent.
-On desktop, open **Bots**, choose **New bot** and select the folder where
-it will run. You can choose a saved workspace with no open Terminal.
-Editing a bot keeps the original workspace.
-Choose an agent from `list` on that computer. Saving a bot leaves it in manual
-mode and starts no program. Use the returned bot's `id` in place of `BOT`.
-
-```sh
-moonship projects bot-add WORKSPACE Scout codex 'Summarize the open questions in the notes.'
-moonship projects bot-run BOT ""
-moonship projects bot-history BOT
-moonship projects bot-run BOT 'Which one affects the release?'
-```
-
-An empty message runs the saved instructions. A message adds a request
-to those instructions. Give `-` in place of the instructions or message
-to read private text from standard input and keep it out of the process
-arguments. Names take one line and up to 128 UTF-8 bytes. Instructions take
-up to 4,096 bytes and messages up to 8,192.
-
-On desktop, use Up and Down to choose a bot, then Return to open it.
-Tab through **Manage** to change the schedule or edit the bot. In a
-text field, ⌘Return on Mac or Ctrl+Enter on Linux saves the form or
-sends the message. If the conversation changed while you were typing,
-review it before sending. An unavailable history blocks a new run or
-schedule. You can still pause an existing schedule.
-
-- `bot-run` returns the exact Terminal number. Read the result in that
-  Terminal or with `bot-history`. Another run continues the conversation,
-  including after the Terminal closes. A zero `terminal` in `list` means the
-  bot currently has no live Terminal. Handoff keeps a live bot open. After
-  shutdown, Restore leaves bot tabs closed so a reply cannot land in a
-  shell. Run the bot again to continue.
-- While a turn is running, wait for the answer or stop it. For `needs_input`,
-  reply with a nonempty message. To stop or dismiss a question, run
-  `moonship projects bot-stop BOT TURN` with the active `turn` from `list`.
-  A receipt from a previous turn cannot stop a later one. Ctrl-C inside
-  the bot's live Terminal also works.
-- Finish or stop the current turn before editing or removing a bot.
-  `moonship projects bot-edit BOT NAME AGENT INSTRUCTIONS` pauses its schedule.
-  Changing agents leaves the prior Terminal open and starts fresh agent
-  context on the next run. You can still read the earlier messages.
-- `moonship projects bot-remove BOT` deletes its profile, schedule and saved
-  bot history. An open Terminal keeps its own conversation and scrollback.
-
-When composing from a snapshot, keep the bot's `revision` from `list`
-with the draft. Append it to `bot-run`, `bot-edit`, `bot-schedule` or
-`bot-remove` to require that the same bot and conversation are unchanged.
-For example, `moonship projects bot-run BOT - REVISION` reads a reply from
-standard input and sends it only if the bot still matches. Another client
-answering the question, an agent change or a Handoff can invalidate the
-revision. Review the current bot and conversation before sending again.
-
-Bots use Ask mode for advice, with no Task mode or onward delegation.
-The agent may contact its provider and use the account's quota. **Choose a
-trusted program.** A custom executable in `~/.config/moonship/agents`
-receives `MOONSHIP_MODE=ask` and runs with your account's permissions.
-Moonship cannot enforce read-only behavior on an arbitrary executable.
-
-### Optional schedules
-
-`moonship projects bot-schedule BOT 60` opts in to an hourly Ask. Use `1440`
-for daily, `10080` for weekly or `0` to pause. Each interval starts when you set
-it. The first run is one full interval later. The `next` field gives Unix
-seconds, or zero when paused.
-
-The selected computer's Core handles schedules while it is running and the
-computer is awake. Closing the App or disconnecting a Bridge can leave the
-Core running. No cloud scheduler or system job is installed. After sleep or
-a restart, at most one overdue run starts per bot. If a bot is working or
-waiting for input, it skips that interval. If all 12 active conversation
-slots on the host are taken, a due bot shows `failed` and waits for its
-next interval. Replacing the workspace directory
-or agent executable pauses the schedule at its next check. Verify both before
-enabling it again.
 
 ## Review and commit
 
@@ -308,16 +165,21 @@ cannot resolve the author, finish the Git configuration on that computer.
 
 Commands return JSON with `version` set to `1`. See `moonship projects help`
 for the commands. Update the host if a connected computer lacks Projects.
-Workspace IDs, bot IDs, receipts and Terminal numbers belong to that host.
+Workspace IDs, receipts and Terminal numbers belong to that host.
 
 The Core writes private files beside Restore in `$XDG_STATE_HOME/moonship`
 or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
-and 64 bots within 1 MiB. `restore.projects.names` holds the names you gave
-workspaces, and the workspaces that share a folder, with their bots. A separate
-file per bot retains the most recent 64 turns within 256 KiB. The user account
-and connected clients can read these instructions and messages. Keep secrets
-out of them.
+within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
+the workspaces that share a folder.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a
 folder. Their open Terminals then belong to the folder’s own workspace.
+
+Bots, the workspace board and GitHub Tasks
+[left in 0.17](adr/0017-bots-board-and-github-tasks-were-removed.md). If one of
+these files held bots, Moonship keeps a copy from before beside it, with a name
+that ends in `.before-0.17`. The bots’ conversations stay in the files that end
+in `.history`. Moonship no longer reads either. Delete them when you don’t need
+them. `projects list` still has `stage`, `issue` and `bots` for devices that
+look for them, always as `doing`, empty and none.

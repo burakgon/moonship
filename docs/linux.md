@@ -84,8 +84,8 @@ even when the program changes directory. **Terminal List** shows individual
 Terminals. Use **Quick open** to find either a live Terminal or a saved
 workspace. The right panel shows files while you work. Drag its left edge
 to resize it. In a narrow window use the top controls or F10 to reach the
-tools. The [Projects guide](projects.md) covers the Workspace board, GitHub
-Tasks and Bots on local and connected computers.
+tools. The [Projects guide](projects.md) covers workspaces on local and
+connected computers.
 
 On Wayland, moving a window between displays updates the terminal grid
 and text at the scale reported by the compositor. Fractional scales such

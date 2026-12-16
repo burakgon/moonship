@@ -20,7 +20,7 @@ The map of Bridges and incoming connections. Open it from the Sidebar or the Vie
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
 
 **Workspace**
-A task’s saved place on one computer: its name, the folder it starts in, its Terminals, board position and optional GitHub link. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Forget** (a workspace)
 Take a closed workspace off the list. Its folder, branch and files stay.
@@ -30,18 +30,12 @@ _Avoid_: remove, close, archive
 Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays.
 _Avoid_: remove, discard, clean up
 
-**Workspace board**
-The workspace cards on one computer, arranged by progress. Moving a card changes the local stage for all viewers of that computer.
-
-**GitHub Tasks**
-Issues and pull requests read from the active workspace’s repository. A link associates one item with a workspace on the computer. Changing an issue on GitHub requires confirmation.
-
 **Sidebar**:
 The list on the left groups Projects by computer. A project with one workspace takes one row. Terminal List shows every Terminal on the computer with its Splits and Helpers. Users can fold each computer and each branch.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
-The part of the window between the Sidebar and the optional right panel. It shows the active workspace’s tabs and panes, a file or a tool such as the Workspace board.
+The part of the window between the Sidebar and the optional right panel. It shows the active workspace’s tabs and panes, a file or a tool.
 _Avoid_: canvas, viewport, stage
 
 **Tab**:
@@ -114,9 +108,6 @@ _Avoid_: child, subprocess, background job
 A conversation with an **Agent** in a **Helper**. Its opener and the user can take as many turns as they need. Each turn has a receipt for its answer. Ask requests advice. Task allows edits for that turn.
 _Avoid_: keystroke, broadcast, job
 
-**Bot**
-An Ask conversation with a saved name, instructions, agent and workspace on one computer. A bot starts manually or on a schedule the user enables on that computer. The Core keeps its conversation when the Terminal closes.
-
 **Alert**:
 A short sound the App plays when an Agent's Status changes in a way the user should hear. Alerts never speak.
 _Avoid_: notification, ping, beep
@@ -144,7 +135,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Restore**:
-Bringing back the saved layout, workspace membership and directories once after a reboot. The App reopens shells and resumes supported Agents. Standalone Ask and bot runs remain closed. Saved bots keep their history.
+Bringing back the saved layout, workspace membership and directories once after a reboot. The App reopens shells and resumes supported Agents.
 _Avoid_: session restore, reopen, recovery
 
 **Resume**:

@@ -8,7 +8,7 @@ From 0.16.1 a workspace can be deleted. What would be lost is shown first, and w
 - **Uncommitted files go to Git's stash**, new ones too, under the name of the workspace. `git stash` is the same for every worktree of a repository, and every Git client lists it.
 - **The branch goes only if each of its commits is also on another branch, a tag or a remote copy.** Otherwise it stays, and the confirmation says how many commits are only there. A branch that isn't the one Moonship made stays too.
 - **Ignored files are deleted.** Git can't tell a build folder from a local `.env`. The confirmation names the ones that aren't known build output and have no identical copy in the project's folder.
-- **Never** `--force`, `-D`, `reset` or `clean`. A locked worktree, submodules, a merge or rebase in progress, another repository inside, or commits on no branch stop it, with the reason. Bots of the workspace are removed by hand first.
+- **Never** `--force`, `-D`, `reset` or `clean`. A locked worktree, submodules, a merge or rebase in progress, another repository inside, or commits on no branch stop it, with the reason.
 
 The computer that has the folder does all of it, for every client. The first call reports what would happen, with a key made from the Terminals that close and the files that are lost. The second brings the key back. If either differs by then, nothing is deleted and the user looks again: a phone may confirm minutes later. Other work that arrives meanwhile, from an agent that still writes, is kept like the rest.
 
