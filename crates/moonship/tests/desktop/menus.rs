@@ -2,8 +2,6 @@
 //! what becomes of a file or a review that is in front meanwhile.
 use super::*;
 
-const FOLDER_WINDOW: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-
 #[test]
 fn a_tab_is_renamed_from_its_menu_with_a_file_or_a_review_in_front() {
     let host = Client::new();
