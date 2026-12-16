@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -481,8 +482,10 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
     }
-    // Cut to a line; a press shows what was asked whole.
-    val code = item.json.optString("code").takeIf { it.isNotEmpty() && !gone }
+    // Cut to a line; a press shows what was asked whole. An edit's line names its file (`what`), and opens to its diff.
+    val diff = item.json.optString("diff").takeIf { it.isNotEmpty() && !gone }
+    val code = (diff ?: item.json.optString("code")).takeIf { it.isNotEmpty() && !gone }
+    val line = if (diff != null) item.json.optString("short").ifEmpty { item.json.optString("what") } else item.json.optString("short").ifEmpty { code.orEmpty() }
     val whole = room.opened[item.id] == true
     Column {
     Row(Modifier.fillMaxWidth().heightIn(min = 34.dp)
@@ -491,13 +494,18 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Glyph(if (gone || denied) G.CircleStop else G.CircleCheck, tint = if (gone || denied) ink.quiet else ink.good, size = 16.dp)
         Text(words, color = ink.text, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (code != null && !whole) Text(visible(item.json.optString("short").ifEmpty { code }, breaks = false).replace('\n', ' '),
+        if (code != null && !whole && line.isNotEmpty()) Text(visible(line, breaks = false).replace('\n', ' '),
             Modifier.weight(1f, fill = false), color = ink.muted,
             fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    if (code != null && whole) Text(visible(code, breaks = true), Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
+    val added = ink.good
+    val removed = ink.danger
+    val quiet = ink.quiet
+    if (code != null && whole) Text(remember(code, diff, added) {
+        if (diff != null) diffText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(visible(code, breaks = true))
+    }, Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
         .clip(RoundedCornerShape(10.dp)).background(ink.text.copy(alpha = .06f)).padding(horizontal = 11.dp, vertical = 8.dp)
         .testTag("answered-whole-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
     // Answered here too, at the same moment: the other answer counted, and this says whose.

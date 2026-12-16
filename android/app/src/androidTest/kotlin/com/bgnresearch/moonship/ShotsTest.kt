@@ -626,6 +626,16 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("chat-card-diff-$theme")
         allow("a1")
+        // Its answered line names the file, not the diff's first line, and opens to the change as a step's diff.
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-a1").fetchSemanticsNodes().isNotEmpty() }
+        val answered = ui.onNodeWithTag("answered-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(answered, "CHANGELOG.md" in answered && "/dev/null" !in answered)
+        ui.onNodeWithTag("answered-a1").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("answered-whole-a1").fetchSemanticsNodes().isNotEmpty() }
+        val change = ui.onNodeWithTag("answered-whole-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString { it.text }
+        assertTrue(change, "+# 0.18.0" in change && "␊" !in change)
         waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
         val tool = ui.onNodeWithTag("allow-code-a2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]

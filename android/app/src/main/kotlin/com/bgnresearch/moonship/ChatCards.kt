@@ -204,7 +204,7 @@ internal fun HiddenLines(room: ChatRoom, card: ChatItem, modifier: Modifier) {
 }
 
 /** A diff with its added lines green, removed red and its hunks quiet. */
-private fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = androidx.compose.ui.text.buildAnnotatedString {
+internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = androidx.compose.ui.text.buildAnnotatedString {
     for ((index, line) in diff.split('\n').withIndex()) {
         if (index > 0) append('\n')
         val color = when {
