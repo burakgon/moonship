@@ -401,12 +401,14 @@ impl Bar {
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = ws.main() || ws.name == ws.project;
         let leaving = self.leaving.contains(&ws.id);
+        // The folder a shell starts in is no project of that name.
+        let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
             terminal: if state == State::Quiet { last } else { speaks },
-            letters: letters(&ws.project),
+            letters: if home { "~".into() } else { letters(&ws.project) },
             hue,
-            name: if main { ws.project.clone() } else { ws.name.clone() },
+            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
             shared: if main { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),

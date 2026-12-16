@@ -275,6 +275,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
     }
     let told = sidebar::Shared::default();
+    super::releases::begin();
     let mut bar = Bar::new(told.clone());
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
