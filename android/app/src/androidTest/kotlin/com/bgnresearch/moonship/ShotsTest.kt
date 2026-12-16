@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -193,9 +195,8 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("view-$theme")
         remoteFiles { it.upload(byteArrayOf(1), "no-pr", it.list().path) }
-        press("next-more")
-        Thread.sleep(400)
-        ui.onNodeWithText(context.getString(R.string.refresh)).performClick()
+        // Pulling the list down reads the next step again.
+        ui.onNodeWithTag("changes-list").performTouchInput { swipeDown(startY = top + 10f, endY = bottom * .6f) }
         waitFor("open pull request", 30_000) { (fleet.panel as? ReviewPage)?.desk?.status?.next == "open" }
         Thread.sleep(600)
         capture("open-$theme")

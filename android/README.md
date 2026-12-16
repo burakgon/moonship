@@ -32,7 +32,7 @@ A workspace shows its terminal full size. The bar above it has the way back, the
 
 The key bar above the keyboard has Escape, Tab, Control, the arrows and more; it scrolls sideways. Its **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 
-With a keyboard, Ctrl+Shift or ⌘ with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size.
+With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size.
 
 ## Answer an agent
 
