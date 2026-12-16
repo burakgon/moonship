@@ -862,6 +862,23 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
 }
 
 #[test]
+fn a_pull_request_opens_though_others_went_on_with_its_base() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    ship.app.ask("commit  now");
+    let theirs = ship.git(&["commit-tree", "main^{tree}", "-p", "main", "-m", "Theirs"]);
+    ship.git(&["update-ref", "refs/heads/main", theirs.trim()]);
+    github_says(&ship.host, &ship.folder, "");
+    github_opens(&ship.host, &ship.folder, false);
+    ship.app.ask(RETURN);
+    ship.see(" View #128\n");
+    let writes = std::fs::read_to_string(ship.host.0.join("writes")).unwrap();
+    assert!(writes.matches("createPullRequest(").count() == 1 && writes.contains(r#""title":"Draw less now""#), "{writes}");
+}
+
+#[test]
 fn a_pull_request_whose_answer_is_lost_is_found_without_a_press() {
     let mut ship = Ship::at_github("");
     github_opens(&ship.host, &ship.folder, false);
