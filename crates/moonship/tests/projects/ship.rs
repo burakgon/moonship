@@ -494,3 +494,43 @@ exit 1
     assert!(!error.contains("private") && error.contains("passwordless"), "{error}");
     assert!(!server.join("refs/heads/topic").exists());
 }
+
+#[test]
+fn a_missing_local_base_never_silently_retargets_a_pull_request() {
+    let t = Topic::new();
+    git(&t.folder, &["branch", "release", "main"]);
+    let bases = t.host.ok(&["projects", "bases", &t.id]);
+    let key = bases.split_once(r#""name":"release""#).unwrap().0.rsplit_once(r#""key":""#).unwrap().1;
+    t.host.ok(&["projects", "create", &t.id, "Search", "--base", &key[..64]]);
+    let list = t.host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).find(|row| row.contains("ms/search")).unwrap();
+    let id = &row[..32];
+    let folder = PathBuf::from(field(row, "folder"));
+    git(&folder, &["merge", "--ff-only", "topic"]);
+    git(&t.folder, &["branch", "-m", "release", "other"]);
+    let reply = t.reply("").replace("topic", "ms/search")
+        .replace(r#""base":{"name":"main""#, r#""base":{"name":"release""#);
+    t.save(&reply);
+    let form = t.host.ok(&["projects", "pr", id]);
+    assert_eq!(field(&form, "base"), "release");
+    assert_eq!(field(&form, "title"), "Search");
+    let local = t.host.ok(&["projects", "ship", id]);
+    assert_eq!(field(&local, "base"), "release");
+    assert_eq!(integer(&local, "ahead"), 1);
+}
+
+#[test]
+fn no_pull_request_is_offered_when_the_base_already_contains_every_commit() {
+    let mut t = Topic::new();
+    git(&t.folder, &["switch", "main"]);
+    git(&t.folder, &["merge", "--ff-only", "topic"]);
+    git(&t.folder, &["commit", "--allow-empty", "-m", "Next task"]);
+    git(&t.folder, &["switch", "topic"]);
+    t.base = std::fs::read_to_string(t.folder.join(".git/refs/heads/main")).unwrap().trim().into();
+    t.reply("");
+    let reviewed = t.refresh();
+    assert_eq!(field(&reviewed, "next"), "none");
+    assert!(reviewed.contains(r#""published":true"#));
+    t.host.fails(&["projects", "pr", &t.id]);
+    assert!(!t.host.0.join("writes").exists());
+}

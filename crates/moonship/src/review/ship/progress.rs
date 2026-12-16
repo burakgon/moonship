@@ -23,12 +23,16 @@ pub(crate) struct Progress {
 
 /// Prefer the recorded start. Without one, follow the same convention
 /// as New workspace until GitHub can tell us its default.
-fn base(root: &str, repo: &Checkout) -> Result<(String, String)> {
-    let start = repo.config.get(&format!("branch.{}.moonshipbase", repo.branch)).filter(|s| safe(s));
+fn base(root: &str, repo: &Checkout) -> Result<(String, String, bool)> {
+    let setting = |name: &str| repo.config.get(&format!("branch.{}.{}", repo.branch, name));
+    let start = setting("moonshipbase").filter(|s| safe(s));
     let cloned = read(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).unwrap_or_default();
     let cloned = cloned.trim().strip_prefix("refs/remotes/origin/");
-    let candidates = start.into_iter().chain(cloned).chain(["main", "master"]).chain([repo.branch.as_str()]);
-    let names: Vec<_> = candidates.filter(|s| safe(s)).collect();
+    let names: Vec<_> = if let Some(name) = start {
+        vec![name]
+    } else {
+        cloned.into_iter().chain(["main", "master", &repo.branch]).filter(|s| safe(s)).collect()
+    };
     let refs: Vec<_> = names.iter().flat_map(|name| [
         format!("refs/remotes/origin/{name}"), format!("refs/heads/{name}"),
     ]).collect();
@@ -40,17 +44,19 @@ fn base(root: &str, repo: &Checkout) -> Result<(String, String)> {
             if let Some(hash) = output.lines().find_map(|s| s.strip_prefix(full)?.strip_prefix('\0'))
                 && oid(hash)
             {
-                return Ok((name.into(), hash.into()));
+                return Ok((name.into(), hash.into(), start.is_some()));
             }
         }
     }
-    Ok((repo.branch.clone(), String::new()))
+    // A renamed or pruned local branch can still be the intended
+    // destination on GitHub. Keep the name and count from creation.
+    let first = setting("moonshipstart").filter(|s| oid(s)).unwrap_or_default();
+    Ok((start.unwrap_or(&repo.branch).into(), first.into(), start.is_some()))
 }
 
 pub(crate) fn progress(root: &str) -> Result<Progress> {
     let repo = inspect(root, publish::HOOKS)?;
-    let (base, start) = base(root, &repo)?;
-    let chosen = repo.config.get(&format!("branch.{}.moonshipbase", repo.branch)) == Some(base.as_str());
+    let (base, start, chosen) = base(root, &repo)?;
     let mut p = Progress {
         chosen,
         branch: repo.branch.clone(), head: repo.state.head.clone(), base, ..Progress::default()
@@ -95,6 +101,10 @@ impl Progress {
             self.ahead = read(root, &["rev-list", "--count", &self.head, "--"])?.trim().parse().map_err(|_| READ)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn already_in(&self, root: &str, base: &str) -> bool {
+        base == self.head || read(root, &["merge-base", "--is-ancestor", &self.head, base]).is_ok()
     }
 
     /// Summarize only the commits in this proposal. If GitHub knows a

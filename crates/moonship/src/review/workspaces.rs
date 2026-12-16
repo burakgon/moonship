@@ -533,8 +533,10 @@ fn create(
         Some(base.name.as_str())
     };
     if let Some(name) = name.filter(|name| *name != "HEAD") {
-        let key = format!("branch.{branch}.moonshipBase");
-        let _ = git(dir, &["config", "--local", &key, name], None, super::FAILED);
+        for (field, value) in [("moonshipBase", name), ("moonshipStart", &head)] {
+            let key = format!("branch.{branch}.{field}");
+            let _ = git(dir, &["config", "--local", &key, value], None, super::FAILED);
+        }
     }
     let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
     after

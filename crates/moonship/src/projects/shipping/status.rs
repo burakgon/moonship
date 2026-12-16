@@ -5,7 +5,9 @@ const SYNC: &str = "Bring this branch up to date with its remote in Terminal.";
 const ACCESS: &str = "Ask for push access to this repository or sign in with a different account.";
 const SERVER: &str = "Open the pull request on your Git server in a browser.";
 
-fn next<'a>(p: &ship::Progress, repo: &str, checked: Option<&remote::Snapshot>, error: &'a str) -> (&'static str, &'a str) {
+fn next<'a>(
+    folder: &str, p: &ship::Progress, repo: &str, checked: Option<&remote::Snapshot>, error: &'a str,
+) -> (&'static str, &'a str) {
     if p.blocked {
         return ("none", p.reason);
     }
@@ -38,7 +40,7 @@ fn next<'a>(p: &ship::Progress, repo: &str, checked: Option<&remote::Snapshot>, 
         if s.start.is_empty() {
             return ("none", "Publish the starting branch on GitHub before opening a pull request.");
         }
-        if s.start != p.head {
+        if !p.already_in(folder, &s.start) {
             return if s.write { ("open", "") } else { ("none", ACCESS) };
         }
     }
@@ -79,7 +81,7 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
             Err(reason) => error = reason,
         }
     }
-    let (next, reason) = next(&p, &repo, server.as_ref(), &error);
+    let (next, reason) = next(folder, &p, &repo, server.as_ref(), &error);
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     Ok(format!(

@@ -9,9 +9,10 @@ branch even when the user has seen GitHub report a merge.
 
 A client asks for the local Git answer and, while the user is looking, can
 ask separately for GitHub. Both calls run on the computer with the checkout.
-A new worktree records its starting branch in Git's local
-`branch.<name>.moonshipBase` setting. This leaves the upstream free to
-identify the destination of a push.
+A new worktree records its starting branch and commit in Git's local
+`branch.<name>.moonshipBase` and `branch.<name>.moonshipStart` settings.
+The upstream stays free to identify the destination of a push. A rename
+of the local base leaves the intended branch on GitHub unchanged.
 
 A refresh that sees a merged pull request in the same repository checks
 the destination branch, the full head object ID and the last commit of the
