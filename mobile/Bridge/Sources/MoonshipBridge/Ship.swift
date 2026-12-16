@@ -14,8 +14,44 @@ public struct ShipStatus: ProjectResponse, Equatable {
         public let checks: Checks
     }
 
+    /// A changed file, once, as the computer counts it (newer computers).
+    public struct File: Decodable, Sendable, Equatable {
+        public let path, from, status: String
+        public let staged, unstaged: Bool
+        public let added, removed: Int?
+    }
+
+    /// The branch's own commits since its base, newest first. Their keys
+    /// open a review of a commit, `key` of all of them together.
+    public struct Commits: Decodable, Sendable, Equatable {
+        public struct Commit: Decodable, Sendable, Equatable {
+            let key: String
+            public let subject: String
+            public let time: Int
+            public var revision: ReviewRevision? { ReviewRevision(key: key, name: subject) }
+        }
+        let key: String
+        public let list: [Commit]
+        public let more: Bool
+        public let added, removed: Int
+        public var revision: ReviewRevision? { ReviewRevision(key: key, name: "") }
+
+        private enum Key: String, CodingKey { case key, list, more, added, removed }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            key = try c.decode(String.self, forKey: .key)
+            list = try c.decode([Commit].self, forKey: .list)
+            // A count or a flag: either says that there are others.
+            more = (try? c.decode(Bool.self, forKey: .more)) ?? ((try? c.decode(Int.self, forKey: .more)) ?? 0 > 0)
+            added = try c.decodeIfPresent(Int.self, forKey: .added) ?? 0
+            removed = try c.decodeIfPresent(Int.self, forKey: .removed) ?? 0
+        }
+    }
+
     let version: Int
     let workspace: String
+    public let changes: [File]?
+    public let commits: Commits?
     public let branch, head, base: String
     public let files, added, removed, ahead: Int
     public let linesComplete, published, refresh, checked: Bool
@@ -25,7 +61,7 @@ public struct ShipStatus: ProjectResponse, Equatable {
 
     private enum Key: String, CodingKey {
         case version, workspace, branch, head, base, files, added, removed, ahead, linesComplete, published, refresh
-        case checked, remote, target, repo, reason, pr, next
+        case checked, remote, target, repo, reason, pr, next, changes, commits
     }
 
     public init(from decoder: any Decoder) throws {
@@ -54,6 +90,8 @@ public struct ShipStatus: ProjectResponse, Equatable {
         pr = try? c.decodeIfPresent(PullRequest.self, forKey: .pr)
         // A step of a later computer is no step here.
         next = Next(rawValue: try text(.next)) ?? .none
+        changes = try? c.decodeIfPresent([File].self, forKey: .changes)
+        commits = try? c.decodeIfPresent(Commits.self, forKey: .commits)
     }
 
     func validate() throws {

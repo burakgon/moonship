@@ -12,9 +12,9 @@ extension SharedSurface.Kind {
     }
     var heading: LocalizedStringKey {
         switch self {
-        case .display: "Displays"
+        case .display: "Screens"
         case .window: "Windows"
-        case .browser: "Browsers"
+        case .browser: "Browser pages"
         case .simulator: "Simulators"
         }
     }
@@ -41,7 +41,7 @@ struct LiveScreens: View {
     @State private var location: DirectDestination?
     @State private var search = ""
     private var order: [SharedSurface.Kind] {
-        let groups: [SharedSurface.Kind] = [.display, .browser, .simulator, .window]
+        let groups: [SharedSurface.Kind] = [.display, .window, .browser, .simulator]
         if let preferred { return [preferred] + groups.filter { $0 != preferred } }
         return groups
     }
@@ -83,11 +83,9 @@ struct LiveScreens: View {
         Group {
             if !host.canRequestVideo {
                 ContentUnavailableView {
-                    Label("Connect with Direct", systemImage: "bolt.horizontal.circle")
+                    Label("Screens come over Moonship Direct", systemImage: "display")
                 } description: {
-                    Text(
-                        "Pair with Moonship Direct to share a single window."
-                    )
+                    Text("Pair this phone with Moonship Direct on the Mac to see its screens, windows and simulators.")
                 } actions: {
                     if host.profile.route == nil && host.profile.mode == .moonship {
                         NavigationLink("Moonship Direct") { DirectSettings(host: host) }
@@ -129,7 +127,7 @@ struct LiveScreens: View {
                 ProgressView("Looking for windows…")
             }
         }
-        .sheetTitle("Live screens")
+        .sheetTitle("Screens")
         .toolbar {
             if host.canRequestVideo {
                 ToolbarItem(placement: .primaryAction) {
@@ -146,21 +144,6 @@ struct LiveScreens: View {
                 || $0.title.localizedCaseInsensitiveContains(term)
         }
         return List {
-            if term.isEmpty {
-                Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: host.profile.name).font(.headline)
-                            Text(catalog.allowsInput ? "View or control · QUIC" : "View only · QUIC")
-                                .font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    } icon: {
-                        Image(systemName: "lock.shield.fill").foregroundStyle(StatusInk.finished.color)
-                    }.labelStyle(FormActionLabel()).padding(.vertical, 4)
-                } footer: {
-                    Text("Choose a window to share only that app, or a display to see everything on it.")
-                }
-            }
             ForEach(order, id: \.self) { kind in
                 let rows = matches.filter { $0.kind == kind }
                 if !rows.isEmpty {
@@ -173,10 +156,8 @@ struct LiveScreens: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     if !type.isAccessibilitySize {
-                                        Image(systemName: kind.icon).font(.title2).foregroundStyle(
-                                            StatusInk.working.color
-                                        )
-                                        .frame(width: 32)
+                                        Image(systemName: kind.icon).font(.title3).foregroundStyle(Ink.secondary)
+                                            .frame(width: 32)
                                     }
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(verbatim: row.name).font(.headline)
@@ -188,16 +169,15 @@ struct LiveScreens: View {
                                             .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                                     }
                                     Spacer(minLength: 0)
-                                    if !type.isAccessibilitySize {
-                                        Image(systemName: "play.circle").font(.title2).foregroundStyle(
-                                            StatusInk.working.color
-                                        ).accessibilityHidden(true)
-                                    }
                                 }.frame(minHeight: 58).contentShape(.rect)
                             }.buttonStyle(.plain).accessibilityIdentifier("live-source-" + row.id)
                         }
                     } header: {
                         Text(kind.heading)
+                    } footer: {
+                        if kind == order.last {
+                            Text(catalog.allowsInput ? "View or control · QUIC" : "View only · QUIC")
+                        }
                     }
                 }
             }
@@ -207,7 +187,7 @@ struct LiveScreens: View {
                     .listRowInsets(.init()).listRowBackground(Color.clear)
             }
         }
-        .listFilter("Find a window", text: $search, id: "live")
+        .listFilter("Find a screen or window", text: $search, id: "live")
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await refresh() }
     }

@@ -47,6 +47,33 @@ struct ChangesView: View {
         }
     }
 
+    /// The files as the computer counts them, where it does; else from Git's
+    /// list, each counted from its patch.
+    private var rows: [(path: String, code: Character, lines: (Int, Int)?, entry: Change?)] {
+        if let changes = ship?.changes {
+            let entries = Dictionary(files.map { ($0.path, $0.entry) }, uniquingKeysWith: { a, _ in a })
+            return changes.map { file in
+                let lines = file.added.map { ($0, file.removed ?? 0) }
+                return (file.path, file.status.first ?? "M", lines, entries[file.path])
+            }
+        }
+        return files.map { ($0.path, $0.code, counts[$0.path], $0.entry) }
+    }
+
+    /// The branch's own commits since the base: the computer's, where it
+    /// sends them; else read from the history here.
+    private var shown: [ReviewRevision] {
+        if let own = ship?.commits {
+            return own.list.compactMap { commit in
+                commit.revision.map {
+                    ReviewRevision(
+                        id: $0.id, name: commit.subject, detail: "@\(commit.time)", short: "", isBranch: false)
+                }
+            }
+        }
+        return commits
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -198,36 +225,41 @@ struct ChangesView: View {
     }
 
     @ViewBuilder private var fileSection: some View {
-        if !files.isEmpty {
+        let rows = rows
+        if !rows.isEmpty {
             let lines = ship.map { ($0.added, $0.removed) }
             header(
-                files.count == 1 ? String(localized: "1 file") : String(localized: "\(files.count) files"),
+                rows.count == 1 ? String(localized: "1 file") : String(localized: "\(rows.count) files"),
                 lines: ship?.linesComplete == false ? nil : lines)
-            ForEach(files) { file in
+            ForEach(rows, id: \.path) { row in
                 NavigationLink {
-                    if let repo {
+                    if let repo, let entry = row.entry {
                         PatchView(
-                            host: host, terminal: terminal, repo: repo, file: file.entry,
-                            staged: !file.entry.modified && file.entry.staged, folder: folder, version: nil,
+                            host: host, terminal: terminal, repo: repo, file: entry,
+                            staged: !entry.modified && entry.staged, folder: folder, version: nil,
                             refresh: { refresh() })
                     }
                 } label: {
-                    fileRow(name: file.path, code: file.code, count: counts[file.path])
+                    fileRow(name: row.path, code: row.code, count: row.lines)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("changes-file-" + file.path)
+                .buttonStyle(.plain).disabled(row.entry == nil)
+                .accessibilityIdentifier("changes-file-" + row.path)
             }
         }
     }
 
     @ViewBuilder private var commitSection: some View {
+        let commits = shown
         if !commits.isEmpty {
             let base = Self.plain(ship?.base ?? "")
+            let more = ship?.commits?.more == true
             header(
-                commits.count == 1
+                commits.count == 1 && !more
                     ? String(localized: "1 commit since \(base)")
-                    : String(localized: "\(commits.count) commits since \(base)"),
-                lines: branchTotal)
+                    : more
+                        ? String(localized: "More than \(commits.count) commits since \(base)")
+                        : String(localized: "\(commits.count) commits since \(base)"),
+                lines: ship?.commits.map { ($0.added, $0.removed) } ?? branchTotal)
             ForEach(commits) { commit in
                 NavigationLink {
                     CommitFiles(host: host, terminal: terminal, commit: commit, folder: folder)
@@ -406,8 +438,8 @@ struct ChangesView: View {
             }
             guard token == revision, !Task.isCancelled else { return }
             repo = fresh
-            await readCommits(path)
-            await count(fresh)
+            if ship?.commits == nil { await readCommits(path) }
+            if ship?.changes == nil { await count(fresh) }
         } catch {
             if token == revision && !Task.isCancelled { failure = error.localizedDescription }
         }
@@ -497,6 +529,12 @@ struct ChangesView: View {
 
     /// "today" or the day, from the commit's "author · YYYY-MM-DD".
     static func age(_ detail: String) -> String {
+        if detail.hasPrefix("@"), let seconds = TimeInterval(detail.dropFirst()) {
+            let minutes = max(0, Int(Date().timeIntervalSince1970 - seconds) / 60)
+            if minutes < 60 { return "\(max(1, minutes))m" }
+            if minutes < 24 * 60 { return "\(minutes / 60)h" }
+            return "\(minutes / (24 * 60))d"
+        }
         guard let day = detail.split(separator: "·").last?.trimmingCharacters(in: .whitespaces),
             let date = try? Date(day + "T12:00:00Z", strategy: .iso8601)
         else { return "" }
@@ -519,7 +557,10 @@ private struct CommitFiles: View {
         List {
             Section {
                 Text(verbatim: commit.name).font(.headline)
-                Text(verbatim: commit.detail + " · " + commit.short).font(.footnote).foregroundStyle(Ink.secondary)
+                if !commit.short.isEmpty {
+                    Text(verbatim: commit.detail + " · " + commit.short).font(.footnote)
+                        .foregroundStyle(Ink.secondary)
+                }
             }
             if let repo {
                 ForEach(repo.changes) { file in
@@ -538,7 +579,8 @@ private struct CommitFiles: View {
                 ProgressView()
             }
         }
-        .navigationTitle(commit.short).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(commit.short.isEmpty ? String(localized: "Commit") : commit.short)
+        .navigationBarTitleDisplayMode(.inline)
         .task {
             guard let bridge = host.bridge else { return }
             do { repo = try await bridge.compare(commit, terminal: terminal.id, in: folder) } catch {

@@ -243,6 +243,7 @@ struct ReviewedUpload {
 }
 
 struct PreviewUploadButton: View {
+    @Environment(Fleet.self) private var fleet
     enum Source {
         case picture(Capture)
     }
@@ -277,14 +278,14 @@ struct PreviewUploadButton: View {
                 Button("Copy path") { UIPasteboard.general.string = result.path }
                 if let target = result.upload.terminal, result.upload.canInsert(on: host) {
                     if !target.raw {
-                        Button("Add to agent draft") {
+                        Button("Send to agent") {
                             guard result.upload.canInsert(on: host) else { return }
                             if let reference = try? AttachmentReference(
                                 name: result.upload.file.name, path: result.path)
                             {
                                 target.agent.files.append(reference)
                                 if let summary = result.upload.file.screenSummary { target.agent.appendScreen(summary) }
-                                dismiss()
+                                fleet.panel = .send(host.id, target.id)
                             }
                         }
                     }

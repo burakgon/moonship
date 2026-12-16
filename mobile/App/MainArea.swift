@@ -166,8 +166,10 @@ struct ChangesPill: View {
             } label: {
                 HStack(spacing: 5) {
                     if ship.files > 0 && ship.linesComplete {
-                        Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
-                        Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed)
+                        if ship.added > 0 || ship.removed == 0 {
+                            Text(verbatim: "+\(ship.added)").foregroundStyle(Ink.added)
+                        }
+                        if ship.removed > 0 { Text(verbatim: "−\(ship.removed)").foregroundStyle(Ink.removed) }
                     } else if ship.files > 0 {
                         Text("\(ship.files) files")
                     } else if let pr = ship.pr {
