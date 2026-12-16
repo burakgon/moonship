@@ -17,9 +17,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place.
 
-Who may do what: a client whose process descends from the Keeper is a program in one of the person's Terminals. It may
-read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry
-`"by":"Terminal 4"`. Windows, phones and a shell outside Moonship may do everything.
+Who may do what: a client whose process descends from the Keeper is a program in one of the person's Terminals, and so
+is one that does not run Moonship's own program (`moonship`, as windows, phones through the Bridge and `moonship chat`
+commands do). It may read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing
+else; its messages carry `"by":"Terminal 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps
+an agent from allowing itself by accident or by a simple trick; it is no wall against a program that runs as the same
+user and is out to deceive. `moonship chat connect ID` speaks the lines on standard input and output, as a person's
+client.
 
 ## Lines between a client and the program
 

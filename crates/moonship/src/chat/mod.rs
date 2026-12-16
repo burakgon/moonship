@@ -22,7 +22,7 @@ const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mo
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
-       moonship chat form ID terminal|chat | continue TERMINAL";
+       moonship chat form ID terminal|chat | continue TERMINAL | connect ID";
 
 /// A random id, for what has no id of its own.
 pub(crate) fn journal_id() -> String {
@@ -66,6 +66,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
         ["form", id, form @ ("terminal" | "chat")] => simple(id, J::obj().with("do", "form").with("form", *form)),
         ["continue", id] => continue_as_chat(id),
+        ["connect", id] => relay(id).map(|()| 0),
         ["answer", id, ask, choice] => answer(id, ask, choice),
         _ => Err(USAGE.into()),
     }
@@ -328,6 +329,21 @@ pub fn bridge(mut channel: UnixStream, terminal: u32) {
     });
 }
 
+/// `moonship chat connect ID`: the chat's lines on standard input and output,
+/// for a script that speaks them itself, as `nc -U` would, here or over a
+/// Bridge.
+fn relay(id: &str) -> Result<(), String> {
+    let stream = stream(id)?;
+    let (mut from, mut to) = (stream.try_clone().map_err(|e| e.to_string())?, stream);
+    let up = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to);
+        let _ = to.shutdown(std::net::Shutdown::Write);
+    });
+    let _ = std::io::copy(&mut from, &mut std::io::stdout().lock());
+    drop(up);
+    Ok(())
+}
+
 /// A client's connection to a chat, past its first part.
 struct Line {
     reader: BufReader<UnixStream>,
@@ -340,6 +356,12 @@ struct Line {
 /// Connects to the chat in Terminal `id`, or to chat `id` of this
 /// computer, and reads its first part with the last `last` items.
 fn connect(id: &str, last: usize) -> Result<Line, String> {
+    hello(stream(id)?, last)
+}
+
+/// The stream to the chat in Terminal `id`, or to chat `id` of this
+/// computer.
+fn stream(id: &str) -> Result<UnixStream, String> {
     let stream = match crate::bridge::selected() {
         Some(host) => {
             let terminal: u32 = id.parse().map_err(|_| "over a Bridge, name a chat by its Terminal")?;
@@ -358,7 +380,7 @@ fn connect(id: &str, last: usize) -> Result<Line, String> {
             UnixStream::connect(&path).map_err(|_| format!("there is no chat in {id}"))?
         }
     };
-    hello(stream, last)
+    Ok(stream)
 }
 
 fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {

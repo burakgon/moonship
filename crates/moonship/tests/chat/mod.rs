@@ -12,10 +12,26 @@ mod forms;
 mod pi;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
-/// or a phone's rights.
+/// or a phone's rights. It speaks through `moonship chat connect`, as a
+/// window and a phone speak through Moonship's own program.
 struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    relay: Child,
+    writer: Option<std::process::ChildStdin>,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Drop for Client {
+    /// Its input ends: what it said goes through first, as from a window
+    /// that sent and closed.
+    fn drop(&mut self) {
+        drop(self.writer.take());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.relay.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.relay.kill();
+        let _ = self.relay.wait();
+    }
 }
 
 /// The value of the string member `name` in a line, if it has one.
@@ -34,28 +50,30 @@ impl Client {
     fn connect(ms: &Moonship, terminal: &str) -> Client {
         let path = ms.dir.join(format!("run/chat/{terminal}.sock"));
         let deadline = Instant::now() + Duration::from_secs(10);
-        let stream = loop {
-            match UnixStream::connect(&path) {
-                Ok(stream) => break stream,
-                Err(e) => assert!(Instant::now() < deadline, "no chat at {}: {e}", path.display()),
-            }
+        while UnixStream::connect(&path).is_err() {
+            assert!(Instant::now() < deadline, "no chat at {}", path.display());
             std::thread::sleep(Duration::from_millis(10));
-        };
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        Client { writer: stream.try_clone().unwrap(), reader: BufReader::new(stream) }
+        }
+        let mut relay = ms.command(&["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let out = BufReader::new(relay.stdout.take().unwrap());
+        let (tell, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
+        Client { writer: relay.stdin.take(), relay, lines }
     }
 
     fn say(&mut self, line: &str) {
-        self.writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+        self.writer.as_mut().unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
     fn line(&mut self) -> String {
-        let mut line = String::new();
-        let n = self.reader.read_line(&mut line).expect("the chat answers within twenty seconds");
+        let line = match self.lines.recv_timeout(Duration::from_secs(20)) {
+            Ok(line) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat answers within twenty seconds"),
+            Err(_) => panic!("the chat ended the connection"),
+        };
         if std::env::var_os("CHAT_TRACE").is_some() {
             eprintln!("<< {}", &line[..line.len().min(200)]);
         }
-        assert!(n > 0, "the chat ended the connection");
         line.trim_end().to_owned()
     }
 
@@ -184,6 +202,40 @@ fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
 }
 
 #[test]
+fn a_program_that_left_its_terminal_by_a_double_fork_may_not_answer_but_the_person_may() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    // In a Terminal, a program leaves its parents and answers the card
+    // over the socket itself.
+    let socket = ms.dir.join(format!("run/chat/{id}.sock"));
+    let said = ms.dir.join("said");
+    let script = format!(
+        r#"use IO::Socket::UNIX; $SIG{{HUP}} = 'IGNORE'; exit 0 if fork(); require POSIX; POSIX::setsid(); exit 0 if fork(); open STDERR, '>>', '{}.err'; sleep 1;
+my $s = IO::Socket::UNIX->new(Peer => '{}') or die; print $s qq({{"hello":1,"app":"x","last":0}}
+);
+while (<$s>) {{ last if /"ready":true/ }} print $s qq({{"key":"k1","do":"answer","ask":"i4","choice":"allow"}}
+);
+while (<$s>) {{ if (/"re":"k1"/) {{ open my $f, '>', '{}'; print $f $_; close $f; exit 0 }} }}"#,
+        said.display(),
+        socket.display(),
+        said.display()
+    );
+    let term = ms.open(&["perl", "-e", &script]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !said.exists() {
+        assert!(Instant::now() < deadline, "the program never answered: {} {:?}", ms.ok(&["read", &term]), std::fs::read_to_string(ms.dir.join("said.err")));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let answer = std::fs::read_to_string(&said).unwrap();
+    assert!(answer.contains("may read, send and stop"), "{answer}");
+    // The person, through Moonship's own program, may.
+    ms.ok(&["chat", "answer", &id, "i4", "allow"]);
+    watcher.until(|l| l.contains(r#""state":"answered""#));
+}
+
+#[test]
 fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);
@@ -242,13 +294,19 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
         assert!(Instant::now() < deadline, "the long script never played whole");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // On the socket itself, as a window on this computer reads it.
     let mut fastest = Duration::MAX;
     for _ in 0..5 {
         let began = Instant::now();
-        let (client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+        let mut socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
+        socket.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":40}\n").unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut first = String::new();
+        while !first.contains(r#"{"ready":true"#) {
+            assert!(reader.read_line(&mut first).unwrap() > 0);
+        }
         fastest = fastest.min(began.elapsed());
-        assert!(first.iter().any(|l| l.contains(r#""id":"i2999""#)));
-        drop(client.writer.shutdown(std::net::Shutdown::Both));
+        assert!(first.contains(r#""id":"i2999""#));
     }
     eprintln!("3,000 items: the first part in {fastest:?}");
     assert!(fastest < Duration::from_millis(50), "{fastest:?}");
