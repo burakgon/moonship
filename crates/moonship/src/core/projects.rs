@@ -37,6 +37,12 @@ impl Core {
         let result = match args {
             ["ship-name", id] => self.projects.workspace_title(id).map(|text| Reply::Text { text }),
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
+            // A project's setup runs in every new workspace: only a person
+            // sets or ticks it, never a program in one of the Terminals.
+            ["setup-access"] => match sys::peer_pid(client) {
+                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
+                _ => Err("A program in a Terminal cannot change a project's setup. Change it in the App.".into()),
+            },
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

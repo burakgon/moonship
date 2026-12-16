@@ -6,6 +6,7 @@ mod creation;
 mod deletion;
 mod github;
 mod names;
+pub(crate) mod setup;
 mod shipping;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
@@ -71,6 +72,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
   forget ID                             forget a closed workspace and keep files
+  setup FOLDER [--on | --off | --set COMMAND | --clear]
+                                        show the command a new workspace of the
+                                        project runs before its agent, or change it
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
 
@@ -103,6 +107,18 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let args = args.as_slice();
     let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
     let remote = crate::bridge::selected().is_some();
+    let absolute;
+    let args = match args {
+        // A folder named from here, as `add` takes it.
+        ["setup", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            let mut owned: Vec<&str> = vec!["setup", absolute.as_str()];
+            owned.extend_from_slice(rest);
+            return run(stream, false, &owned).map(|text| println!("{text}"));
+        }
+        args => args,
+    };
     let text = if !remote
         && let ["add", path] = args
         && !path.is_empty()
@@ -133,7 +149,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -146,6 +162,24 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         // socket's process tree here too, before sending the request.
         if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
             exchange(&mut local, false, &["ship-access"])?;
+        }
+    }
+    if let ["setup", folder, change @ ..] = args {
+        // A person changes it, never a program in one of its Terminals.
+        if !change.is_empty() {
+            let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+            if let Some(local) = &mut local {
+                exchange(local, false, &["setup-access"])?;
+            }
+        }
+        if !remote {
+            let root = setup_root(folder)?;
+            return if change.is_empty() {
+                let all = setup::load();
+                Ok(setup::state(&root, all.get(&root)).map_or_else(|| "{}".to_owned(), |s| s.json()))
+            } else {
+                setup::change(&root, change)
+            };
         }
     }
     if !remote && let ["bases", id] = args {
@@ -164,6 +198,15 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return deletion::delete(stream, id, Some(key));
     }
     transact(&mut stream, route, args)
+}
+
+/// The main checkout of the project a folder on this computer is in.
+fn setup_root(folder: &str) -> Result<String, String> {
+    let path = std::path::Path::new(folder);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err("Choose a project folder on this computer.".into());
+    }
+    Ok(checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root))
 }
 
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {

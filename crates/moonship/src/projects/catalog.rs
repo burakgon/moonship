@@ -189,6 +189,8 @@ impl Snapshot {
         let available = crate::directory::available();
         let agents = available.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
         let home = crate::review::workspaces::home();
+        // What each project's main checkout would run in a new workspace.
+        let saved = super::setup::load();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -198,6 +200,14 @@ impl Snapshot {
                 }
                 if of.titles && w.deletable(home.as_deref(), checkout.as_ref()) {
                     flags += r#","deletable":true"#;
+                }
+                if of.titles
+                    && !w.additional
+                    && let Some((root, _)) = checkout
+                    && *root == w.folder
+                    && let Some(state) = super::setup::state(root, saved.get(root))
+                {
+                    flags += &format!(r#","setup":{}"#, state.json());
                 }
                 w.json(ids, &flags, checkout.as_ref())
             }).collect();

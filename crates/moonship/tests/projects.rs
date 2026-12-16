@@ -228,3 +228,6 @@ mod environment;
 
 #[path = "projects/start.rs"]
 mod start;
+
+#[path = "projects/setup.rs"]
+mod setup;
