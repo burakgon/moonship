@@ -172,7 +172,11 @@ public final class ChatSession {
         var line = line
         line["key"] = key
         return try await withCheckedThrowingContinuation { done in
-            if let earlier = requests[key] { earlier.done.resume(throwing: CancellationError()) } else { order.append(key) }
+            if let earlier = requests[key] {
+                earlier.done.resume(throwing: CancellationError())
+            } else {
+                order.append(key)
+            }
             requests[key] = (line, done)
             if connected { write(line) }
         }
@@ -230,7 +234,8 @@ public final class ChatSession {
         }
         if line["hello"] != nil {
             let hello = ChatHello(
-                chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "", agent: line["agent"]?.string ?? "",
+                chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
+                agent: line["agent"]?.string ?? "",
                 name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
                 version: line["version"]?.string ?? "")
             // Another epoch: another numbering; what was held goes.

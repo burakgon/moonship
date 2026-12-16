@@ -89,7 +89,8 @@ struct ChatOverABridge {
         let bin = try #require(env["MS_TEST_BIN"])
         let opened = try await link.session.run(
             "'\(bin)' open -- '\(bin)' chat --play " + Shell.quote(script()))
-        let id = try #require(TerminalID(String(decoding: opened, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let id = try #require(
+            TerminalID(String(decoding: opened, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         // The Sidebar names it a chat.
         try await link.wait { link.sidebar?.chats[id] != nil }
         let chat = ChatSession(terminal: id, app: "iphone test", by: "Test iPhone")
