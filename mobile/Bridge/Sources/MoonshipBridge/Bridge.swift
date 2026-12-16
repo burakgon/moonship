@@ -14,6 +14,13 @@ public struct Greeting: Equatable, Sendable {
         keeper = Data(data.suffix(12))
     }
 
+    /// How many of these bytes come before the greeting, or before what may
+    /// still become it: an account's shell can say something first.
+    static func before(_ bytes: Data) -> Int {
+        let all = [UInt8](bytes)
+        return all.indices.first { zip(all[$0...], "MOONBR01".utf8).allSatisfy(==) } ?? all.count
+    }
+
     public func validate(device expected: Data?, keeper previous: Data?) throws {
         if let expected, expected != device { throw BridgeFailure.changedDevice }
         if let previous, previous != keeper { throw BridgeFailure.changedKeeper }
@@ -47,10 +54,16 @@ struct Packet {
 struct Framer {
     var bytes = Data()
     var hello: Greeting?
+    /// What a shell said before it: more than this is none.
+    private var words = 64 << 10
 
     mutating func feed(_ incoming: Data) throws -> [Packet] {
         bytes.append(incoming)
         if hello == nil {
+            let before = Greeting.before(bytes)
+            bytes.removeFirst(before)
+            words -= before
+            guard words >= 0 else { throw BridgeFailure.incompatible }
             guard bytes.count >= 36 else { return [] }
             hello = try Greeting(bytes.prefix(36))
             bytes.removeFirst(36)

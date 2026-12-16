@@ -1,5 +1,23 @@
 # Moonship release notes
 
+## 0.17.2 · 2026-12-16
+
+### Another computer with one press
+
+- Add a Linux computer that has no Moonship yet: Moonship offers to put itself there and connects. It takes a second or two, needs no administrator rights, and works on every distribution, on Intel, AMD and Arm processors.
+- A computer with an older Moonship shows its version and an Update button. The programs in its terminals keep running.
+- A computer whose shell greets you with a line of its own now connects too.
+
+### Your words are kept
+
+- What you wrote in the New workspace card and your notes on a review are still there after Moonship quits or updates.
+- A workspace takes its name from the first sentence of your task.
+
+### On the iPhone and iPad
+
+- The arrows are back in one key above the keyboard, always in sight. Drag it the way you want to go, and further to go faster. An arrow above your finger shows the way.
+- Tap an edge of it for one step, or hold the edge to go on. Tap its middle for large arrow keys with Return beside them.
+
 ## 0.17.1 · 2026-12-16
 
 ### On the iPhone and iPad

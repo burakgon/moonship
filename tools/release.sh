@@ -30,7 +30,9 @@ mkdir -p "$out"
 python3 -I tools/release-notes.py "$version" >"$out/release-notes.md"
 notes=${notes:-$out/release-notes.md}
 
-cargo build --locked --release -p moonship
+# The program for the Linux computers this Moonship puts itself on.
+sh tools/servers.sh "$out/servers"
+MOONSHIP_PROGRAMS=$(cat "$out/servers/servers.txt") cargo build --locked --release -p moonship
 sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
 # An older, still open window can read the new release offline. Keep
@@ -91,7 +93,7 @@ rm -rf "$out/check"
 
 python3 -I tools/update-delta.py --feed "$version" "$trust"
 set -- "$out/Moonship.dmg" "$out/Moonship-$version.zip" "$compact" "$out/update.txt" "$out/release-notes.md"
-for patch in "$out"/*.delta; do
+for patch in "$out"/*.delta "$out"/servers/*.gz; do
     if [ -f "$patch" ]; then set -- "$@" "$patch"; fi
 done
 shasum -a 256 "$@"

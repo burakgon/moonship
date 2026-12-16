@@ -1,0 +1,235 @@
+//! Moonship puts itself on another computer. The stand-in for ssh runs what
+//! it is given as that computer would: in a home of its own, on a system
+//! that says it is Linux, and where no other Moonship can be found.
+use super::computers_card::{line, saved, says};
+use super::*;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The line to the other computer. Cut off, what runs there comes to the end
+/// of its input, as it does when an SSH connection ends. A file `slow` there
+/// makes it a slow one.
+const LINE: &str = r#"
+my $slow = -e "$ENV{HOME}/slow"; open(my $there, "|-", @ARGV) or exit 255; close STDOUT; close STDERR; binmode STDIN; binmode $there;
+while (my $n = sysread(STDIN, my $bytes, 4096)) {
+    my $at = 0;
+    while ($at < $n) { $at += syswrite($there, $bytes, $n - $at, $at) // exit 255 }
+    select(undef, undef, undef, 0.05) if $slow;
+}
+close $there; exit($? >> 8);
+"#;
+
+struct Bare {
+    here: Client,
+    there: Client,
+}
+
+impl Bare {
+    /// `system` is what its `uname -sm` says.
+    fn new(system: &str) -> Self {
+        let (here, there) = (Client::new(), Client::new());
+        let bin = there.0.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        program(&bin.join("uname"), &format!("echo '{system}'"));
+        // What is asked there comes last, as one word. A Moonship of this
+        // very computer is none of that one's.
+        let ssh = r#"for last; do :; done
+last=$(printf %s "$last" | sed 's#/Applications/Moonship.app#/nowhere#g; s#/usr/local/bin/moonship#/nowhere#g; s#/usr/bin/moonship#/nowhere#g')
+exec /usr/bin/env -i HOME='THERE' SHELL=/bin/sh PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
+        std::fs::write(there.0.join("line"), LINE).unwrap();
+        program(&here.0.join("ssh"), &ssh.replace("THERE", there.0.to_str().unwrap()));
+        // The program to put there is this test's Moonship, by another name.
+        let servers = here.0.join("servers");
+        std::fs::create_dir(&servers).unwrap();
+        program(&servers.join("moonship"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+        // As long as it takes to be stopped on the way.
+        let pack = "f=moonship-server-linux-x86_64.gz; head -c 200000 /dev/urandom | od -An -tx1 | sed 's/^/#/' >> moonship; gzip -9 -n -c moonship > $f; printf 'linux-x86_64 %s %s\\n' $(wc -c < $f) $( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d ' ' -f 1) > servers.txt";
+        assert!(Command::new("/bin/sh").args(["-ec", pack]).current_dir(&servers).status().unwrap().success());
+        here.ok(&["open", "--", "cat"]);
+        Self { here, there }
+    }
+
+    fn window(&self) -> App {
+        let path = format!("{}:/usr/bin:/bin", self.here.0.display());
+        let mut app = App::launch(self.here.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_SERVERS", self.here.0.join("servers")));
+        until(|| app.scene().contains("\npane "));
+        app
+    }
+
+    /// An earlier Moonship there, with a program at work in a Terminal.
+    fn earlier(&self) -> String {
+        let bin = self.there.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        program(&bin.join("moonship"), &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+        self.there.ok(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]).trim().to_owned()
+    }
+
+    fn placed(&self) -> PathBuf {
+        self.there.0.join(".local/lib/moonship/bin/moonship")
+    }
+
+    /// The files of a try that did not come to an end.
+    fn left(&self) -> Vec<String> {
+        let folder = std::fs::read_dir(self.there.0.join(".local/lib/moonship/bin"));
+        folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
+    }
+}
+
+impl Drop for Bare {
+    fn drop(&mut self) {
+        let _ = self.here.run(&["bridge", "disconnect", "bare"]);
+    }
+}
+
+fn program(path: &std::path::Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn add(app: &mut App) {
+    app.ask("computers");
+    app.click("computers-add");
+    app.ask("commit ada@bare");
+    send_key(app, 0x24, 0);
+}
+
+#[test]
+fn a_computer_without_moonship_gets_it_with_one_press_and_connects() {
+    let bare = Bare::new("Linux x86_64");
+    let mut app = bare.window();
+    add(&mut app);
+    // It is no failure: it says what is missing and does it when asked to.
+    says(&mut app, "computers-main", "Install and Connect");
+    assert!(line(&mut app, "computers-hint").starts_with("computers-hint plain "));
+    assert!(line(&mut app, "computers-hint").ends_with(" Moonship is not on bare yet. It is one program of 7 MB in ~/.local/bin, for your account there."));
+    assert!(!bare.there.0.join(".local").exists(), "nothing is put there without a press");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("active-computer bare "));
+    assert!(!app.scene().contains("computers card "));
+    assert_eq!(std::fs::read_link(bare.there.0.join(".local/bin/moonship")).unwrap(), bare.placed());
+    assert_eq!(std::fs::read_to_string(bare.there.0.join(".local/lib/moonship/VERSION")).unwrap().trim(), VERSION);
+    assert_eq!(bare.left(), ["moonship"]);
+    assert!(saved(&bare.here).contains("bare\tada@bare\tonline"), "{}", saved(&bare.here));
+    // It is this version: there is nothing to offer.
+    app.ask("computers");
+    says(&mut app, "computers-row bare", "Online · ada@bare");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));
+}
+
+#[test]
+fn the_command_line_says_how_to_put_it_there_and_does_it() {
+    let bare = Bare::new("Linux x86_64");
+    let run = |args: &[&str]| {
+        let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+        let out = bare.here.command(args).env("PATH", path).env("MOONSHIP_SERVERS", bare.here.0.join("servers")).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let (well, said) = run(&["bridge", "connect", "bare"]);
+    assert!(!well && said.trim_end().ends_with("Moonship is not on bare yet. Put it there with: moonship bridge install bare"), "{said}");
+    let (well, said) = run(&["bridge", "install", "bare"]);
+    assert!(well, "{said}");
+    assert!(run(&["--on", "bare", "open", "--", "cat"]).0);
+    // Once more there is nothing to do.
+    assert!(run(&["bridge", "install", "bare"]).0);
+    assert_eq!(bare.left(), ["moonship"]);
+}
+
+#[test]
+fn what_stands_in_the_way_is_said_and_nothing_is_left_there() {
+    for (system, how, why) in [
+        ("Darwin arm64", "", "bare is a Mac without Moonship. Install it there as you did here, then try again."),
+        ("FreeBSD amd64", "", "Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. bare has FreeBSD amd64."),
+        ("Linux x86_64", "echo busy > \"$HOME/.local\"", "~/.local cannot be written on bare. Check who owns it there, then try again."),
+        ("Linux x86_64", "printf '#!/bin/sh\\nhead -c 10\\necho gzip: write error: No space left on device >&2\\nexit 1\\n' > \"$HOME/bin/gzip\"; chmod 755 \"$HOME/bin/gzip\"", "There is no room for Moonship on bare. It needs 7 MB."),
+    ] {
+        let bare = Bare::new(system);
+        assert!(Command::new("/bin/sh").args(["-ec", how]).env("HOME", &bare.there.0).status().unwrap().success());
+        let mut app = bare.window();
+        add(&mut app);
+        if system.starts_with("Linux") {
+            says(&mut app, "computers-main", "Install and Connect");
+            send_key(&mut app, 0x24, 0);
+        }
+        says(&mut app, "computers-hint", "wrong");
+        assert!(line(&mut app, "computers-hint").ends_with(&format!(" {why}")), "{}", line(&mut app, "computers-hint"));
+        assert!(line(&mut app, "computers-main").ends_with(" Try Again"));
+        assert!(bare.left().is_empty(), "{:?}", bare.left());
+        assert!(!saved(&bare.here).contains("bare"), "{}", saved(&bare.here));
+    }
+}
+
+#[test]
+fn an_earlier_moonship_there_is_updated_from_its_row_and_its_programs_live_on() {
+    let bare = Bare::new("Linux x86_64");
+    let id = bare.earlier();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let mut app = bare.window();
+    app.ask("computers");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    app.click("computers-more bare");
+    assert_eq!(app.menu(), ["Show", "Edit…", "Disconnect", "Update Moonship", "Remove…"]);
+    app.choose("Update Moonship");
+    says(&mut app, "computers-row bare", "Online · ada@bare");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));
+    assert_eq!(bare.left(), ["moonship"]);
+    bare.there.ok(&["write", &id, "yes\r"]);
+    until(|| bare.there.ok(&["read", &id]).contains("still here: yes"));
+}
+
+#[test]
+fn a_whole_moonship_there_updates_itself_and_nothing_is_put_over_it() {
+    let bare = Bare::new("Linux x86_64");
+    // The desktop package as 0.5.0 left it, and what its own updater does.
+    let root = bare.there.0.join(".local/lib/moonship");
+    for folder in ["bin", "share", "lib/moonship"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::create_dir_all(bare.there.0.join(".local/bin")).unwrap();
+    std::fs::write(root.join("share/moonship.svg"), "<svg/>").unwrap();
+    let package = |version: &str| format!("[ \"$1\" = --version ] && echo Moonship {version} && exit\n[ \"$1\" = update ] && exec /bin/sh \"$HOME/update\"\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship"));
+    program(&root.join("bin/moonship"), &package("0.5.0"));
+    std::os::unix::fs::symlink(bare.placed(), bare.there.0.join(".local/bin/moonship")).unwrap();
+    std::fs::write(bare.there.0.join("update"), "echo moonship: the download failed >&2; exit 1\n").unwrap();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let mut app = bare.window();
+    app.ask("computers");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "online | bare | the download failed");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    assert!(std::fs::read_to_string(bare.placed()).unwrap().contains("0.5.0"));
+    let new = format!("cat > \"$HOME/new\" <<'END'\n#!/bin/sh\n{}\nEND\nchmod 755 \"$HOME/new\"; mv \"$HOME/new\" \"$HOME/.local/lib/moonship/bin/moonship\"\n", package(VERSION));
+    std::fs::write(bare.there.0.join("update"), new).unwrap();
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "Online · ada@bare");
+    assert_eq!(bare.left(), ["moonship"]);
+    assert!(root.join("share/moonship.svg").exists());
+}
+
+#[test]
+fn cancel_stops_it_on_the_way_and_leaves_nothing() {
+    let bare = Bare::new("Linux x86_64");
+    std::fs::write(bare.there.0.join("slow"), "").unwrap();
+    let mut app = bare.window();
+    add(&mut app);
+    says(&mut app, "computers-main", "Install and Connect");
+    send_key(&mut app, 0x24, 0);
+    says(&mut app, "computers-main", "off Installing… ");
+    // What it is about stays in sight while it goes on.
+    assert!(line(&mut app, "computers-hint").contains("Moonship is not on bare yet."));
+    app.click("computers-cancel");
+    says(&mut app, "computers card", " list");
+    until(|| !saved(&bare.here).contains("bare") && !app.scene().contains("computers-row bare "));
+    until(|| bare.left().is_empty());
+    // The form is there again with what it knew: one press goes on.
+    std::fs::remove_file(bare.there.0.join("slow")).unwrap();
+    app.click("computers-add");
+    says(&mut app, "computers-main", "Install and Connect");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("active-computer bare "));
+}

@@ -71,7 +71,7 @@ Choose a file to read its diff. Write notes on the lines and send them to the ag
 
 ## Work from anywhere
 
-- **On your other computers.** Add a computer with its SSH address. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on and their last screen stays in view. [How to connect computers](docs/bridges.md).
+- **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on and their last screen stays in view. [How to connect computers](docs/bridges.md).
 - **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
 
 ## Nothing dies

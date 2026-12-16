@@ -2,9 +2,9 @@
 
 Work on another computer as if it were this one. Its workspaces stand in the
 same list, and starting, reviewing and shipping work the same there. The other
-computer can be headless. It needs an SSH server, Moonship and an account you
-can sign in to. Use only accounts you trust with a terminal: whoever signs in
-can run anything there.
+computer can be headless. All it needs is an SSH server and an account you can
+sign in to: on Linux, Moonship puts itself there when you say so. Use only
+accounts you trust with a terminal: whoever signs in can run anything there.
 
 ## Set it up
 
@@ -25,6 +25,13 @@ the address. The name in the list follows it, and you can write another. If the
 connection fails, the card tells you why and keeps what you typed. The address
 also takes `--port`, `--identity`, `--host-key-alias` and `--bin`, for a
 Moonship that is not where its installer puts it.
+
+A Linux computer without Moonship is no obstacle. The card says so, and
+**Install and Connect** puts it there and goes on: one program of 7 MB, in
+`~/.local/lib/moonship` with a link in `~/.local/bin`, for your account alone.
+It runs on any distribution, on Intel, AMD and Arm processors, and uses no
+administrator rights. Nothing is put on a computer without that press. A Mac
+gets Moonship the way yours did.
 
 To work in both directions, add each computer on the other one. Neither gets
 into the other by itself.
@@ -48,8 +55,10 @@ the foot of the screen. Nothing you type in between is sent. If a command was
 on its way when it broke, look whether it ran before you repeat it.
 
 The card shows what each computer is doing and, if it can’t connect, what to
-do about it. Remove a computer there once you no longer need it. Its terminals
-keep running. Another computer that works on this one has a row too, with
+do about it. A computer with an older Moonship shows its version and
+**Update** beside it: that takes a second or two, and the programs in its
+terminals run on. Remove a computer there once you no longer need it. Its
+terminals keep running. Another computer that works on this one has a row too, with
 **Disconnect**.
 
 ## Find something there
@@ -118,6 +127,7 @@ that computer.
 
 ```sh
 moonship bridge add studio dev@studio.example.net
+moonship bridge install studio        # puts Moonship there, or updates it
 moonship bridge connect studio
 moonship --on studio status
 moonship --on studio open -- sh -lc 'cd ~/project && cargo test'
@@ -136,3 +146,4 @@ If a computer’s identity changed, Moonship stops and says so. Find out why
 before you remove it and add it again.
 
 [How it works, and why over SSH](adr/0010-desktop-bridges.md).
+[How Moonship gets there](adr/0020-moonship-puts-itself-on-another-computer.md).

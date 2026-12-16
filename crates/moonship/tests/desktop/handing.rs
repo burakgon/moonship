@@ -133,6 +133,37 @@ fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others
 }
 
 #[test]
+fn notes_that_were_not_sent_are_there_for_the_next_window_until_an_agent_has_them() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    note(&mut app, "Why twice?");
+    // One more is being written as the window goes.
+    app.click("change-line 3");
+    app.click("change comment");
+    app.ask("commit And this");
+    see(&mut app, "change save ");
+    drop(app);
+    let mut app = window(&host, "quiet");
+    app.ask("review-changes");
+    see(&mut app, "change-note 0 ");
+    assert!(app.scene().contains("Why twice?"), "{}", app.scene());
+    app.click("change-line 3");
+    app.click("change comment");
+    // What was typed is in the field: it can be saved as it is.
+    see(&mut app, "change save ");
+    app.click("change save");
+    app.click("change ask");
+    takes(&mut app, &host, &codex, &["notes.txt", "Why twice?", "And this"]);
+    drop(app);
+    let mut app = window(&host, "quiet");
+    app.ask("review-changes");
+    see(&mut app, "change-line 2 ");
+    assert!(!app.scene().contains("change-note "), "{}", app.scene());
+}
+
+#[test]
 fn where_no_agent_works_a_new_one_starts_in_the_folder_with_the_words_in_its_prompt() {
     let host = Client::new();
     project(&host);
