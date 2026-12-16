@@ -130,9 +130,19 @@ fn signed(sign: char, count: usize) -> String {
     format!("{sign}{count}")
 }
 
+/// The colors of a last answer that may no longer be true.
+fn faded(theme: &Theme) -> Theme {
+    let mut theme = *theme;
+    let c = &mut theme.chrome;
+    (c.label, c.secondary, c.status) = (c.secondary, c.tertiary, [c.tertiary; 5]);
+    theme
+}
+
 struct Draft<'a> {
     p: Paint<'a, 'static>,
     theme: &'a Theme,
+    /// Its computer is out of reach.
+    away: Option<String>,
     hits: &'a mut Vec<(Action, Rect)>,
     words: &'a mut String,
     hover: Option<Action>,
@@ -192,7 +202,7 @@ impl Draft<'_> {
         let (end, counts) = self.lines(text, Style::Total, lines);
         let x = row.x + self.px(SIDE);
         self.p.text(Rect { x, width: end - x, ..text }, title, Style::Total, Align::Start, self.theme.chrome.secondary);
-        self.say(format_args!("{what}"), row, &format!("{title} {counts}"));
+        self.say(format_args!("{what}"), row, format!("{title} {counts}").trim_end());
     }
 
     /// The face of a button, and the ink on it.
@@ -216,9 +226,12 @@ impl Draft<'_> {
 impl Shipping {
     pub fn scene(&self, look: &Look, theme: &Theme) -> Scene {
         let mut scene = Scene { hits: vec![], marks: vec![], words: String::new(), caret: None, list: Rect::default(), most: 0. };
+        let away = self.work().and_then(Work::away);
+        let theme = &if away.is_some() { faded(theme) } else { *theme };
         let mut d = Draft {
             p: Paint { marks: &mut scene.marks, scale: look.scale },
             theme,
+            away,
             hits: &mut scene.hits,
             words: &mut scene.words,
             hover: self.hover,
@@ -229,9 +242,8 @@ impl Shipping {
         let _ = writeln!(d.words, "ship panel {area}");
         let Some(work) = self.work() else { return scene };
         let Some(state) = &work.state else {
-            let words = work.unread.as_deref().unwrap_or(if work.offline() { "" } else { "Reading changes…" });
-            let offline = work.away();
-            middle(&mut d, area, offline.as_deref().unwrap_or(words));
+            let words = d.away.clone().or_else(|| work.unread.clone()).unwrap_or_else(|| "Reading changes…".into());
+            middle(&mut d, area, &words);
             return scene;
         };
         if !state.git {
@@ -382,7 +394,7 @@ fn pulled(d: &mut Draft<'_>, row: Rect, pull: &super::Pull, step: u8) {
     let (ink, word) = match pull.state {
         Standing::Open => (c.status[3], "Open"),
         Standing::Draft => (c.secondary, "Draft"),
-        Standing::Merged => (MERGED, "Merged"),
+        Standing::Merged => (if d.away.is_some() { c.tertiary } else { MERGED }, "Merged"),
         Standing::Closed => (c.status[4], "Closed"),
     };
     d.p.sized(Rect { x: row.x + d.px(SIDE), width: d.px(14.), ..row }, Icon::PullRequest, 14., ink);
@@ -427,7 +439,6 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
         Some(Doing::Commit) => Some("Committing…"),
         None => work.wondering().then_some("Checking GitHub…"),
     };
-    let away = work.away();
     if let Some(words) = busy {
         let ink = d.face(rect, 10., 0xff);
         turning(d, rect, words, step, ink);
@@ -435,9 +446,10 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
         y += rect.height;
     } else if let Some(next) = state.next {
         let label = state.says(next);
-        if away.is_some() {
+        // With something to decide first, the answers to that stand out.
+        if d.away.is_some() || work.plan.is_some() {
             d.p.fill(rect, 10., tint(c.label, 0x12));
-            d.p.text(rect, &label, Style::Heading, Align::Center, c.tertiary);
+            d.p.text(rect, &label, Style::Heading, Align::Center, if d.away.is_some() { c.tertiary } else { c.secondary });
             d.say(format_args!("off"), rect, &label);
         } else {
             let more = Rect { x: rect.x + rect.width - d.px(CARET), width: d.px(CARET), ..rect };
@@ -456,9 +468,10 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
         y += rect.height;
     }
     let trouble = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
-    if let Some(away) = &away {
-        y = d.sentence(area, y, away, c.secondary);
-        d.say(format_args!("away"), area, away);
+    if let Some(away) = d.away.clone() {
+        let top = y;
+        y = d.sentence(area, y, &away, c.label);
+        d.say(format_args!("away"), Rect { y: top, height: y - top, ..area }, &away);
     } else if let Some(plan) = work.plan.as_ref().filter(|_| busy.is_none()) {
         let words = format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target));
         let top = y;
@@ -542,7 +555,8 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     d.p.fill(d.p.inset(field, 1., 1.), 9., tint(well(d.theme), 255));
     let committing = work.doing() == Some(Doing::Commit);
     let caret = form.text.draw_focused(&mut d.p, field, d.theme, "Message", keys && !committing);
-    d.say(format_args!("message"), field, &format!("{}{}", form.text.field.describe(), visible(&form.text.field.value.replace('\n', "⏎"))));
+    let text = &form.text.field;
+    d.say(format_args!("message"), field, &format!("{} text {}", text.describe().trim(), visible(&text.value.replace('\n', "⏎"))));
     if !committing {
         d.hit(Action::Message, field);
     }
@@ -556,7 +570,7 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     } else {
         let count = form.count(&state.files);
         let label = if count == 0 { "Choose a file".into() } else { format!("Commit {}", files(count)) };
-        let ready = form.ready(&state.files) && work.away().is_none();
+        let ready = form.ready(&state.files) && d.away.is_none();
         pair(d, row, &label, Some(if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" }), Action::Commit, ready)
     };
     let hint = form.preview.as_ref().and_then(|preview| match (preview.hooks, preview.signed) {
@@ -565,16 +579,16 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         (false, true) => Some("Signs the commit"),
         (false, false) => None,
     });
-    let away = work.away();
+    let away = d.away.clone();
     let (words, ink) = match (&away, &form.problem) {
-        (Some(away), _) => (Some(away.as_str()), c.secondary),
+        (Some(away), _) => (Some(away.as_str()), c.label),
         (None, Some(problem)) => (Some(problem.as_str()), d.theme.status_label("error")),
         (None, None) => (hint, c.secondary),
     };
     if let Some(words) = words {
         let top = y;
         y = d.sentence(area, y, words, ink);
-        let what = if form.problem.is_some() { "reason" } else { "hint" };
+        let what = if away.is_some() { "away" } else if form.problem.is_some() { "reason" } else { "hint" };
         d.say(format_args!("{what}"), Rect { y: top, height: y - top, ..area }, words);
     }
     (y, (keys && !committing).then_some(caret))

@@ -96,7 +96,8 @@ impl Clock {
         self.back(now);
     }
 
-    fn back(&mut self, now: Instant) {
+    /// The user or its computer was away. Anything can have happened.
+    pub fn back(&mut self, now: Instant) {
         self.due.0 = true;
         self.due.1 |= self.there.is_none_or(|last| now.duration_since(last) >= OLD);
     }

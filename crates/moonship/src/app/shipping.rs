@@ -80,6 +80,10 @@ struct Work {
     /// What went wrong, as long as the branch is where it was then.
     trouble: Option<(String, Place)>,
     older: bool,
+    /// Where the branch was when GitHub was asked last.
+    asked: Option<Place>,
+    /// Its computer could not be reached.
+    lost: bool,
     clock: Clock,
     readings: [Option<Reading>; 2],
     job: Option<Job>,
@@ -101,6 +105,8 @@ impl Work {
             guidance: String::new(),
             trouble: None,
             older: false,
+            asked: None,
+            lost: false,
             clock: Clock::default(),
             readings: [None, None],
             job: None,
@@ -159,6 +165,10 @@ impl Work {
         if self.trouble.as_ref().is_some_and(|(_, place)| *place != here.place()) {
             self.trouble = None;
         }
+        // Pushed, by whomever: what comes next is for GitHub to say.
+        if here.open_question(self.seen.as_ref()) && self.asked.as_ref() != Some(&here.place()) {
+            self.clock.again(Look::There);
+        }
         // Nothing to commit any more: the form has nothing to offer.
         if state.files.is_empty() && self.doing().is_none() {
             self.put_away();
@@ -207,6 +217,9 @@ impl Work {
 
     fn read(&mut self, view: View, look: Look, front: &Front, now: Instant) {
         self.clock.asked(look, now);
+        if look == Look::There {
+            self.asked = self.here.as_ref().map(State::place);
+        }
         let (tx, answer) = mpsc::channel();
         let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
         let (terminal, folder) = (front.terminal, front.folder.clone());
@@ -477,8 +490,13 @@ impl Shipping {
         } else {
             work.clock.arrive(now, front.pulse.clone(), sight);
         }
+        let lost = work.offline();
+        if std::mem::replace(&mut work.lost, lost) != lost {
+            changed = true;
+            work.clock.back(now);
+        }
         // Between a commit and its answer there is nothing true to read.
-        if work.offline() || work.doing().is_some() {
+        if lost || work.doing().is_some() {
             return changed;
         }
         for look in [Look::Here, Look::There] {

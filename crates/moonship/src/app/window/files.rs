@@ -20,6 +20,7 @@ impl Viewer {
     }
 
     pub(super) fn open_file(&mut self, view: View, id: u32, initial: Option<(String, usize)>) {
+        self.unveil();
         if let Some((path, line)) = &initial
             && self.return_to_file(view, id, path, *line)
         {

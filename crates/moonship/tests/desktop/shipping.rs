@@ -116,12 +116,16 @@ impl Ship {
             let at = words.windows(4).position(|four| four.iter().all(|word| word.parse::<i32>().is_ok())).unwrap();
             // A row's number is a number too.
             let at = if words.len() > at + 4 && words[at + 4].parse::<i32>().is_ok() && matches!(words[0], "file" | "commit" | "box") { at + 1 } else { at };
-            [&words[..at], &words[at + 4..]].concat().join(" ")
+            [&words[..at], &words[at + 4..]].concat().join(" ").trim_end().to_owned()
         }).collect()
     }
 
+    /// What is written for a commit, and what of it is selected.
     fn message(&mut self) -> String {
-        self.panel().into_iter().find_map(|line| line.strip_prefix("message").map(|text| text.trim().to_owned())).expect("a message")
+        let panel = self.panel();
+        let line = panel.iter().find_map(|line| line.strip_prefix("message ")).unwrap_or_else(|| panic!("no message: {panel:?}"));
+        let (selected, text) = line.split_once("text").unwrap();
+        format!("{selected}{}", text.trim()).trim().to_owned()
     }
 
     fn asked(&self) -> usize {
@@ -289,4 +293,265 @@ fn a_narrow_window_lays_the_panel_over_the_card() {
     ship.see("\nreview-tab changes ");
     assert!(!ship.app.scene().contains("\npanel "));
     until(|| ship.app.ask("copy").contains("+two"));
+    // The same for a file from its other side.
+    ship.app.click("button panel");
+    ship.app.click("button files");
+    ship.see("\nexplorer-file README.md ");
+    ship.app.click("explorer-file README.md");
+    ship.see("\nfiles-lines ");
+    let scene = ship.app.scene();
+    assert!(!scene.contains("\npanel ") && !scene.contains("\nchanges "), "{scene}");
+}
+
+#[test]
+fn a_commit_takes_the_chosen_files_and_the_next_step_is_there_at_once() {
+    let mut ship = Ship::with(|_, folder| {
+        for name in ["README.md", "src/draw.rs", "notes.txt"] {
+            std::fs::write(folder.join(name), "two\n").unwrap();
+        }
+    });
+    ship.see(" Commit 3 files…\n");
+    ship.app.click("ship-next");
+    let panel = ship.panel();
+    assert!(panel.contains(&"message  text".to_owned()) && panel.contains(&"files 3 of 3 files +2 −2".to_owned()), "{panel:?}");
+    assert_eq!(panel.iter().filter(|line| line.starts_with("box ") && line.ends_with(" on")).count(), 3);
+    // Nothing to say about it yet.
+    assert!(panel.contains(&"commit-now Commit 3 files off".to_owned()), "{panel:?}");
+    ship.app.ask("commit Draw twice");
+    for _ in 0..2 {
+        ship.app.ask("key down 24 0 0d 0d 0d");
+    }
+    ship.app.ask("commit Both files of it.");
+    ship.app.click("ship-box 1");
+    assert!(ship.panel().contains(&"files 2 of 3 files +1 −2".to_owned()), "{:?}", ship.panel());
+    ship.app.ask(RETURN);
+    ship.see("\nship-next ");
+    // What the button says now was read before the form went away.
+    let panel = ship.panel();
+    assert!(panel.contains(&"next Commit 1 file…".to_owned()) && panel.contains(&"file 0 A notes.txt +1".to_owned()), "{panel:?}");
+    assert!(panel.contains(&"commit 0 Draw twice | now".to_owned()), "{panel:?}");
+    assert_eq!(ship.git(&["log", "-1", "--format=%an|%B"]), "Alex|Draw twice\n\nBoth files of it.");
+    assert_eq!(ship.git(&["show", "--format=", "--name-only", "HEAD"]), "README.md\nsrc/draw.rs");
+    assert!(ship.host.ok(&["read", "1"]).lines().all(|line| !line.contains("Draw twice")), "the shell got the message");
+    ship.app.click("ship-next");
+    ship.app.ask("commit Notes");
+    ship.app.ask(RETURN);
+    ship.see(" Push 2 commits\n");
+}
+
+#[test]
+fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        std::fs::create_dir(host.0.join("Plain")).unwrap();
+        shell_in(host, &host.0.join("Plain"));
+    });
+    ship.see("\nship-next ");
+    ship.app.click("ship-next");
+    ship.app.ask("commit Half a thought");
+    assert_eq!(ship.message(), "Half a thought");
+    ship.app.ask(ESCAPE);
+    assert!(ship.panel().iter().any(|line| line == "next Commit 1 file…"), "{:?}", ship.panel());
+    ship.app.ask("commit to-the-shell");
+    until(|| ship.host.ok(&["read", "1"]).contains("to-the-shell"));
+    ship.app.click("workspace local.Plain");
+    ship.see(" no Git repository.\n");
+    ship.app.click("workspace local.Orbit");
+    ship.app.click("ship-next");
+    assert_eq!(ship.message(), "Half a thought");
+    ship.app.ask("commit , finished");
+    assert_eq!(ship.message(), "Half a thought, finished");
+    // A press beside the panel takes the keys there. The form stays.
+    ship.app.click("pane 1");
+    ship.app.ask("commit again");
+    until(|| ship.host.ok(&["read", "1"]).contains("to-the-shellagain"));
+    assert_eq!(ship.message(), "Half a thought, finished");
+    ship.app.click("ship-message");
+    ship.app.ask("select-all");
+    assert_eq!(ship.app.ask("copy").trim_end(), "ok Half a thought, finished");
+    // Characters a Turkish keyboard has behind Option.
+    ship.app.ask("key down 1a 80000 7b 37 2f");
+    assert_eq!(ship.message(), "{");
+    assert!(!ship.host.ok(&["read", "1"]).contains("thought"));
+}
+
+#[test]
+fn the_first_commit_of_a_workspace_goes_by_its_name_and_only_what_is_staged_is_chosen() {
+    let mut ship = Ship::new();
+    let id = first_workspace(&ship.host.ok(&["projects", "list"])).to_owned();
+    ship.host.ok(&["projects", "create", &id, "Draw faster"]);
+    ship.host.ok(&["focus", "2"]);
+    until(|| ship.app.row("local.Draw_faster").is_some_and(|row| row.front));
+    ship.see(" ms/draw-faster from topic\n");
+    let list = ship.host.ok(&["projects", "list"]);
+    let folder = list.split("\"folder\":\"").find(|part| part.contains("draw-faster")).unwrap().split('"').next().unwrap().to_owned();
+    let folder = PathBuf::from(folder);
+    for name in ["README.md", "src/draw.rs"] {
+        std::fs::write(folder.join(name), "two\n").unwrap();
+    }
+    git_in(&folder, &ship.host.0, &["add", "src/draw.rs"]);
+    std::fs::write(folder.join("src/draw.rs"), "three\n").unwrap();
+    ship.host.ok(&["write", "2", "/bin/sleep 0.1\r"]);
+    ship.see(" Commit 2 files…\n");
+    ship.app.click("ship-next");
+    ship.see(" text Draw faster\n");
+    assert_eq!(ship.message(), "selected@0-11 Draw faster");
+    let panel = ship.panel();
+    assert!(panel.contains(&"box 0 off".to_owned()) && panel.contains(&"box 1 on".to_owned()), "{panel:?}");
+    assert!(panel.contains(&"commit-now Commit 1 file".to_owned()), "{panel:?}");
+    // Typing takes the place of the proposal.
+    ship.app.ask("commit Draw much faster");
+    assert_eq!(ship.message(), "Draw much faster");
+    ship.app.ask(RETURN);
+    ship.see("\nship-commit 0 ");
+    assert_eq!(git_in(&folder, &ship.host.0, &["show", "HEAD:src/draw.rs"]), "two", "what was staged of it");
+    assert_eq!(git_in(&folder, &ship.host.0, &["log", "-1", "--format=%s"]), "Draw much faster");
+}
+
+#[test]
+fn a_commit_goes_through_while_an_agent_stages_and_a_hook_that_refuses_keeps_the_message() {
+    let mut ship = Ship::with(|_, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "two\n").unwrap();
+    });
+    ship.see("\nship-next ");
+    ship.app.click("ship-next");
+    ship.app.ask("commit Both");
+    // The key of the form is for another index now.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    ship.git(&["add", "README.md"]);
+    ship.app.ask(RETURN);
+    ship.see(" Both | now\n");
+    assert_eq!(ship.git(&["show", "--format=", "--name-only", "HEAD"]), "README.md\nsrc/draw.rs");
+
+    install_in(&ship.host, "Orbit/.git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    ship.write("README.md", "three\n");
+    ship.stir();
+    ship.see(" Commit 1 file…\n");
+    ship.app.click("ship-next");
+    ship.see(" Runs this repository’s hooks\n");
+    ship.app.ask("commit Refused");
+    ship.app.ask(RETURN);
+    ship.see("\nship-reason ");
+    let panel = ship.panel();
+    assert!(panel.iter().any(|line| line.starts_with("reason Git did not confirm a commit.")), "{panel:?}");
+    assert_eq!(ship.message(), "Refused");
+    assert_eq!(ship.git(&["log", "-1", "--format=%s"]), "Both");
+    std::fs::remove_file(ship.folder.join(".git/hooks/pre-commit")).unwrap();
+    ship.app.ask(RETURN);
+    ship.see(" Refused | now\n");
+}
+
+#[test]
+fn a_push_is_made_with_one_press_and_one_refused_says_why() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Mine"]);
+    });
+    ship.see(" Push 1 commit\n");
+    ship.app.click("ship-next");
+    let head = ship.git(&["rev-parse", "HEAD"]);
+    until(|| std::fs::read_to_string(ship.host.0.join("server.git/refs/heads/topic")).is_ok_and(|tip| tip.trim() == head));
+    ship.see(" Open the pull request on your Git server in a browser.\n");
+    assert!(!ship.app.scene().contains("\nship-next "), "{}", ship.app.scene());
+    // The server does not take the next one.
+    install_in(&ship.host, "server.git/hooks/pre-receive", "#!/bin/sh\nsleep 0.3\nexit 1\n");
+    ship.write("README.md", "three\n");
+    ship.git(&["commit", "-qam", "Theirs"]);
+    ship.stir();
+    ship.see(" Push 1 commit\n");
+    ship.app.click("ship-next");
+    // Its hook runs on this computer, so it is told before.
+    ship.see("\nship-hooks ");
+    ship.app.click("ship-cancel");
+    ship.see(" Push 1 commit\n");
+    ship.app.click("ship-next");
+    ship.see("\nship-hooks ");
+    ship.app.click("ship-push");
+    ship.see("\nship-busy ");
+    assert!(ship.panel().contains(&"busy Pushing…".to_owned()), "{:?}", ship.panel());
+    ship.see(" Check push access, hooks and passwordless Git sign-in");
+    assert!(ship.panel().contains(&"next Push 1 commit".to_owned()), "{:?}", ship.panel());
+    // It stays said though the files change, and goes with the next try.
+    ship.write("notes.txt", "new\n");
+    ship.stir();
+    ship.see(" A notes.txt +1\n");
+    assert!(ship.app.scene().contains(" Check push access"), "{}", ship.app.scene());
+}
+
+#[test]
+fn the_button_follows_the_pull_request_on_github() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    assert_eq!(ship.asked(), 1);
+    // Somebody opens it elsewhere. Coming back within a minute asks nothing.
+    github_says(&ship.host, &ship.folder, "OPEN FAILURE");
+    ship.app.ask("focus out");
+    ship.app.ask("focus in");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(ship.asked(), 1);
+    ship.app.click("ship-more");
+    assert_eq!(ship.app.menu(), ["Refresh"]);
+    ship.app.choose("Refresh");
+    ship.see(" View #128\n");
+    assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
+    ship.app.click("ship-next");
+    ship.app.click("ship-pull");
+    assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 2);
+    // A file to commit comes first. The pull request stays in the menu.
+    ship.write("README.md", "two\n");
+    ship.stir();
+    ship.see(" Commit 1 file…\n");
+    assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
+    ship.app.click("ship-more");
+    assert_eq!(ship.app.menu(), ["View #128", "Refresh"]);
+    ship.git(&["checkout", "-q", "README.md"]);
+    ship.stir();
+    ship.see(" View #128\n");
+    // Not signed in: what is known stays, with the reason.
+    std::fs::write(ship.host.0.join("signed-out"), "").unwrap();
+    ship.app.click("ship-more");
+    ship.app.choose("Refresh");
+    ship.see("gh auth login");
+    assert!(ship.panel().contains(&"next View #128".to_owned()), "{:?}", ship.panel());
+}
+
+#[test]
+fn a_push_made_in_the_shell_is_followed_and_asked_about_at_github() {
+    let mut ship = Ship::at_github("");
+    ship.see(" Open pull request…\n");
+    ship.write("README.md", "two\n");
+    ship.git(&["commit", "-qam", "More"]);
+    ship.stir();
+    ship.see(" Push 1 commit\n");
+    let asked = ship.asked();
+    std::fs::write(ship.host.0.join("wait"), "").unwrap();
+    ship.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    github_says(&ship.host, &ship.folder, "OPEN PENDING");
+    ship.stir();
+    ship.see(" Checking GitHub…\n");
+    std::fs::remove_file(ship.host.0.join("wait")).unwrap();
+    ship.see(" #128 Open | Checks running\n");
+    assert!(ship.panel().contains(&"next View #128".to_owned()), "{:?}", ship.panel());
+    assert_eq!(ship.asked(), asked + 1);
+}
+
+#[test]
+fn an_offline_computer_keeps_its_last_answer_and_takes_no_step() {
+    let pair = Pair::new();
+    let folder = repository(&pair.there, "Orbit");
+    git_in(&folder, &pair.there.0, &["switch", "-q", "-c", "topic"]);
+    std::fs::write(folder.join("README.md"), "two\n").unwrap();
+    shell_in(&pair.there, &folder);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, " Commit 1 file…\n");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio is offline\n");
+    let scene = app.scene();
+    assert!(scene.contains(" M README.md +1 −1\n") && scene.contains("\nship-off ") && !scene.contains("\nship-next "), "{scene}");
+    std::fs::write(folder.join("notes.txt"), "new\n").unwrap();
+    pair.run(&["bridge", "connect", "studio"]);
+    see(&mut app, " Commit 2 files…\n");
+    assert!(!app.scene().contains("\nship-away "), "{}", app.scene());
 }

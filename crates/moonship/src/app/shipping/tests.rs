@@ -115,6 +115,30 @@ fn what_github_told_stays_while_the_branch_is_where_it_was() {
 }
 
 #[test]
+fn github_is_asked_once_when_only_it_can_say_what_comes_next() {
+    let now = Instant::now();
+    let mut work = work(state(&[("next", "\"push\""), ("ahead", "1")]), None);
+    let due = |work: &mut Work| {
+        work.clock.follow(now, Pulse::default(), SEEN);
+        work.clock.wants(Look::There, now)
+    };
+    work.clock.asked(Look::There, now);
+    assert!(!due(&mut work));
+    let pushed = || Ok(Answer { state: state(&[]), older: false });
+    work.take(Look::Here, pushed());
+    assert!(due(&mut work));
+    work.asked = work.here.as_ref().map(State::place);
+    work.clock.asked(Look::There, now);
+    // It could not answer. Every read of the files must not ask again.
+    work.take(Look::There, Ok(Answer { state: state(&[("reason", "\"Check your connection.\"")]), older: false }));
+    work.take(Look::Here, pushed());
+    assert!(!due(&mut work));
+    // With nothing of its own there is no question.
+    work.take(Look::Here, Ok(Answer { state: state(&[("branch", "\"main\""), ("commits", "null")]), older: false }));
+    assert!(!due(&mut work));
+}
+
+#[test]
 fn a_look_at_github_that_fails_takes_nothing_away_and_says_why() {
     let reason = "Check your connection and run gh auth login --hostname github.com on this computer.";
     let failed = || state(&[("reason", &format!("\"{reason}\""))]);

@@ -151,7 +151,7 @@ impl Viewer {
     }
 
     /// Where the panel lay over the card, the card is in sight again.
-    fn unveil(&mut self) {
+    pub(super) fn unveil(&mut self) {
         if self.bar.as_mut().is_some_and(|bar| bar.peek_panel(false)) {
             self.place();
         }
@@ -169,9 +169,7 @@ impl Viewer {
 
     /// The file itself, as it is on disk.
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
-        self.unveil();
         if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-            self.set_aside();
             self.open_file(view, id, Some((path, 1)));
         }
     }
