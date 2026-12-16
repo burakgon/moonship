@@ -25,6 +25,8 @@ mod reading;
 mod return_to_work;
 #[path = "search.rs"]
 mod search;
+#[path = "servers.rs"]
+mod servers;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "upkeep.rs"]
