@@ -36,6 +36,7 @@ mod trail;
 pub mod updater;
 pub mod theme;
 mod text_field;
+mod text_keys;
 pub mod window;
 
 use std::path::Path;

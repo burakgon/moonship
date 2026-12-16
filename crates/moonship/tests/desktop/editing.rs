@@ -1,0 +1,336 @@
+//! The keys every text on this system answers: a file, a message and a
+//! field edit alike. A Terminal and the menus keep theirs.
+use super::*;
+use std::time::{Duration, Instant};
+
+const SHIFT: usize = 1 << 17;
+const CONTROL: usize = 1 << 18;
+#[cfg(target_os = "macos")]
+const OPTION: usize = 1 << 19;
+const COMMAND: usize = 1 << 20;
+
+/// A key: its code, and what it types, or the character a Mac gives a key
+/// that types nothing.
+type Press = (u16, &'static str);
+const LEFT: Press = (0x7b, "\u{f702}");
+const RIGHT: Press = (0x7c, "\u{f703}");
+const DOWN: Press = (0x7d, "\u{f701}");
+const UP: Press = (0x7e, "\u{f700}");
+const HOME: Press = (0x73, "\u{f729}");
+const END: Press = (0x77, "\u{f72b}");
+const BACKSPACE: Press = (0x33, "\u{7f}");
+const DELETE: Press = (0x75, "\u{f728}");
+const RETURN: Press = (0x24, "\r");
+
+/// Presses a key as a keyboard does, with Control typing the letter's
+/// control character.
+fn press(app: &mut App, held: usize, (code, types): Press) {
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let letter = types.starts_with(|c: char| c.is_ascii_alphabetic());
+    let typed = if held & CONTROL != 0 && letter { char::from(types.as_bytes()[0] & 0x1f).to_string() } else { types.to_string() };
+    let function = match types.chars().next() {
+        Some('\u{f700}'..='\u{f703}') => 1 << 21 | 1 << 23,
+        Some('\u{f704}'..='\u{f8ff}') => 1 << 23,
+        _ => 0,
+    };
+    app.ask(&format!("key down {code:x} {:x} {} {} {}", held | function, hex(&typed), hex(types), hex(&types.to_uppercase())));
+}
+
+/// What Copy gives.
+fn copied(app: &mut App) -> String {
+    let said = app.ask("copy").replace("\\n", "\n");
+    said.strip_prefix("ok ").unwrap_or("").trim_end_matches('\n').to_string()
+}
+
+/// Writes `lines`, then puts the cursor `at` characters into the last but
+/// one of them, or into the only one, with the plainest keys there are.
+fn write(app: &mut App, lines: &[&str], at: usize) {
+    app.ask("select-all");
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            press(app, SHIFT, RETURN);
+        }
+        app.ask(&format!("commit {line}"));
+    }
+    if lines.len() > 1 {
+        press(app, 0, UP);
+    }
+    press(app, 0, HOME);
+    for _ in 0..at {
+        press(app, 0, RIGHT);
+    }
+}
+
+/// Presses each key in `lines` with the cursor at `at`, and compares what it
+/// leaves: the cursor as |, what is selected in [], and a line's end as /.
+#[track_caller]
+fn check(app: &mut App, place: &str, lines: &[&str], at: usize, keys: &[(&str, usize, Press, &str)]) {
+    let mut wrong = Vec::new();
+    for &(name, held, key, want) in keys {
+        write(app, lines, at);
+        press(app, held, key);
+        let mut left = want.replace('/', "\n");
+        let selected = left.split_once('[').and_then(|(_, rest)| rest.split_once(']')).map(|(selected, _)| selected.to_string());
+        if let Some(selected) = selected {
+            let got = copied(app);
+            if got != selected {
+                wrong.push(format!("{name} selects {got:?}, not {selected:?}"));
+                continue;
+            }
+            left = left.replace(&format!("[{selected}]"), "|");
+        }
+        app.ask("commit |");
+        app.ask("select-all");
+        let got = copied(app);
+        if got != left {
+            wrong.push(format!("{name} leaves {got:?}, not {left:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{place}: {} of {} keys are wrong\n{}", wrong.len(), keys.len(), wrong.join("\n"));
+}
+
+const TEXT: [&str; 3] = ["alpha beta gamma", "delta epsilon zeta", "eta theta iota"];
+const AT: usize = "delta epsi".len();
+
+/// In text of several lines, from "epsi|lon".
+#[cfg(target_os = "macos")]
+const KEYS: &[(&str, usize, Press, &str)] = &[
+    ("⌥→", OPTION, RIGHT, "alpha beta gamma/delta epsilon| zeta/eta theta iota"),
+    ("⌥←", OPTION, LEFT, "alpha beta gamma/delta |epsilon zeta/eta theta iota"),
+    ("⌘→", COMMAND, RIGHT, "alpha beta gamma/delta epsilon zeta|/eta theta iota"),
+    ("⌘←", COMMAND, LEFT, "alpha beta gamma/|delta epsilon zeta/eta theta iota"),
+    ("⌘↑", COMMAND, UP, "|alpha beta gamma/delta epsilon zeta/eta theta iota"),
+    ("⌘↓", COMMAND, DOWN, "alpha beta gamma/delta epsilon zeta/eta theta iota|"),
+    ("⇧⌥→", SHIFT | OPTION, RIGHT, "alpha beta gamma/delta epsi[lon] zeta/eta theta iota"),
+    ("⇧⌥←", SHIFT | OPTION, LEFT, "alpha beta gamma/delta [epsi]lon zeta/eta theta iota"),
+    ("⇧⌘→", SHIFT | COMMAND, RIGHT, "alpha beta gamma/delta epsi[lon zeta]/eta theta iota"),
+    ("⇧⌘←", SHIFT | COMMAND, LEFT, "alpha beta gamma/[delta epsi]lon zeta/eta theta iota"),
+    ("⇧⌘↑", SHIFT | COMMAND, UP, "[alpha beta gamma/delta epsi]lon zeta/eta theta iota"),
+    ("⇧⌘↓", SHIFT | COMMAND, DOWN, "alpha beta gamma/delta epsi[lon zeta/eta theta iota]"),
+    ("⌥⌫", OPTION, BACKSPACE, "alpha beta gamma/delta |lon zeta/eta theta iota"),
+    ("⌥⌦", OPTION, DELETE, "alpha beta gamma/delta epsi| zeta/eta theta iota"),
+    ("⌘⌫", COMMAND, BACKSPACE, "alpha beta gamma/|lon zeta/eta theta iota"),
+    ("⌘⌦", COMMAND, DELETE, "alpha beta gamma/delta epsi|/eta theta iota"),
+    ("⌃A", CONTROL, (0x00, "a"), "alpha beta gamma/|delta epsilon zeta/eta theta iota"),
+    ("⌃E", CONTROL, (0x0e, "e"), "alpha beta gamma/delta epsilon zeta|/eta theta iota"),
+    ("⌃F", CONTROL, (0x03, "f"), "alpha beta gamma/delta epsil|on zeta/eta theta iota"),
+    ("⌃B", CONTROL, (0x0b, "b"), "alpha beta gamma/delta eps|ilon zeta/eta theta iota"),
+    ("⌃⇧E", CONTROL | SHIFT, (0x0e, "e"), "alpha beta gamma/delta epsi[lon zeta]/eta theta iota"),
+    ("⌃H", CONTROL, (0x04, "h"), "alpha beta gamma/delta eps|lon zeta/eta theta iota"),
+    ("⌃D", CONTROL, (0x02, "d"), "alpha beta gamma/delta epsi|on zeta/eta theta iota"),
+    ("⌃K", CONTROL, (0x28, "k"), "alpha beta gamma/delta epsi|/eta theta iota"),
+];
+#[cfg(target_os = "linux")]
+const KEYS: &[(&str, usize, Press, &str)] = &[
+    ("Ctrl+Right", CONTROL, RIGHT, "alpha beta gamma/delta epsilon| zeta/eta theta iota"),
+    ("Ctrl+Left", CONTROL, LEFT, "alpha beta gamma/delta |epsilon zeta/eta theta iota"),
+    ("Ctrl+Shift+Right", CONTROL | SHIFT, RIGHT, "alpha beta gamma/delta epsi[lon] zeta/eta theta iota"),
+    ("Ctrl+Shift+Left", CONTROL | SHIFT, LEFT, "alpha beta gamma/delta [epsi]lon zeta/eta theta iota"),
+    ("Ctrl+Home", CONTROL, HOME, "|alpha beta gamma/delta epsilon zeta/eta theta iota"),
+    ("Ctrl+End", CONTROL, END, "alpha beta gamma/delta epsilon zeta/eta theta iota|"),
+    ("Ctrl+Shift+Home", CONTROL | SHIFT, HOME, "[alpha beta gamma/delta epsi]lon zeta/eta theta iota"),
+    ("Ctrl+Shift+End", CONTROL | SHIFT, END, "alpha beta gamma/delta epsi[lon zeta/eta theta iota]"),
+    ("Ctrl+Backspace", CONTROL, BACKSPACE, "alpha beta gamma/delta |lon zeta/eta theta iota"),
+    ("Ctrl+Delete", CONTROL, DELETE, "alpha beta gamma/delta epsi| zeta/eta theta iota"),
+];
+
+/// On both systems, in text of several lines.
+const EVERYWHERE: &[(&str, usize, Press, &str)] = &[
+    ("Home", 0, HOME, "alpha beta gamma/|delta epsilon zeta/eta theta iota"),
+    ("End", 0, END, "alpha beta gamma/delta epsilon zeta|/eta theta iota"),
+    ("Shift+Home", SHIFT, HOME, "alpha beta gamma/[delta epsi]lon zeta/eta theta iota"),
+    ("Shift+End", SHIFT, END, "alpha beta gamma/delta epsi[lon zeta]/eta theta iota"),
+    ("Shift+Right", SHIFT, RIGHT, "alpha beta gamma/delta epsi[l]on zeta/eta theta iota"),
+];
+
+/// In a field, from "be|ta".
+#[cfg(target_os = "macos")]
+const FIELD: &[(&str, usize, Press, &str)] = &[
+    ("⌥→", OPTION, RIGHT, "alpha beta| gamma"),
+    ("⇧⌥←", SHIFT | OPTION, LEFT, "alpha [be]ta gamma"),
+    ("⇧⌘→", SHIFT | COMMAND, RIGHT, "alpha be[ta gamma]"),
+    ("⇧⌘←", SHIFT | COMMAND, LEFT, "[alpha be]ta gamma"),
+    ("⌃A", CONTROL, (0x00, "a"), "|alpha beta gamma"),
+    ("⌃E", CONTROL, (0x0e, "e"), "alpha beta gamma|"),
+    ("⌃B", CONTROL, (0x0b, "b"), "alpha b|eta gamma"),
+    ("⌃H", CONTROL, (0x04, "h"), "alpha b|ta gamma"),
+    ("⌃K", CONTROL, (0x28, "k"), "alpha be|"),
+    ("⌃U", CONTROL, (0x20, "u"), "|ta gamma"),
+    ("⌃W", CONTROL, (0x0d, "w"), "alpha |ta gamma"),
+];
+#[cfg(target_os = "linux")]
+const FIELD: &[(&str, usize, Press, &str)] = &[
+    ("Ctrl+Right", CONTROL, RIGHT, "alpha beta| gamma"),
+    ("Ctrl+Shift+Right", CONTROL | SHIFT, RIGHT, "alpha be[ta] gamma"),
+    ("Ctrl+Shift+Left", CONTROL | SHIFT, LEFT, "alpha [be]ta gamma"),
+    ("Ctrl+Shift+Home", CONTROL | SHIFT, HOME, "[alpha be]ta gamma"),
+    ("Ctrl+Shift+End", CONTROL | SHIFT, END, "alpha be[ta gamma]"),
+    ("Ctrl+Backspace", CONTROL, BACKSPACE, "alpha |ta gamma"),
+    ("Ctrl+K", CONTROL, (0x28, "k"), "alpha be|"),
+    ("Ctrl+U", CONTROL, (0x20, "u"), "|ta gamma"),
+];
+
+/// A window with a file open in front of its Terminal, another to commit,
+/// and an agent.
+fn start(host: &Client) -> App {
+    use std::os::unix::fs::PermissionsExt;
+    github_fixture(host);
+    let orbit = host.0.join("Orbit");
+    std::fs::write(orbit.join("notes.txt"), "Original").unwrap();
+    for args in [&["add", "-A"][..], &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Start"]] {
+        let done = Command::new("git").args(args).current_dir(&orbit).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+    std::fs::write(orbit.join("plan.txt"), "Second").unwrap();
+    let bin = host.0.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("codex"), "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains("explorer-file notes.txt "));
+    app.click("explorer-file notes.txt");
+    until(|| app.scene().contains("files-lines "));
+    app
+}
+
+#[test]
+fn a_file_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start(&host);
+    check(&mut app, "in a file", &TEXT, AT, EVERYWHERE);
+    check(&mut app, "in a file", &TEXT, AT, KEYS);
+}
+
+#[test]
+fn a_message_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start(&host);
+    press(&mut app, if cfg!(target_os = "macos") { COMMAND } else { CONTROL }, RETURN);
+    app.click("file agent 0");
+    until(|| app.scene().contains("composer field "));
+    check(&mut app, "in a message", &TEXT, AT, EVERYWHERE);
+    check(&mut app, "in a message", &TEXT, AT, KEYS);
+}
+
+#[test]
+fn a_field_answers_the_keys_text_has_everywhere() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("command 8");
+    check(&mut app, "finding in a file", &["alpha beta gamma"], "alpha be".len(), FIELD);
+}
+
+/// Selects to the start of a line of text, with a key that only text has:
+/// AppKit keeps the Mac's, and on Linux it scrolls to the top.
+const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
+const ESCAPE: Press = (0x35, "\u{1b}");
+
+/// What the window shows, without the Terminals' rows, which say the time.
+fn shown(app: &mut App) -> Vec<String> {
+    app.scene().lines().filter(|l| !l.starts_with("row ")).map(str::to_owned).collect()
+}
+
+#[test]
+fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("resize 1400 860");
+    app.ask("select-all");
+    app.ask("commit Kept");
+    // Each: the command that opens it, then what is clicked in it.
+    for (tool, command, clicked) in [
+        ("the tree", 0, "explorer find"),
+        ("the board", 76, "board query"),
+        ("Agents", 70, ""),
+        ("a new task", 73, ""),
+        ("Workspaces", 68, ""),
+        ("a new workspace", 68, "workspace new"),
+        ("a new computer", 62, "add computer"),
+        ("Open File", 72, ""),
+        ("a review", 67, "change search"),
+    ] {
+        if command != 0 {
+            app.ask(&format!("command {command}"));
+        }
+        if !clicked.is_empty() {
+            until(|| app.scene().lines().any(|l| l.starts_with(&format!("{clicked} "))));
+            app.click(clicked);
+        }
+        // Until what it read has arrived.
+        let mut empty = Vec::new();
+        until(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            let before = std::mem::replace(&mut empty, shown(&mut app));
+            before == empty
+        });
+        app.ask("commit alpha beta");
+        until(|| shown(&mut app) != empty);
+        press(&mut app, TO_START.0, TO_START.1);
+        press(&mut app, 0, BACKSPACE);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shown(&mut app) != empty {
+            assert!(Instant::now() < deadline, "{tool} keeps some of its text: {}", app.scene());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        until(|| {
+            press(&mut app, 0, ESCAPE);
+            let scene = app.scene();
+            scene.contains("files-lines ") && !scene.contains("explorer done ") && !scene.contains("picker ")
+        });
+    }
+    app.ask("select-all");
+    assert_eq!(copied(&mut app), "Kept");
+}
+
+#[test]
+fn a_terminal_keeps_its_keys_beside_a_file() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("resize 1460 840");
+    app.ask("select-all");
+    app.ask("commit Kept");
+    app.click("file-split right");
+    app.click("pane 1");
+    // The Terminal's driver writes a control character as ^ and its letter.
+    for (code, letter) in [(0x00, "a"), (0x2d, "n"), (0x0e, "e")] {
+        press(&mut app, CONTROL, (code, letter));
+    }
+    // None of these types anything in a Terminal.
+    press(&mut app, TO_START.0, TO_START.1);
+    if cfg!(target_os = "macos") {
+        press(&mut app, COMMAND, UP);
+        press(&mut app, SHIFT | COMMAND, DOWN);
+    }
+    app.ask("commit x");
+    until(|| host.ok(&["read", "1"]).contains('x'));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "^A^N^Ex");
+    app.click("file-tab notes.txt");
+    app.ask("select-all");
+    assert_eq!(copied(&mut app), "Kept");
+    // Between Panes, Ctrl+Shift and an arrow still goes from one to another.
+    #[cfg(target_os = "linux")]
+    {
+        app.click("pane 1");
+        app.ask("command 19");
+        until(|| app.scene().contains("pane 2 "));
+        press(&mut app, CONTROL | SHIFT, LEFT);
+        app.ask("commit y");
+        until(|| host.ok(&["read", "1"]).contains("^A^N^Exy"));
+    }
+}
+
+/// ⌃N and ⌃P go through a list as they go through lines.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_list_that_text_filters_is_gone_through_from_its_field() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("command 72");
+    until(|| app.scene().contains("file pick 0 "));
+    app.ask("commit txt");
+    until(|| app.scene().contains("file pick 1 ") && !app.scene().contains("file pick 2 "));
+    press(&mut app, CONTROL, (0x2d, "n"));
+    press(&mut app, 0, RETURN);
+    until(|| app.scene().contains("file-tab plan.txt "));
+}

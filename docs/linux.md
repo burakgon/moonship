@@ -105,7 +105,8 @@ as 145% and 175% work without changing the terminal font setting.
 | Toggle Browser Pane | Ctrl+Shift+B |
 | Toggle full screen | F11 |
 
-Ctrl+C still reaches the program. Ctrl+click opens a web link in the Browser
+While you type in a file, a message or a field, Ctrl+Shift with an arrow,
+Home or End selects text instead. Ctrl+C still reaches the program. Ctrl+click opens a web link in the Browser
 Pane on this computer. Ctrl+Shift+click opens it in the default browser.
 Right-click shows the context menu. The settings file is `~/.config/moonship/settings`
 or `$XDG_CONFIG_HOME/moonship/settings`. Use

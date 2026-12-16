@@ -538,7 +538,6 @@ impl Window {
                     pasteboard: RefCell::new(None),
                     pasteboard_stand_in: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
-                    selection_arrows: Cell::new(false),
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
                     menu: RefCell::new(None),
@@ -1067,12 +1066,6 @@ impl View {
         })
     }
 
-    /// Take Command and Shift with arrows before AppKit sends them to
-    /// doCommandBySelector: while a Pane selects with the keyboard.
-    pub fn take_selection_arrows(self, take: bool) {
-        state_of(self.0).selection_arrows.set(take);
-    }
-
     /// Says what Option does to the keys pressed with it from now on.
     pub fn set_option(self, option: OptionKey) {
         state_of(self.0).option.set(option);
@@ -1471,8 +1464,6 @@ struct State {
     /// in a session without a desktop login, as over SSH.
     pasteboard_stand_in: RefCell<Option<String>>,
     option: Cell<OptionKey>,
-    /// Whether copy mode takes Command and Shift with the arrows.
-    selection_arrows: Cell<bool>,
     /// The input source tests pretend is selected.
     layout: RefCell<Option<String>>,
     /// What the key a test hands the view types with no modifiers and with
@@ -2101,9 +2092,9 @@ fn standard_command_binding(key: &Key) -> bool {
 /// keys (`⌘←`, `⌘→`, `⌘⌫`) to `doCommandBySelector:` instead of `keyDown:`
 /// on an `NSTextInputClient` (as Ghostty documents in
 /// `SurfaceView_AppKit.swift`). The view takes those Control keys (with `/`
-/// wherever the layout has it) and the four Command line-editing keys
-/// (`⌘←`, `⌘→`, `⌘⌫`, `⌘⌦`) here as keys typed, leaving menu shortcuts and
-/// every other key to the menus and `keyDown:`.
+/// wherever the layout has it), the four Command line-editing keys (`⌘←`,
+/// `⌘→`, `⌘⌫`, `⌘⌦`) and the keys for text alone here as keys typed, leaving
+/// menu shortcuts and every other key to the menus and `keyDown:`.
 extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
     // SAFETY: AppKit hands the view live events.
     if unsafe { event_type(event) } != KEY_DOWN {
@@ -2116,7 +2107,7 @@ extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
         && held & command == 0
         && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
         || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || held == command | shift && matches!(key.code, LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY) && state_of(this).selection_arrows.get();
+        || for_text(&key);
     if taken {
         key_down(this, sel, event);
     }

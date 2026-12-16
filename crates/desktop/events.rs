@@ -62,6 +62,28 @@ pub struct Key {
     /// The key went to text being composed by an input method, such as a
     /// dead key or a Japanese input method's: then `text` is all it sends.
     pub composing: bool,
+    /// What the menus do with a key [`for_text`] alone, where no text has
+    /// the keyboard.
+    pub menu: Option<isize>,
+}
+
+/// Whether text answers a key that its view does not get by itself. AppKit
+/// keeps Command with an arrow for its own text, and on Linux the menus
+/// have Control and Shift with one. The window is told of the key as of any
+/// other, and is to do what the menus would, or nothing, where no text has
+/// the keyboard.
+pub fn for_text(key: &Key) -> bool {
+    use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+    const HOME: u16 = 0x73;
+    const END: u16 = 0x77;
+    const LEFT: u16 = 0x7b;
+    const UP: u16 = 0x7e;
+    let held = key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND);
+    let arrow = (LEFT..=UP).contains(&key.code);
+    // Command with Left or Right alone is a Terminal's as well.
+    held == COMMAND && matches!(key.code, 0x7d | UP)
+        || held == COMMAND | SHIFT && arrow
+        || cfg!(target_os = "linux") && held == CONTROL | SHIFT && (arrow || matches!(key.code, HOME | END))
 }
 
 /// What Option does to the keys pressed with it.

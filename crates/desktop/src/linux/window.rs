@@ -175,7 +175,6 @@ struct State {
     option: Cell<OptionKey>,
     layout: RefCell<Option<String>>,
     cursor: Cell<[usize; 4]>,
-    arrows: Cell<bool>,
     marked: RefCell<String>,
     typed: RefCell<Option<String>>,
     composed: Cell<bool>,
@@ -501,7 +500,6 @@ impl Window {
                 option: Cell::default(),
                 layout: RefCell::new(None),
                 cursor: Cell::default(),
-                arrows: Cell::default(),
                 marked: RefCell::default(),
                 typed: RefCell::default(),
                 composed: Cell::new(false),
@@ -701,9 +699,6 @@ impl View {
     }
     pub fn option(self) -> OptionKey {
         state().option.get()
-    }
-    pub fn take_selection_arrows(self, v: bool) {
-        state().arrows.set(v);
     }
     pub fn surfaces(self) -> usize {
         2

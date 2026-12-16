@@ -140,6 +140,11 @@ fn expand(catalog: &Catalog, opened: &HashSet<String>, prefix: &str, depth: usiz
 }
 
 impl Explorer {
+    /// Whether its search has the keyboard, as it does while it is open.
+    pub(super) fn searching(&self) -> bool {
+        self.filter.is_some()
+    }
+
     pub(super) fn catalog(&self, computer: &Connection, bar: &Bar, id: u32) -> Option<Arc<Catalog>> {
         let source = self.source.as_ref()?;
         if source.terminal != id || !source.current(computer, bar) {

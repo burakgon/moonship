@@ -421,13 +421,14 @@ impl TextField {
         k: &desktop::window::Key,
     ) -> bool {
         use desktop::window::modifiers::*;
+        let k = &*super::text_keys::plain(k, true);
         let shift = k.modifiers & SHIFT != 0;
         let ctrl = k.modifiers & CONTROL != 0;
         let cmd = k.modifiers & COMMAND != 0;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
         let word = k.modifiers & OPTION != 0 || cfg!(target_os = "linux") && ctrl;
+        self.clear_composing();
         if k.composing {
-            self.clear_composing();
             return self.insert(&k.text, false);
         }
         let base = k.base.to_ascii_lowercase();
@@ -461,10 +462,7 @@ impl TextField {
             0x7c => self.move_right(shift, word, cmd),
             0x73 => self.set_cursor(0, shift),
             0x77 => self.set_cursor(self.value.len(), shift),
-            _ if !primary && !ctrl => {
-                self.clear_composing();
-                return self.insert(&k.text, false);
-            }
+            _ if !primary && !ctrl => return self.insert(&k.text, false),
             _ => {}
         }
         false

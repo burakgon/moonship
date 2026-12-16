@@ -1,5 +1,5 @@
 use super::{Action, Dialog, Files, Job, Outcome, layout::Bounds};
-use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, theme::Theme};
+use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
 impl Files {
@@ -29,6 +29,17 @@ impl Files {
         let elsewhere = std::mem::replace(&mut self.terminal_focus, true);
         self.draw(view, area, scale, theme, over);
         self.terminal_focus = elsewhere;
+    }
+    /// Whether text of it has the keyboard, when the file has.
+    pub fn typing(&self) -> bool {
+        match &self.opening {
+            Some(opening) => !opening.confirming,
+            None => self.dialog == Dialog::None && !self.previewing(),
+        }
+    }
+    /// Whether the keyboard moves through its preview.
+    pub fn reading(&self) -> bool {
+        self.opening.is_none() && self.previewing()
     }
     fn field(&mut self) -> Option<&mut TextField> {
         if self.picking {
@@ -144,6 +155,7 @@ impl Files {
             if !self.previewing(){self.text(&k.text, false);}
             return None;
         }
+        let k = &*text_keys::plain(k, false);
         let shift = k.modifiers & SHIFT != 0;
         let cmd = k.modifiers & COMMAND != 0;
         let ctrl = k.modifiers & CONTROL != 0;
@@ -232,14 +244,10 @@ impl Files {
         let e = self.current_mut()?;
         e.field.clear_composing();
         match k.code {
-            0x7d | 0x7e if cmd => e.move_to(
-                if k.code == 0x7e {
-                    0
-                } else {
-                    e.field.value.len()
-                },
-                shift,
-            ),
+            // Command and an arrow on a Mac, Control and Home or End on
+            // Linux: to the start or the end of the file.
+            0x7e | 0x73 if cmd || primary && k.code == 0x73 => e.move_to(0, shift),
+            0x7d | 0x77 if cmd || primary && k.code == 0x77 => e.move_to(e.field.value.len(), shift),
             0x7d | 0x7e | 0x74 | 0x79 => e.vertical(
                 match k.code {
                     0x7e => -1,

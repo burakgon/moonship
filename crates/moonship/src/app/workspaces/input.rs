@@ -26,6 +26,10 @@ impl Workspaces {
         }
         over.extend(scene.marks)
     }
+    /// Whether text of it has the keyboard.
+    pub fn typing(&self, bar: &Bar, size: (usize, usize), scale: f64, theme: &Theme) -> bool {
+        self.scene(bar, size, scale, theme).cursor.is_some()
+    }
     pub fn describe(&self, bar: &Bar, size: (usize, usize), scale: f64, theme: &Theme) -> String {
         if !self.visible {
             return String::new();

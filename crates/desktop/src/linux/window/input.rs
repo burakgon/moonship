@@ -666,6 +666,7 @@ fn make_gtk_key(raw: Ptr, key: u32, hardware: u32, mask: u32, pressed: bool) -> 
             text: String::new(),
             repeat,
             composing: false,
+            menu: None,
         },
         consumed,
     ))
@@ -852,12 +853,12 @@ fn standard_command_binding(key: &Key) -> bool {
 }
 
 fn take_equivalent(key: &Key) -> bool {
-    owed(key, state().arrows.get())
+    owed(key) || for_text(key)
 }
 
 /// Keys that go to the Terminal's program whatever the menus say, such as
 /// Ctrl+Enter, and Ctrl+/ where Shift types the slash.
-fn owed(key: &Key, arrows: bool) -> bool {
+fn owed(key: &Key) -> bool {
     let held = key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND);
     held & CONTROL != 0
         && held & COMMAND == 0
@@ -865,7 +866,6 @@ fn owed(key: &Key, arrows: bool) -> bool {
             || held == CONTROL && key.base == "/"
             || held == CONTROL | SHIFT && key.shifted == "/" && key.base != "/")
         || held == COMMAND && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || held == COMMAND | SHIFT && matches!(key.code, LEFT_KEY | RIGHT_KEY | UP_KEY | DOWN_KEY) && arrows
 }
 
 fn dispatch_synthetic_down(mut event: Key) {
@@ -1108,20 +1108,27 @@ fn linux_command(
     menus: &[(&'static str, &'static [MenuItem])],
     key: &Key,
     browser: bool,
-    arrows: bool,
 ) -> Option<MatchTarget> {
     let held = key.modifiers & (CONTROL | SHIFT | COMMAND | OPTION);
-    if owed(key, arrows) && !(key.code == RETURN_KEY && held == CONTROL | SHIFT) {
+    if owed(key) && !(key.code == RETURN_KEY && held == CONTROL | SHIFT) {
         return None;
     }
     match_linux(menus, key, browser)
 }
 
 /// Does what the key's command says, if it is one of the keys the menu shows.
+/// One that text answers too goes to the window, which knows whether text
+/// has the keyboard.
 pub(super) fn linux_shortcut(key: &Key) -> bool {
     let s = state();
-    let hit = linux_command(&s.menus.borrow(), key, s.browser_commands.get(), s.arrows.get());
-    hit.is_some_and(run)
+    let hit = linux_command(&s.menus.borrow(), key, s.browser_commands.get());
+    match hit {
+        Some(MatchTarget::Command(tag)) if for_text(key) => {
+            emit(Event::Key(Key { menu: Some(tag), ..key.clone() }));
+            true
+        }
+        hit => hit.is_some_and(run),
+    }
 }
 
 /// The keys from before the menu had Linux ones: Super as Command, and
@@ -1516,7 +1523,7 @@ mod tests {
     fn the_keys_the_menu_shows_reach_their_commands_on_any_keyboard() {
         let app = menus::sample::APP;
         let hit = |code, held, base: &str, shifted: &str| {
-            linux_command(app, &key_down(code, held, "", base, shifted), false, false)
+            linux_command(app, &key_down(code, held, "", base, shifted), false)
         };
         let command = |tag| Some(MatchTarget::Command(tag));
         const CS: usize = CONTROL | SHIFT;

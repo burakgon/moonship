@@ -21,6 +21,7 @@ mod pages;
 mod confirm;
 mod quit;
 mod notes;
+mod typing;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -1248,7 +1249,6 @@ impl Handler for Viewer {
         if moved {
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
-        view.take_selection_arrows(self.panes.get(self.focused).is_some_and(Pane::copying));
         self.count_waiting();
         self.clear_attended();
     }
@@ -1501,6 +1501,7 @@ impl Viewer {
     }
 
     fn handle(&mut self, view: View, event: Event) {
+        let Some(event) = self.meant(event) else { return };
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) {
             return;
         }

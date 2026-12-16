@@ -447,6 +447,11 @@ impl Map {
         }
     }
 
+    /// Whether text of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.pending.is_none() && self.editing().is_some()
+    }
+
     fn editing(&self) -> Option<(Action, &TextField)> {
         match &self.mode {
             Mode::List => self.query.as_ref().map(|query| (Action::Query, query)),

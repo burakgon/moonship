@@ -42,6 +42,10 @@ impl Changes {
         }
         over.extend(scene.marks);
     }
+    /// Whether text of it has the keyboard.
+    pub fn typing(&self, surface: super::Surface, scale: f64, theme: &Theme) -> bool {
+        self.scene(self.geometry(surface, scale), theme).cursor.is_some()
+    }
     pub fn describe(&self, surface: super::Surface, scale: f64, theme: &Theme) -> String {
         let g = self.geometry(surface, scale);
         let mut s = self.scene(g, theme).describe(self.id, g.panel);
@@ -127,7 +131,6 @@ impl Changes {
         let shift = held & modifiers::SHIFT != 0;
         let cmd = held & modifiers::COMMAND != 0;
         let ctrl = held & modifiers::CONTROL != 0;
-        let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
         if self.modal == Modal::History {
             return self
@@ -201,47 +204,13 @@ impl Changes {
                 "f" => return Some(self.focus_search(g)),
                 "r" => return Some(Refresh),
                 "g" if self.find.open => return Some(if shift { PrevMatch } else { NextMatch }),
-                "a" if self.searching || self.find.typing => {
-                    self.input_field().select_all();
-                    return None;
-                }
-                "x" | "c" if self.searching || self.find.typing => {
-                    if let Some(t) = self.input_field().selected_text()
-                        && view.set_pasteboard_text(t).is_ok()
-                        && base == "x"
-                    {
-                        self.input_field().delete_selection();
-                        self.query_changed(view)
-                    }
-                    return None;
-                }
-                "c" => return Some(Copy),
-                #[cfg(target_os = "linux")]
-                "v" if self.searching || self.find.typing => {
-                    view.read_paste();
-                    return None;
-                }
+                "c" if !self.searching && !self.find.typing => return Some(Copy),
                 _ => {}
             }
         }
         if self.searching || self.find.typing {
             let finding = self.find.typing;
-            let f = self.input_field();
             match key.code {
-                0x33 => {
-                    if f.backspace(word, cmd) {
-                        self.query_changed(view)
-                    }
-                }
-                0x75 => {
-                    if f.delete_forward(word, cmd) {
-                        self.query_changed(view)
-                    }
-                }
-                0x7b => f.move_left(shift, word, cmd),
-                0x7c => f.move_right(shift, word, cmd),
-                0x73 => f.set_cursor(0, shift),
-                0x77 => f.set_cursor(f.value.len(), shift),
                 0x24 | 0x4c | 0x7d | 0x7e if finding => {
                     return Some(if shift || key.code == 0x7e {
                         PrevMatch
@@ -256,8 +225,11 @@ impl Changes {
                     self.searching = false;
                     return self.current().map(File);
                 }
-                _ if !primary && !ctrl => self.text(view, &key.text, false),
-                _ => {}
+                _ => {
+                    if self.input_field().edit_key(view, key) {
+                        self.query_changed(view)
+                    }
+                }
             }
             return None;
         }

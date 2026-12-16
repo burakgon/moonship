@@ -351,6 +351,7 @@ impl Editor {
         self.field.set_cursor(at, extend);
     }
     pub fn key(&mut self, view: View, key: &Key, rect: Rect, scale: f64) -> bool {
+        let key = &*super::text_keys::plain(key, true);
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
         let ctrl = held & modifiers::CONTROL != 0;

@@ -25,6 +25,10 @@ impl Inbox {
         }
         over.extend(scene.marks)
     }
+    /// Whether text of it has the keyboard.
+    pub fn typing(&self, area: Rect, scale: f64, theme: &Theme) -> bool {
+        self.scene(area, scale, theme).cursor.is_some()
+    }
     pub fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {
         if self.visible {
             self.scene(area, scale, theme).describe(self)

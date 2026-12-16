@@ -3,6 +3,21 @@ use crate::app::{menus::Command, text_field::TextField};
 use desktop::window::{self, Dropped, Event, KeyKind, MouseKind, Pointer, modifiers};
 
 impl Chats {
+    /// Whether the conversation in the Pane keys go to has them for its
+    /// text.
+    pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
+        let Some(shown) = bar.panes().iter().rev().find(|s| {
+            bar.conversation(s.id) && bar.popup().is_none_or(|p| p.id == s.id) && bar.selection() == Some(s.id)
+        }) else {
+            return false;
+        };
+        self.hosts
+            .iter()
+            .find(|h| h.route.same(route))
+            .and_then(|h| h.threads.iter().find(|t| t.terminal == shown.id))
+            .is_some_and(|t| !t.console && (t.search.is_some() || t.send.is_none() && t.confirm.is_none()))
+    }
+
     /// Some(None) consumes a local action. Selecting a different pane is
     /// separate so the Window can give it focus without forwarding a click.
     pub fn input(

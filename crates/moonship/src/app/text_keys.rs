@@ -1,0 +1,92 @@
+//! Control and a letter in text: the same in a file, a message and a field.
+use desktop::window::{
+    Key,
+    modifiers::{COMMAND, CONTROL, OPTION},
+};
+use std::borrow::Cow;
+
+const BACKSPACE: u16 = 0x33;
+const HOME: u16 = 0x73;
+const DELETE: u16 = 0x75;
+const END: u16 = 0x77;
+const LEFT: u16 = 0x7b;
+const RIGHT: u16 = 0x7c;
+const DOWN: u16 = 0x7d;
+const UP: u16 = 0x7e;
+
+/// The key that does the same without Control, if there is one. On a Mac,
+/// Control and a letter move through text and delete it in every program.
+/// In a `prompt`, text written to be sent or looked for, they also take back
+/// a word or the line as at a shell's prompt, on Linux as well.
+pub(super) fn plain(key: &Key, prompt: bool) -> Cow<'_, Key> {
+    if key.modifiers & (CONTROL | OPTION | COMMAND) != CONTROL {
+        return Cow::Borrowed(key);
+    }
+    let mac = cfg!(target_os = "macos");
+    // By the control character the two type, as a keyboard with no Latin
+    // letters types it too.
+    let (code, held) = match key.characters.as_str() {
+        "\u{1}" if mac => (HOME, 0),
+        "\u{5}" if mac => (END, 0),
+        "\u{2}" if mac => (LEFT, 0),
+        "\u{6}" if mac => (RIGHT, 0),
+        "\u{8}" if mac => (BACKSPACE, 0),
+        "\u{4}" if mac => (DELETE, 0),
+        "\u{b}" if mac || prompt => (DELETE, COMMAND),
+        "\u{15}" if prompt => (BACKSPACE, COMMAND),
+        "\u{17}" if prompt => (BACKSPACE, OPTION),
+        _ => return Cow::Borrowed(key),
+    };
+    Cow::Owned(stands_for(key, code, held))
+}
+
+/// Up or Down, for the Control and P or N of a Mac.
+pub(super) fn arrow(key: &Key) -> Option<Key> {
+    if cfg!(target_os = "linux") || key.modifiers & (CONTROL | OPTION | COMMAND) != CONTROL {
+        return None;
+    }
+    match key.characters.as_str() {
+        "\u{10}" => Some(stands_for(key, UP, 0)),
+        "\u{e}" => Some(stands_for(key, DOWN, 0)),
+        _ => None,
+    }
+}
+
+fn stands_for(key: &Key, code: u16, held: usize) -> Key {
+    Key {
+        code,
+        modifiers: key.modifiers & !CONTROL | held,
+        characters: String::new(),
+        base: String::new(),
+        shifted: String::new(),
+        text: String::new(),
+        ..key.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop::window::modifiers::SHIFT;
+
+    fn typed(held: usize, characters: &str) -> Key {
+        Key { code: 0x0d, modifiers: held, characters: characters.into(), base: "ц".into(), ..Key::default() }
+    }
+
+    #[test]
+    fn control_and_a_letter_stand_for_a_plain_key_on_any_keyboard() {
+        let word = plain(&typed(CONTROL, "\u{17}"), true).into_owned();
+        assert_eq!((word.code, word.modifiers, word.base.as_str()), (BACKSPACE, OPTION, ""));
+        // In a file, Control and W is not a prompt's.
+        assert_eq!(plain(&typed(CONTROL, "\u{17}"), false).code, 0x0d);
+        // Another modifier makes it another key.
+        assert_eq!(plain(&typed(CONTROL | OPTION, "\u{17}"), true).code, 0x0d);
+        assert_eq!(plain(&typed(COMMAND, "w"), true).code, 0x0d);
+        let end = plain(&typed(CONTROL | SHIFT, "\u{5}"), false).into_owned();
+        if cfg!(target_os = "macos") {
+            assert_eq!((end.code, end.modifiers), (END, SHIFT));
+        } else {
+            assert_eq!((end.code, end.modifiers), (0x0d, CONTROL | SHIFT));
+        }
+    }
+}

@@ -12656,6 +12656,11 @@ fn command_line_editing_keys_are_taken_as_key_equivalents_and_menu_keys_left() {
     assert_eq!(equivalent(&mut app, 0x33, COMMAND, back), "ok taken");
     assert_eq!(equivalent(&mut app, 0x75, COMMAND | FUNCTION, forward), "ok taken");
     wait_until_sent(&ms, &id, "^A^E^U^K");
+    // It takes those that only text answers too, and none of them goes to
+    // the program.
+    assert_eq!(equivalent(&mut app, 0x7b, COMMAND | SHIFT | ARROWS, left), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x7c, COMMAND | SHIFT | ARROWS, right), "ok taken");
+    assert_eq!(equivalent(&mut app, 0x7e, COMMAND | ARROWS, ["\u{f700}"; 3]), "ok taken");
     // Menu shortcuts, modified variants, non-Command keys, and unbound Command
     // keys are left to the menus and AppKit.
     assert_eq!(equivalent(&mut app, 0x11, COMMAND, ["t", "t", "T"]), "ok left");
@@ -12665,8 +12670,6 @@ fn command_line_editing_keys_are_taken_as_key_equivalents_and_menu_keys_left() {
     assert_eq!(equivalent(&mut app, 0x21, COMMAND, ["[", "[", "{"]), "ok left");
     assert_eq!(equivalent(&mut app, 0x1e, COMMAND, ["]", "]", "}"]), "ok left");
     assert_eq!(equivalent(&mut app, 0x0b, COMMAND, ["b", "b", "B"]), "ok left");
-    assert_eq!(equivalent(&mut app, 0x7b, COMMAND | SHIFT | ARROWS, left), "ok left");
-    assert_eq!(equivalent(&mut app, 0x7c, COMMAND | SHIFT | ARROWS, right), "ok left");
     assert_eq!(equivalent(&mut app, 0x33, COMMAND | SHIFT, back), "ok left");
     assert_eq!(equivalent(&mut app, 0x33, COMMAND | OPTION, back), "ok left");
     assert_eq!(equivalent(&mut app, 0x75, COMMAND | SHIFT | FUNCTION, forward), "ok left");

@@ -52,6 +52,10 @@ impl Services {
             .as_ref()
             .map(|s| if s.has_ports() { Tool::Ports } else { Tool::Servers })
     }
+    /// Whether its filter has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.focused && self.picker.as_ref().is_some_and(|p| p.details.is_none())
+    }
     fn set(&mut self, picker: Switcher) {
         *self = Self {
             picker: Some(picker),

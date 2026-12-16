@@ -6,6 +6,9 @@ mod creation;
 #[path = "return_to_work.rs"]
 mod return_to_work;
 
+#[path = "editing.rs"]
+mod editing;
+
 #[test]
 fn the_board_scope_can_be_changed_after_narrowing_the_window() {
     let host = Client::new();
