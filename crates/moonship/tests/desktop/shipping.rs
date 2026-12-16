@@ -15,7 +15,7 @@ case "$1 $2" in
         case "$input" in
             *'createPullRequest('*)
                 printf '%s\n' "$input" >> "$HOME/writes"
-                while [ -f "$HOME/wait" ]; do sleep 0.05; done
+                while [ -f "$HOME/wait" ] || [ -f "$HOME/slow" ]; do sleep 0.05; done
                 [ ! -f "$HOME/refuses" ] || exit 1
                 # It opens, but the answer is lost and nobody sees it yet.
                 [ ! -f "$HOME/lost" ] || { mv "$HOME/after" "$HOME/later"; exit 1; }
@@ -930,6 +930,47 @@ fn a_pull_request_whose_answer_is_lost_is_found_without_a_press() {
     ship.see(" View #128\n");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
     assert_eq!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().matches("createPullRequest(").count(), 1);
+}
+
+#[test]
+fn a_pull_request_on_another_computer_outlives_the_connection() {
+    let pair = Pair::new();
+    let there = &pair.there;
+    install_in(there, ".local/bin/gh", GH);
+    let folder = repository(there, "Orbit");
+    git_in(&folder, &there.0, &["switch", "-q", "-c", "topic"]);
+    std::fs::write(folder.join("src/draw.rs"), "one\n").unwrap();
+    git_in(&folder, &there.0, &["commit", "-qam", "Draw less"]);
+    git_in(&folder, &there.0, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    git_in(&folder, &there.0, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    github_says(there, &folder, "");
+    github_opens(there, &folder, false);
+    shell_in(there, &folder);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, " Open pull request…\n");
+    app.click("ship next");
+    see(&mut app, " text - Draw less\n");
+    app.ask("commit  from afar");
+    std::fs::write(there.0.join("slow"), "").unwrap();
+    app.ask(RETURN);
+    until(|| there.0.join("writes").exists());
+    // It opens over there, and nobody here is told.
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio is not connected.\n");
+    see(&mut app, " Open pull request off\n");
+    std::fs::remove_file(there.0.join("slow")).unwrap();
+    until(|| std::fs::read_to_string(there.0.join("reply")).unwrap().contains("pull/128"));
+    pair.run(&["bridge", "connect", "studio"]);
+    see(&mut app, " The connection broke off. Nothing is sent twice: try again.\n");
+    let card = request(&mut app);
+    assert!(card.contains(&"title focus text Draw less from afar".to_owned()) && card.contains(&"open Open pull request".to_owned()), "{card:?}");
+    app.ask(RETURN);
+    see(&mut app, " View #128\n");
+    assert!(!app.scene().contains("\nrequest "), "{}", app.scene());
+    let writes = std::fs::read_to_string(there.0.join("writes")).unwrap();
+    assert!(writes.matches("createPullRequest(").count() == 1 && writes.contains(r#""title":"Draw less from afar""#), "{writes}");
 }
 
 #[test]
