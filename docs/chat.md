@@ -18,12 +18,14 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
 - Which Terminals run a Claude Code conversation that can be shown as a chat without stopping it (0.19): after `chats`,
-  `talks`, a u32 count and the u32 Terminal ids. `chats` is written, with a count of 0, whenever `talks` is. Such a
-  Terminal holds no chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which
-  serves the same socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends
-  when the Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one
-  serves both. `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting
-  at most 3 seconds for its socket.
+  `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal id and the agent's session as a string.
+  `chats` is written, with a count of 0, whenever `talks` is. A client that remembers how a person looks at a
+  conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
+  chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
+  socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
+  Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
+  seconds for its socket.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks

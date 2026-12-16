@@ -653,10 +653,12 @@ impl Layout {
     }
 
     /// Each Terminal whose Claude Code conversation can be followed as a
-    /// chat: one its program told of, in a Terminal that holds no chat.
-    pub fn talks(&self) -> Vec<u32> {
+    /// chat, with the conversation's session: one its program told of, in a
+    /// Terminal that holds no chat.
+    pub fn talks(&self) -> Vec<(u32, String)> {
         let chats = self.chats();
-        self.resumes.keys().copied().filter(|id| !chats.iter().any(|(chat, _)| chat == id) && self.conversation(*id).is_some()).collect()
+        let free = self.resumes.keys().copied().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
+        free.filter_map(|id| self.conversation(id).map(|(_, session, _)| (id, session))).collect()
     }
 
     /// The program a Terminal was opened to run; empty if not known.
@@ -1294,8 +1296,9 @@ pub struct Sidebar {
     /// 0.18 leaves it unread, and shows those Terminals as Terminals.
     pub chats: Vec<(u32, String)>,
     /// Each Terminal whose conversation can be followed as a chat without
-    /// stopping it. After `chats`, which is written, empty, before it.
-    pub talks: Vec<u32>,
+    /// stopping it, with the agent's session. After `chats`, which is
+    /// written, empty, before it.
+    pub talks: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1329,8 +1332,8 @@ impl Sidebar {
         }
         if !self.talks.is_empty() {
             w.u32(self.talks.len() as u32);
-            for &id in &self.talks {
-                w.u32(id);
+            for (id, session) in &self.talks {
+                w.u32(*id).str(session);
             }
         }
     }
@@ -1352,16 +1355,12 @@ impl Sidebar {
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
         let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
-        let chats = match r.u32() {
-            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<_>>()?,
-            Some(_) => return None,
-            None => Vec::new(),
+        let mut named = || match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>(),
+            Some(_) => None,
+            None => Some(Vec::new()),
         };
-        let talks = match r.u32() {
-            Some(n) if n as usize <= r.0.len() / 4 => (0..n).map(|_| r.u32()).collect::<Option<_>>()?,
-            Some(_) => return None,
-            None => Vec::new(),
-        };
+        let (chats, talks) = (named()?, named()?);
         Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks })
     }
 }
@@ -1395,7 +1394,7 @@ impl fmt::Display for Sidebar {
             writeln!(f, "chat {id} {chat}")?;
         }
         if !self.talks.is_empty() {
-            writeln!(f, "talks {}", list(&self.talks))?;
+            writeln!(f, "talks {}", list(&self.talks.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
         }
         Ok(())
     }
@@ -1504,7 +1503,8 @@ mod tests {
     fn the_talks_a_sidebar_names_come_last_and_readers_of_before_read_the_rest() {
         let chat = "0123456789abcdef0123456789abcdef".to_owned();
         for chats in [vec![], vec![(4, chat)]] {
-            let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4), Node::Terminal(5)], focus: Some(4), chats: chats.clone(), talks: vec![3, 5], ..Sidebar::default() };
+            let talks = vec![(3, "0c1d2e3f-0000-4000-8000-000000000003".to_owned()), (5, "0c1d2e3f-0000-4000-8000-000000000005".to_owned())];
+            let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4), Node::Terminal(5)], focus: Some(4), chats: chats.clone(), talks, ..Sidebar::default() };
             let mut w = Writer::default();
             sidebar.write(w.tag(13));
             let bytes = w.finish();
@@ -1512,7 +1512,7 @@ mod tests {
             // A reader of 0.18 reads the chats, a count of none among them.
             assert_eq!(read_as_0_18(&bytes[5..]), Some(Sidebar { talks: Vec::new(), ..sidebar.clone() }));
             // Before 0.18 a reader stopped at the revisions.
-            let end = bytes.len() - (4 + 8) - chats.iter().map(|(_, c)| 4 + 4 + c.len()).sum::<usize>() - 4;
+            let end = bytes.len() - chats.iter().chain(&sidebar.talks).map(|(_, name)| 4 + 4 + name.len()).sum::<usize>() - 2 * 4;
             let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
             assert_eq!(older, Sidebar { chats: Vec::new(), talks: Vec::new(), ..sidebar });
         }
