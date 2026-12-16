@@ -31,9 +31,10 @@ if (!$resume && $session ne '' && -e $file) {
     exit 1;
 }
 # A start that fails once, before anything is written, when told so.
-if (-e "$ENV{HOME}/fail-start") {
+if (open my $fail, '<', "$ENV{HOME}/fail-start") {
+    my $why = <$fail> // '';
     unlink "$ENV{HOME}/fail-start";
-    print STDERR "Error: could not reach the service.\n";
+    print STDERR $why || "Error: could not reach the service.\n";
     exit 1;
 }
 unless (grep { $_ eq '-p' } @ARGV) {

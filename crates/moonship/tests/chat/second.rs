@@ -211,3 +211,16 @@ ways! {
     after_a_first_process_gone_before_it_kept_anything_begun_with_first_words: Way::GoneEarly, true;
     after_a_first_process_gone_before_it_kept_anything_begun_empty: Way::GoneEarly, false;
 }
+
+#[test]
+fn a_claude_that_is_too_old_for_a_chat_is_to_be_updated() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/fail-start"), "error: unknown option '--thinking-display'\n").unwrap();
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&["sh", "-c", &format!("exec '{}' chat --agent claude --first 'first words'", exe.display())]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let said = format!("{}\n{}", first.join("\n"), client.until(|l| l.contains("did not start")).join("\n"));
+    assert!(said.contains("It said: error: unknown option '--thinking-display'\\nUpdate Claude Code on this computer, then Send Again."), "{said}");
+}

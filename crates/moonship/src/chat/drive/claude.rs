@@ -1040,7 +1040,9 @@ impl Claude {
         if !started && process.status.is_some_and(|s| s != 0) {
             // One failure, one note: what happened, and what to do.
             let said = if last.is_empty() { String::new() } else { format!(" It said: {last}") };
-            self.note("bad", &format!("Claude Code did not start ({}).{said}\nSend Again to try once more.", process.exit_words()), None);
+            // One that does not know what a chat asks of it is too old.
+            let then = if last.contains("unknown option") { "Update Claude Code on this computer, then Send Again." } else { "Send Again to try once more." };
+            self.note("bad", &format!("Claude Code did not start ({}).{said}\n{then}", process.exit_words()), None);
             if self.working {
                 self.end("failed");
             } else {
