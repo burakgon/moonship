@@ -26,6 +26,7 @@ mod confirm;
 mod quit;
 mod notes;
 mod typing;
+mod pages;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -469,6 +470,7 @@ fn open(
         renaming: None,
         trail: Trail::default(),
         context: None,
+        stand_in: Default::default(),
         offers: Default::default(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -1094,6 +1096,8 @@ struct Viewer {
     foregrounds: Vec<(usize, pane::Foregrounds)>,
     app: App,
     control: bool,
+    /// Pages kept as words where there is no browser to test with.
+    stand_in: pages::StandIn,
     controls: Controls,
     /// Where to write the next frame drawn, for the control channel.
     capture: Option<PathBuf>,
@@ -1178,6 +1182,7 @@ impl Handler for Viewer {
             view.cancel_paste();
         }
         self.handle(view, event);
+        self.settle_pages(view);
         if release {
             self.project_actions.pressed_launch = None;
         }
@@ -1477,93 +1482,7 @@ impl Viewer {
                 self.settle_startup(view);
                 self.sync_explorer(view);
             }
-            Event::Browser { id, action: 10 } => {
-                if let Some(bar) = &self.bar
-                    && bar.browsers.active != Some(id)
-                    && let Some(key) = bar.browsers.key(id)
-                {
-                    self.select(view, key, false);
-                }
-            }
-            Event::Browser { id, action: 11 } => {
-                if let Some(bar) = &mut self.bar {
-                    bar.register_browser(id);
-                    let [r, g, b] = self.theme.chrome.window;
-                    let _ = view.browser(&format!("color {r} {g} {b}"));
-                    bar.sync_browser_agents(view);
-                }
-            }
-            Event::Browser { id, action: 12 } => {
-                if let Some(bar) = &mut self.bar
-                    && let Ok(title) = view.browser(&format!("title {id}"))
-                {
-                    bar.browsers.set_title(id, &title);
-                    view.request_frame();
-                }
-            }
-            Event::Browser { id, action: 13 } => {
-                if let Some(bar) = &self.bar {
-                    let terminal = bar.browsers.host(id);
-                    self.look_at(view, terminal);
-                }
-            }
-            Event::Browser { id, action: 14 } => {
-                if let Some(bar) = &mut self.bar
-                    && let Some(key) = bar.browsers.key(id)
-                {
-                    bar.detach_browser(id);
-                    self.look_at(view, key);
-                }
-            }
-            Event::Browser { id, action: direction @ 15..=18 } => {
-                if let Some(bar) = &self.bar
-                    && bar.browsers.active == Some(id)
-                {
-                    let side = [Side::Left, Side::Right, Side::Up, Side::Down][(direction - 15) as usize];
-                    let next = bar.pane_in(side).unwrap_or_else(|| bar.browsers.host(id));
-                    self.look_at(view, next);
-                }
-            }
-            Event::Browser { id, action: 19 } => {
-                if let Some(bar) = &self.bar && let Some(key) = bar.browsers.key(id) {
-                    // Showing a split from an agent must not leave the parent
-                    // window key with no Terminal selected.
-                    let target = if bar.browsers.needs_browser_focus(id) { key } else { bar.browsers.host(id) };
-                    self.look_at(view, target);
-                }
-            }
-            Event::Browser { id, action: 20 } => {
-                if self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
-                    self.look_at(view, id);
-                }
-            }
-            Event::Browser { id, action: 21 } => {
-                if let Some(bar) = &mut self.bar && let Ok(activity) = view.browser(&format!("activity {id}")) {
-                    bar.browsers.set_activity(id, activity);
-                    view.request_frame();
-                }
-            }
-            Event::Browser { id, action: 22 } => {
-                if self.bar.as_ref().is_some_and(|bar| bar.browsers.active == Some(id)) {
-                    let _ = view.browser(&format!("focus {id}"));
-                }
-            }
-            Event::Browser { id, action } => {
-                if let Some(bar) = &mut self.bar {
-                    let was_active = bar.browsers.active == Some(id);
-                    bar.browsers.action(id, action);
-                    if was_active
-                        && matches!(action, 4..=9)
-                        && let Some(key) = bar.browsers.key(id)
-                    {
-                        self.select(view, key, false);
-                    } else {
-                        bar.lay_out(self.size, self.glyphs.scale);
-                        self.show(view);
-                    }
-                    view.request_frame();
-                }
-            }
+            Event::Browser { id, action } => self.page_told(view, id, action),
             Event::Appearance => self.apply(view, self.settings.clone()),
             // Off the window, the pointer shows no card's or row's buttons,
             // and no link.
@@ -1628,8 +1547,8 @@ impl Viewer {
                         // behind it: with a card there, that was the card.
                         Command::CloseTerminal if in_front => {}
                         Command::CloseTerminal => {
-                            if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
-                                let _ = view.browser(&format!("close-tab {id}"));
+                            if let Some(key) = self.bar.as_ref().and_then(|bar| bar.browsers.selection()) {
+                                self.close_page(view, key);
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(&[id]);
                             }
@@ -1685,8 +1604,8 @@ impl Viewer {
                         Command::DividerUp => self.nudge(view, Side::Up),
                         Command::DividerDown => self.nudge(view, Side::Down),
                         Command::BalanceSplit => {
-                            if let Some(bar) = &mut self.bar && let Some(id) = bar.browser_target()
-                                && let Some(slot) = bar.browsers.slots.iter().find(|s| s.id == id && !s.zoom).copied()
+                            if let Some(bar) = &mut self.bar && let Some(page) = bar.page_in_front()
+                                && let Some(slot) = bar.browsers.slots.iter().find(|s| s.page == page && s.line > 0 && !s.zoom).copied()
                             {
                                 bar.browsers.resize(slot, None);
                                 self.place();
@@ -1707,11 +1626,8 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
-                        Command::Browser | Command::FocusBrowser | Command::BrowserTab | Command::MarkupBrowser
-                        | Command::ReopenBrowser => {
-                            if !self.connection.remote() && let (Some(id), Some(action)) = (self.bar.as_ref().and_then(Bar::browser_target), command.browser_action()) {
-                                let _ = view.browser(&format!("{action} {id}"));
-                            }
+                        Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenBrowser => {
+                            self.browser_command(view, command);
                         }
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
@@ -1898,14 +1814,15 @@ impl Viewer {
                         return;
                     }
                     if mouse.modifiers & modifiers::SHIFT == 0
-                        && !self.connection.remote() && desktop::browser::available()
+                        && self.has_browser()
                         && uri
                             .split_once(':')
                             .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
                     {
                         // Never send a failed in-app navigation to the
                         // user's personal browser without their request.
-                        if let Err(reason) = view.browser(&format!("open {} {uri}", self.panes[i].id)) {
+                        let terminal = self.panes[i].id;
+                        if let Err(reason) = self.open_page(view, terminal, Some(&uri), sidebar::Opening::Link(terminal)) {
                             eprintln!("moonship: {reason}");
                         }
                     } else {
@@ -1942,10 +1859,9 @@ impl Viewer {
                 if mouse.kind == MouseKind::Down
                     && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. }))
                     && let Some(bar) = &self.bar
-                    && let Some(id) = bar.browsers.active
-                    && !bar.browsers.needs_browser_focus(id)
+                    && let Some(host) = bar.browsers.selection().and_then(|key| bar.browsers.host(key))
                 {
-                    self.look_at(view, bar.browsers.host(id));
+                    self.look_at(view, host);
                 }
                 self.point(mouse.x, mouse.y);
                 match target {
@@ -2506,7 +2422,7 @@ impl Viewer {
         self.settings = settings;
         if self.theme.chrome.window != theme.chrome.window && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
             let [r, g, b] = theme.chrome.window;
-            let _ = view.browser(&format!("color {r} {g} {b}"));
+            let _ = self.browser(view, &format!("color {r} {g} {b}"));
         }
         self.theme = theme;
         self.place();
@@ -2769,9 +2685,6 @@ impl Viewer {
             None => Some(Pressed::Pane(self.focused)),
             Some(bar) if bar.edge_at(x, y) => Some(Pressed::Edge { at: x, width: bar.width(), right: false }),
             Some(bar) if bar.owns(x) => bar.moves_window(x, y).then_some(Pressed::Chrome),
-            Some(bar) if let Some(id) = bar.browsers.header_at(x, y, self.glyphs.scale) => {
-                Some(Pressed::Tab { id, at: (x, y), dragged: false, whole: false })
-            }
             // `chrome_input` answers for it.
             Some(bar) if bar.button_at(x, y).is_some() => None,
             Some(bar) if bar.panel_grip(x, y) => {
@@ -2781,7 +2694,7 @@ impl Viewer {
                 Some(Pressed::BrowserDivider(*slot))
             }
             Some(bar) if let Some(id) = bar.tab_at(x, y) => {
-                let whole = bar.browsers.anchor(id).is_none();
+                let whole = bar.browsers.page(id).is_none();
                 Some(Pressed::Tab { id, at: (x, y), dragged: false, whole })
             }
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
@@ -3097,8 +3010,8 @@ impl Viewer {
     /// Moves a divider of the focused Pane a step toward `side`; the Core
     /// tells the Split as it is then.
     fn nudge(&mut self, view: View, side: Side) {
-        if let Some(bar) = &mut self.bar && let Some(id) = bar.browser_target()
-            && bar.browsers.nudge(id, side)
+        if let Some(bar) = &mut self.bar && let Some(page) = bar.page_in_front()
+            && bar.browsers.nudge(page, side)
         {
             self.place();
             view.request_frame();
@@ -3119,9 +3032,7 @@ impl Viewer {
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
     /// back.
     fn zoom_pane(&mut self, view: View) {
-        if let Some(id) = self.bar.as_ref().and_then(|bar| bar.browsers.active) {
-            self.handle(view, Event::Browser { id, action: 4 });
-        } else if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
+        if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
             self.show(view);
         }
     }
@@ -3135,15 +3046,16 @@ impl Viewer {
         let Some(bar) = &mut self.bar else { return };
         let leaving_browser = bar.browsers.active.is_some();
         bar.look_at(key);
-        let Some(id) = bar.focus() else { return };
-        let browser = bar.browsers.active;
-        let _ = self.requests.send((Request::Focus { id }, None));
+        let page = bar.browsers.active;
+        if let Some(id) = bar.focus() {
+            let _ = self.requests.send((Request::Focus { id }, None));
+        }
         self.show(view);
         self.claim_size();
-        if focus_browser && let Some(anchor) = browser {
-            let _ = view.browser(&format!("focus {anchor}"));
-        } else if leaving_browser && browser.is_none() {
-            let _ = view.browser("focus-terminal");
+        if focus_browser && let Some(page) = page {
+            let _ = self.browser(view, &format!("focus {page}"));
+        } else if leaving_browser && page.is_none() {
+            let _ = self.browser(view, "focus-terminal");
         }
         view.request_frame();
     }
@@ -3781,13 +3693,17 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a size: {width} {height}"))),
             },
-            ["browser", action] if matches!(*action, "state" | "close" | "toggle" | "next") || action.starts_with("click-") => {
-                let id = self.bar.as_ref().and_then(Bar::browser_target).unwrap_or_default();
-                match view.browser(&format!("{action} {id}")) {
+            ["browser", action] if matches!(*action, "state" | "close") || action.starts_with("click-") => {
+                let page = self.bar.as_ref().and_then(Bar::page_in_front).unwrap_or_default();
+                match self.browser(view, &format!("{action} {page}")) {
                     Ok(value) => reply_text(&value),
                     Err(reason) => reply(Err(reason)),
                 }
             }
+            ["page", words @ ..] if self.control => match self.obey_pages(words) {
+                Ok(value) => reply_text(&value),
+                Err(reason) => reply(Err(reason)),
+            },
             ["quit"] => self.quit(view),
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {

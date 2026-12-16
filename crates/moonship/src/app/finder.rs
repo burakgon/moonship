@@ -473,7 +473,7 @@ fn commands(remote: bool) -> Vec<Entry> {
         let command = Command::numbered(tag)?;
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser_action().is_some() && (remote || !desktop::browser::available()) => return None,
+            command if command.browser() && (remote || !desktop::browser::available()) => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }
@@ -514,7 +514,7 @@ fn priority(command: Command) -> usize {
 /// Other words a command is looked for by.
 fn aliases(command: Command) -> &'static str {
     match command {
-        Command::Browser => "chromium chrome web split panel",
+        Command::Browser => "chromium chrome web page tab",
         Command::BrowserTab => "chromium web open link url",
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",

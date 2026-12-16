@@ -12,7 +12,7 @@ const FIRST: isize = 1 << 18;
 const LAST: isize = (1 << 18) + 4095;
 
 #[derive(Clone)]
-enum Offer {
+pub(super) enum Offer {
     Command(Command),
     List(Action),
     /// Another tab of a workspace, with its shell.
@@ -52,6 +52,11 @@ enum Offer {
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
+    /// Something the browser does with a page, by its number; a page goes
+    /// to a tab of its own, or beside a Terminal, by its row key.
+    Page(u32, &'static str),
+    PageTab(u32),
+    PageBeside(u32),
 }
 
 #[derive(Default)]
@@ -60,35 +65,35 @@ pub(super) struct Offers {
     offers: Vec<Offer>,
 }
 
-struct Menu {
+pub(super) struct Menu {
     items: Vec<MenuItem>,
     offers: Vec<Offer>,
 }
 
 impl Menu {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { items: Vec::new(), offers: Vec::new() }
     }
 
-    fn add(&mut self, title: impl Into<String>, offer: Offer) {
+    pub(super) fn add(&mut self, title: impl Into<String>, offer: Offer) {
         self.items.push(MenuItem::Choice(title.into(), FIRST + self.offers.len() as isize));
         self.offers.push(offer);
     }
 
     /// One of several, with a tick where it holds.
-    fn choose(&mut self, title: impl Into<String>, holds: bool, offer: Offer) {
+    pub(super) fn choose(&mut self, title: impl Into<String>, holds: bool, offer: Offer) {
         let (title, number) = (title.into(), FIRST + self.offers.len() as isize);
         self.items.push(if holds { MenuItem::Chosen(title, number) } else { MenuItem::Choice(title, number) });
         self.offers.push(offer);
     }
 
     /// One the menu bar has too: with its shortcut.
-    fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
+    pub(super) fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
         self.offers.push(offer);
     }
 
-    fn rule(&mut self) {
+    pub(super) fn rule(&mut self) {
         if !matches!(self.items.last(), None | Some(MenuItem::Separator)) {
             self.items.push(MenuItem::Separator);
         }
@@ -96,8 +101,8 @@ impl Menu {
 }
 
 const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-const COMMAND: usize = modifiers::COMMAND;
-const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
+pub(super) const COMMAND: usize = modifiers::COMMAND;
+pub(super) const SHIFTED: usize = modifiers::COMMAND | modifiers::SHIFT;
 
 impl Viewer {
     fn offer(&mut self, view: View, menu: Menu) {
@@ -105,7 +110,7 @@ impl Viewer {
     }
 
     /// The menu goes under a button, or where the pointer is.
-    fn offer_at(&mut self, view: View, mut menu: Menu, under: Option<Rect>) {
+    pub(super) fn offer_at(&mut self, view: View, mut menu: Menu, under: Option<Rect>) {
         while matches!(menu.items.last(), Some(MenuItem::Separator)) {
             menu.items.pop();
         }
@@ -168,7 +173,7 @@ impl Viewer {
                 for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
                     menu.add(agent.title(), Offer::Agent(agent));
                 }
-                if !self.connection.remote() && desktop::browser::available() {
+                if self.has_browser() {
                     menu.rule();
                     menu.add("Browser", Offer::Command(Command::BrowserTab));
                 }
@@ -179,6 +184,7 @@ impl Viewer {
                     menu.add(title, Offer::Tab(tab));
                 }
             }
+            Button::PageMenu(key) => return self.page_menu(view, key),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -265,24 +271,13 @@ impl Viewer {
     fn beside_items(&self, menu: &mut Menu, id: u32) {
         menu.command("Split Right", Offer::Beside(id, 1), "d", COMMAND);
         menu.command("Split Down", Offer::Beside(id, 3), "d", SHIFTED);
-        if !self.connection.remote() && desktop::browser::available() {
-            let shown = self.bar.as_ref().is_some_and(|bar| bar.browsers.visible(id));
-            menu.command(if shown { "Hide Browser" } else { "Show Browser" }, Offer::Command(Command::Browser), "b", SHIFTED);
-        }
     }
 
     fn tab_menu(&self, id: u32, whole: bool) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
-        if let Some(page) = bar.browsers.anchor(id) {
-            if bar.browsers.tab(page) {
-                menu.add("Move Beside Terminal", Offer::Beside(id, 1));
-            } else {
-                menu.add("Move to Its Own Tab", Offer::Detach(id));
-            }
-            menu.rule();
-            menu.add("Close", Offer::Close(id));
-            return menu;
+        if bar.browsers.page(id).is_some() {
+            return self.page_tab_menu(id);
         }
         menu.add("Rename…", Offer::Rename(id));
         if bar.parent(id).is_some() {
@@ -294,7 +289,7 @@ impl Viewer {
         self.beside_items(&mut menu, id);
         menu.rule();
         // ⌘W closes one Pane.
-        let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.anchor(id).is_none()).collect();
+        let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.page(id).is_none()).collect();
         if whole && panes.len() > 1 {
             menu.add("Close", Offer::CloseTab(panes));
         } else {
@@ -415,19 +410,17 @@ impl Viewer {
     }
 
     fn take_offer(&mut self, view: View, offer: Offer) {
-        let page = |id: u32| self.bar.as_ref().and_then(|bar| bar.browsers.anchor(id));
         // What it opens or leads to comes in front of a file or a review, as
         // what a command of the menu bar opens does.
-        let opens = match &offer {
-            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..) => true,
-            Offer::Detach(id) => page(*id).is_some(),
-            _ => false,
-        };
+        let opens = matches!(
+            &offer,
+            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
+                | Offer::PageTab(_) | Offer::PageBeside(_)
+        );
         if opens {
             self.set_aside();
         }
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
-        let page = |id: u32| self.bar.as_ref().and_then(|bar| bar.browsers.anchor(id));
         match offer {
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::List(action) => self.list_action(view, action),
@@ -462,18 +455,7 @@ impl Viewer {
                 self.refresh_machines(view);
             }
             Offer::Manage(name) => self.computers = Some(crate::app::computers::Map::manage(view, &name)),
-            Offer::Beside(id, _) if let Some(anchor) = page(id) => {
-                if let Some(bar) = &mut self.bar {
-                    bar.browsers.beside(anchor, anchor, Side::Right);
-                }
-                self.look_at(view, id);
-            }
-            Offer::Detach(id) if let Some(anchor) = page(id) => {
-                if let Some(bar) = &mut self.bar {
-                    bar.detach_browser(anchor);
-                }
-                self.look_at(view, id);
-            }
+            offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
@@ -508,10 +490,10 @@ impl Viewer {
     /// Closes a Terminal, asking first if that would end a program's work,
     /// or a browser page.
     pub(super) fn close(&mut self, view: View, id: u32) {
-        let Some(bar) = &self.bar else { return };
-        if let Some(page) = bar.browsers.anchor(id) {
-            let _ = view.browser(&format!("close-pane {page}"));
-        } else if bar.ids().contains(&id) {
+        if self.close_page(view, id) {
+            return;
+        }
+        if self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
             self.ask_to_close(&[id]);
         }
     }

@@ -209,7 +209,7 @@ impl Viewer {
             Button::Split => Command::NewPaneRight,
             Button::Section(panel) => return self.show_panel(view, panel),
             Button::Close(id) => return self.close(view, id),
-            Button::Add | Button::More => return,
+            Button::Add | Button::More | Button::PageMenu(_) => return,
         };
         self.handle(view, Event::Command(command as isize));
     }

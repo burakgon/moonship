@@ -1,6 +1,7 @@
 //! The strip along the top of the card: the tabs of the workspace in front.
 //! A tab shows one Terminal, browser page or Helper, or the Panes of a
-//! Split; open files and the review of changes come after them.
+//! Split, a page beside a Terminal among them; open files and the review of
+//! changes come after them.
 use super::*;
 use std::fmt::Write as _;
 
@@ -50,11 +51,11 @@ impl Bar {
     /// The tabs of the workspace in front: each with its Panes, a Helper
     /// right after the one that opened it while it has something to tell.
     /// Those that are done come apart.
-    fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
+    pub(super) fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
         let (mut tabs, mut done) = (Vec::new(), Vec::new());
-        let Some(focus) = self.focus() else { return (tabs, done) };
-        let root = self.sidebar.helpers.root(focus);
-        let known = self.projects.workspace(root).is_some();
+        let Some(front) = self.selection() else { return (tabs, done) };
+        let root = if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) };
+        let known = self.workspace_id(root).is_some();
         for (_, ids) in self.groups() {
             // Until the listing names its workspace, a new Terminal's tab
             // stands alone.
@@ -89,8 +90,7 @@ impl Bar {
     }
 
     pub(super) fn same_workspace(&self, a: u32, b: u32) -> bool {
-        let workspace = |id| self.projects.workspace(self.sidebar.helpers.root(self.browsers.anchor(id).unwrap_or(id)));
-        matches!((workspace(a), workspace(b)), (Some(a), Some(b)) if a.id == b.id)
+        matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b)
     }
 
     fn strip(&self) -> Rect {
@@ -125,9 +125,25 @@ impl Bar {
             strip.actions.push((Button::Split, square(end)));
             end -= px(GAP);
         }
+        // A page in front alone has its menu in the strip.
+        if let Some(key) = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none())
+            && !self.file_replaces_terminal()
+            && end - x >= px(260.)
+        {
+            end -= side;
+            strip.actions.push((Button::PageMenu(key), square(end)));
+            end -= px(GAP);
+        }
         // What opens another stays in reach, however many there are.
         let room = end - x - side - px(GAP);
-        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
+        let who = |tab: &Tab| match tab {
+            Tab::Panes(ids) if ids.len() == 1 && self.browsers.page(ids[0]).is_some() => {
+                let who = self.page_agents(ids[0]);
+                if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
+            }
+            _ => 0,
+        };
+        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
         let least = px(LEAST + GAP);
         let all = ideal.iter().sum::<i32>() <= room || tabs.len() as i32 * least <= room;
         let space = if all && done.is_empty() { room } else { room - side - px(GAP) };
@@ -163,7 +179,12 @@ impl Bar {
 
     fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
         match tab {
-            Tab::Panes(ids) if ids.len() > 1 => Cow::Owned(ids.iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · ")),
+            // A page beside a Terminal goes by the Terminal's name.
+            Tab::Panes(ids) if ids.len() > 1 => {
+                let terminals: Vec<_> = ids.iter().filter(|&&id| self.browsers.page(id).is_none()).collect();
+                let names = if terminals.is_empty() { ids.iter().collect() } else { terminals };
+                Cow::Owned(names.into_iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · "))
+            }
             Tab::Panes(ids) => self.pane_title(ids[0]),
             Tab::File(key) => Cow::Borrowed(self.document(*key).map_or("", |document| document.label(&self.documents))),
         }
@@ -173,7 +194,10 @@ impl Bar {
         let (tabs, _) = self.workspace_tabs();
         let files = self.documents.iter().map(|document| Tab::File(document.key));
         let titles = tabs.into_iter().map(Tab::Panes).chain(files).map(|tab| (Style::Tab, self.tab_title(&tab).into_owned()));
-        titles.chain(Bar::panel_texts()).collect()
+        // A page's agents after its title, and the titles over pages.
+        let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
+        let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -297,16 +321,33 @@ impl Bar {
         self.tabs.items.iter().any(|item| matches!(&item.tab, Tab::Panes(ids) if ids.iter().any(|&id| working(id))))
     }
 
-    /// The icon and name of a tab, in its colors.
+    /// The icon and name of a tab, in its colors: a page's with the agents
+    /// that work with it, in grey after its title.
     pub(super) fn tab_face(&self, ids: &[u32], r: Rect, ink: Rgb, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let x = r.x + self.px(32.);
+        let title = self.tab_title(&Tab::Panes(ids.to_vec())).into_owned();
+        let end = r.x + r.width - self.px(10.);
+        if let [key] = ids[..]
+            && self.browsers.page(key).is_some()
+        {
+            self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., theme, marks);
+            let who = self.page_agents(key);
+            let wide = if who.is_empty() { end - x } else { self.wide(Style::Tab, &title).min(end - x) + 1 };
+            let mut p = Paint { marks, scale: self.scale };
+            p.text(Rect { x, width: wide, ..r }, &title, Style::Tab, Align::Start, ink);
+            let at = x + wide + self.px(5.);
+            if !who.is_empty() && at < end {
+                p.text(Rect { x: at, width: end - at, ..r }, &who, Style::Tab, Align::Start, theme.chrome.tertiary);
+            }
+            return;
+        }
         // The one that asks most of the user speaks for the others.
-        let Some(&id) = ids.iter().max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id))) else { return };
+        let terminals = ids.iter().filter(|&&id| self.browsers.page(id).is_none());
+        let Some(&id) = terminals.max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id))) else { return };
         let (icon, color) = self.icon(id, theme);
         let mut p = Paint { marks, scale: self.scale };
         p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., color);
-        let x = r.x + p.px(32.);
-        let title = self.tab_title(&Tab::Panes(ids.to_vec())).into_owned();
-        p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, &title, Style::Tab, Align::Start, ink);
+        p.text(Rect { x, width: end - x, ..r }, &title, Style::Tab, Align::Start, ink);
     }
 
     pub(super) fn tab_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {

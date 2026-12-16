@@ -19,6 +19,8 @@ mod list;
 mod menus;
 #[path = "opening.rs"]
 mod opening;
+#[path = "pages.rs"]
+mod pages;
 #[path = "reading.rs"]
 mod reading;
 #[path = "return_to_work.rs"]

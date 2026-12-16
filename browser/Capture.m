@@ -62,9 +62,9 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   if (waiting)
     waiting(nil, error ?: @"Recording canceled");
   if (reported)
-    updateBrowserActivity(self.page.anchor);
+    updateBrowserActivity(self.page);
   else
-    refreshTabs(self.page.anchor);
+    refreshTabs(self.page);
 }
 - (void)revoke {
   self.feedback = nil;
@@ -142,7 +142,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
     return;
   self.recording = NO;
   self.end = now();
-  refreshTabs(self.page.anchor);
+  refreshTabs(self.page);
   // A frame already requested may be the first frame of a short clip.
   if (!self.ticket)
     [self finish];
@@ -153,7 +153,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
     return;
   }
   Page *p = self.page;
-  if (!p || !p->host || !p->observer || p.forgotten || !p.nativeWindow.parentWindow) {
+  if (!p || !p->host || !p->observer || !p.nativeWindow.parentWindow) {
     if (self.recording)
       [self stop];
     else
@@ -221,7 +221,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
           NSInteger seconds = now() - self.start;
           if (seconds != self.seconds) {
             self.seconds = seconds;
-            refreshTabs(self.page.anchor);
+            refreshTabs(self.page);
           }
           if (seconds >= 60) {
             [self stop];
@@ -278,7 +278,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   self.seconds = 0;
   self.start = now();
   [self.page stopPicking];
-  refreshTabs(self.page.anchor);
+  refreshTabs(self.page);
   [self requestFrame];
   return self.failure;
 }
@@ -305,10 +305,10 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
     if (error && !self.failure)
       [self fail:error];
   }
-  refreshTabs(self.page.anchor);
+  refreshTabs(self.page);
 }
 - (void)publish:(NSData *)data details:(NSDictionary *)details {
-  if (self.page.forgotten || !self.review || !data.length)
+  if (!self.page->host || !self.review || !data.length)
     return;
   NSMutableDictionary *info = [details mutableCopy];
   info[@"id"] = NSUUID.UUID.UUIDString;
@@ -320,7 +320,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   info[@"bytes"] = @(data.length);
   self.attachment = data;
   self.feedback = [info copy];
-  refreshTabs(self.page.anchor);
+  refreshTabs(self.page);
   [self.review update];
 }
 - (void)agent:(NSArray<NSString *> *)args terminal:(unsigned)caller reply:(Response)reply {
@@ -341,7 +341,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
       NSString *error = [self begin:YES agent:YES];
       if (!error) {
         _recorder = caller;
-        refreshTabs(self.page.anchor);
+        refreshTabs(self.page);
       }
       reply(nil, error);
       return;
