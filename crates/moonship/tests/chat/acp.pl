@@ -1,0 +1,83 @@
+#!/usr/bin/perl
+# A stand-in for an ACP agent (`agy acp`): JSON-RPC 2.0 lines as agy 1.5.32 spoke them on this Mac
+# (engine/real/out/agy-*.jsonl), doing what the first word of each prompt asks.
+use strict;
+use warnings;
+use JSON::PP;
+$| = 1;
+my $json = JSON::PP->new->canonical->utf8;
+sub logged { open my $log, '>>', "$ENV{HOME}/acp.log" or return; print $log "@_\n"; close $log }
+logged('argv', @ARGV);
+sub out { print $json->encode({ jsonrpc => '2.0', %{ $_[0] } }), "\n" }
+my @later;
+sub take {
+    return shift @later if @later;
+    my $line = <STDIN>;
+    return undef unless defined $line;
+    return $json->decode($line);
+}
+my ($session, $asked) = ('', 0);
+sub update { out({ method => 'session/update', params => { sessionId => $session, update => $_[0] } }) }
+sub chunk { update({ sessionUpdate => 'agent_message_chunk', content => { type => 'text', text => $_ } }) for @_ }
+sub permission {
+    my ($call) = @_;
+    my $id = '' . ++$asked;
+    out({ id => $id, method => 'session/request_permission', params => { sessionId => $session, toolCall => $call,
+        options => [{ optionId => 'allow', name => 'Allow', kind => 'allow_once' }, { optionId => 'deny', name => 'Deny', kind => 'reject_once' }] } });
+    while (defined(my $in = take())) {
+        if (defined $in->{id} && !defined $in->{method} && "$in->{id}" eq $id) {
+            logged('answer', $json->encode($in->{result}));
+            return $in->{result}{outcome};
+        }
+        if (($in->{method} // '') eq 'session/cancel') { logged('cancel'); push @later, $in; next }
+        push @later, $in;
+    }
+    exit 0;
+}
+while (defined(my $in = take())) {
+    my $method = $in->{method} // '';
+    my $id = $in->{id};
+    if ($method eq 'initialize') {
+        out({ id => $id, result => { protocolVersion => 1, agentCapabilities => { loadSession => JSON::PP::true, sessionCapabilities => { resume => {} } }, agentInfo => { name => 'Stand-in ACP' } } });
+    } elsif ($method eq 'session/new' || $method eq 'session/resume') {
+        $session = $in->{params}{sessionId} // sprintf('0db659c0-9820-4d54-a333-%012x', $$);
+        logged('session', $method, $session);
+        out({ id => $id, result => { sessionId => $session, models => { availableModels => [{ modelId => 'neon-low', name => 'Neon (Low)' }], currentModelId => 'neon-low' },
+            modes => { currentModeId => 'default', availableModes => [{ id => 'default', name => 'Default' }, { id => 'accept-edits', name => 'Accept edits' }, { id => 'plan', name => 'Plan' }] } } });
+    } elsif ($method eq 'session/prompt') {
+        my $text = join '', map { $_->{text} // '' } @{ $in->{params}{prompt} };
+        logged('prompt', $text);
+        my ($word) = $text =~ /^(\S+)/;
+        $word //= '';
+        exit 4 if $word eq 'unsure';
+        update({ sessionUpdate => 'user_message_chunk', content => { type => 'text', text => $text } });
+        if ($word eq 'approve') {
+            my $call = { toolCallId => 'call_1', title => 'cargo bench', kind => 'execute', status => 'pending', rawInput => { CommandLine => 'cargo bench', toolSummary => 'Measure it' } };
+            update({ sessionUpdate => 'tool_call', %$call, status => 'in_progress' });
+            my $outcome = permission($call);
+            my $ok = ($outcome->{optionId} // '') eq 'allow';
+            update({ sessionUpdate => 'tool_call_update', toolCallId => 'call_1', status => $ok ? 'completed' : 'failed', content => [{ type => 'content', content => { type => 'text', text => $ok ? 'bench ok' : 'denied' } }] });
+            update({ sessionUpdate => 'tool_call', toolCallId => 'call_2', title => 'src/a.rs', kind => 'edit', status => 'completed', content => [{ type => 'diff', path => "$ENV{PWD}/src/a.rs", oldText => "a\n", newText => "b\nc\n" }] }) if $ok;
+            chunk('Finished.');
+            out({ id => $id, result => { stopReason => 'end_turn' } });
+        } elsif ($word eq 'wait') {
+            chunk('Working');
+            my $call = { toolCallId => 'call_w', title => 'sleep 60', kind => 'execute', status => 'pending', rawInput => { command => 'sleep 60' } };
+            my $outcome = permission($call);
+            logged('outcome', $outcome->{outcome});
+            while (defined(my $next = take())) {
+                if (($next->{method} // '') eq 'session/cancel') {
+                    out({ id => $id, result => { stopReason => 'cancelled' } });
+                    last;
+                }
+            }
+        } else {
+            update({ sessionUpdate => 'agent_thought_chunk', content => { type => 'text', text => 'Reading it.' } });
+            chunk('You ', 'said: ', $text);
+            out({ id => $id, result => { stopReason => 'end_turn' } });
+        }
+    } elsif (defined $id && $method ne '') {
+        out({ id => $id, result => {} });
+    }
+}
+logged('stdin ended');

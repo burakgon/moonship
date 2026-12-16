@@ -457,6 +457,9 @@ impl Codex {
         if !self.working {
             return;
         }
+        if let Some(p) = self.process.as_mut() {
+            p.turn(false);
+        }
         self.working = false;
         self.stopping = false;
         self.turn = None;
@@ -563,6 +566,9 @@ impl Driver for Codex {
         }
         self.call("turn/start", params, "turn", false);
         self.working = true;
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
         Ok(true)
     }
 
