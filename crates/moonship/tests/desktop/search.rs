@@ -250,3 +250,25 @@ fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
     send_key(&mut app, 0x35, 0);
     assert!(app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Keep this task")), "{}", app.scene());
 }
+
+#[test]
+fn the_row_gone_to_in_search_stays_chosen_when_the_files_of_a_slow_computer_come_in() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Orbit", "Fix the login");
+    for title in ["Shell", "Old login"] {
+        terminal_in(&pair.there, "Atlas", title);
+    }
+    std::fs::write(pair.there.0.join("Orbit/login.txt"), "x").unwrap();
+    pair.there.ok(&["focus", "1"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Atlas").is_some() && app.scene().contains("\npane 1 "));
+    let slow = pause_bridge(&pair);
+    app.search("login");
+    assert_eq!(app.picks()[..3], ["[Workspaces]", "*Old login | Atlas", "Fix the login | Orbit"]);
+    send_key(&mut app, 0x7d, 0);
+    assert_eq!(app.picks()[2], "*Fix the login | Orbit");
+    drop(slow);
+    until(|| app.picks().iter().any(|row| row.contains("login.txt")));
+    assert!(app.picks().contains(&"*Fix the login | Orbit".to_owned()), "{:?}", app.picks());
+}

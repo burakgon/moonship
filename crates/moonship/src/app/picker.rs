@@ -101,6 +101,17 @@ impl Picker {
         Self { at, top: at.saturating_sub(2) as f64, ..Self::default() }
     }
 
+    /// The row the user went to: none while the first is chosen as it came.
+    pub fn went_to(&self) -> Option<usize> {
+        (self.at > 0).then_some(self.at)
+    }
+
+    /// Chooses the same row where it is now.
+    pub fn follow(&mut self, at: usize) {
+        self.top = (self.top + at as f64 - self.at as f64).max(0.);
+        self.at = at;
+    }
+
     /// Shows other rows: the first is chosen.
     pub fn reset(&mut self) {
         (self.at, self.top, self.hover) = (0, 0., None);

@@ -2217,14 +2217,13 @@ impl Viewer {
 
     /// Puts the cards away: a question, except the one about quitting, and
     /// what the user opened. Whether one of them was in front, or the one
-    /// about a hook.
+    /// about a hook. Search answers its own keys (`finding_input`).
     fn put_away_cards(&mut self, view: View) -> bool {
-        let in_front = self.hooking.is_some() || self.finding.is_some() || self.renaming.is_some() || self.screen.is_some();
+        let in_front = self.hooking.is_some() || self.renaming.is_some() || self.screen.is_some();
         if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
             self.confirmation = None;
         }
         self.put_away_hook(view);
-        self.finding = None;
         self.renaming = None;
         if self.screen.is_some() {
             self.toggle_settings(view);
@@ -2703,6 +2702,7 @@ impl Viewer {
             // Asked for from outside the window, it shows whatever was in
             // front, as with a command that goes to a Terminal.
             self.put_away_cards(view);
+            self.finding = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();

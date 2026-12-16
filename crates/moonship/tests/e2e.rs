@@ -327,10 +327,12 @@ impl AppWindow {
             text.lines()
                 // What a question says has no place of its own.
                 .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
-                .map(|line| {
+                .filter_map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
-                    let rect = [2, 3, 4, 5].map(|i| words[i].parse().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
-                    (words[0].to_owned(), words[1].to_owned(), rect)
+                    let rect = [2, 3, 4, 5].map(|i| words[i].parse::<i64>().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
+                    // A row scrolled away above is nowhere in the window.
+                    let rect = rect.iter().all(|n| *n >= 0).then(|| rect.map(|n| n as usize))?;
+                    Some((words[0].to_owned(), words[1].to_owned(), rect))
                 })
                 .collect(),
         )
@@ -5053,13 +5055,13 @@ fn a_name_the_user_gives_a_terminal_shows_in_place_of_its_title_through_crashes_
 }
 
 #[test]
-fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_return_keeps_it() {
+fn a_tab_is_renamed_where_it_stands_by_what_is_typed_and_return_keeps_it() {
     let ms = Moonship::new();
     let a = ms.open(&["sh", "-c", r#"printf '\033]0;first\007'; while read line; do printf '\033]0;%s\007' "$line"; done"#]);
     let b = ms.open(&["sleep", "60"]);
     ms.ok(&["focus", &a]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    app.describe_until(|d| d.find("row", &b).is_some() && d.find("pane", &a).is_some());
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("tab", &b).is_some() && d.find("pane", &a).is_some());
     let card = |app: &mut AppWindow| -> Option<String> {
         let described = app.ask("describe");
         let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
@@ -5068,7 +5070,7 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     let until = |app: &mut AppWindow, wanted: Option<&str>| {
         let deadline = Instant::now() + Duration::from_secs(5);
         while card(app).as_deref() != wanted {
-            assert!(Instant::now() < deadline, "the card shows {:?}, not {wanted:?}", card(app));
+            assert!(Instant::now() < deadline, "the field shows {:?}, not {wanted:?}", card(app));
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -5079,7 +5081,7 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let rename = menu_command(&mut app, "File", "Rename Terminal…");
+    let rename = menu_command(&mut app, "File", "Rename Tab…");
     // From the File menu: what the Terminal keys go to is called, all of it
     // selected. Return with nothing changed changes nothing: the title
     // stays its program's to change, not a name of the user's.
@@ -5102,35 +5104,36 @@ fn the_card_that_renames_a_terminal_replaces_its_name_with_what_is_typed_and_ret
     until(&mut app, None);
     named(&ms, &a, "api");
     assert!(!ms.ok(&["read", &a]).contains("api"), "nothing typed reached the program");
-    // The App calls it by its name: the window's title as its row.
+    // The App calls it by its name: the window's title as its tab.
     window_called(&mut app, "api");
-    // From a row's menu: escape leaves the name as it was; delete empties
+    // From its tab's menu: escape leaves the name as it was; delete empties
     // the field, and an empty name gives back the title.
     let described = app.describe();
-    right_click(&mut app, described.center("row", &a), "");
+    right_click(&mut app, described.center("tab", &a), "");
     assert_eq!(app.ask("context-choose Rename…"), "ok");
     until(&mut app, Some(&format!("terminal {a} text api selected")));
     key(&mut app, "down", 0x35, 0, ESCAPE);
     until(&mut app, None);
-    right_click(&mut app, described.center("row", &a), "");
+    right_click(&mut app, described.center("tab", &a), "");
     assert_eq!(app.ask("context-choose Rename…"), "ok");
     key(&mut app, "down", 0x33, 0, ["\u{7f}"; 3]);
     until(&mut app, Some(&format!("terminal {a} text ")));
     key(&mut app, "down", 0x24, 0, RETURN);
     until(&mut app, None);
     named(&ms, &a, "second");
-    // An arrow keeps the name, and what is typed goes after it; a click off
-    // the card puts it away unnamed.
-    right_click(&mut app, described.center("row", &b), "");
+    // An arrow keeps the name, and what is typed goes after it; a click
+    // elsewhere keeps what is written.
+    right_click(&mut app, described.center("tab", &b), "");
     assert_eq!(app.ask("context-choose Rename…"), "ok");
     until(&mut app, Some(&format!("terminal {b} text sleep selected")));
     key(&mut app, "down", 0x7c, 0, ["\u{f703}"; 3]);
     key(&mut app, "down", 0x31, 0, [" ", " ", " "]);
     key(&mut app, "down", 0x01, 0, ["s", "s", "S"]);
     until(&mut app, Some(&format!("terminal {b} text sleep s")));
-    app.click_at((2, 2));
+    let shown = app.describe();
+    app.click_at(shown.center("pane", &a));
     until(&mut app, None);
-    named(&ms, &b, "-");
+    named(&ms, &b, "sleep s");
 }
 
 /// What the card that names a Terminal says, as the App describes it: the
@@ -5165,14 +5168,14 @@ fn command_w_closes_the_card_in_front_and_no_terminal_behind_it() {
     // opens, in front of the shell it opened.
     std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
     let (mut app, shown) = app_told(&ms);
-    let shell = rows(&shown)[0].clone();
+    let shell = tabs(&shown)[0].clone();
     let close = |app: &mut AppWindow| key(app, "down", 0x0d, COMMAND, ["w"; 3]);
-    let rename = menu_command(&mut app, "File", "Rename Terminal…");
-    let go_to = menu_command(&mut app, "Window", "Go to Terminal…");
+    let rename = menu_command(&mut app, "File", "Rename Tab…");
+    let go_to = menu_command(&mut app, "Go", "Search…");
     // The card that asks, and each the user opens: ⌘W closes the card, as
     // it closes a Settings window and not the window behind it. The shell
     // behind is there after, and has the keys.
-    let opened = [("hook", None), ("setting", Some("settings".to_owned())), ("rename", Some(format!("command {rename}"))), ("switcher", Some(format!("command {go_to}")))];
+    let opened = [("hook", None), ("setting", Some("settings".to_owned())), ("rename", Some(format!("command {rename}"))), ("picker", Some(format!("command {go_to}")))];
     for (card, open) in opened {
         if let Some(open) = open {
             assert_eq!(app.ask(&open), "ok", "{card}");
@@ -5180,7 +5183,7 @@ fn command_w_closes_the_card_in_front_and_no_terminal_behind_it() {
         app.describe_until(|d| cards(d) == [card]);
         close(&mut app);
         let shown = app.describe_until(|d| cards(d).is_empty());
-        assert_eq!(rows(&shown), std::slice::from_ref(&shell), "{card}");
+        assert_eq!(tabs(&shown), std::slice::from_ref(&shell), "{card}");
         let heard = format!("behind the {card} card");
         assert_eq!(app.ask(&format!("commit echo {heard}")), "ok");
         key(&mut app, "down", 0x24, 0, RETURN);
@@ -5189,7 +5192,7 @@ fn command_w_closes_the_card_in_front_and_no_terminal_behind_it() {
     // With nothing in front, it closes the Terminal: the shell, at its
     // prompt, at once.
     close(&mut app);
-    let shown = app.describe_until(|d| rows(d).is_empty());
+    let shown = app.describe_until(|d| tabs(d).is_empty());
     assert!(cards(&shown).is_empty());
 }
 
@@ -5200,15 +5203,15 @@ fn one_card_shows_at_a_time_and_any_other_command_puts_it_away() {
     ms.ok(&["focus", &id]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &id).is_some());
-    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
-    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Tab…"));
+    let go_to = format!("command {}", menu_command(&mut app, "Go", "Search…"));
     let shows = |app: &mut AppWindow, how: &str, wanted: &[&str]| {
         assert_eq!(app.ask(how), "ok", "{how}");
         app.describe_until(|d| cards(d) == wanted);
     };
-    // The settings screen opens in place of the card that names a
-    // Terminal, and of the switcher: put away, it leaves no card.
-    for (other, card) in [(&rename, "rename"), (&go_to, "switcher")] {
+    // The settings screen opens in place of the field that names a tab,
+    // and of Search: put away, it leaves neither.
+    for (other, card) in [(&rename, "rename"), (&go_to, "picker")] {
         shows(&mut app, other, &[card]);
         shows(&mut app, "settings", &["setting"]);
         shows(&mut app, "settings", &[]);
@@ -5216,19 +5219,19 @@ fn one_card_shows_at_a_time_and_any_other_command_puts_it_away() {
     // Each of the two opens in place of the settings screen, and of the
     // other.
     shows(&mut app, "settings", &["setting"]);
-    shows(&mut app, &go_to, &["switcher"]);
+    shows(&mut app, &go_to, &["picker"]);
     shows(&mut app, &rename, &["rename"]);
-    shows(&mut app, &go_to, &["switcher"]);
-    // ⌘P again puts the switcher away, and shows it again.
+    shows(&mut app, &go_to, &["picker"]);
+    // ⌘P again puts Search away, and shows it again.
     shows(&mut app, &go_to, &[]);
-    shows(&mut app, &go_to, &["switcher"]);
+    shows(&mut app, &go_to, &["picker"]);
     // Any other command puts it away, and does what it does: ⌘T opens a
     // Terminal, which has the keys, and Find its find bar.
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| cards(d).is_empty() && tabs(d).len() == 2);
     let opened = tabs(&shown).into_iter().find(|row| *row != id).unwrap();
     app.describe_until(|d| d.find("pane", &opened).is_some());
-    shows(&mut app, &go_to, &["switcher"]);
+    shows(&mut app, &go_to, &["picker"]);
     key(&mut app, "down", 0x03, COMMAND, ["f"; 3]);
     app.describe_until(|d| cards(d).is_empty() && d.find("find", "bar").is_some());
     assert_eq!(app.ask("commit found"), "ok");
@@ -5237,7 +5240,7 @@ fn one_card_shows_at_a_time_and_any_other_command_puts_it_away() {
 }
 
 #[test]
-fn the_card_that_names_a_terminal_selects_and_copies_what_it_says_and_nothing_behind_it() {
+fn the_field_that_names_a_tab_selects_and_copies_what_it_says_and_nothing_behind_it() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", r"printf '\033]0;first\007'; echo behind the card; exec cat"]);
     ms.ok(&["focus", &id]);
@@ -5249,7 +5252,7 @@ fn the_card_that_names_a_terminal_selects_and_copies_what_it_says_and_nothing_be
     assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 6)), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", x + 6, y + 6)), "ok");
     assert_eq!(app.ask("copy"), "ok behind");
-    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Tab…"));
     let says = |text: &str| format!("terminal {id} text {text}");
     // What the card says, all selected as it opens, is what Copy copies:
     // what the App calls the Terminal, as its window is called.
@@ -5329,7 +5332,7 @@ fn a_terminal_that_closes_while_it_is_named_takes_its_card_with_it() {
 }
 
 #[test]
-fn select_all_and_copy_reach_no_terminal_behind_the_switcher() {
+fn select_all_and_copy_reach_no_terminal_behind_search() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "echo behind the card; exec cat"]);
     ms.ok(&["focus", &id]);
@@ -5340,12 +5343,12 @@ fn select_all_and_copy_reach_no_terminal_behind_the_switcher() {
     assert_eq!(app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 6)), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", x + 6, y + 6)), "ok");
     assert_eq!(app.ask("copy"), "ok behind");
-    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
-    let typed = |app: &mut AppWindow| switcher_shown(app).map(|(typed, _, _)| typed);
+    let go_to = format!("command {}", menu_command(&mut app, "Go", "Search…"));
+    let typed = |app: &mut AppWindow| found(app).map(|(typed, _, _)| typed);
     // With nothing typed there, Select All and Copy do nothing. Else they
     // are for what is typed, and what is typed next replaces it.
     assert_eq!(app.ask(&go_to), "ok");
-    app.describe_until(|d| cards(d) == ["switcher"]);
+    app.describe_until(|d| cards(d) == ["picker"]);
     assert_eq!(app.ask("select-all"), "ok");
     assert_eq!(app.ask("copy"), "ok behind");
     assert_eq!(app.ask("commit ca"), "ok");
@@ -5355,14 +5358,16 @@ fn select_all_and_copy_reach_no_terminal_behind_the_switcher() {
     assert_eq!(app.ask("commit t"), "ok");
     assert_eq!(typed(&mut app).as_deref(), Some("t"));
     // The Terminal behind was not selected: there, the word still is.
-    key(&mut app, "down", 0x35, 0, ESCAPE);
+    for _ in 0..2 {
+        key(&mut app, "down", 0x35, 0, ESCAPE);
+    }
     app.describe_until(|d| cards(d).is_empty());
     assert_eq!(app.ask("copy"), "ok behind");
     // All of the Terminal selected, Copy copies nothing of it from behind
-    // the switcher; with the switcher away, it does.
+    // Search; with that away, it does.
     assert_eq!(app.ask("select-all"), "ok");
     assert_eq!(app.ask(&go_to), "ok");
-    app.describe_until(|d| cards(d) == ["switcher"]);
+    app.describe_until(|d| cards(d) == ["picker"]);
     assert_eq!(app.ask("copy"), "ok behind");
     key(&mut app, "down", 0x35, 0, ESCAPE);
     app.describe_until(|d| cards(d).is_empty());
@@ -5398,18 +5403,18 @@ fn a_card_is_drawn_again_when_a_command_selects_all_it_says_or_closes_it() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Terminal…"));
-    let go_to = format!("command {}", menu_command(&mut app, "Window", "Go to Terminal…"));
-    // The card that names a Terminal, nothing of it selected: Select All
-    // shows all of it selected.
+    let rename = format!("command {}", menu_command(&mut app, "File", "Rename Tab…"));
+    let go_to = format!("command {}", menu_command(&mut app, "Go", "Search…"));
+    // The field that names a tab, nothing of it selected: Select All shows
+    // all of it selected.
     assert_eq!(app.ask(&rename), "ok");
     app.describe_until(|d| cards(d) == ["rename"]);
     key(&mut app, "down", 0x7b, 0, LEFT);
     let before = settled(&mut app);
     assert_eq!(app.ask("select-all"), "ok");
     drawn_after(&mut app, before, "all the card says is selected, and not drawn so");
-    // ⌘W closes it, and the switcher: each is gone from the window.
-    for (card, open) in [("rename", None), ("switcher", Some(&go_to))] {
+    // ⌘W closes it, and Search: each is gone from the window.
+    for (card, open) in [("rename", None), ("picker", Some(&go_to))] {
         if let Some(open) = open {
             assert_eq!(app.ask(open), "ok");
         }
@@ -5573,69 +5578,43 @@ fn the_app_shows_the_terminal_whose_tab_is_clicked() {
 }
 
 #[test]
-fn the_sidebar_shows_each_agents_status_in_its_color_and_what_it_says() {
+fn a_state_has_its_color_in_the_row_and_the_tab_and_one_only_guessed_has_none() {
     let ms = Moonship::new();
-    // An Agent that is done, and says so; and a shell, which is no Agent.
-    let agent = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent:msg=QWxsIGRvbmU\033\\'; exec cat"]);
-    let shell = ms.open(&["sh", "-c", "exec cat"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !ms.ok(&["status"]).contains("done") {
-        assert!(Instant::now() < deadline, "the Agent never reported");
-        std::thread::sleep(Duration::from_millis(10));
+    let says = |state: &str| format!(r"printf '\033]7501;state={state}:app=test-agent:msg=QWxsIGRvbmU\033\\'; exec cat");
+    // Each in a workspace of its own: what was reported, a bell that could
+    // be anything, and a shell.
+    let blocked = open_in(&ms, "blocked", &["sh", "-c", &says("blocked")]);
+    let done = open_in(&ms, "done", &["sh", "-c", &says("done")]);
+    let error = open_in(&ms, "error", &["sh", "-c", &says("error")]);
+    let guessed = open_in(&ms, "guessed", &["sh", "-c", r"printf '\033]9;Approve?\033\\'; exec cat"]);
+    let shell = open_in(&ms, "shell", &["sh", "-c", "exec cat"]);
+    for (id, state) in [(&blocked, "blocked"), (&done, "done"), (&error, "error"), (&guessed, "blocked")] {
+        wait_for_status(&ms, id, state);
     }
-    let mut app = AppWindow::open_terminal_list(&ms);
-    // What it says takes a line of its own under its title.
-    let described = app.describe_until(|d| matches!((d.find("row", &agent), d.find("row", &shell)), (Some(a), Some(s)) if a[3] > s[3]) && d.find("status", &agent).is_some());
-    assert!(described.0.iter().any(|(kind, id, _)| kind == "status" && id == &agent), "{:?}", described.0);
-    assert_eq!(described.find("status", &shell), None, "a shell has no Status");
-    let (width, _, pixels) = app.frame(&ms);
-    let colors_in = |[x, y, w, h]: [usize; 4]| -> Vec<[u8; 3]> {
-        (y..y + h).flat_map(|row| (x..x + w).map(move |col| (row, col))).map(|(row, col)| <[u8; 3]>::try_from(&pixels[(row * width + col) * 4..][..3]).unwrap()).collect()
-    };
-    // The dark theme's colors for each Status: the Agent's dot is done's,
-    // whole in its middle.
-    let statuses = [[0x8e, 0x8e, 0x93], [0x0a, 0x84, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]];
-    let dot @ [x, y, w, h] = described.find("status", &agent).unwrap();
-    assert_eq!(colors_in([x + w / 2, y + h / 2, 1, 1]), [statuses[3]], "the Agent's dot is done's color");
-    // Where the shell's row would show one, as far from its middle, none.
-    let (a, s) = (described.find("row", &agent).unwrap(), described.find("row", &shell).unwrap());
-    let place = [s[0] + dot[0] - a[0], s[1] + s[3] / 2 + dot[1] - (a[1] + a[3] / 2), w, h];
-    assert!(statuses.iter().all(|status| !colors_in(place).contains(status)), "a shell's row shows no Status");
-}
-
-#[test]
-fn the_ring_round_an_agents_dot_takes_its_color_while_it_waits_for_the_user_unless_guessed() {
-    let ms = Moonship::new();
-    let shell = ms.open(&["sh", "-c", "exec cat"]);
-    // Before anyone looked: an Agent that reports it is done, and a program
-    // that asked for attention, guessed to wait for the user.
-    let agent = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=test-agent\033\\'; exec cat"]);
-    let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Ready\033\\'; exec cat"]);
-    wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent} {guessed}\n")));
     ms.ok(&["focus", &shell]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    // In the ring round a dot, out from its left; their rows lie on the
-    // window, keys going to the shell.
-    let ring = |app: &mut AppWindow, id: &str| -> [u8; 3] {
-        app.describe_until(|d| d.find("status", id).is_some() && d.find("pane", &shell).is_some());
-        app.settles();
-        let [x, y, _, h] = app.describe().find("status", id).unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("workspace", "local.guessed").is_some());
+    app.settles();
+    // The dark theme's colors of what waits, is done and has failed.
+    let colors = [("blocked", [0xff, 0x9f, 0x0a]), ("done", [0x30, 0xd1, 0x58]), ("error", [0xff, 0x45, 0x3a])];
+    let seen = |app: &mut AppWindow, [x, y, w, h]: [usize; 4]| -> Vec<&str> {
         let (width, _, pixels) = app.frame(&ms);
-        let scale = width / 1100;
-        <[u8; 3]>::try_from(&pixels[((y + h / 2) * width + x - 3 * scale / 2) * 4..][..3]).unwrap()
+        let pixel = |x: usize, y: usize| &pixels[(y * width + x) * 4..][..3];
+        colors.iter().filter(|(_, color)| (y..y + h).any(|row| (x..x + w).any(|col| pixel(col, row) == color))).map(|(name, _)| *name).collect()
     };
-    // The dark theme's window, and its color for Done, of which the ring
-    // takes 40%.
-    let (window, done) = ([0x23, 0x24, 0x29], [0x30, 0xd1, 0x58]);
-    let tinted = ring(&mut app, &agent);
-    let near = |i: usize| (f64::from(tinted[i]) - (0.6 * f64::from(window[i]) + 0.4 * f64::from(done[i]))).abs() <= 3.0;
-    assert!((0..3).all(near), "waiting, its ring is tinted: {tinted:?}");
-    assert_eq!(ring(&mut app, &guessed), window, "a guessed Status's ring is not");
-    // Looked at, it waits no more.
-    ms.ok(&["focus", &agent]);
-    ms.ok(&["focus", &shell]);
-    wait_for_layout(&ms, |l| l.contains(&format!("unseen {guessed}\n")));
-    assert_eq!(ring(&mut app, &agent), window, "seen, its ring is not");
+    let shown = app.describe();
+    for (name, wanted) in [("blocked", &["blocked"][..]), ("done", &["done"]), ("error", &["error"]), ("guessed", &[]), ("shell", &[])] {
+        // At the row's end, where its icon is.
+        let [x, y, w, h] = shown.find("workspace", &format!("local.{name}")).unwrap();
+        assert_eq!(seen(&mut app, [x + w - 80, y, 80, h]), wanted, "the row of {name}");
+    }
+    // In front, its tab has the same; seen, what is done is told no more.
+    for (name, id, wanted) in [("blocked", &blocked, &["blocked"][..]), ("error", &error, &["error"]), ("shell", &shell, &[])] {
+        ms.ok(&["focus", id]);
+        let shown = app.describe_until(|d| d.find("pane", id).is_some() && d.find("tab", id).is_some());
+        app.settles();
+        assert_eq!(seen(&mut app, shown.find("tab", id).unwrap()), wanted, "the tab of {name}");
+    }
 }
 
 #[test]
@@ -5846,11 +5825,14 @@ fn balance_gives_every_part_of_each_row_and_column_of_a_split_the_same_share() {
 }
 
 // The Core can acknowledge an external focus change before the App hears it.
-// With the pointer outside, only the focused Pane shows its Close button.
+// The row in front names the Terminal of its workspace that was used last.
 fn wait_for_split_focus(app: &mut AppWindow, id: &str) {
-    assert_eq!(app.ask("leave"), "ok");
-    let close = format!("{id}.close");
-    app.describe_until(|d| d.find("button", &close).is_some());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let used = format!(" front {id} ");
+    while !described_text(app).lines().any(|line| line.starts_with("workspace ") && line.contains(&used)) {
+        assert!(Instant::now() < deadline, "keys never went to {id}: {}", described_text(app));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -6016,11 +5998,14 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
 #[test]
 fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_a_double_click_puts_it_back() {
     let ms = Moonship::new();
-    let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
-    let mut app = AppWindow::open_terminal_list(&ms);
+    let shell = open_in(&ms, "orbit", &["sh", "-c", PRINTS_SIZE]);
+    let mut app = AppWindow::open_app(&ms);
     let (width, height, _) = app.frame(&ms);
     let scale = width / 1100;
-    let edge = |d: &Described| d.find("edge", "sidebar");
+    // Where the list ends and the card starts, and the middle of the edge
+    // between them: none while the list is put away.
+    let side = |d: &Described| d.find("edge", "sidebar").and_then(|_| d.find("card", "window")).map(|card| card[0] / scale);
+    let edge = |app: &mut AppWindow| app.describe().center("edge", "sidebar");
     let fitted_until = |wanted: &dyn Fn(usize) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -6031,80 +6016,72 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    // As it starts: its edge is the margin between its rows and the Main
-    // area, the window's height down; over it, the pointer shows it moves
-    // sideways.
-    let described = app.describe_until(|d| d.find("pane", &shell).is_some());
-    assert_eq!(edge(&described), Some([250 * scale, 0, 10 * scale, height]));
-    assert_eq!(described.find("header", &shell).unwrap()[0], 260 * scale);
+    let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("workspace", "local.orbit").is_some());
+    assert_eq!(side(&described), Some(284));
+    let [x, y, w, h] = described.find("edge", "sidebar").unwrap();
+    assert!(x < 284 * scale && x + w > 284 * scale && (y, h) == (0, height), "{:?}", [x, y, w, h]);
     let cols = fitted_until(&|_| true);
-    let middle = (255 * scale, height / 2);
-    assert_eq!(app.ask(&format!("mouse move 0 {} {}", middle.0, middle.1)), "ok");
+    let at = edge(&mut app);
+    assert_eq!(app.ask(&format!("mouse move 0 {} {}", at.0, at.1)), "ok");
     assert_eq!(app.ask("pointer"), "ok resize-across");
 
-    // Dragged 40 points right, the edge follows the pointer, and the Main
-    // area and its Terminal, fitted anew, come after it; let go of, the
-    // width is kept for the next launch.
-    app.drag_holding(middle, (middle.0 + 40 * scale, middle.1));
-    let described = app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] == 290 * scale));
-    assert_eq!(described.find("header", &shell).unwrap()[0], 300 * scale);
-    assert_eq!(described.find("row", &shell).map(|row| row[0] + row[2]), Some(290 * scale));
+    // Dragged 40 points right, the edge follows the pointer, with the rows,
+    // and the card and its Terminal, fitted anew, come after it; let go of,
+    // the width is kept for the next launch.
+    let row = described.find("workspace", "local.orbit").unwrap();
+    app.drag_holding(at, (at.0 + 40 * scale, at.1));
+    let described = app.describe_until(|d| side(d) == Some(324));
+    assert_eq!(described.find("workspace", "local.orbit"), Some([row[0], row[1], row[2] + 40 * scale, row[3]]));
     assert_eq!(app.ask("pointer"), "ok resize-across");
-    app.let_go((middle.0 + 40 * scale, middle.1));
+    app.let_go((at.0 + 40 * scale, at.1));
     let narrower = fitted_until(&|now| now < cols);
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300");
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 324");
 
-    // As far as it goes each way: 360 points, then 220.
-    let middle = (295 * scale, height / 2);
-    app.drag(middle, (width - 10, middle.1));
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 360 * scale));
-    let middle = (355 * scale, height / 2);
-    app.drag(middle, (5, middle.1));
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 220 * scale));
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220");
+    // As far as it goes each way: 400 points, then 240.
+    let at = edge(&mut app);
+    app.drag(at, (width - 10, at.1));
+    app.describe_until(|d| side(d) == Some(400));
+    let at = edge(&mut app);
+    app.drag(at, (5, at.1));
+    app.describe_until(|d| side(d) == Some(240));
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 324\\nSidebarWidth 400\\nSidebarWidth 240");
 
-    // In the head, where a press moves the window, a press on the edge
+    // At the top, where a press moves the window, a press on the edge
     // moves the edge alone; a press that moves it nowhere keeps nothing.
-    let middle = (215 * scale, 10 * scale);
-    app.drag(middle, (middle.0 + 120 * scale, middle.1));
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
+    let at = (edge(&mut app).0, 10 * scale);
+    app.drag(at, (at.0 + 120 * scale, at.1));
+    app.describe_until(|d| side(d) == Some(360));
     assert_eq!(app.ask("moves"), "ok");
-    app.drag((335 * scale, middle.1), (335 * scale, height - 10));
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340");
+    let at = (edge(&mut app).0, 10 * scale);
+    app.drag(at, (at.0, height - 10));
+    assert_eq!(app.ask("defaults"), "ok SidebarWidth 324\\nSidebarWidth 400\\nSidebarWidth 240\\nSidebarWidth 360");
 
     // Put away and shown again, it is as wide as it was made.
-    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
-    app.describe_until(|d| edge(d).is_none() && d.find("row", &shell).is_none());
-    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
+    for wanted in [None, Some(360)] {
+        key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
+        app.describe_until(|d| side(d) == wanted);
+    }
 
-    // As wide in a window narrowed, it is made no wider there than leaves
-    // the Main area a Pane's least.
+    // In a window with no room for both it is put away; in one that is a
+    // little wider it is made narrower, so that the work keeps its least.
     assert_eq!(app.ask("resize 400 700"), "ok");
-    app.describe_until(|d| edge(d).is_none() && d.find("button","terminals").is_some() && d.find("header", &shell).is_some_and(|header| header[2] == 384 * scale));
+    app.describe_until(|d| side(d).is_none() && d.find("button", "sidebar").is_some() && d.find("card", "window").is_some_and(|card| card[2] == 388 * scale));
     assert_eq!(app.ask("resize 650 700"), "ok");
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 340 * scale));
-    app.drag((335 * scale, height / 2), (395 * scale, height / 2));
+    app.describe_until(|d| side(d) == Some(360));
     assert_eq!(app.ask("resize 600 700"), "ok");
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 312 * scale) && d.find("header", &shell).is_some_and(|header| header[2] == 280 * scale));
-    app.drag((307 * scale, height / 2), (285 * scale, height / 2));
-    app.drag((285 * scale, height / 2), (395 * scale, height / 2));
+    app.describe_until(|d| side(d) == Some(332));
+    // The width asked for is kept for a wider window.
     assert_eq!(app.ask("resize 1100 700"), "ok");
-    app.describe_until(|d| {
-        d.find("header", &shell).is_some_and(|header| {
-            d.find("inspector", "right").is_some_and(|panel| header[0] + header[2] + 8 * scale == panel[0])
-        })
-    });
-    assert_eq!(edge(&app.describe()).map(|edge| edge[0] + edge[2]), Some(312 * scale));
+    app.describe_until(|d| side(d) == Some(360));
 
     // A double click puts it back as it starts, and keeps no width.
-    let middle = (307 * scale, height / 2);
+    let at = edge(&mut app);
     for clicks in [1, 2] {
-        assert_eq!(app.ask(&format!("mouse down 0 {} {} {clicks}", middle.0, middle.1)), "ok");
-        assert_eq!(app.ask(&format!("mouse up 0 {} {} {clicks}", middle.0, middle.1)), "ok");
+        assert_eq!(app.ask(&format!("mouse down 0 {} {} {clicks}", at.0, at.1)), "ok");
+        assert_eq!(app.ask(&format!("mouse up 0 {} {} {clicks}", at.0, at.1)), "ok");
     }
-    app.describe_until(|d| edge(d).is_some_and(|edge| edge[0] + edge[2] == 260 * scale));
-    assert_eq!(app.ask("defaults"), "ok SidebarWidth 300\\nSidebarWidth 360\\nSidebarWidth 220\\nSidebarWidth 340\\nSidebarWidth 360\\nSidebarWidth 290\\nSidebarWidth 312\\nSidebarWidth -");
+    app.describe_until(|d| side(d) == Some(284));
+    assert!(app.ask("defaults").ends_with("\\nSidebarWidth -"), "{}", app.ask("defaults"));
     fitted_until(&|now| now == cols);
     assert!(narrower < cols);
 }
@@ -6112,36 +6089,35 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
 #[test]
 fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_them() {
     let ms = Moonship::new();
-    let ids: Vec<String> = (0..24).map(|_| ms.open(&["sh", "-c", "exec cat"])).collect();
-    for (i, id) in ids.iter().enumerate() {
-        ms.ok(&["rename", id, &format!("t{i:02}")]);
+    for n in 1..=10 {
+        open_in(&ms, &format!("t{n:02}"), &["sh", "-c", "exec cat"]);
     }
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let (width, height, _) = app.frame(&ms);
+    let mut app = AppWindow::open_app(&ms);
+    let (width, _, _) = app.frame(&ms);
     let scale = width / 1100;
-    app.describe_until(|d| ids.iter().all(|id| d.find("row", id).is_some()));
+    app.describe_until(|d| (1..=10).all(|n| d.find("workspace", &format!("local.t{n:02}")).is_some()));
     app.settles();
     // The bytes of glyphs the App has sent the GPU.
     let uploaded = |app: &mut AppWindow| app.ask("stats").split(' ').nth(5).unwrap().to_owned();
     // From its least to its most, a point at a time, each width drawn.
-    let y = height / 2;
-    assert_eq!(app.ask(&format!("mouse down 0 {} {y}", 255 * scale)), "ok");
-    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", 215 * scale)), "ok");
-    // The compact footer shortens the unread version label. Draw
-    // both captions once before measuring all 140 changes of width.
+    let (edge, y) = app.describe().center("edge", "sidebar");
+    let off = edge as isize - 284 * scale as isize;
+    let at = |points: usize| (points * scale) as isize + off;
+    assert_eq!(app.ask(&format!("mouse down 0 {edge} {y}")), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(240))), "ok");
     app.frame(&ms);
     let before = uploaded(&mut app);
-    for points in 216..=355 {
+    for points in 241..=400 {
         let drawn = app.frames();
-        assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", points * scale)), "ok");
+        assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(points))), "ok");
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.frames() == drawn {
             assert!(Instant::now() < deadline, "no frame drawn at {points} points");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    assert_eq!(app.ask(&format!("mouse up 0 {} {y}", 355 * scale)), "ok");
-    app.describe_until(|d| d.find("edge", "sidebar").is_some_and(|edge| edge[0] + edge[2] == 360 * scale));
+    assert_eq!(app.ask(&format!("mouse up 0 {} {y}", at(400))), "ok");
+    app.describe_until(|d| d.find("card", "window").is_some_and(|card| card[0] == 400 * scale));
     assert_eq!(uploaded(&mut app), before, "labels were drawn anew for each width");
 }
 
@@ -6215,6 +6191,7 @@ fn the_pointer_shows_what_it_is_over() {
     let mut app = AppWindow::open_app(&ms);
     let (across, down) = (format!("{a}.right"), format!("{b}.down"));
     let described = app.describe_until(|d| d.find("divider", &down).is_some());
+    let row = described.0.iter().find(|(kind, ..)| kind == "workspace").unwrap().1.clone();
     let pointer = |app: &mut AppWindow| app.ask("pointer").strip_prefix("ok ").map(str::to_owned).unwrap_or_default();
     let mut over = |(x, y): (usize, usize)| {
         assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
@@ -6223,7 +6200,8 @@ fn the_pointer_shows_what_it_is_over() {
     assert_eq!(over(described.center("pane", &a)), "text", "over a Terminal's text");
     assert_eq!(over(described.center("divider", &across)), "resize-across");
     assert_eq!(over(described.center("divider", &down)), "resize-down");
-    assert_eq!(over(described.center("row", &a)), "arrow");
+    assert_eq!(over(described.center("workspace", &row)), "link");
+    assert_eq!(over(described.center("button", "split")), "link");
     assert_eq!(over(described.center("pane", &c)), "arrow", "over a program that takes the mouse");
     // Dragged, a divider keeps its pointer, off it too.
     let [x, y, w, h] = described.find("divider", &across).unwrap();
@@ -6315,40 +6293,35 @@ fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
     assert!(ms.ok(&["layout"]).contains(&format!("focus {b}\n")));
 }
 
-/// What the switcher shows, if it shows: what is typed, the Terminals it
-/// lists in order, and the one chosen.
-/// What ⌘P's switcher shows: the text typed, the Terminals it offers, and
-/// the one chosen.
-type Switcher = Option<(String, Vec<String>, Option<String>)>;
-
-fn switcher_shown(app: &mut AppWindow) -> Switcher {
-    let described = app.ask("describe");
-    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
-    let typed = text.lines().find_map(|line| line.strip_prefix("switcher card ").map(|rest| rest.splitn(5, ' ').nth(4).unwrap().strip_prefix("text ").unwrap().to_owned()))?;
-    let choices: Vec<(String, bool)> = text.lines().filter_map(|line| line.strip_prefix("choice ")).map(|rest| (rest.split(' ').next().unwrap().to_owned(), rest.ends_with(" chosen"))).collect();
-    let chosen = choices.iter().find(|(_, chosen)| *chosen).map(|(id, _)| id.clone());
-    Some((typed, choices.into_iter().map(|(id, _)| id).collect(), chosen))
+/// What Search shows, if it does: the text typed, its rows as they read,
+/// and the one chosen.
+fn found(app: &mut AppWindow) -> Option<(String, Vec<String>, Option<String>)> {
+    let scene = described_text(app);
+    scene.lines().find(|line| line.starts_with("search "))?;
+    let typed = scene.lines().find_map(|line| line.strip_prefix("picker card ")).and_then(|line| line.split_once(" text ")).unwrap().1;
+    let rows = scene.lines().filter_map(|line| line.strip_prefix("pick ")?.splitn(6, ' ').nth(5));
+    let chosen = rows.clone().find_map(|row| row.strip_prefix("chosen "));
+    Some((typed.to_owned(), rows.map(|row| row.strip_prefix("chosen ").unwrap_or(row).to_owned()).collect(), chosen.map(str::to_owned)))
 }
 
 #[test]
 fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     let ms = Moonship::new();
-    let titled = |title: &str| ms.open(&["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
-    let shell = titled("zsh");
-    let dev = titled("npm run dev");
-    let login = titled("Fix the login page");
-    let docs = titled("Review the docs");
+    let titled = |folder: &str, title: &str| open_in(&ms, folder, &["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
+    let shell = titled("orbit", "zsh");
+    let dev = titled("orbit", "npm run dev");
+    let login = titled("atlas", "Fix the login page");
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
-    app.describe_until(|d| d.find("tab", &shell).is_some() && d.find("pane", &shell).is_some());
-    let until = |app: &mut AppWindow, wanted: &dyn Fn(&Switcher) -> bool| {
+    app.describe_until(|d| d.find("workspace", "local.atlas").is_some() && d.find("pane", &shell).is_some());
+    let until = |app: &mut AppWindow, wanted: &dyn Fn(Option<(&str, &[String], Option<&str>)>) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let shown = switcher_shown(app);
-            if wanted(&shown) {
-                return shown;
+            let shown = found(app);
+            if wanted(shown.as_ref().map(|(typed, rows, chosen)| (typed.as_str(), rows.as_slice(), chosen.as_deref()))) {
+                return;
             }
-            assert!(Instant::now() < deadline, "the switcher shows {shown:?}");
+            assert!(Instant::now() < deadline, "Search shows {shown:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -6360,19 +6333,15 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     };
     let command_p = |app: &mut AppWindow| key(app, "down", 0x23, COMMAND, ["p", "p", "P"]);
     let focus = |ms: &Moonship, id: &str| wait_for_layout(ms, |l| l.contains(&format!("focus {id}\n")));
-    // ⌘P: every Terminal, in the Sidebar's order, the first chosen.
+    // ⌘P: the workspaces, the one to go to first.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     command_p(&mut app);
-    let shown = until(&mut app, &|shown| shown.is_some());
-    assert_eq!(shown, Some((String::new(), vec![shell.clone(), dev.clone(), login.clone(), docs.clone()], Some(shell.clone()))));
-    // What is typed narrows them, and goes to no program. Commands with the
-    // same letters come after.
-    let only = |ids: &[String], id: &str| {
-        ids.first().is_some_and(|first| first == id) && ids[1..].iter().all(|id| id.starts_with("command-"))
-    };
+    until(&mut app, &|shown| shown.is_some_and(|(typed, rows, chosen)| typed.is_empty() && rows == ["atlas", "orbit"] && chosen == Some("atlas")));
+    // What is typed narrows them, and goes to no program: a tab is found
+    // by its name, before what else has the same letters.
     typed(&mut app, "dev");
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "dev" && only(ids, &dev) && *chosen == Some(dev.clone())));
-    // Return shows the one chosen and puts the switcher away.
+    until(&mut app, &|shown| shown.is_some_and(|(typed, _, chosen)| typed == "dev" && chosen == Some("npm run dev | orbit")));
+    // Return shows the one chosen and puts Search away.
     key(&mut app, "down", 0x24, 0, RETURN);
     focus(&ms, &dev);
     until(&mut app, &|shown| shown.is_none());
@@ -6381,30 +6350,32 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     command_p(&mut app);
     until(&mut app, &|shown| shown.is_some());
     key(&mut app, "down", 0x7d, 0, ["\u{f701}"; 3]);
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, _, chosen)| *chosen == Some(dev.clone())));
+    until(&mut app, &|shown| shown.is_some_and(|(_, _, chosen)| chosen == Some("orbit")));
     key(&mut app, "down", 0x35, 0, ESCAPE);
     until(&mut app, &|shown| shown.is_none());
     focus(&ms, &dev);
-    // Nothing matches: no row; delete takes it back. ⌘P again puts it away.
+    // Nothing matches: no row, and Return does nothing; delete takes the
+    // words back. ⌘P again puts it away.
     command_p(&mut app);
     typed(&mut app, "zzq");
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, chosen)| text == "zzq" && ids.is_empty() && chosen.is_none()));
+    until(&mut app, &|shown| shown.is_some_and(|(typed, rows, chosen)| typed == "zzq" && rows.is_empty() && chosen.is_none()));
     key(&mut app, "down", 0x24, 0, RETURN);
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, _, _)| text == "zzq"));
+    until(&mut app, &|shown| shown.is_some_and(|(typed, ..)| typed == "zzq"));
     key(&mut app, "down", 0x33, COMMAND, ["\u{7f}"; 3]);
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(text, ids, _)| text.is_empty() && ids.len() == 4));
+    until(&mut app, &|shown| shown.is_some_and(|(typed, rows, _)| typed.is_empty() && rows.len() == 2));
     command_p(&mut app);
     until(&mut app, &|shown| shown.is_none());
     // On a Turkish keyboard too, and a click on a row shows its Terminal.
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     command_p(&mut app);
     typed(&mut app, "log");
-    until(&mut app, &|shown| shown.as_ref().is_some_and(|(_, ids, _)| only(ids, &login)));
-    let described = app.describe();
-    app.click_at(described.center("choice", &login));
+    until(&mut app, &|shown| shown.is_some_and(|(_, _, chosen)| chosen == Some("Fix the login page | atlas")));
+    let row = described_text(&mut app).lines().find(|line| line.starts_with("pick ") && line.ends_with("Fix the login page | atlas")).map(|line| line.split(' ').nth(1).unwrap().to_owned()).unwrap();
+    let at = app.describe().center("pick", &row);
+    app.click_at(at);
     focus(&ms, &login);
     until(&mut app, &|shown| shown.is_none());
-    // A click off the card puts it away.
+    // A click beside it puts it away.
     command_p(&mut app);
     until(&mut app, &|shown| shown.is_some());
     app.click_at((2, 2));
@@ -6413,7 +6384,7 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
 }
 
 #[test]
-fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its_pages() {
+fn back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its_pages() {
     let ms = Moonship::new();
     let titled = |title: &str| ms.open(&["sh", "-c", &format!(r"printf '\033]0;{title}\007'; exec cat")]);
     let [a, b, c, d] = ["one", "two", "three", "four"].map(titled);
@@ -6431,18 +6402,18 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
         window_called(app, title);
         wait_for_layout(&ms, |layout| layout.contains(&format!("focus {id}\n")));
     };
-    let back = |app: &mut AppWindow| command(app, "Window", "Navigate Back");
-    let forward = |app: &mut AppWindow| command(app, "Window", "Navigate Forward");
+    let back = |app: &mut AppWindow| command(app, "Go", "Back");
+    let forward = |app: &mut AppWindow| command(app, "Go", "Forward");
     // At either end, nothing moves.
     let stays = |app: &mut AppWindow, id: &str, title: &str| {
         std::thread::sleep(Duration::from_millis(200));
         at(app, id, title);
     };
-    command(&mut app, "Window", "Show Next Terminal");
+    command(&mut app, "Go", "Next Tab");
     at(&mut app, &b, "two");
-    command(&mut app, "Window", "Focus Pane Right");
+    command(&mut app, "Go", "Pane on the Right");
     at(&mut app, &c, "three");
-    command(&mut app, "Window", "Show Next Terminal");
+    command(&mut app, "Go", "Next Tab");
     at(&mut app, &d, "four");
     back(&mut app);
     at(&mut app, &c, "three");
@@ -6456,9 +6427,9 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
     at(&mut app, &b, "two");
     forward(&mut app);
     at(&mut app, &c, "three");
-    // A step of its own drops what Navigate Back left ahead: the trail is
+    // A step of its own drops what Back left ahead: the trail is
     // one, two, three, two.
-    command(&mut app, "Window", "Show Previous Terminal");
+    command(&mut app, "Go", "Pane on the Left");
     at(&mut app, &b, "two");
     forward(&mut app);
     stays(&mut app, &b, "two");
@@ -6471,7 +6442,7 @@ fn navigate_back_and_forward_retrace_the_terminals_keys_went_to_as_a_browser_its
     at(&mut app, &c, "three");
     // A Terminal closed leaves the trail: one, three, four.
     ms.ok(&["close", &b]);
-    app.describe_until(|described| described.find("row", &b).is_none());
+    app.describe_until(|described| described.find("tab", &b).is_none());
     back(&mut app);
     at(&mut app, &a, "one");
     back(&mut app);
@@ -6534,8 +6505,7 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
     assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Moonship Direct…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 4].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -6575,10 +6545,12 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
         menus.lines().skip_while(|line| line.split('\t').next() != Some(&format!("menu {title}"))).skip(1).take_while(|line| !line.starts_with("menu ")).map(str::to_owned).collect()
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
-    assert!(has("View", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("View"));
-    assert!(has("Project", "item Review Changes…\tcommand:\tg\t180000\t"), "{:#?}", menu("Project"));
-    assert!(has("Agents", "item New Task…\tcommand:\tn\t120000\t"), "{:#?}", menu("Agents"));
-    assert!(has("Agents", "item Agent Inbox…\tcommand:\ti\t180000\t"));
+    // What is made first in File, what is gone to in Go.
+    assert!(has("File", "item New Workspace…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("File", "item New Tab\tcommand:\tt\t100000\t") && has("File", "item Close Tab\tcommand:\tw\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("Go", "item Search…\tcommand:\tp\t100000\t") && has("Go", "item Next Waiting Agent\tcommand:\tj\t100000\t"), "{:#?}", menu("Go"));
+    assert!(has("Go", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("Go"));
+    assert!(has("View", "item Changes\tcommand:\tg\t180000\t"), "{:#?}", menu("View"));
     // As every Mac app's: the App's menu offers the Services, ...
     assert!(menus.contains("submenu Services\tservices"), "{menus}");
     // ... the View menu full screen, with ⌃⌘F, for a window that may take
@@ -6601,39 +6573,43 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
 }
 
 #[test]
-fn command_slash_puts_the_sidebar_away_and_shows_it_again() {
+fn the_sidebar_is_put_away_and_shown_again_with_command_b_and_with_command_slash() {
     let ms = Moonship::new();
-    let id = ms.open(&["sh", "-c", "exec cat"]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let described = app.describe_until(|d| d.find("row", &id).is_some() && d.find("pane", &id).is_some());
+    let id = open_in(&ms, "orbit", &["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    let listed = |d: &Described| d.find("workspace", "local.orbit").is_some();
+    let described = app.describe_until(|d| listed(d) && d.find("pane", &id).is_some());
     let shown = described.find("pane", &id).unwrap();
-    assert!(described.find("button", "new").is_some());
     assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Hide Sidebar");
-    // Rex's key, on a U.S. keyboard: the Sidebar is put away, its rows and
-    // its buttons, and the Terminal takes the window; the window's buttons
-    // keep a strip above it.
-    key(&mut app, "down", 0x2C, COMMAND, ["/", "/", "?"]);
-    let described = app.describe_until(|d| d.find("row", &id).is_none());
+    // The list goes, and the Terminal takes its room. A button in the
+    // strip, right of the window's own, brings it back.
+    key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
+    let described = app.describe_until(|d| !listed(d));
     let hidden = described.find("pane", &id).unwrap();
-    assert!(described.find("button", "new").is_none());
+    assert!(described.find("button", "new-workspace").is_none() && described.find("button", "sidebar").is_some());
     assert!(hidden[0] < shown[0] && hidden[2] > shown[2], "wider, from further left: {hidden:?} against {shown:?}");
-    assert!(hidden[1] > shown[1] && hidden[3] < shown[3], "under a strip: {hidden:?} against {shown:?}");
+    assert_eq!((hidden[1], hidden[3]), (shown[1], shown[3]));
     assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Show Sidebar");
-    // Where the Sidebar was, a right click is the Terminal's.
-    let (x, y) = (hidden[0] + 20, hidden[1] + hidden[3] / 2);
-    assert_eq!(app.ask(&format!("mouse down 1 {x} {y}")), "ok");
-    assert_eq!(app.ask(&format!("mouse up 1 {x} {y}")), "ok");
+    // Where the list was, a right click is the Terminal's.
+    right_click(&mut app, (hidden[0] + 20, hidden[1] + hidden[3] / 2), "");
     assert_eq!(context_shown(&mut app)[0], "Paste");
-    // A new Terminal is shown with the Sidebar still put away.
+    // A new Terminal is shown with the list still put away.
     assert_eq!(app.ask("new-terminal"), "ok");
     wait_for_layout(&ms, |layout| !layout.contains(&format!("focus {id}\n")));
     let described = app.describe_until(|d| d.0.iter().any(|(kind, shown, _)| kind == "pane" && *shown != id));
-    assert!(!described.0.iter().any(|(kind, ..)| kind == "row"), "{:?}", described.0);
-    // On a Turkish keyboard, where / is Shift and 7, it shows again.
-    assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
-    key(&mut app, "down", 0x1A, COMMAND | SHIFT, ["/", "7", "/"]);
-    let described = app.describe_until(|d| d.find("row", &id).is_some());
-    assert!(described.find("button", "new").is_some());
+    assert!(!listed(&described), "{:?}", described.0);
+    // The other key, on a U.S. keyboard, and on a Turkish one, where / is
+    // Shift and 7.
+    for (layout, code, held, typed) in [("US", 0x2c, COMMAND, ["/", "/", "?"]), ("Turkish-QWERTY-PC", 0x1a, COMMAND | SHIFT, ["/", "7", "/"])] {
+        assert_eq!(app.ask(&format!("layout com.apple.keylayout.{layout}")), "ok");
+        key(&mut app, "down", code, held, typed);
+        app.describe_until(listed);
+        key(&mut app, "down", code, held, typed);
+        app.describe_until(|d| !listed(d));
+    }
+    let described = app.describe();
+    app.click_at(described.center("button", "sidebar"));
+    app.describe_until(listed);
     assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Hide Sidebar");
 }
 
@@ -6984,17 +6960,18 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     // Opened with no Terminal, the App opens one: with no Terminal to
     // start in the folder of, in the settings' folder.
     let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1600 900"), "ok");
     let first = opened(&ms, None);
     ran_in(&first, &start);
     // From a Terminal that works in a folder, a new one starts there, and
     // one beside it too.
     let elsewhere = open_in(&other);
     ms.ok(&["focus", &elsewhere]);
-    app.describe_until(|d| d.find("pane", &elsewhere).is_some() && d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == elsewhere));
+    app.describe_until(|d| d.find("pane", &elsewhere).is_some() && d.find("workspace", "local.other").is_some());
     assert_eq!(app.ask("new-terminal"), "ok");
     let second = opened(&ms, Some(elsewhere.clone()));
     ran_in(&second, &other);
-    let beside = menu_command(&mut app, "File", "New Pane to the Right");
+    let beside = menu_command(&mut app, "File", "Split Right");
     assert_eq!(app.ask(&format!("command {beside}")), "ok");
     let third = opened(&ms, Some(second.clone()));
     ran_in(&third, &other);
@@ -7005,8 +6982,8 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     ran_in(&fourth, &given);
     // After a reboot, each comes back running it in its folder; one whose
     // folder is gone, in the settings' folder.
-    let lost = open_in(&gone);
-    app.describe_until(|d| d.0.iter().any(|(kind, id, _)| kind == "folder" && *id == lost));
+    open_in(&gone);
+    app.describe_until(|d| d.find("workspace", "local.gone").is_some());
     drop(app);
     ms.reboot();
     std::fs::remove_dir(&gone).unwrap();
@@ -7036,6 +7013,7 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     ms.reboot();
     std::fs::remove_dir(&other).unwrap();
     let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1600 900"), "ok");
     let deadline = Instant::now() + Duration::from_secs(5);
     let ids = loop {
         // Every Terminal the layout places, in tabs and Splits.
@@ -7251,7 +7229,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let (dark, light, oled) = ([0x1c, 0x1c, 0x1e], [0xff; 3], [0; 3]);
+    let (dark, light, oled) = ([0x18, 0x19, 0x1c], [0xff; 3], [0; 3]);
     background_until(&mut app, dark);
     let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
     let path = ms.dir.join("config").join("settings");
@@ -7299,7 +7277,7 @@ fn the_app_follows_the_systems_appearance_from_one_theme_to_the_other() {
     let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    let (dark, light, oled) = (([0x1c, 0x1c, 0x1e], [0x23, 0x24, 0x29]), ([0xff; 3], [0xf4, 0xf5, 0xf8]), ([0; 3], [0; 3]));
+    let (dark, light, oled) = (([0x18, 0x19, 0x1c], [0x1f, 0x20, 0x24]), ([0xff; 3], [0xf3, 0xf4, 0xf7]), ([0; 3], [0; 3]));
     // In control mode the App's appearance stands in for the system's,
     // dark until told otherwise.
     background_until(&mut app, oled);
@@ -7347,7 +7325,7 @@ fn a_program_asking_the_background_hears_the_one_its_window_draws() {
         }
     };
     // Dark until told otherwise, in control mode: the dark theme's.
-    answered(&ms, "]11;rgb:1c1c/1c1c/1e1e");
+    answered(&ms, "]11;rgb:1818/1919/1c1c");
     assert_eq!(app.ask("appearance light"), "ok");
     answered(&ms, "]11;rgb:ffff/ffff/ffff");
 }
@@ -8303,6 +8281,18 @@ fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
     assert_eq!(problems, ["1", "2", "more"]);
 }
 
+/// Opens a Terminal in a folder of the test's home. The list calls its
+/// workspace by the folder's name.
+fn open_in(ms: &Moonship, folder: &str, command: &[&str]) -> String {
+    let folder = ms.dir.join("home").join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
+    let out = ms.command(&args).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// The tabs of the strip, by their first Terminal, in their order.
 fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
 }
@@ -8316,12 +8306,14 @@ fn rows(described: &Described) -> Vec<String> {
 fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
+    // Wide enough for the folder's path to stay on one line.
+    assert_eq!(app.ask("resize 1440 900"), "ok");
     // Opened with no Terminal, the App opens a shell and shows it.
     let shown = app.describe_until(|d| !tabs(d).is_empty());
     let first = tabs(&shown);
     assert_eq!(first.len(), 1, "{:?}", shown.0);
     assert!(shown.find("pane", &first[0]).is_some(), "{:?}", shown.0);
-    assert!(shown.find("hint", "new-terminal").is_none());
+    assert!(shown.find("button", "start-folder").is_none());
     // The user's shell, in the home folder.
     assert_eq!(app.ask("commit pwd"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
@@ -8332,60 +8324,55 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
     assert_eq!(tabs(&shown)[0], first[0]);
-    // With none left, the Main area says how to open one.
+    // With none left, the card has what to start with.
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    app.describe_until(|d| d.find("hint", "new-terminal").is_some() && tabs(d).is_empty());
+    app.describe_until(|d| d.find("button", "start-folder").is_some() && d.find("button", "start-workspace").is_some() && tabs(d).is_empty());
 }
 
 #[test]
 fn the_window_is_moved_from_where_a_title_bar_would_be_and_from_nothing_else() {
     let ms = Moonship::new();
-    let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-c", "exec cat"]));
+    let a = open_in(&ms, "orbit", &["sh", "-c", "exec cat"]);
+    let b = open_in(&ms, "orbit", &["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &a]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("row", &b).is_some());
+    let mut app = AppWindow::open_app(&ms);
+    let described = app.describe_until(|d| d.find("tab", &b).is_some() && d.find("workspace", "local.orbit").is_some() && d.find("button", "panel").is_some());
     // AppKit moves it by no press on the view, under the title bar either:
     // the App does.
     assert_eq!(app.ask("draggable"), "ok false");
     // In control mode the App keeps the presses that would move its window
     // with the pointer, and how many clicks each was.
     let moves = |app: &mut AppWindow| app.ask("moves");
+    let middle = |rect: [usize; 4]| rect[1] + rect[3] / 2;
     assert_eq!(moves(&mut app), "ok");
-    // The two history buttons now precede Computers. Neither is a drag target.
-    app.click_at(described.center("button", "nav-forward"));
-    assert_eq!(moves(&mut app), "ok");
-    let [x, y, w, h] = described.find("button", "nav-back").unwrap();
-    let head = (x - w / 2, y + h / 2);
-    assert_eq!(app.ask(&format!("mouse down 0 {} {}", head.0, head.1)), "ok");
+    // Beside the window's own buttons, over the list.
+    let hide = described.find("button", "sidebar").unwrap();
+    app.click_at((hide[0] / 2, middle(hide)));
     assert_eq!(moves(&mut app), "ok 1");
-    assert_eq!(app.ask(&format!("mouse up 0 {} {}", head.0, head.1)), "ok");
-    app.click_at(described.center("button", "new"));
-    assert_eq!(moves(&mut app), "ok 1");
-    // The header of a Terminal alone in the Main area, which no drag takes
-    // out of a Split; twice, as a double click on a title bar.
-    let (hx, hy) = described.center("header", &a);
+    // In the strip right of its tabs; twice, as a double click on a title
+    // bar.
+    let (plus, split) = (described.find("button", "new-tab").unwrap(), described.find("button", "split").unwrap());
+    let free = ((plus[0] + plus[2] + split[0]) / 2, middle(plus));
     for kind in ["down", "up"] {
-        assert_eq!(app.ask(&format!("mouse {kind} 0 {hx} {hy} 2")), "ok");
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {} {} 2", free.0, free.1)), "ok");
     }
     assert_eq!(moves(&mut app), "ok 1,2");
-    // The margin above the cards, which the title bar runs along.
-    app.click_at((hx, described.find("header", &a).unwrap()[1] / 2));
-    assert_eq!(moves(&mut app), "ok 1,2,1");
-    // A row, and the cells, are the App's.
-    app.click_at(described.center("row", &b));
-    app.click_at(described.center("pane", &a));
-    assert_eq!(moves(&mut app), "ok 1,2,1");
-    // A Pane's header in a Split is dragged to take it out.
-    ms.ok(&["join", &b, &a, "right"]);
-    let described = app.describe_until(|d| d.find("header", &a).is_some() && d.find("header", &b).is_some());
+    // A tab, a row, the cells and the buttons are the App's.
+    app.click_at(described.center("tab", &b));
+    let described = app.describe_until(|d| d.find("pane", &b).is_some());
+    app.click_at(described.center("workspace", "local.orbit"));
+    app.click_at(described.center("pane", &b));
+    app.click_at(described.center("button", "split"));
+    let described = app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "header").count() == 2);
+    // So is the line over a Pane of a Split, which takes the Pane out.
     app.click_at(described.center("header", &b));
-    assert_eq!(moves(&mut app), "ok 1,2,1");
+    assert_eq!(moves(&mut app), "ok 1,2");
 }
 
 #[test]
-fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
+fn control_tab_goes_through_the_tabs_and_command_brackets_through_the_panes_of_a_split() {
     let ms = Moonship::new();
     // Programs that ask for keys as kitty sends them, which tell Command
     // and Control keys apart, and show whatever they are sent.
@@ -8396,33 +8383,27 @@ fn keys_go_through_the_sidebars_terminals_and_a_splits_panes() {
     let mut app = AppWindow::open_app(&ms);
     let focused = |app: &mut AppWindow, id: &str| {
         app.describe_until(|d| d.find("pane", id).is_some());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ms.ok(&["layout"]).lines().any(|line| line.starts_with("focus") && line.split_whitespace().nth(1) == Some(id)) {
-            assert!(Instant::now() < deadline, "{id} never had the keys:\n{}", ms.ok(&["layout"]));
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_for_layout(&ms, |layout| layout.lines().any(|line| line == format!("focus {id}")));
     };
     focused(&mut app, &ids[0]);
-    // ⌃⇥ shows the next Terminal, ⌃⇧⇥ the one before, coming round.
+    // ⌃⇧⇥ shows the tab before, ⌃⇥ the next, coming round.
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
+    focused(&mut app, &ids[0]);
     key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
     focused(&mut app, &ids[1]);
-    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
-    focused(&mut app, &ids[0]);
-    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
-    focused(&mut app, &ids[3]);
-    // ⌘1 shows the first row, ⌘9 the last.
-    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
-    focused(&mut app, &ids[0]);
-    key(&mut app, "down", 0x19, COMMAND, ["9", "9", "("]);
-    focused(&mut app, &ids[3]);
     // ⌘] and ⌘[ go through the Panes of the Split shown.
-    key(&mut app, "down", 0x13, COMMAND, ["2", "2", "@"]);
-    focused(&mut app, &ids[1]);
     key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
     focused(&mut app, &ids[2]);
     key(&mut app, "down", 0x1e, COMMAND, ["]", "]", "}"]);
     focused(&mut app, &ids[1]);
     key(&mut app, "down", 0x21, COMMAND, ["[", "[", "{"]);
+    focused(&mut app, &ids[2]);
+    // Back at the Split, its Pane used last has the keys.
+    key(&mut app, "down", 0x30, CONTROL, ["\t"; 3]);
+    focused(&mut app, &ids[3]);
+    key(&mut app, "down", 0x30, CONTROL | SHIFT, ["\u{19}"; 3]);
     focused(&mut app, &ids[2]);
     // None of these keys reached a program.
     for id in &ids {
@@ -8480,280 +8461,59 @@ fn command_w_closes_a_terminal_at_once_unless_that_would_end_a_programs_work() {
 }
 
 #[test]
-fn the_card_keys_go_to_has_buttons_that_open_a_pane_beside_it_or_close_it() {
+fn a_cross_closes_what_it_stands_on_once_and_only_when_it_is_let_go_of_there() {
     let ms = Moonship::new();
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
-    let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
-    // The shell the App opened, alone in the Main area: at its header's
-    // end, a Pane to its right, one below it, and closing it.
-    let shown = app.describe_until(|d| rows(d).len() == 1 && d.find("pane", &rows(d)[0]).is_some());
-    let first = rows(&shown)[0].clone();
-    let header @ [hx, hy, hw, hh] = shown.find("header", &first).unwrap();
-    let [right, below, close] = ["right", "below", "close"].map(|name| button(&shown, &first, name).unwrap_or_else(|| panic!("no {name}: {:?}", shown.0)));
-    assert!(right[0] + right[2] <= below[0] && below[0] + below[2] <= close[0], "{right:?} {below:?} {close:?}");
-    for [x, y, w, h] in [right, below, close] {
-        assert!(x > hx + hw / 2 && x + w <= hx + hw && y >= hy && y + h <= hy + hh, "{:?} in {header:?}", [x, y, w, h]);
-    }
-    assert!(hx + hw - (close[0] + close[2]) < close[2], "{close:?} at the end of {header:?}");
-    // To its right: a shell opens beside it, and keys go to it, its card
-    // showing the buttons now.
-    app.click_at(center(&shown, &first, "right"));
-    let shown = app.describe_until(|d| rows(d).len() == 2 && rows(d).iter().all(|id| button(d, id, "close").is_some() || d.find("pane", id).is_some()));
-    let second = rows(&shown).into_iter().find(|id| *id != first).unwrap();
-    let shown = app.describe_until(|d| button(d, &second, "close").is_some() && d.find("pane", &first).is_some());
-    let (a, b) = (shown.find("pane", &first).unwrap(), shown.find("pane", &second).unwrap());
-    assert!(b[0] > a[0] + a[2] && b[1] == a[1], "{a:?} {b:?}");
-    assert!(button(&shown, &first, "close").is_none(), "{:?}", shown.0);
-    // Below that one: another, under it.
-    app.click_at(center(&shown, &second, "below"));
-    let shown = app.describe_until(|d| rows(d).len() == 3);
-    let third = rows(&shown).into_iter().find(|id| *id != first && *id != second).unwrap();
-    let shown = app.describe_until(|d| button(d, &third, "close").is_some() && d.find("pane", &second).is_some());
-    let (b, c) = (shown.find("pane", &second).unwrap(), shown.find("pane", &third).unwrap());
-    assert!(c[1] > b[1] + b[3] && c[0] == b[0], "{b:?} {c:?}");
-    // A shell at its prompt closes at once.
-    assert_eq!(app.ask(r"commit printf '\nready\n'"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
-    ms.wait_for_screen(&third, |rows| rows.iter().any(|row| row.trim() == "ready"));
-    app.click_at(center(&shown, &third, "close"));
-    let shown = app.describe_until(|d| !rows(d).contains(&third));
-    assert!(shown.find("close", "card").is_none(), "{:?}", shown.0);
-    // A program at work: the App asks first, as for ⌘W; escape keeps it.
-    ms.ok(&["write", &second, "sh -c 'echo started; exec sleep 60'\r"]);
-    ms.wait_for_screen(&second, |rows| rows.iter().any(|row| row.trim() == "started"));
-    ms.ok(&["focus", &second]);
-    let shown = app.describe_until(|d| button(d, &second, "close").is_some());
-    // Shown over the window by a key, a card takes the buttons the pointer
-    // showed on another card away.
-    let (x, y) = shown.center("pane", &first);
-    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    let pointed = app.describe();
-    assert!(button(&pointed, &first, "close").is_some(), "{:?}", pointed.0);
-    key(&mut app, "down", 0x0d, COMMAND, ["w"; 3]);
-    let asking = app.describe_until(|d| d.find("close", "card").is_some());
-    assert!(button(&asking, &first, "close").is_none(), "{:?}", asking.0);
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    app.describe_until(|d| d.find("close", "card").is_none());
-    app.click_at(center(&shown, &second, "close"));
-    app.describe_until(|d| d.find("close", "card").is_some());
-    // While it asks, the pointer shows no other card's buttons.
-    let (x, y) = shown.center("pane", &first);
-    assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    let asking = app.describe();
-    assert!(button(&asking, &first, "close").is_none(), "{:?}", asking.0);
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    let shown = app.describe_until(|d| d.find("close", "card").is_none());
-    assert!(rows(&shown).contains(&second), "{:?}", shown.0);
-    // A right click on it uses nothing; nor does a press on one let go of
-    // over another.
-    let (close, right) = (center(&shown, &second, "close"), center(&shown, &second, "right"));
-    for kind in ["down", "up"] {
-        assert_eq!(app.ask(&format!("mouse {kind} 1 {} {}", close.0, close.1)), "ok");
-    }
-    std::thread::sleep(Duration::from_millis(300));
-    let shown = app.describe();
-    assert!(shown.find("close", "card").is_none() && rows(&shown).len() == 2, "{:?}", shown.0);
-    assert_eq!(app.ask(&format!("mouse down 0 {} {}", right.0, right.1)), "ok");
-    assert_eq!(app.ask(&format!("mouse drag 0 {} {}", close.0, close.1)), "ok");
-    assert_eq!(app.ask(&format!("mouse up 0 {} {}", close.0, close.1)), "ok");
-    std::thread::sleep(Duration::from_millis(300));
-    let shown = app.describe();
-    assert!(shown.find("close", "card").is_none() && rows(&shown).len() == 2, "{:?}", shown.0);
-    // Pressed, then let go of away from it, it closes nothing, and drags
-    // its Pane nowhere.
-    let at = center(&shown, &second, "close");
-    let dragging = app.drag(at, (at.0 - 300, at.1 + 200));
-    assert!(dragging.0.iter().all(|(kind, ..)| kind != "drop"), "{:?}", dragging.0);
-    // A Terminal whose program ended on its own closes at once, alone in
-    // the Main area, where a press on its header moves the window: not on
-    // the button.
-    let over = ms.open(&["sh", "-c", "echo over; exit 3"]);
-    assert_eq!(ms.run(&["wait", &over]).status.code(), Some(3));
-    ms.ok(&["focus", &over]);
-    let shown = app.describe_until(|d| button(d, &over, "close").is_some() && d.find("close", "card").is_none());
-    app.click_at(center(&shown, &over, "close"));
-    let shown = app.describe_until(|d| !rows(d).contains(&over));
-    assert!(shown.find("close", "card").is_none() && rows(&shown).contains(&second), "{:?}", shown.0);
-    assert_eq!(app.ask("moves"), "ok");
-}
-
-#[test]
-fn the_card_and_the_row_under_the_pointer_show_their_buttons_too() {
-    let ms = Moonship::new();
-    // Two shells side by side, keys going to the left one, and one in a
-    // Tab of its own.
-    let left = ms.open(&["sh"]);
-    let right = ms.open(&["sh"]);
+    // Two shells side by side, and three tabs of shells with one name.
+    let left = open_in(&ms, "orbit", &["sh"]);
+    let right = open_in(&ms, "orbit", &["sh"]);
     ms.ok(&["join", &right, &left, "right"]);
-    let tab = ms.open(&["sh"]);
-    for id in [&left, &right, &tab] {
+    let shells: Vec<String> = (0..3).map(|_| open_in(&ms, "orbit", &["sh"])).collect();
+    for id in [&left, &right].into_iter().chain(&shells) {
         ms.wait_for_screen(id, at_prompt);
     }
     ms.ok(&["focus", &left]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let button = |d: &Described, id: &str, name: &str| d.find("button", &format!("{id}.{name}"));
-    let center = |d: &Described, id: &str, name: &str| d.center("button", &format!("{id}.{name}"));
-    let point = |app: &mut AppWindow, (x, y): (usize, usize)| assert_eq!(app.ask(&format!("mouse move 0 {x} {y}")), "ok");
-    let shown = app.describe_until(|d| d.find("pane", &right).is_some() && button(d, &left, "close").is_some() && d.find("folder", &tab).is_some());
-    assert!(button(&shown, &right, "close").is_none(), "{:?}", shown.0);
-    // A click that moves a pixel or two while pressed is a click.
-    let jitter = |app: &mut AppWindow, (x, y): (usize, usize)| {
-        for line in [format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {} {}", x + 2, y + 1), format!("mouse up 0 {} {}", x + 2, y + 1)] {
-            assert_eq!(app.ask(&line), "ok");
-        }
-    };
-    // A press AppKit never lets go of, as one that moved the window, is
-    // over once the pointer moves with no button held.
-    let [x, y, _, h] = shown.find("button", "new").unwrap();
-    assert_eq!(app.ask(&format!("mouse down 0 {} {}", x - 40, y + h / 2)), "ok");
-    // Over the other card, its buttons show too, and its Pane below opens
-    // under it, not under the one keys go to.
-    point(&mut app, shown.center("pane", &right));
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 1440 900"), "ok");
+    let cross = |d: &Described, id: &str| d.center("button", &format!("{id}.close"));
+    app.describe_until(|d| d.find("pane", &right).is_some() && d.find("tab", &shells[2]).is_some());
+    // The tabs get their names, and so their widths, a moment later.
+    app.settles();
     let shown = app.describe();
-    assert!(button(&shown, &left, "close").is_some() && button(&shown, &right, "close").is_some(), "{:?}", shown.0);
-    // With the window no longer the key one, which hears no more moves,
-    // none show; back, they do once the pointer moves.
-    assert_eq!(app.ask("focus out"), "ok");
-    let away = app.describe();
-    assert!(button(&away, &right, "close").is_none(), "{:?}", away.0);
-    assert_eq!(app.ask("focus in"), "ok");
-    // Nor while the settings screen shows over the window.
-    point(&mut app, shown.center("pane", &right));
-    let pointed = app.describe();
-    assert!(button(&pointed, &right, "close").is_some(), "{:?}", pointed.0);
-    assert_eq!(app.ask("settings"), "ok");
-    let settings = app.describe();
-    assert!(button(&settings, &right, "close").is_none(), "{:?}", settings.0);
-    assert_eq!(app.ask("settings"), "ok");
-    point(&mut app, center(&shown, &right, "below"));
-    jitter(&mut app, center(&shown, &right, "below"));
-    let shown = app.describe_until(|d| rows(d).len() == 4);
-    let beside = rows(&shown).into_iter().find(|id| ![&left, &right, &tab].contains(&id)).unwrap();
-    let shown = app.describe_until(|d| d.find("pane", &beside).is_some() && d.find("pane", &right).is_some() && button(d, &beside, "close").is_some());
-    let (r, b) = (shown.find("pane", &right).unwrap(), shown.find("pane", &beside).unwrap());
-    assert!(b[1] > r[1] + r[3] && b[0] == r[0], "{r:?} {b:?}");
-    // Used, a button leaves the card under the pointer showing none until
-    // the pointer moves, though keys went on to the Pane it opened; a key
-    // held brings none back.
-    assert!(button(&shown, &right, "close").is_none() && button(&shown, &left, "close").is_none(), "{:?}", shown.0);
-    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
-    key(&mut app, "flags", 0x38, 0, NOTHING);
-    let held = app.describe();
-    assert!(button(&held, &right, "close").is_none(), "{:?}", held.0);
-    // Its × closes it, a shell at its prompt, at once; keys stay where they
-    // went.
-    point(&mut app, shown.center("pane", &right));
-    let shown = app.describe();
-    app.click_at(center(&shown, &right, "close"));
-    let shown = app.describe_until(|d| !rows(d).contains(&right));
-    assert!(shown.find("close", "card").is_none() && button(&shown, &beside, "close").is_some(), "{:?}", shown.0);
-    // Over a row, a button that closes its Terminal takes its folder's
-    // place, on its title's line, and goes as the pointer does.
-    let folder = shown.find("folder", &tab).unwrap_or_else(|| panic!("no folder: {:?}", shown.0));
-    point(&mut app, shown.center("row", &tab));
-    let shown = app.describe();
-    let close = button(&shown, &tab, "row-close").unwrap_or_else(|| panic!("no row-close: {:?}", shown.0));
-    let row = shown.find("row", &tab).unwrap();
-    assert!(close[0] > row[0] + row[2] / 2 && close[0] + close[2] <= row[0] + row[2] && close[1] >= row[1] && close[1] + close[3] <= row[1] + row[3], "{close:?} in {row:?}");
-    assert!((close[1] + close[3] / 2).abs_diff(folder[1] + folder[3] / 2) <= 3, "{close:?} beside {folder:?}");
-    assert!(shown.find("folder", &tab).is_none(), "{:?}", shown.0);
-    // Off the window, as off the Sidebar's edge, it goes too; a key held
-    // out there brings back no row's.
-    assert_eq!(app.ask("leave"), "ok");
-    let out = app.describe();
-    assert!(button(&out, &tab, "row-close").is_none() && out.find("folder", &tab).is_some(), "{:?}", out.0);
-    key(&mut app, "flags", 0x38, SHIFT | LEFT_SHIFT, NOTHING);
-    key(&mut app, "flags", 0x38, 0, NOTHING);
-    let out = app.describe();
-    assert!(button(&out, &tab, "row-close").is_none(), "{:?}", out.0);
-    point(&mut app, shown.center("pane", &left));
-    let away = app.describe();
-    assert!(button(&away, &tab, "row-close").is_none() && away.find("folder", &tab).is_some(), "{:?}", away.0);
-    // Pressed and dragged off, over another row, it closes nothing, drags
-    // no row, and shows no other row's button: the one pressed stays, to
-    // be let go of over it.
-    let at = (close[0] + close[2] / 2, close[1] + close[3] / 2);
-    let other = away.find("row", &left).unwrap();
-    point(&mut app, at);
-    let dragging = app.drag(at, (at.0, other[1] + other[3] / 2));
-    let pressed = format!("{tab}.row-close");
-    assert!(dragging.0.iter().all(|(kind, id, _)| kind != "drop" && (!id.ends_with("row-close") || *id == pressed)), "{:?}", dragging.0);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(rows(&app.describe()).contains(&tab));
-    // Clicked, it closes its Terminal, and keys stay where they went.
-    point(&mut app, at);
-    jitter(&mut app, at);
-    let shown = app.describe_until(|d| !rows(d).contains(&tab));
-    assert!(shown.find("close", "card").is_none() && button(&shown, &beside, "close").is_some(), "{:?}", shown.0);
-    // A double click on a card's × closes one Terminal: the second click
-    // finds the next one's × where the first was, and leaves it.
-    let (top, bottom) = (ms.open(&["sh"]), ms.open(&["sh"]));
-    ms.ok(&["join", &bottom, &top, "down"]);
-    for id in [&top, &bottom] {
-        ms.wait_for_screen(id, at_prompt);
+    // Pressed and dragged off, it closes nothing and drags nothing; nor does
+    // a press elsewhere let go of over it.
+    let (at, pane) = (cross(&shown, &shells[0]), shown.center("pane", &right));
+    for (from, to) in [(at, pane), (pane, at), (cross(&shown, &right), pane)] {
+        let dragging = app.drag(from, to);
+        assert!(dragging.0.iter().all(|(kind, ..)| kind != "drop"), "{:?}", dragging.0);
     }
-    ms.ok(&["focus", &top]);
-    let shown = app.describe_until(|d| button(d, &top, "close").is_some() && d.find("pane", &bottom).is_some());
-    let at = center(&shown, &top, "close");
-    app.click_at(at);
-    let under = |d: &Described| button(d, &bottom, "close").is_some_and(|[x, y, w, h]| (x..x + w).contains(&at.0) && (y..y + h).contains(&at.1));
-    app.describe_until(|d| !rows(d).contains(&top) && under(d));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(tabs(&app.describe()).len(), 5);
+    // A click whose second press comes too soon closes one tab: the cross
+    // of the next is where the first was.
+    for (kind, clicks) in [("down", 1), ("up", 1)] {
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {} {} {clicks}", at.0, at.1)), "ok");
+    }
+    app.describe_until(|d| tabs(d).len() == 4);
     for kind in ["down", "up"] {
         assert_eq!(app.ask(&format!("mouse {kind} 0 {} {} 2", at.0, at.1)), "ok");
     }
     std::thread::sleep(Duration::from_millis(300));
-    assert!(rows(&app.describe()).contains(&bottom));
-    // A double click on + opens two shells, as two clicks do: + stays where
-    // it was.
     let shown = app.describe();
-    let (before, (x, y)) = (rows(&shown).len(), shown.center("button", "new"));
-    for (kind, clicks) in [("down", 1), ("up", 1), ("down", 2), ("up", 2)] {
-        assert_eq!(app.ask(&format!("mouse {kind} 0 {x} {y} {clicks}")), "ok");
-    }
-    app.describe_until(|d| rows(d).len() == before + 2);
-    // Laid out anew under a pointer that did not move, a row that comes
-    // under it shows no button until the pointer moves: here the row above
-    // it goes.
-    let (upper, lower) = (ms.open(&["sh"]), ms.open(&["sh"]));
-    let shown = app.describe_until(|d| d.find("row", &upper).is_some() && d.find("row", &lower).is_some());
-    let (x, y) = shown.center("row", &upper);
-    point(&mut app, (x, y));
-    let pointed = app.describe();
-    assert!(button(&pointed, &upper, "row-close").is_some(), "{:?}", pointed.0);
-    ms.ok(&["close", &upper]);
-    let moved = app.describe_until(|d| d.find("row", &upper).is_none() && d.find("row", &lower).is_some_and(|[_, top, _, high]| (top..top + high).contains(&y)));
-    assert!(button(&moved, &lower, "row-close").is_none(), "{:?}", moved.0);
-    point(&mut app, (x + 1, y));
-    let pointed = app.describe();
-    assert!(button(&pointed, &lower, "row-close").is_some(), "{:?}", pointed.0);
-    // So with a card: here the card the pointer is over goes, and the one
-    // beside it, which keys do not go to, grows under it.
-    let (a, b, c) = (ms.open(&["sh"]), ms.open(&["sh"]), ms.open(&["sh"]));
-    ms.ok(&["join", &b, &a, "right"]);
-    ms.ok(&["join", &c, &b, "right"]);
-    for id in [&a, &b, &c] {
-        ms.wait_for_screen(id, at_prompt);
-    }
-    ms.ok(&["focus", &a]);
-    let shown = app.describe_until(|d| [&a, &b, &c].iter().all(|id| d.find("pane", id).is_some()) && button(d, &a, "close").is_some());
-    let (x, y) = shown.center("pane", &c);
-    point(&mut app, (x, y));
-    let pointed = app.describe();
-    assert!(button(&pointed, &c, "close").is_some(), "{:?}", pointed.0);
-    ms.ok(&["close", &c]);
-    let grown = app.describe_until(|d| d.find("pane", &c).is_none() && d.find("pane", &b).is_some_and(|[left, _, wide, _]| (left..left + wide).contains(&x)));
-    assert!(button(&grown, &b, "close").is_none(), "{:?}", grown.0);
-    point(&mut app, (x + 1, y));
-    let pointed = app.describe();
-    assert!(button(&pointed, &b, "close").is_some(), "{:?}", pointed.0);
-    // A press elsewhere, dragged over a row, shows none of its buttons:
-    // here text is selected from a Pane.
-    let shown = app.describe();
-    let from = shown.center("pane", &b);
-    point(&mut app, from);
-    let dragging = app.drag(from, shown.center("row", &lower));
-    assert!(dragging.0.iter().all(|(_, id, _)| !id.ends_with("row-close")), "{:?}", dragging.0);
+    assert_eq!(tabs(&shown), [left.as_str(), &right, &shells[1], &shells[2]]);
+    // The cross over a Pane closes that Pane, not the one with the keys. At
+    // its prompt a shell goes at once; one that runs something asks.
+    ms.ok(&["write", &right, "sh -c 'echo started; exec sleep 60'\r"]);
+    ms.wait_for_screen(&right, |rows| rows.iter().any(|row| row.trim() == "started"));
+    app.click_at(cross(&shown, &right));
+    app.describe_until(|d| d.find("close", "card").is_some());
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    let shown = app.describe_until(|d| d.find("close", "card").is_none());
+    app.click_at(cross(&shown, &right));
+    let asked = app.describe_until(|d| d.find("close", "card").is_some());
+    app.click_at(asked.center("close", "confirm"));
+    app.describe_until(|d| d.find("pane", &right).is_none() && d.find("pane", &left).is_some());
+    assert_eq!(tabs(&app.describe()), [left.as_str(), &shells[1], &shells[2]]);
+    assert!(ms.ok(&["layout"]).contains(&format!("focus {left}\n")));
 }
 
 #[test]
@@ -9264,199 +9024,51 @@ fn the_sidebar_hears_what_a_program_in_front_of_a_shell_asks_and_that_it_left() 
 }
 
 #[test]
-fn the_app_shows_a_guessed_status_as_a_ring_of_dots_and_a_reported_one_whole() {
+fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_that_is_not() {
     let ms = Moonship::new();
-    // Both wait for you: one says so, the other only asked for attention.
-    let reported = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:app=test-agent\033\\'; exec cat"]);
-    let guessed = ms.open(&["sh", "-c", r"printf '\033]9;Approve?\033\\'; exec cat"]);
-    wait_for_status(&ms, &reported, "blocked");
-    wait_for_status(&ms, &guessed, "blocked");
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let found = |d: &Described, kind: &str| d.find(kind, &reported).is_some() && d.find(kind, &guessed).is_some();
-    let described = app.describe_until(|d| found(d, "row") && found(d, "strip"));
-    let (width, _, pixels) = app.frame(&ms);
-    let pixel = |x: usize, y: usize| <[u8; 3]>::try_from(&pixels[(y * width + x) * 4..][..3]).unwrap();
-    // The dark theme's blocked.
-    let blocked = [0xff, 0x9f, 0x0a];
-    // The pixels at least half blocked's color over a place's own, in a
-    // square at its start: where the Status shows, before what it says.
-    let inked = |[x, y, w, h]: [usize; 4]| -> Vec<(usize, usize)> {
-        let background = pixel(x + w - 1, y);
-        let half = |p: [u8; 3]| {
-            (0..3).filter(|&c| background[c].abs_diff(blocked[c]) >= 24).all(|c| {
-                let share = (f64::from(p[c]) - f64::from(background[c])) / (f64::from(blocked[c]) - f64::from(background[c]));
-                (0.5..=1.25).contains(&share)
-            })
-        };
-        (y..y + h).flat_map(|row| (x..x + h.min(w)).map(move |col| (col, row))).filter(|&(col, row)| half(pixel(col, row))).collect()
-    };
-    // Whether the middle of the pixels is one of them, and how many groups
-    // of touching pixels they make.
-    let hollow = |points: &[(usize, usize)]| {
-        let n = points.len();
-        let middle = (points.iter().map(|p| p.0).sum::<usize>() / n, points.iter().map(|p| p.1).sum::<usize>() / n);
-        !points.contains(&middle)
-    };
-    let groups = |points: &[(usize, usize)]| {
-        let mut left: Vec<(usize, usize)> = points.to_vec();
-        let mut count = 0;
-        while let Some(first) = left.pop() {
-            count += 1;
-            let mut reach = vec![first];
-            while let Some((x, y)) = reach.pop() {
-                let (near, far): (Vec<_>, Vec<_>) = left.iter().partition(|&&(a, b)| a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1);
-                left = far;
-                reach.extend(near);
-            }
-        }
-        count
-    };
-    for kind in ["row", "strip"] {
-        let (whole, ring) = (inked(described.find(kind, &reported).unwrap()), inked(described.find(kind, &guessed).unwrap()));
-        assert!(!whole.is_empty() && !hollow(&whole) && groups(&whole) == 1, "{kind}: a reported Status is one whole dot: {whole:?}");
-        assert!(!ring.is_empty() && hollow(&ring) && groups(&ring) >= 4, "{kind}: a guessed one, a ring of dots: {ring:?}");
-    }
-}
-
-/// Where the Sidebar shows the folder Terminal `id` works in, beside its
-/// title, and what it shows: `folder <id> <x> <y> <width> <height> <text>`.
-fn folder_shown(app: &mut AppWindow, id: &str) -> Option<([usize; 4], String)> {
-    let described = app.ask("describe");
-    let text = described.strip_prefix("ok").unwrap().trim_start().replace("\\n", "\n");
-    let line = text.lines().find(|line| line.starts_with(&format!("folder {id} ")))?;
-    let words: Vec<&str> = line.splitn(7, ' ').collect();
-    Some(([2, 3, 4, 5].map(|i| words[i].parse().unwrap()), words[6].to_owned()))
-}
-
-#[test]
-fn the_sidebar_shows_beside_each_title_the_folder_its_terminal_works_in() {
-    let ms = Moonship::new();
-    let home = ms.dir.join("home");
-    let folder = home.join("projects").join("moonship");
-    std::fs::create_dir_all(&folder).unwrap();
-    let open_in = |at: &std::path::Path, command: &[&str]| {
-        let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
-        let out = ms.command(&args).current_dir(at).output().unwrap();
-        assert!(out.status.success());
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    // A shell in a project's folder, and programs in the home folder: one
-    // with a title that needs all of its row.
-    let shell = open_in(&folder, &["sh", "-i"]);
-    let other = open_in(&home, &["sh", "-c", "exec cat"]);
-    let long = open_in(&home, &["sh", "-c", r"printf '\033]0;a title long enough to need the whole of its row\007'; exec cat"]);
-    ms.wait_for_screen(&shell, at_prompt);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match folder_shown(app, id) {
-                Some((rect, text)) if text == wanted => return rect,
-                shown => assert!(Instant::now() < deadline, "terminal {id} shows {shown:?}, not {wanted}"),
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let chip = until(&mut app, &shell, "moonship");
-    // The home folder is called as a shell calls it.
-    until(&mut app, &other, "~");
-    // On the title's line, at the row's end.
-    let [x, y, w, h] = app.describe().find("row", &shell).unwrap();
-    assert_eq!(chip[1], y + 19, "on the title's line");
-    assert_eq!(chip[3], 34);
-    assert_eq!(chip[0] + chip[2], x + w - 20, "at the row's end");
-    assert!(chip[2] > 40 && chip[2] < w / 2, "as wide as its name: {chip:?}");
-    assert!(h > 0);
-    // A title that needs the room keeps it: the folder is left out.
-    app.describe_until(|d| d.find("row", &long).is_some());
-    assert_eq!(folder_shown(&mut app, &long), None);
-    // A shell that moves to another folder shows that one.
-    ms.ok(&["write", &shell, "cd ..\r"]);
-    until(&mut app, &shell, "projects");
-    ms.ok(&["write", &shell, "cd\r"]);
-    until(&mut app, &shell, "~");
-}
-
-#[test]
-fn the_app_shows_a_working_agent_as_an_arc_that_turns_and_draws_only_while_it_turns() {
-    let ms = Moonship::new();
-    // A shell, shown, and beside it in the Sidebar an Agent at work.
-    let shell = ms.open(&["sh", "-c", "exec cat"]);
-    let agent = ms.open(&["sh", "-c", DONES]);
+    let shells: Vec<String> = (1..=6).map(|n| open_in(&ms, &format!("work-{n}"), &["sh", "-c", "exec cat"])).collect();
+    let agent = open_in(&ms, "agent", &["sh", "-c", DONES]);
     wait_for_status(&ms, &agent, "working");
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let described = app.describe_until(|d| d.find("spinner", &agent).is_some() && d.find("row", &shell).is_some());
-    assert_eq!(described.find("spinner", &shell), None, "only an Agent at work has one");
-    let [x, y, w, h] = described.find("spinner", &agent).unwrap();
-    assert_eq!((w, h), (28, 28));
-    // In place of its icon: in the middle of the square at its row's start.
-    let [rx, ry, ..] = described.find("row", &agent).unwrap();
-    assert_eq!((x - rx, y - ry), (24, 22));
-    // The dark theme's working blue, over the Sidebar.
-    let blue = [0x0a, 0x84, 0xff];
-    let shares = |app: &mut AppWindow| {
-        let (width, _, pixels) = app.frame(&ms);
-        let pixel = |(px, py): (usize, usize)| <[u8; 3]>::try_from(&pixels[((y + py) * width + x + px) * 4..][..3]).unwrap();
-        let background = pixel((0, 0));
-        // How much of the blue a pixel of the arc's box takes, by its blue.
-        let share = |at| (f64::from(pixel(at)[2]) - f64::from(background[2])) / (f64::from(blue[2]) - f64::from(background[2]));
-        // Its left, and its bottom.
-        (share((4, 14)), share((14, 24)))
-    };
-    // Still in a test, it is turned as asked: at first its head is at the
-    // top and the arc runs down the left, the ring's bottom faint.
-    let (left, bottom) = shares(&mut app);
-    assert!(left > 0.85 && (0.15..0.45).contains(&bottom), "left {left}, bottom {bottom}");
-    assert_eq!(app.ask("spin 18"), "ok");
-    let (left, bottom) = shares(&mut app);
-    assert!(bottom > 0.85 && (0.15..0.45).contains(&left), "half a turn on: left {left}, bottom {bottom}");
-    // Not asked to turn, it draws nothing of itself.
-    app.settles();
-    // Turning, it draws some 24 frames a second, and no more.
-    assert_eq!(app.ask("animate on"), "ok");
-    let step = |app: &mut AppWindow| {
-        let described = app.ask("describe");
-        let lines = described.strip_prefix("ok").unwrap().trim_start().split("\\n");
-        lines.filter(|line| line.starts_with("spinner ")).map(|line| line.rsplit(' ').next().unwrap().to_owned()).next()
-    };
-    let (frames, first) = (app.frames(), step(&mut app));
-    std::thread::sleep(Duration::from_millis(500));
-    let (drawn, then) = (app.frames() - frames, step(&mut app));
-    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
-    assert_ne!(first, then, "it turned");
-    // Done, the Agent has a dot again: nothing turns, nothing is drawn.
-    ms.ok(&["write", &agent, "\r"]);
-    app.describe_until(|d| d.find("spinner", &agent).is_none());
-    app.settles();
-}
-
-#[test]
-fn a_working_agents_arc_turns_only_while_its_row_or_its_card_is_in_sight() {
-    let ms = Moonship::new();
-    let shells: Vec<String> = (0..5).map(|_| ms.open(&["sh", "-c", "exec cat"])).collect();
-    let agent = ms.open(&["sh", "-c", DONES]);
-    wait_for_status(&ms, &agent, "working");
-    ms.ok(&["focus", &agent]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    // A resize keeps the focused job visible. Scroll away from it
-    // deliberately to check the animation of the card alone.
-    app.describe_until(|d| d.find("pane", &agent).is_some());
-    assert_eq!(app.ask("resize 900 200"), "ok");
-    assert_eq!(app.ask("wheel 100 150 20"), "ok");
-    // Its row lies below the window's bottom; its card shows it, with its
-    // arc in the header.
-    let (_, height, _) = app.frame(&ms);
-    app.describe_until(|d| d.find("row", &agent).is_some_and(|row| row[1] >= height));
-    app.settles();
-    assert_eq!(app.ask("animate on"), "ok");
-    let frames = app.frames();
-    std::thread::sleep(Duration::from_millis(500));
-    let drawn = app.frames() - frames;
-    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
-    // Its card gone, and its row still out of sight, nothing turns.
     ms.ok(&["focus", &shells[0]]);
-    app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("row", &agent).is_some_and(|row| row[1] >= height));
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 900 700"), "ok");
+    app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("workspace", "local.agent").is_some());
+    // Not asked to turn in a test, it draws nothing of itself.
     app.settles();
+    assert_eq!(app.ask("animate on"), "ok");
+    // Turning, it draws some 24 frames a second, and no more.
+    let turns = |app: &mut AppWindow| {
+        let frames = app.frames();
+        std::thread::sleep(Duration::from_millis(500));
+        app.frames() - frames
+    };
+    let drawn = turns(&mut app);
+    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
+    // Done, nothing turns; at work again, it does.
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(&ms, &agent, "done");
+    app.settles();
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(&ms, &agent, "working");
+    assert!(turns(&mut app) >= 6);
+    // Its computer folded, or its row below the window's bottom, nobody
+    // sees it turn.
+    let heading = app.describe().center("computer", "local");
+    app.click_at(heading);
+    app.describe_until(|d| d.find("workspace", "local.agent").is_none());
+    app.settles();
+    app.click_at(heading);
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some());
+    assert!(turns(&mut app) >= 6);
+    assert_eq!(app.ask("resize 900 360"), "ok");
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
+    app.settles();
+    // Its tab shows it too, wherever its row is.
+    ms.ok(&["focus", &agent]);
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    assert_eq!(app.ask("wheel 100 300 20"), "ok");
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
+    assert!(turns(&mut app) >= 6);
 }
 
 #[test]
@@ -11666,12 +11278,12 @@ fn each_agent_is_found_and_set_up_where_its_own_variable_says_and_an_empty_one_s
     assert_eq!([said(&env), said(&[])], [told("3", "/moonship"), String::new()]);
 }
 
-/// Opens the App and waits for the Sidebar to show a row, as it does once
+/// Opens the App and waits for the strip to show a tab, as it does once
 /// the Core has told it: by then the App has decided whether to ask about
 /// Claude Code's hook.
 fn app_told(ms: &Moonship) -> (AppWindow, Described) {
     let mut app = AppWindow::open_app(ms);
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| !tabs(d).is_empty());
     (app, shown)
 }
 
@@ -12291,6 +11903,8 @@ fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click
     let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
     let [x, y, ..] = described.find("pane", &a).unwrap();
     let at = format!("{} {}", x + cw / 2, y + ch / 2);
+    // Over the same Pane before too: its cross shows with the pointer.
+    assert_eq!(app.ask(&format!("mouse move 0 {} {}", x + 20 * cw, y + 10 * ch)), "ok");
     // The initial project directory arrives independently of pointer input.
     app.settles();
     let (width, _, plain) = app.frame(&ms);
@@ -13322,9 +12936,11 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
     key(&mut app, "down", 0x0e, 0, ["e"; 3]);
     find_bar_until(&mut app, &says(tart, 1, 3, "apple"));
     let corner = |pixels: &[u8], row: usize, col: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    // But for the shade the bar casts on the rows under it.
+    let alike = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 24);
     let highlighted = |pixels: &[u8], row: usize, first: usize| {
         let highlight = corner(pixels, row, first);
-        highlight != corner(&before, row, first) && (0..20).all(|c| (corner(pixels, row, c) == highlight) == (first..first + 5).contains(&c))
+        !alike(&highlight, &corner(&before, row, first)) && (0..20).all(|c| alike(&corner(pixels, row, c), &highlight) == (first..first + 5).contains(&c))
     };
     app.frame_until(&ms, |pixels| highlighted(pixels, 10, tart.1));
     // Return finds the one before, scrolled back to the middle of the
@@ -14149,8 +13765,8 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     let id = opened(&mut app, &format!("serve-folder {}", served.display()));
     pwd(&id, &served);
     // The Dock's menu opens a Terminal too.
-    assert_eq!(app.ask("dock-menu"), "ok New Terminal");
-    opened(&mut app, "dock-choose New Terminal");
+    assert_eq!(app.ask("dock-menu"), "ok New Workspace…\\nNew Tab");
+    opened(&mut app, "dock-choose New Tab");
     // What is not there opens nothing.
     assert_eq!(app.ask(&format!("open-with {}", home.join("missing").display())), "ok");
     assert_eq!(app.ask("new-terminal"), "ok");
@@ -14159,51 +13775,22 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
 }
 
 #[test]
-fn the_terminal_list_opens_a_terminal_in_the_folder_of_the_one_with_keys() {
+fn a_new_tab_in_a_workspace_whose_folder_is_gone_opens_nowhere_else_and_says_so() {
     let ms = Moonship::new();
-    let home = ms.dir.join("home");
-    let work = home.join("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let opened = |app: &mut AppWindow, count: usize| {
-        assert_eq!(app.ask("new-terminal"), "ok");
-        let id = newly_focused(&ms, count);
-        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
-        app.describe_until(|d| d.find("pane", &id).is_some());
-        id
-    };
-    // As given, or with its links resolved, as the Core finds a folder.
-    let pwd = |id: &str, folder: &std::path::Path| check_pwd(&ms, id, folder);
-    let until = |app: &mut AppWindow, id: &str, wanted: &str| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while folder_shown(app, id).is_none_or(|(_, text)| text != wanted) {
-            assert!(Instant::now() < deadline, "terminal {id} shows {:?}, not {wanted} in {}", folder_shown(app, id), app.ask("describe"));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    // The App opens the first Terminal itself, in the home folder.
-    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
-    let first = layout.lines().next().unwrap().strip_prefix("tab ").unwrap().to_owned();
-    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| !row.is_empty()));
-    app.describe_until(|d| d.find("pane", &first).is_some());
-    // A login profile may put user@machine:directory in the window
-    // title, leaving no room for a separate folder in a narrow row.
-    #[cfg(target_os = "linux")]
-    ms.ok(&["rename", &first, "one"]);
-    pwd(&first, &home);
-    // In a project's folder, ⌘T opens the next one there, as Terminal.app,
-    // Ghostty and Rex open a new tab where the one in front works.
-    ms.ok(&["write", &first, "cd ~/work\r"]);
-    until(&mut app, &first, "work");
-    let second = opened(&mut app, 2);
-    #[cfg(target_os = "linux")]
-    ms.ok(&["rename", &second, "two"]);
-    pwd(&second, &work);
-    // A folder that is gone gives the home folder.
-    ms.ok(&["write", &second, "mkdir ~/gone && cd ~/gone && rmdir ~/gone\r"]);
-    until(&mut app, &second, "gone");
-    let third = opened(&mut app, 3);
-    pwd(&third, &home);
+    let first = open_in(&ms, "gone", &["sh", "-c", "exec cat"]);
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("pane", &first).is_some() && d.find("workspace", "local.gone").is_some());
+    std::fs::remove_dir(ms.dir.join("home/gone")).unwrap();
+    for way in ["new-terminal", "new-pane-right"] {
+        assert_eq!(app.ask(way), "ok");
+        app.describe_until(|d| d.find("opening", "failed").is_some());
+        key(&mut app, "down", 0x35, 0, ESCAPE);
+        app.describe_until(|d| d.find("opening", "failed").is_none());
+    }
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\n"));
+    // The Terminal in front goes on.
+    assert_eq!(app.ask("commit still here"), "ok");
+    ms.wait_for_screen(&first, |rows| rows.iter().any(|row| row.contains("still here")));
 }
 
 #[test]
@@ -14950,7 +14537,7 @@ fn a_terminals_programs_find_moonship_by_name_last_on_their_path() {
 }
 
 #[test]
-fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
+fn command_shift_brackets_switch_tabs_on_us_and_turkish_layouts() {
     let ms = Moonship::new();
     // Programs under the kitty keyboard protocol so any leaked Command key shows up.
     let ids: Vec<String> = (0..4).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
@@ -14971,7 +14558,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     };
     focused(&mut app, &ids[0]);
 
-    // Hidden alternates in the Window menu, right after Show Next/Previous Terminal.
+    // Hidden alternates in the Go menu, right after Next and Previous Tab.
     // AppKit localizes `]` and `[` to the host layout (`ü`/`ğ` on Turkish-Q),
     // matching Next Pane and Previous Pane.
     let menus = app.ask("menus");
@@ -14979,7 +14566,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
@@ -14990,10 +14577,10 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     let prev_pane_key = field(window_lines.iter().find(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane"), 2);
     assert!(matches!(next_pane_key, "]" | "ü"), "unexpected Next Pane key: {next_pane_key:?}");
     assert!(matches!(prev_pane_key, "[" | "ğ"), "unexpected Previous Pane key: {prev_pane_key:?}");
-    let next_idx = window_lines.iter().position(|l| l.starts_with("item Show Next Terminal\t")).expect("Show Next Terminal in Window menu");
-    let prev_idx = window_lines.iter().position(|l| l.starts_with("item Show Previous Terminal\t")).expect("Show Previous Terminal in Window menu");
-    assert_eq!(window_lines.get(next_idx + 1).copied(), Some(format!("item \tcommand:\t{next_pane_key}\t120000\t3\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
-    assert_eq!(window_lines.get(prev_idx + 1).copied(), Some(format!("item \tcommand:\t{prev_pane_key}\t120000\t4\thidden\twhen-hidden").as_str()), "window menu: {window_lines:#?}");
+    let next_idx = window_lines.iter().position(|l| l.starts_with("item Next Tab\t")).expect("Next Tab in the Go menu");
+    let prev_idx = window_lines.iter().position(|l| l.starts_with("item Previous Tab\t")).expect("Previous Tab in the Go menu");
+    assert_eq!(window_lines.get(next_idx + 1).copied(), Some(format!("item \tcommand:\t{next_pane_key}\t120000\t3\thidden\twhen-hidden").as_str()), "Go menu: {window_lines:#?}");
+    assert_eq!(window_lines.get(prev_idx + 1).copied(), Some(format!("item \tcommand:\t{prev_pane_key}\t120000\t4\thidden\twhen-hidden").as_str()), "Go menu: {window_lines:#?}");
 
     // The view's performKeyEquivalent: leaves ⌘⇧] and ⌘⇧[ on both layouts.
     for (layout, right, left) in [
@@ -15005,12 +14592,11 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
         assert_eq!(equivalent(&mut app, 0x21, COMMAND | SHIFT, left), "ok left", "{layout}");
     }
 
-    // On U.S. layout: forward across Terminals and wrap around, then backward.
+    // On U.S. layout: forward across the tabs, of which a Split is one, and
+    // around, then backward.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
     focused(&mut app, &ids[1]);
-    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
-    focused(&mut app, &ids[2]);
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
     focused(&mut app, &ids[3]);
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["}", "]", "}"]);
@@ -15018,9 +14604,9 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
     key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
     focused(&mut app, &ids[3]);
     key(&mut app, "down", 0x21, COMMAND | SHIFT, ["{", "[", "{"]);
-    focused(&mut app, &ids[2]);
+    focused(&mut app, &ids[1]);
 
-    // On Turkish-QWERTY-PC: the same physical keys (Ü/Ğ) switch Terminals too.
+    // On Turkish-QWERTY-PC: the same physical keys (Ü/Ğ) switch tabs too.
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["Ü", "ü", "Ü"]);
     focused(&mut app, &ids[3]);
@@ -15058,7 +14644,7 @@ fn command_shift_brackets_switch_terminals_on_us_and_turkish_layouts() {
 }
 
 #[test]
-fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
+fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
     let ms = Moonship::new();
     let digits: [(u16, &str, &str, &str); 9] = [
         (0x12, "1", "!", "!"),
@@ -15084,24 +14670,24 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
         app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
     };
 
-    // Ten Terminals under the kitty keyboard protocol: pin the tenth so it
-    // leads the Sidebar, and join two into a Split so all ten sit in order:
-    // [ids[9], ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7], ids[8]].
-    let ids: Vec<String> = (0..10).map(|_| ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
+    // Ten workspaces, each with a Terminal under the kitty keyboard
+    // protocol: the tenth is pinned, so that it comes first.
+    let program = ["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"];
+    let ids: Vec<String> = (0..10).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
     ms.ok(&["pin", &ids[9]]);
-    ms.ok(&["join", &ids[2], &ids[1], "right"]);
     ms.ok(&["focus", &ids[0]]);
     let order = [&ids[9], &ids[0], &ids[1], &ids[2], &ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8]];
     let mut app = AppWindow::open_app(&ms);
     focused(&ms, &mut app, &ids[0]);
+    app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 10);
 
-    // Window menu has hidden items for ⌘1..⌘9 with tags 24..=32.
+    // The Go menu has hidden items for ⌘1..⌘9 with tags 27..=35.
     let menus = app.ask("menus");
     let window_lines: Vec<&str> = menus
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
@@ -15111,7 +14697,7 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
     }
 
     // Both U.S. and Turkish-QWERTY-PC: performKeyEquivalent: leaves ⌘1..⌘9,
-    // ⌘1..⌘8 jump to rows 1..8 (pinned row first), and ⌘9 jumps to the 10th (last).
+    // and they go to rows 1 to 9, the pinned one first.
     for (layout, turkish) in [("com.apple.keylayout.US", false), ("com.apple.keylayout.Turkish-QWERTY-PC", true)] {
         assert_eq!(app.ask(&format!("layout {layout}")), "ok");
         for &(code, d, us_shift, tr_shift) in &digits {
@@ -15121,13 +14707,12 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
         for (i, &(code, d, us_shift, tr_shift)) in digits.iter().enumerate() {
             let shifted = if turkish { tr_shift } else { us_shift };
             key(&mut app, "down", code, COMMAND, [d, d, shifted]);
-            let want = if i == 8 { order[9] } else { order[i] };
-            focused(&ms, &mut app, want);
+            focused(&ms, &mut app, order[i]);
         }
     }
 
     // While Settings is open, NSMenu::performKeyEquivalent: itself dispatches the
-    // hidden ⌘1 and ⌘9 items (dismissing Settings and jumping to first/last).
+    // hidden ⌘1 and ⌘9 items, which put Settings away and go to their rows.
     assert_eq!(app.ask("settings"), "ok");
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
@@ -15137,45 +14722,34 @@ fn command_digits_jump_to_sidebar_terminals_pinned_first_and_nine_to_last() {
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
-    focused(&ms, &mut app, order[9]);
+    focused(&ms, &mut app, order[8]);
 
     // Physical-key fallback when a layout does not type digits unshifted (e.g. AZERTY).
     key(&mut app, "down", 0x12, COMMAND, ["&", "&", "1"]);
     focused(&ms, &mut app, order[0]);
     key(&mut app, "down", 0x19, COMMAND, ["ç", "ç", "9"]);
-    focused(&ms, &mut app, order[9]);
+    focused(&ms, &mut app, order[8]);
 
     for id in &ids {
         assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
     }
     drop(app);
 
-    // With only 3 Terminals, a number past the last does nothing and ⌘9 jumps to the 3rd.
-    let ms2 = Moonship::new();
-    let short: Vec<String> = (0..3).map(|_| ms2.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"])).collect();
-    ms2.ok(&["pin", &short[2]]);
-    ms2.ok(&["focus", &short[2]]);
-    let mut app2 = AppWindow::open_app(&ms2);
-    focused(&ms2, &mut app2, &short[2]);
-    // Order is [short[2], short[0], short[1]]. Starting on the first (short[2]),
-    // ⌘4..⌘8 do nothing (never clamping to the last).
-    for &(code, d, _, tr_shift) in &digits[3..8] {
-        key(&mut app2, "down", code, COMMAND, [d, d, tr_shift]);
-        app2.describe();
-        assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[2])), "⌘{d} moved focus from {}", short[2]);
+    // With three, a number past the last does nothing.
+    let ms = Moonship::new();
+    let ids: Vec<String> = (0..3).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
+    ms.ok(&["focus", &ids[1]]);
+    let mut app = AppWindow::open_app(&ms);
+    focused(&ms, &mut app, &ids[1]);
+    app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 3);
+    for &(code, d, _, shifted) in &digits[3..] {
+        key(&mut app, "down", code, COMMAND, [d, d, shifted]);
+        app.describe();
+        assert!(ms.ok(&["layout"]).contains(&format!("focus {}", ids[1])), "⌘{d} led away");
     }
-    // Starting on the middle one (short[0]), ⌘5 still does nothing.
-    key(&mut app2, "down", 0x13, COMMAND, ["2", "2", "'"]);
-    focused(&ms2, &mut app2, &short[0]);
-    key(&mut app2, "down", 0x17, COMMAND, ["5", "5", "%"]);
-    app2.describe();
-    assert!(ms2.ok(&["layout"]).contains(&format!("focus {}", short[0])), "⌘5 moved focus from {}", short[0]);
-    // ⌘9 still jumps to the last (short[1]).
-    key(&mut app2, "down", 0x19, COMMAND, ["9", "9", ")"]);
-    focused(&ms2, &mut app2, &short[1]);
-    for id in &short {
-        assert_eq!(ms2.ok(&["read", id]).trim(), "", "{id} heard a key");
-    }
+    key(&mut app, "down", 0x14, COMMAND, ["3", "3", "^"]);
+    focused(&ms, &mut app, &ids[2]);
+    assert!(ids.iter().all(|id| ms.ok(&["read", id]).trim().is_empty()));
 }
 
 #[test]
@@ -15224,21 +14798,21 @@ fn option_command_arrows_focus_the_bordering_pane_with_most_overlap() {
     app.describe_until(|desc| ids.iter().all(|id| desc.find("pane", id).is_some()));
     focused(&mut app, a);
 
-    // Window menu items exist right under Next Pane and Previous Pane.
+    // The Go menu has them right under Next Pane and Previous Pane.
     let menus = app.ask("menus");
     let window_lines: Vec<&str> = menus
         .strip_prefix("ok ")
         .unwrap_or(&menus)
         .split("\\n")
-        .skip_while(|line| *line != "menu Window" && !line.starts_with("menu Window\t"))
+        .skip_while(|line| *line != "menu Go" && !line.starts_with("menu Go\t"))
         .skip(1)
         .take_while(|line| !line.starts_with("menu "))
         .collect();
     let prev_pane_idx = window_lines.iter().position(|l| l.starts_with("item Previous Pane\t")).expect("Previous Pane");
-    assert_eq!(window_lines.get(prev_pane_idx + 1).copied(), Some("item Focus Pane Left\tcommand:\t\\\\u{f702}\t180000\t36\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 2).copied(), Some("item Focus Pane Right\tcommand:\t\\\\u{f703}\t180000\t37\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 3).copied(), Some("item Focus Pane Up\tcommand:\t\\\\u{f700}\t180000\t38\tvisible\tnot-when-hidden"), "{window_lines:#?}");
-    assert_eq!(window_lines.get(prev_pane_idx + 4).copied(), Some("item Focus Pane Down\tcommand:\t\\\\u{f701}\t180000\t39\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 1).copied(), Some("item Pane on the Left\tcommand:\t\\\\u{f702}\t180000\t36\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 2).copied(), Some("item Pane on the Right\tcommand:\t\\\\u{f703}\t180000\t37\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 3).copied(), Some("item Pane Above\tcommand:\t\\\\u{f700}\t180000\t38\tvisible\tnot-when-hidden"), "{window_lines:#?}");
+    assert_eq!(window_lines.get(prev_pane_idx + 4).copied(), Some("item Pane Below\tcommand:\t\\\\u{f701}\t180000\t39\tvisible\tnot-when-hidden"), "{window_lines:#?}");
 
     // Test on both U.S. and Turkish-QWERTY-PC layouts.
     for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
@@ -15338,15 +14912,11 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     let cell = Picture::render(&ms, t, 80, 24).cell;
     ms.ok(&["join", b, a, "right"]);
     ms.ok(&["join", c, b, "down"]);
-    // A duplicate title keeps its terminal number even while zoomed.
-    // Give the standalone reference the same visible title so the
-    // comparison below still checks every pixel of the main area.
-    ms.ok(&["rename", t, &format!("#{a} same")]);
     ms.ok(&["focus", t]);
-    let mut app = AppWindow::open_terminal_list(&ms);
+    let mut app = AppWindow::open_app(&ms);
     let tab_desc = app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
     let full_pane = tab_desc.find("pane", t).unwrap();
-    let full_header = tab_desc.find("header", t).unwrap();
+    assert_eq!(tab_desc.find("header", t), None);
     // The pane bounds can arrive before the resized terminal grid.
     // Require the full rendered content on each side of the comparison.
     app.shows_as_rendered(&ms, t, full_pane, cell);
@@ -15383,11 +14953,12 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     assert!(split_desc.0.iter().any(|(kind, ..)| kind == "divider"));
     let layout_before = ms.ok(&["layout"]);
 
-    // 1. ⇧⌘↩ zooms Pane a to fill the whole Main area, with no dividers and no
-    //    extra visual element (Main area pixels match Tab t pixel-for-pixel).
+    // 1. ⇧⌘↩ zooms Pane a to fill the whole Main area, with no dividers, no
+    //    line over it and nothing else beside it: what is under the strip
+    //    matches Tab t pixel for pixel.
     key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
     let zoomed_desc = app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none() && d.find("pane", c).is_none());
-    assert_eq!(zoomed_desc.find("header", a), Some(full_header));
+    assert_eq!(zoomed_desc.find("header", a), None);
     assert!(zoomed_desc.0.iter().all(|(kind, ..)| kind != "divider"), "dividers while zoomed: {:?}", zoomed_desc.0);
     // Zoom is App state alone: Core's layout did not change.
     assert_eq!(ms.ok(&["layout"]), layout_before);
@@ -15395,13 +14966,10 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     app.shows_as_rendered(&ms, a, full_pane, cell);
     let (zw, zh, zoomed_pixels) = app.frame(&ms);
     assert_eq!((zw, zh), (w, h));
-    let main_x = full_header[0];
-    let main_y = full_header[1];
-    let main_w = full_header[2];
-    let main_h = full_pane[1] + full_pane[3] - full_header[1];
-    for row in main_y..main_y + main_h {
-        let start = (row * w + main_x) * 4;
-        let end = start + main_w * 4;
+    let margin = 16;
+    for row in full_pane[1] - margin..full_pane[1] + full_pane[3] {
+        let start = (row * w + full_pane[0] - margin) * 4;
+        let end = start + (full_pane[2] + 2 * margin) * 4;
         assert_eq!(zoomed_pixels[start..end], tab_pixels[start..end], "zoomed Main area differed from standalone Tab at row {row}");
     }
     // Unseen Pane b keeps running in the Core while a is zoomed.
@@ -15449,10 +15017,10 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
     // 5. Switching away to another Tab and back leaves the Split unzoomed.
     key(&mut app, "down", 0x24, COMMAND | SHIFT, RETURN);
     app.describe_until(|d| d.find("pane", a) == Some(full_pane) && d.find("pane", b).is_none());
-    key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
+    key(&mut app, "down", 0x1e, COMMAND | SHIFT, ["Ü", "ü", "Ü"]);
     focused(t);
     app.describe_until(|d| d.find("pane", t).is_some() && d.find("pane", a).is_none());
-    key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
+    key(&mut app, "down", 0x21, COMMAND | SHIFT, ["Ğ", "ğ", "Ğ"]);
     focused(a);
     app.describe_until(|d| d.find("pane", a).is_some() && d.find("pane", b).is_some() && d.find("pane", c).is_some());
 
@@ -15488,12 +15056,12 @@ fn shift_command_return_zooms_the_focused_pane_and_restores_on_every_trigger() {
 }
 
 #[test]
-fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
+fn control_command_f_enters_full_screen_where_the_strip_takes_the_room_of_the_windows_buttons() {
     let ms = Moonship::new();
-    let id = ms.open(&["sh", "-c", "printf 'ready\\r\\n'; exec cat -v"]);
+    let id = open_in(&ms, "orbit", &["sh", "-c", "printf 'ready\\r\\n'; exec cat -v"]);
     ms.wait_for_screen(&id, |rows| rows[0] == "ready");
     let mut app = AppWindow::open_app(&ms);
-    let windowed = app.describe_until(|d| d.find("pane", &id).is_some() && d.find("button", "new").is_some());
+    let windowed = app.describe_until(|d| d.find("pane", &id).is_some() && d.find("workspace", "local.orbit").is_some() && d.find("button", "panel").is_some());
 
     let equivalent = |app: &mut AppWindow, code: u16, flags: usize, [characters, base, shifted]: [&str; 3]| {
         let hex = |text: &str| if text.is_empty() { "-".to_string() } else { text.bytes().map(|b| format!("{b:02x}")).collect() };
@@ -15541,11 +15109,9 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
     // 2. Window collectionBehavior includes NSWindowCollectionBehaviorFullScreenPrimary (0x80).
     #[cfg(target_os = "macos")]
     {
-    let behavior_reply = app.ask("collection-behavior");
-    let behavior = usize::from_str_radix(behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
-        .unwrap_or_else(|_| panic!("unexpected collection-behavior reply: {behavior_reply:?}"));
-    assert_ne!(behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary in {behavior:#x}");
-
+        let reply = app.ask("collection-behavior");
+        let behavior = usize::from_str_radix(reply.strip_prefix("ok ").unwrap_or(""), 16).unwrap_or_else(|_| panic!("unexpected collection-behavior reply: {reply:?}"));
+        assert_ne!(behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary in {behavior:#x}");
     }
 
     // 3. performKeyEquivalent: leaves ⌃⌘F on both U.S. and Turkish-QWERTY-PC.
@@ -15554,97 +15120,55 @@ fn control_command_f_enters_full_screen_and_lays_out_sidebar_and_view_menu() {
         assert_eq!(equivalent(&mut app, 0x03, COMMAND | CONTROL, ["\u{06}", "f", "F"]), "ok left", "{layout}");
     }
 
-    // 4. Windowed layout baseline: Commands sits on the traffic-light line (higher than
-    //    the card header's center), the navigation tools flank the workspace, and
-    //    clicking the Sidebar head or lone card header moves the window.
-    let win_commands = windowed.find("button", "commands").unwrap();
-    let win_header = windowed.find("header", &id).unwrap();
-    let win_row = windowed.find("machine", "local").unwrap();
-    let win_pane = windowed.find("pane", &id).unwrap();
-    assert!(win_commands[1] + win_commands[3] / 2 < win_header[1] + win_header[3] / 2, "windowed commands {win_commands:?} should align above header {win_header:?}");
-    let agents = windowed.find("button", "nav-agents").unwrap();
-    let ports = windowed.find("button", "nav-ports").unwrap();
-    let rail = windowed.find("rail", "left").unwrap();
-    let panel = windowed.find("inspector", "right").unwrap();
-    assert!(agents[0] >= rail[0] && agents[0] + agents[2] <= rail[0] + rail[2]);
-    assert!(agents[0] + agents[2] <= win_row[0]);
-    assert!(ports[0] >= panel[0] && ports[0] + ports[2] <= panel[0] + panel[2]);
-    assert!(ports[1] + ports[3] <= win_pane[1]);
-    // Navigation never eats into the terminal's height.
-    assert!(win_pane[1] <= agents[1]+agents[3]);
-    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
+    // 4. With the list beside it, full screen changes the place of nothing;
+    //    but there is no window to move any more.
+    let hide = windowed.find("button", "sidebar").unwrap();
+    let beside = (hide[0] / 2, hide[1] + hide[3] / 2);
+    app.click_at(beside);
     assert_eq!(app.ask("moves"), "ok 1");
-    app.click_at(windowed.center("header", &id));
-    assert_eq!(app.ask("moves"), "ok 1,1");
-
-    // 5. Entering full screen (title bar and traffic lights hide): Commands shifts down
-    //    to center on the card header's line with clean clearance from the top
-    //    edge and above navigation; sidebar and terminal content keep their y offsets;
-    //    clicking the Sidebar head or lone card header does NOT move the window.
     assert_eq!(app.ask("fullscreen enter"), "ok");
     let full = app.describe();
-    let full_commands = full.find("button", "commands").unwrap();
-    let full_header = full.find("header", &id).unwrap();
-    let full_row = full.find("machine", "local").unwrap();
-    let full_pane = full.find("pane", &id).unwrap();
-    assert!(full_commands[1] > win_commands[1], "full-screen commands {full_commands:?} should drop off the traffic-light line {win_commands:?}");
-    assert_eq!(full_commands[1] + full_commands[3] / 2, full_header[1] + full_header[3] / 2, "full-screen commands {full_commands:?} should align with header {full_header:?}");
-    assert!(full_commands[1] >= full_header[1], "full-screen commands {full_commands:?} too close to screen top");
-    assert!(full_commands[1] + full_commands[3] < full_row[1], "full-screen commands {full_commands:?} overlaps computer header {full_row:?}");
-    assert_eq!(full_row[1], win_row[1]);
-    assert_eq!(full_pane[1], win_pane[1]);
-    let first = full.find("button", "nav-agents").unwrap();
-    assert!(full_commands[1] + full_commands[3] <= first[1], "full screen controls must not overlap");
-    app.click_at((full_commands[0] / 2, full_commands[1] + full_commands[3] / 2));
-    app.click_at(full.center("header", &id));
-    assert_eq!(app.ask("moves"), "ok 1,1", "full-screen clicks must not drag the window");
+    for (kind, name) in [("button", "sidebar"), ("workspace", "local.orbit"), ("card", "window"), ("pane", id.as_str())] {
+        assert_eq!(full.find(kind, name), windowed.find(kind, name), "{kind} {name}");
+    }
+    app.click_at(beside);
+    assert_eq!(app.ask("moves"), "ok 1", "full-screen clicks must not drag the window");
 
-    // 6. With the Sidebar hidden (⌘/) in full screen, there are no traffic lights
-    //    so the Main area reclaims the top traffic-light strip (same top margin as
-    //    with the Sidebar shown); leaving full screen restores the traffic-light strip.
+    // 5. With the list put away, the strip starts after the window's buttons
+    //    in a window, and at its edge in full screen, where there are none.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
+    let start = |d: &Described| (d.find("button", "sidebar").unwrap()[0], d.find("tab", &id).unwrap()[0]);
     key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let full_hidden = app.describe_until(|d| d.find("button", "commands").is_none());
-    let full_hidden_header = full_hidden.find("header", &id).unwrap();
-    assert_eq!(full_hidden_header[1], full_header[1], "full-screen hidden-Sidebar top inset should match MARGIN {full_header:?}, got {full_hidden_header:?}");
-    assert_eq!(full_hidden_header[0], full_hidden_header[1], "left and top margin should match in full screen with Sidebar hidden: {full_hidden_header:?}");
+    let full = start(&app.describe_until(|d| d.find("workspace", "local.orbit").is_none()));
+    assert_eq!(app.ask("fullscreen exit"), "ok");
+    let described = app.describe();
+    let window = start(&described);
+    assert!(window.0 > full.0 + 100 && window.1 > full.1 + 100, "{window:?} in a window, {full:?} in full screen");
 
     // Resizing in full screen lays out cleanly and renders a frame.
+    assert_eq!(app.ask("fullscreen enter"), "ok");
     assert_eq!(app.ask("resize 1400 900"), "ok");
-    let resized = app.describe();
-    assert!(resized.find("pane", &id).unwrap()[2] > full_pane[2]);
+    assert!(app.describe().find("pane", &id).unwrap()[2] > described.find("pane", &id).unwrap()[2]);
     app.frame(&ms);
 
-    // Leaving full screen with Sidebar still hidden restores the 32pt traffic-light strip.
-    assert_eq!(app.ask("fullscreen exit"), "ok");
-    let win_hidden = app.describe();
-    let win_hidden_header = win_hidden.find("header", &id).unwrap();
-    assert!(win_hidden_header[1] > full_hidden_header[1], "windowed hidden-Sidebar should restore traffic-light strip: {win_hidden_header:?} vs {full_hidden_header:?}");
-
-    // Showing Sidebar again restores the windowed + button line and dragging.
-    key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
-    let restored = app.describe_until(|d| d.find("button", "commands").is_some());
-    assert_eq!(restored.find("button", "commands"), Some(win_commands));
-    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
-    assert_eq!(app.ask("moves"), "ok 1,1,1");
-
-    // 7. A failed full-screen transition restores windowed layout too.
+    // 6. A transition that fails leaves the window as it was.
     assert_eq!(app.ask("fullscreen fail"), "ok");
-    assert_eq!(app.describe().find("button", "commands"), Some(win_commands));
-    app.click_at((win_commands[0] / 2, win_commands[1] + win_commands[3] / 2));
-    assert_eq!(app.ask("moves"), "ok 1,1,1,1");
+    assert_eq!(start(&app.describe()), window);
+    key(&mut app, "down", 0x2c, COMMAND, ["/", "/", "?"]);
+    app.describe_until(|d| d.find("workspace", "local.orbit").is_some());
+    app.click_at(beside);
+    assert_eq!(app.ask("moves"), "ok 1,1");
 
-    // 8. One-Terminal window (ONE) also has Enter Full Screen (no duplicate),
+    // 7. One-Terminal window (ONE) also has Enter Full Screen (no duplicate),
     //    NSWindowCollectionBehaviorFullScreenPrimary, and leaves ⌃⌘F.
     let mut one = AppWindow::open(&ms, &id);
     one.frame(&ms);
     check_view_menu(&mut one, "ONE");
     #[cfg(target_os = "macos")]
     {
-    let one_behavior_reply = one.ask("collection-behavior");
-    let one_behavior = usize::from_str_radix(one_behavior_reply.strip_prefix("ok ").unwrap_or(""), 16)
-        .unwrap_or_else(|_| panic!("unexpected ONE collection-behavior reply: {one_behavior_reply:?}"));
-    assert_ne!(one_behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary on ONE: {one_behavior:#x}");
+        let reply = one.ask("collection-behavior");
+        let behavior = usize::from_str_radix(reply.strip_prefix("ok ").unwrap_or(""), 16).unwrap_or_else(|_| panic!("unexpected ONE collection-behavior reply: {reply:?}"));
+        assert_ne!(behavior & (1 << 7), 0, "expected NSWindowCollectionBehaviorFullScreenPrimary on ONE: {behavior:#x}");
     }
     for layout in ["com.apple.keylayout.US", "com.apple.keylayout.Turkish-QWERTY-PC"] {
         assert_eq!(one.ask(&format!("layout {layout}")), "ok");
@@ -16028,8 +15552,8 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     assert!(stderr.contains("theme is light, dark, oled, Morning Paper, Night Ink, or two"), "{stderr}");
 
     // Settings `theme = Morning Paper/Night Ink` reaches the App in both
-    // appearances, the window around the Terminals tinted with each: 7.5%
-    // of the way from a dark background to its text, 5.75% on light.
+    // appearances, the window around the Terminals tinted with each: 3.3%
+    // of the way from a dark background to its text, 4.8% on light.
     write_settings(&ms, "theme = Morning Paper/Night Ink\n");
     let shell = ms.open(&["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &shell]);
@@ -16040,17 +15564,17 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     let background_until = |app: &mut AppWindow, (wanted, around): ([u8; 3], [u8; 3])| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3] == wanted && pixels[window..window + 3] == around);
     };
-    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+    background_until(&mut app, ([0x12, 0x24, 0x36], [25, 43, 61]));
     assert_eq!(app.ask("appearance light"), "ok");
-    background_until(&mut app, ([240, 232, 216], [0xe4, 0xdc, 0xcd]));
+    background_until(&mut app, ([240, 232, 216], [230, 222, 207]));
     assert_eq!(app.ask("appearance dark"), "ok");
-    background_until(&mut app, ([0x12, 0x24, 0x36], [0x21, 0x33, 0x45]));
+    background_until(&mut app, ([0x12, 0x24, 0x36], [25, 43, 61]));
 
     // Replacing an imported theme updates the running App at once without
     // touching the settings file.
     std::fs::write(&ghostty_src, "background = #362412\nforeground = #ffe0c0\n").unwrap();
     assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
-    background_until(&mut app, ([0x36, 0x24, 0x12], [69, 50, 31]));
+    background_until(&mut app, ([0x36, 0x24, 0x12], [61, 42, 24]));
 
     // Removing a theme the settings name shows a problem in the running App at
     // once; importing it again clears the problem and applies its new colors.
@@ -16062,7 +15586,7 @@ fn imported_themes_are_listed_applied_in_the_app_replaced_and_removed() {
     assert_eq!(ms.ok(&["theme", "import", ghostty_src.to_str().unwrap(), "Night Ink"]).trim(), "Night Ink");
     app.describe_until(|d| d.find("problem", "1").is_none());
     assert_eq!(app.ask("settings"), "ok");
-    background_until(&mut app, ([0x1a, 0x2b, 0x3c], [41, 58, 75]));
+    background_until(&mut app, ([0x1a, 0x2b, 0x3c], [32, 49, 66]));
     drop(app);
 
     // `render --theme` takes an imported theme name too: cell (0, 0) shows the
@@ -16288,26 +15812,32 @@ fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
 }
 
 #[test]
-fn command_palette_runs_the_matching_menu_action_without_typing_into_the_terminal() {
+fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_terminal() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "exec cat"]);
     ms.ok(&["focus", &id]);
     let mut app = AppWindow::open_app(&ms);
-    let layout = app.describe_until(|d| d.find("pane", &id).is_some());
-    let [x, y, w, h] = layout.find("button", "commands").unwrap();
-    assert_eq!(app.ask(&format!("click {} {}", x+w/2, y+h/2)), "ok");
-    app.describe_until(|d| cards(d) == ["switcher"]);
-    assert_eq!(app.ask("commit rename term"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    let palette = format!("command {}", menu_command(&mut app, "Go", "Command Palette…"));
+    let first = |app: &mut AppWindow, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while found(app).and_then(|(_, _, chosen)| chosen).is_none_or(|chosen| chosen.split(" | ").next() != Some(wanted)) {
+            assert!(Instant::now() < deadline, "{:?}", found(app));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        key(app, "down", 0x24, 0, RETURN);
+    };
+    assert_eq!(app.ask(&palette), "ok");
+    assert_eq!(app.ask("commit rename tab"), "ok");
+    first(&mut app, "Rename Tab");
     app.describe_until(|d| cards(d) == ["rename"]);
     key(&mut app, "down", 0x35, 0, ESCAPE);
     app.describe_until(|d| cards(d).is_empty());
-    let palette = menu_command(&mut app, "View", "Command Palette…");
-    assert_eq!(app.ask(&format!("command {palette}")), "ok");
-    assert_eq!(app.ask("commit pane below"), "ok");
-    key(&mut app, "down", 0x24, 0, RETURN);
+    assert_eq!(app.ask(&palette), "ok");
+    assert_eq!(app.ask("commit split down"), "ok");
+    first(&mut app, "Split Down");
     app.describe_until(|d| cards(d).is_empty() && d.0.iter().filter(|(kind, _, _)| kind == "pane").count() == 2);
-    assert!(!ms.ok(&["read", &id]).contains("rename term"));
+    assert_eq!(ms.ok(&["read", &id]).trim(), "");
 }
 
 mod consultations;
