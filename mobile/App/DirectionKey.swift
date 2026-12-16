@@ -48,11 +48,11 @@ struct DirectionKey: View {
     }
 
     /// A finger this near to where it began rests, and nothing moves.
-    static let rest: CGFloat = 7
+    nonisolated static let rest: CGFloat = 7
 
     /// How long until the next step: a pull of some two centimetres goes
     /// three times as fast as the speed chosen in settings.
-    static func pause(_ chosen: Int, pull: CGSize) -> Int {
+    nonisolated static func pause(_ chosen: Int, pull: CGSize) -> Int {
         let far = max(abs(pull.width), abs(pull.height))
         return max(16, Int(CGFloat(chosen) * max(0.34, 1 - max(0, far - 16) / 80)))
     }
