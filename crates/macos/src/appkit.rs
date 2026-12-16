@@ -88,6 +88,10 @@ methods! {
     fn effective_appearance() -> Id = Instance c"NSApplication" c"effectiveAppearance";
     fn set_application_appearance(appearance: Id) = Instance c"NSApplication" c"setAppearance:";
     fn set_window_appearance(appearance: Id) = Instance c"NSWindow" c"setAppearance:";
+    fn set_menu_appearance(appearance: Id) = Instance c"NSMenu" c"setAppearance:";
+    fn view_appearance() -> Id = Instance c"NSView" c"effectiveAppearance";
+    fn mouse_location() -> CGPoint = Class c"NSEvent" c"mouseLocation";
+    fn event_window() -> Id = Instance c"NSEvent" c"window";
     fn appearance_named(name: Id) -> Id = Class c"NSAppearance" c"appearanceNamed:";
     fn best_match_from_appearances_with_names(names: Id) -> Id = Instance c"NSAppearance" c"bestMatchFromAppearancesWithNames:";
     fn array_with_objects(objects: *mut Id, count: usize) -> Id = Class c"NSArray" c"arrayWithObjects:count:";
@@ -174,6 +178,9 @@ methods! {
     fn superview() -> Id = Instance c"NSView" c"superview";
     fn view_frame() -> CGRect = Instance c"NSView" c"frame";
     fn set_view_frame(frame: CGRect) = Instance c"NSView" c"setFrame:";
+    fn set_posts_frame_changed(posts: bool) = Instance c"NSView" c"setPostsFrameChangedNotifications:";
+    fn notification_center() -> Id = Class c"NSNotificationCenter" c"defaultCenter";
+    fn add_observer(observer: Id, selector: Sel, name: Id, object: Id) = Instance c"NSNotificationCenter" c"addObserver:selector:name:object:";
     fn set_accepts_mouse_moved_events(accepts: bool) = Instance c"NSWindow" c"setAcceptsMouseMovedEvents:";
     fn arrow_cursor() -> Id = Class c"NSCursor" c"arrowCursor";
     fn ibeam_cursor() -> Id = Class c"NSCursor" c"IBeamCursor";
@@ -557,6 +564,7 @@ impl Window {
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
                     menu: RefCell::new(None),
+                    lights: Cell::new([std::ptr::null_mut(); 4]),
                 });
                 *objc::pointer_of(view.id(), class, c"state") = Box::into_raw(state).cast();
                 set_layer(view.id(), state_of(view.id()).layer.id());
@@ -628,12 +636,28 @@ impl Window {
 /// left and from the top: in the middle of the line the App draws there.
 const LIGHTS: f64 = 26.0;
 
+/// From the middle of one of them to the next one's, as AppKit has them.
+const LIGHTS_STEP: f64 = 23.0;
+
+/// The buttons, and the part of AppKit's title bar that holds them.
+fn lights(window: Id) -> Option<([Id; 3], Id)> {
+    // SAFETY: a live window; the buttons and the views around them are
+    // AppKit's own.
+    unsafe {
+        let buttons = [0, 1, 2].map(|kind| standard_window_button(window, kind));
+        if buttons.iter().any(|button| button.is_null()) {
+            return None;
+        }
+        let bar = superview(buttons[0]);
+        let holder = if bar.is_null() { bar } else { superview(bar) };
+        (!holder.is_null()).then_some((buttons, holder))
+    }
+}
+
 /// Puts the window's buttons there. AppKit keeps them in a title bar lower
-/// than that line, so the bar is made as high as the line. It puts them back
-/// whenever it lays the bar out, as after a resize.
+/// than that line, so the bar is made as high as the line.
 fn place_lights(view: Id) {
-    // SAFETY: a live view in its live window; the buttons and the views
-    // around them are AppKit's own and only moved.
+    // SAFETY: a live view in its live window, and views that are only moved.
     unsafe {
         let window = view_window(view);
         // Full screen has a bar of its own: NSWindowStyleMaskFullScreen. A
@@ -641,29 +665,47 @@ fn place_lights(view: Id) {
         if window.is_null() || style_mask(window) & (1 << 14 | 1 << 15) != 1 << 15 {
             return;
         }
-        let buttons = [0, 1, 2].map(|kind| standard_window_button(window, kind));
-        if buttons.iter().any(|button| button.is_null()) {
-            return;
-        }
-        let bar = superview(buttons[0]);
-        let holder = if bar.is_null() { bar } else { superview(bar) };
-        if holder.is_null() {
-            return;
-        }
+        let Some((buttons, holder)) = lights(window) else { return };
+        follow_lights(view, [buttons[0], buttons[1], buttons[2], holder]);
+        let put = |view: Id, frame: CGRect| {
+            if view_frame(view) != frame {
+                set_view_frame(view, frame);
+            }
+        };
         let height = 2.0 * LIGHTS;
-        let [first, second] = [view_frame(buttons[0]), view_frame(buttons[1])];
-        let step = second.origin.x - first.origin.x;
         let mut frame = view_frame(holder);
         frame.origin.y = window_frame(window).size.height - height;
         frame.size.height = height;
-        set_view_frame(holder, frame);
+        put(holder, frame);
         for (at, button) in buttons.into_iter().enumerate() {
             let mut frame = view_frame(button);
-            frame.origin.x = LIGHTS - frame.size.width / 2.0 + at as f64 * step;
+            frame.origin.x = LIGHTS - frame.size.width / 2.0 + at as f64 * LIGHTS_STEP;
             frame.origin.y = (height - frame.size.height) / 2.0;
-            set_view_frame(button, frame);
+            put(button, frame);
         }
     }
+}
+
+/// AppKit puts them back whenever it lays its bar out: as the window is
+/// resized, gets another title or comes to the front. Each time, they are
+/// moved again before anything is drawn. It also makes new ones, as once
+/// the window may fill the screen.
+fn follow_lights(view: Id, parts: [Id; 4]) {
+    let state = state_of(view);
+    let known = state.lights.replace(parts);
+    let Some(class) = objc::class(c"NSNotificationCenter").filter(|_| known != parts) else { return };
+    let Ok(moved) = cf::string("NSViewFrameDidChangeNotification") else { return };
+    for part in parts.into_iter().filter(|part| !known.contains(part)) {
+        // SAFETY: live views. The center forgets the observer with its view.
+        unsafe {
+            set_posts_frame_changed(part, true);
+            add_observer(notification_center(class), view, objc::sel(c"lightsMoved:"), moved.as_id(), part);
+        }
+    }
+}
+
+extern "C" fn lights_moved(this: Id, _: Sel, _: Id) {
+    place_lights(this);
 }
 
 /// A color space this side owns.
@@ -1565,6 +1607,8 @@ struct State {
     pretended: RefCell<Option<(String, String)>>,
     /// A menu to show where the mouse is once the event being handled is.
     menu: RefCell<Option<(Vec<MenuItem>, Option<(f64, f64)>)>>,
+    /// The window's buttons and what holds them, whose moves are told.
+    lights: Cell<[Id; 4]>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -1586,6 +1630,9 @@ fn deliver(view: Id, event: Event) {
     // A menu is shown with the handler free: AppKit runs the application
     // while it shows, and what comes meanwhile, frames too, is handled.
     drop(handler);
+    // AppKit makes one of them again after the window is shown, and tells
+    // nobody.
+    place_lights(view);
     let menu = state.menu.borrow_mut().take();
     if let Some((items, at)) = menu
         && let Err(reason) = show_menu(view, &items, at)
@@ -1954,13 +2001,25 @@ fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(),
                     set_item_state(added, 1);
                 }
             }
-            match at {
-                Some((x, y)) => {
-                    let scale = state_of(view).fixed_scale.unwrap_or(backing_scale_factor(view_window(view)));
-                    pop_up_at(menu.id(), std::ptr::null_mut(), CGPoint { x: x / scale, y: y / scale }, view);
-                }
-                None => pop_up_context_menu(menu_class, menu.id(), event, view),
+            // On a view that takes text AppKit adds its own ways to write
+            // it, as AutoFill: wanted where the menu pastes, not in others.
+            if at.is_none() && items.iter().any(|item| matches!(item, MenuItem::Action(..))) {
+                pop_up_context_menu(menu_class, menu.id(), event, view);
+                return Ok(());
             }
+            set_menu_appearance(menu.id(), view_appearance(view));
+            let window = view_window(view);
+            let on_screen = |rect: CGRect| convert_rect_to_screen(window, rect).origin;
+            let place = match at {
+                Some((x, y)) => {
+                    let scale = state_of(view).fixed_scale.unwrap_or(backing_scale_factor(window));
+                    let point = CGRect { origin: CGPoint { x: x / scale, y: y / scale }, size: CGSize::default() };
+                    on_screen(convert_rect_to_view(view, point, std::ptr::null_mut()))
+                }
+                None if event_window(event) == window => on_screen(CGRect { origin: location_in_window(event), size: CGSize::default() }),
+                None => mouse_location(objc::class(c"NSEvent").ok_or("no NSEvent")?),
+            };
+            pop_up_at(menu.id(), std::ptr::null_mut(), place, std::ptr::null_mut());
             Ok(())
         }
     })
@@ -2125,12 +2184,14 @@ fn view_class() -> Result<Id, String> {
             // which no class declares.
             let step: extern "C" fn(Id, Sel, Id) = step;
             let command: extern "C" fn(Id, Sel, Id) = command;
+            let moved: extern "C" fn(Id, Sel, Id) = lights_moved;
             if !(decl.pointer(c"state")
                 && decl.protocol(c"NSTextInputClient")
                 && decl.protocol(c"NSWindowDelegate")
                 && add_callbacks(&mut decl)
                 && decl.method(c"step:", step)
-                && decl.method(c"command:", command))
+                && decl.method(c"command:", command)
+                && decl.method(c"lightsMoved:", moved))
             {
                 return Err("cannot define MoonshipView's methods".into());
             }
