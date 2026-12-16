@@ -24,6 +24,8 @@ pub(super) mod told {
     pub const SHOW: u32 = 6;
     /// ⌘T in it: another page.
     pub const NEW: u32 = 7;
+    /// A press on the window left it key while the page is in front.
+    pub const RECONCILE: u32 = 8;
 }
 
 impl Viewer {
@@ -112,6 +114,9 @@ impl Viewer {
             told::SHOW if let Some(key) = key => self.select(view, key, false),
             told::NEW if let Some(key) = key => {
                 let _ = self.open_page(view, key, None, Opening::Tab);
+            }
+            told::RECONCILE if bar.browsers.active == Some(number) => {
+                let _ = self.browser(view, &format!("focus {number}"));
             }
             _ => {}
         }
