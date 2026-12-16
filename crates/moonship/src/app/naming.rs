@@ -57,8 +57,8 @@ impl Prompt {
     /// What it names, and the new name, unless nothing was done to the old
     /// one. That changes nothing, so that a title stays its program's to
     /// change.
-    pub fn given(self) -> Option<(Named, String)> {
-        self.edited.then(|| (self.what, self.name.value))
+    pub fn given(&self) -> Option<(Named, String)> {
+        self.edited.then(|| (self.what.clone(), self.name.value.clone()))
     }
 }
 

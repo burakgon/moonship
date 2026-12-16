@@ -3423,7 +3423,7 @@ impl Viewer {
 
     /// The name as it is written by now is the new one.
     fn keep_name(&mut self, view: View) {
-        match self.renaming.take().and_then(Prompt::given) {
+        match self.renaming.take().and_then(|name| name.given()) {
             Some((Named::Tab(id), name)) => {
                 let _ = self.requests.send((Request::Rename { id, name }, None));
             }
