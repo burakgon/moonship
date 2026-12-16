@@ -11,6 +11,11 @@ private func line(_ json: String) -> [String: ChatValue] {
 
 /// The contract's lines, applied without a computer.
 @MainActor @Suite struct ChatLines {
+    @Test func aPhoneAsksForAChatAsAPersonNotAProgramInATerminal() throws {
+        // Tag 59, the Terminal, then inside: 0. Nine bytes after the length.
+        #expect(try Request.chat(0x0102_0304).encode() == Data([9, 0, 0, 0, 59, 4, 3, 2, 1, 0, 0, 0, 0]))
+    }
+
     @Test func itemsStandByTheirMomentAndASetReplacesItsOwnId() {
         let chat = ChatSession(terminal: 4, app: "test", by: "Test")
         chat.apply(line(#"{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/o"}"#))

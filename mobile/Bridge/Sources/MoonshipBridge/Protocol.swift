@@ -236,7 +236,8 @@ public enum Request: Sendable {
             w.tag(23)
             w.launch([], "")
         case .chat(let id):
-            w.tag(59, id)
+            // Then `inside`: 0, a person's client, never a program in a Terminal.
+            w.tag(59, id, 0)
         case .find(let id, let query, let from, let back):
             w.tag(25, id)
             w.string(query)

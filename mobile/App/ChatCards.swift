@@ -320,6 +320,10 @@ struct ChatApprovalCard: View {
                 rowHeight = $0
             }
             if pinStanding && !standing.isEmpty { standingButtons }
+            if whole?["cut"]?.bool == true {
+                // Even the whole is cut, past 4 MB: said, as the program says it.
+                Text("Only the first 4 MB are shown.").chatFont(size: 14).foregroundStyle(Ink.waitingText)
+            }
             if known.failed {
                 Text("The rest didn't come. Press again to fetch it.").chatFont(size: 14)
                     .foregroundStyle(Ink.waitingText).accessibilityIdentifier("ask-fetch-failed")
