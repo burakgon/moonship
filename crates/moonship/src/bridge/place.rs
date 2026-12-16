@@ -1,0 +1,358 @@
+//! Puts Moonship on another computer, over the SSH that reaches it: where
+//! there is none, the one program a Linux computer needs, for that account
+//! alone, in ~/.local. A Moonship that was installed there as a package
+//! updates itself from its own signed releases. Nothing is ever put
+//! anywhere without a person asking for it, and never over a newer one.
+use super::{profile::Host, worker};
+use crate::update::{self, Version};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+/// The programs this version can put on another computer, each with its size
+/// and SHA-256, as tools/servers.sh lists them. A release is built with the
+/// list in it and signed as a whole, so that they need no signature of
+/// their own.
+const PROGRAMS: Option<&str> = option_env!("MOONSHIP_PROGRAMS");
+const RELEASES: &str = "https://github.com/burakgon/moonship/releases/download";
+/// Longer than this says nothing, the other side is not working.
+const SILENT: Duration = Duration::from_secs(60);
+/// A package there fetches some hundred megabytes by itself.
+const PACKAGE: Duration = Duration::from_secs(15 * 60);
+
+/// What goes on, for whoever waits: how far it is, in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Looking,
+    Fetching(u8),
+    Sending(u8),
+    /// The package there does it by itself.
+    Updating,
+    Connecting,
+}
+
+/// What is on the other computer.
+#[derive(Debug, PartialEq, Eq)]
+struct Found {
+    system: String,
+    version: Option<Version>,
+    /// Where it is, and how it came there.
+    at: String,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Put there by this file, or by hand: one program.
+    Alone,
+    /// The Mac's app, or the Linux package with its window and browser.
+    Package,
+    /// Outside the account's home: whoever put it there updates it.
+    System,
+}
+
+/// Only these words are in a command, and no quote: it is read by the
+/// account's own shell first, which may be fish or csh. SSH itself, a
+/// banner or a shell's start-up file can say something before it.
+const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then echo "at $p"; "$p" --version; break; fi; done; if test -e "$HOME/.local/lib/moonship/client.txt"; then echo package; fi"#;
+
+/// A package knows its own releases.
+const UPDATE: &str = r#"for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship"; do if test -x "$p"; then exec "$p" update; fi; done; exit 1"#;
+
+/// It is whole and runs before it takes the place of what was there.
+const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
+
+impl Found {
+    fn read(said: &str) -> Result<Found, String> {
+        let mut lines = said.lines().map(str::trim);
+        let system = lines.find_map(|line| line.strip_prefix("system ")).ok_or("It did not say what system it runs.")?.to_owned();
+        let mut found = Found { system, version: None, at: String::new(), kind: Kind::Alone };
+        for line in lines {
+            if let Some(at) = line.strip_prefix("at ") {
+                found.at = at.to_owned();
+                found.kind = match at {
+                    _ if at.starts_with("/Applications/") => Kind::Package,
+                    _ if at.ends_with("/.local/bin/moonship") => Kind::Alone,
+                    _ => Kind::System,
+                };
+            } else if let Some(version) = line.strip_prefix("Moonship ") {
+                found.version = Version::parse(version);
+            } else if line == "package" && found.kind == Kind::Alone {
+                found.kind = Kind::Package;
+            }
+        }
+        Ok(found)
+    }
+
+}
+
+/// The name of the program for a system, as `uname -sm` tells it.
+fn program(system: &str, host: &str) -> Result<&'static str, String> {
+    match system.split_once(' ') {
+        Some(("Linux", "x86_64" | "amd64")) => Ok("linux-x86_64"),
+        Some(("Linux", "aarch64" | "arm64")) => Ok("linux-aarch64"),
+        Some(("Darwin", _)) => Err(format!("{host} is a Mac without Moonship. Install it there as you did here, then try again.")),
+        _ => Err(format!("Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. {host} has {system}.")),
+    }
+}
+
+/// For a computer that answered and has no Moonship: whether it can be put
+/// there, or why not. `reason` is why connecting failed.
+pub fn absent(reason: &str, host: &str) -> Option<Result<(), String>> {
+    let (_, system) = reason.split_once("moonship: not found on ")?;
+    Some(program(system.trim().trim_end_matches('.'), host).map(drop))
+}
+
+struct Servers {
+    list: String,
+    /// Of a build that is nobody's release: they are in this folder.
+    beside: Option<PathBuf>,
+}
+
+impl Servers {
+    fn find() -> Result<Servers, String> {
+        if let Some(list) = PROGRAMS {
+            return Ok(Servers { list: list.into(), beside: None });
+        }
+        let folder = std::env::var_os("MOONSHIP_SERVERS").map(PathBuf::from).ok_or("This build of Moonship cannot put itself on another computer.")?;
+        let list = fs::read_to_string(folder.join("servers.txt")).map_err(|e| format!("no servers.txt: {e}"))?;
+        Ok(Servers { list, beside: Some(folder) })
+    }
+
+    /// The program for a system: its file, and that it is the very one.
+    fn get(&self, name: &str, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<PathBuf, String> {
+        let (size, digest) = self
+            .list
+            .lines()
+            .find_map(|line| {
+                let mut words = line.split(' ');
+                (words.next()? == name).then_some(())?;
+                Some((words.next()?.parse::<u64>().ok().filter(|size| (1..64 << 20).contains(size))?, words.next()?.to_owned()))
+            })
+            .ok_or("This version of Moonship has no program for that system.")?;
+        let file = format!("moonship-server-{name}.gz");
+        let whole = |path: &Path| fs::read(path).is_ok_and(|bytes| bytes.len() as u64 == size && hex(&crate::sys::sha256(&bytes)) == digest);
+        if let Some(folder) = &self.beside {
+            let path = folder.join(file);
+            return if whole(&path) { Ok(path) } else { Err("The program to put there is damaged.".into()) };
+        }
+        let folder = update::cache().parent().ok_or("no cache folder")?.join("servers");
+        let version = folder.join(env!("CARGO_PKG_VERSION"));
+        let path = version.join(&file);
+        if whole(&path) {
+            return Ok(path);
+        }
+        // Those of other versions are of no more use.
+        let _ = fs::remove_dir_all(&folder);
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&version).map_err(|e| e.to_string())?;
+        let url = format!("{RELEASES}/v{}/{file}", env!("CARGO_PKG_VERSION"));
+        let partial = version.join(format!("{file}.{}", std::process::id()));
+        let mut curl = Command::new("/usr/bin/curl");
+        curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--proto", "=https", "--proto-redir", "=https"]);
+        curl.args(["--connect-timeout", "10", "--max-time", "300", "--max-filesize"]).arg(size.to_string()).arg("--output").arg(&partial).arg("--url").arg(url);
+        let mut child = curl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
+        let done = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status.success();
+            }
+            if stop.load(Ordering::Relaxed) {
+                end(&mut child);
+                break false;
+            }
+            let here = partial.metadata().map_or(0, |meta| meta.len());
+            tell(Step::Fetching((here * 100 / size).min(99) as u8));
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let taken = done && whole(&partial) && fs::rename(&partial, &path).is_ok();
+        let _ = fs::remove_file(&partial);
+        if taken { Ok(path) } else { Err("Moonship could not be downloaded for it. Check your connection, then try again.".into()) }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn end(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Runs a script of ours there, feeding it `input`, and gives what it said
+/// on both its outputs, and whether it ended well.
+fn there(host: &Host, script: &str, input: Option<&Path>, patience: Duration, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(bool, String), String> {
+    let mut child = worker::ssh(host, &format!("exec /bin/sh -c '{script}'")).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
+    let listen = |mut pipe: Box<dyn Read + Send>| {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut block = [0; 4096];
+            while let Ok(n @ 1..) = pipe.read(&mut block) {
+                if tx.send(Some(block[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(None);
+        });
+    };
+    listen(Box::new(child.stdout.take().ok_or("no output")?));
+    listen(Box::new(child.stderr.take().ok_or("no output")?));
+    let mut stdin = child.stdin.take();
+    let (sent, size) = (std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), input.and_then(|path| path.metadata().ok()).map_or(0, |meta| meta.len()));
+    if let Some(path) = input {
+        let mut file = File::open(path).map_err(|e| e.to_string())?;
+        let (count, mut pipe) = (sent.clone(), stdin.take().ok_or("no input")?);
+        // It goes by itself: what is said there meanwhile is heard.
+        std::thread::spawn(move || -> io::Result<()> {
+            let mut block = [0; 16 << 10];
+            loop {
+                let n = file.read(&mut block)?;
+                if n == 0 {
+                    return pipe.flush();
+                }
+                pipe.write_all(&block[..n])?;
+                count.fetch_add(n as u64, Ordering::Relaxed);
+            }
+        });
+    }
+    drop(stdin);
+    let (mut said, mut open, mut moved, mut last) = (Vec::new(), 2, 0, Instant::now());
+    while open > 0 {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Some(bytes)) => {
+                if said.len() < 64 << 10 {
+                    said.extend(bytes);
+                }
+                last = Instant::now();
+            }
+            Ok(None) => open -= 1,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+        let now = sent.load(Ordering::Relaxed);
+        if now != moved {
+            (moved, last) = (now, Instant::now());
+            tell(Step::Sending((now * 100 / size.max(1)).min(99) as u8));
+        }
+        if stop.load(Ordering::Relaxed) || last.elapsed() > patience {
+            end(&mut child);
+            return Err(if stop.load(Ordering::Relaxed) { "stopped" } else { "SSH handshake timed out" }.into());
+        }
+    }
+    let well = child.wait().is_ok_and(|status| status.success());
+    Ok((well, String::from_utf8_lossy(&said).into_owned()))
+}
+
+/// What to say when it did not end well: how far it came tells what failed.
+fn trouble(said: &str, host: &str) -> String {
+    let reached = |word: &str| said.lines().any(|line| line.trim() == word);
+    let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    if has(&["No space left", "Disk quota", "ENOSPC"]) {
+        format!("There is no room for Moonship on {host}. It needs 7 MB.")
+    } else if reached("running") && !reached("placing") {
+        if has(&["Permission denied", "cannot execute", "not permitted"]) {
+            format!("{host} does not let programs run from ~/.local. Ask whoever looks after it.")
+        } else {
+            format!("Moonship does not run on {host}. Its system may be too old.")
+        }
+    } else if reached("writing") && has(&["Permission denied", "Read-only", "not permitted", "Not a directory"]) {
+        format!("~/.local cannot be written on {host}. Check who owns it there, then try again.")
+    } else {
+        // What ssh or the shell there said last.
+        let last = said.lines().rev().map(str::trim).find(|line| !line.is_empty() && !matches!(*line, "writing" | "running" | "placing"));
+        last.map_or_else(|| format!("{host} did not answer. Is it on, and can you reach it with ssh?"), str::to_owned)
+    }
+}
+
+/// Puts this version there, or lets the package there update itself.
+pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(), String> {
+    let name = host.address.rsplit_once('@').map_or(host.address.as_str(), |(_, name)| name);
+    if let Some(bin) = &host.binary {
+        return Err(format!("You gave {bin} as the Moonship on {name}. Update it there."));
+    }
+    tell(Step::Looking);
+    let (well, said) = there(host, LOOK, None, SILENT, stop, tell)?;
+    if !well && !said.contains("at /") && Found::read(&said).is_err() {
+        return Err(trouble(&said, name));
+    }
+    let found = Found::read(&said)?;
+    if found.version.is_some_and(|version| version >= Version::current()) {
+        return Ok(());
+    }
+    match found.kind {
+        Kind::System if !found.at.is_empty() => Err(format!("The Moonship on {name} is at {}. Update it there.", found.at)),
+        Kind::Package => {
+            tell(Step::Updating);
+            let (well, said) = there(host, UPDATE, None, PACKAGE, stop, tell)?;
+            if well { Ok(()) } else { Err(trouble(&said, name)) }
+        }
+        _ => {
+            let file = Servers::find()?.get(program(&found.system, name)?, stop, tell)?;
+            tell(Step::Sending(0));
+            let (well, said) = there(host, PUT, Some(&file), SILENT, stop, tell)?;
+            if well && said.lines().any(|line| line.trim() == "placed") { Ok(()) } else { Err(trouble(&said, name)) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_there_is_read_from_a_few_lines() {
+        let found = |said: &str| Found::read(said).unwrap();
+        let none = found("** WARNING: connection is not using a post-quantum key exchange algorithm.\nWelcome to box\nsystem Linux x86_64\n");
+        assert_eq!(none.system, "Linux x86_64");
+        assert_eq!((none.version, none.kind), (None, Kind::Alone));
+        let old = found("system Linux aarch64\nat /home/ada/.local/bin/moonship\nMoonship 0.5.0\npackage\n");
+        assert_eq!((old.version, old.kind), (Version::parse("0.5.0"), Kind::Package));
+        assert_eq!(found("system Linux x86_64\nat /usr/bin/moonship\nMoonship 0.16.0\npackage\n").kind, Kind::System);
+        assert_eq!(found("system Darwin arm64\nat /Applications/Moonship.app/Contents/MacOS/moonship\nMoonship 0.16.0\n").kind, Kind::Package);
+        assert!(Found::read("").is_err() && Found::read("ada@box: Permission denied (publickey).\n").is_err());
+    }
+
+    #[test]
+    fn what_can_be_put_there_depends_on_the_system() {
+        let failed = |system: &str| format!("SSH ended before the remote Moonship answered. moonship: not found on {system}");
+        for system in ["Linux x86_64", "Linux aarch64", "Linux amd64"] {
+            assert_eq!(absent(&failed(system), "box"), Some(Ok(())), "{system}");
+        }
+        let refused = |system: &str| absent(&failed(system), "box").unwrap().unwrap_err();
+        assert!(refused("Darwin arm64").starts_with("box is a Mac without Moonship."));
+        assert!(refused("FreeBSD amd64").ends_with("box has FreeBSD amd64."));
+        assert!(refused("Linux riscv64").ends_with("box has Linux riscv64."));
+        assert_eq!(absent("SSH ended before the remote Moonship answered. Permission denied (publickey).", "box"), None);
+    }
+
+    #[test]
+    fn what_failed_is_told_by_how_far_it_came() {
+        for (said, says) in [
+            ("writing\ngzip: write error: No space left on device\n", "There is no room for Moonship on box. It needs 7 MB."),
+            ("writing\nmkdir: cannot create directory '/home/ada/.local': Permission denied\n", "~/.local cannot be written on box. Check who owns it there, then try again."),
+            ("writing\nrunning\nsh: 1: /home/ada/.local/lib/moonship/bin/new.7: Permission denied\n", "box does not let programs run from ~/.local. Ask whoever looks after it."),
+            ("writing\nrunning\nFATAL: kernel too old\n", "Moonship does not run on box. Its system may be too old."),
+            ("", "box did not answer. Is it on, and can you reach it with ssh?"),
+            ("ada@box: Permission denied (publickey).\n", "ada@box: Permission denied (publickey)."),
+        ] {
+            assert_eq!(trouble(said, "box"), says, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn the_scripts_hold_no_quote_that_would_end_them() {
+        for script in [LOOK, PUT, UPDATE] {
+            assert!(!script.contains('\''));
+            assert!(Command::new("/bin/sh").args(["-n", "-c", script]).status().unwrap().success());
+        }
+    }
+}

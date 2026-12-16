@@ -451,6 +451,8 @@ pub enum Outcome {
     Menu(Vec<(Step, String)>, Rect),
     /// On a file, and whether that is gone.
     About(String, bool),
+    /// The Moonship on its computer, to this window's.
+    Update,
 }
 
 /// What the strip says of a workspace whose panel is closed.
@@ -678,8 +680,12 @@ impl Shipping {
 
     fn press(&mut self, view: View, action: Action, scene: &Scene) -> Outcome {
         let Some(work) = self.work_mut() else { return Outcome::Stay };
+        if action == Action::Update {
+            return Outcome::Update;
+        }
         let Some(state) = &work.state else { return Outcome::Stay };
         match action {
+            Action::Update => {}
             Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
                 let steps = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();

@@ -13,6 +13,7 @@ use crate::app::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
+use crate::update::Version;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,6 +35,8 @@ pub enum Action {
     /// All commits of the branch, and one of them.
     Own,
     Single(usize),
+    /// Its computer gets this window's Moonship.
+    Update,
 }
 
 /// Sizes, in points, as the design has them.
@@ -57,6 +60,8 @@ pub struct Look {
     pub now: u64,
     /// What of it the card shows, for its row to be marked.
     pub front: Option<Shown>,
+    /// Its computer and the Moonship there, where that is before this one.
+    pub older: Option<(String, Version)>,
 }
 
 pub struct Scene {
@@ -242,13 +247,18 @@ impl Shipping {
         let _ = writeln!(d.words, "ship panel {area}");
         let Some(work) = self.work() else { return scene };
         let Some(state) = &work.state else {
+            if let Some((name, version)) = look.older.as_ref().filter(|_| d.away.is_none() && work.unread.is_some()) {
+                let words = format!("{} runs Moonship {version}. Update it to see what changed here.", visible(name));
+                middle(&mut d, area, &words, Some(("Update", Action::Update)));
+                return scene;
+            }
             let late = || work.late(std::time::Instant::now()).then(|| "Reading changes…".into());
             let words = d.away.clone().or_else(|| work.unread.clone()).or_else(late).unwrap_or_default();
-            middle(&mut d, area, &words);
+            middle(&mut d, area, &words, None);
             return scene;
         };
         if !state.git {
-            middle(&mut d, area, "This folder has no Git repository.");
+            middle(&mut d, area, "This folder has no Git repository.", None);
             return scene;
         }
         // Beside the choice between the panel's sides this keeps the room
@@ -339,8 +349,9 @@ impl Shipping {
     }
 }
 
-/// The one thing there is to say, where everything else would be.
-fn middle(d: &mut Draft<'_>, area: Rect, words: &str) {
+/// The one thing there is to say, where everything else would be, and the
+/// one thing to do about it.
+fn middle(d: &mut Draft<'_>, area: Rect, words: &str, then: Option<(&str, Action)>) {
     if words.is_empty() {
         return;
     }
@@ -354,6 +365,14 @@ fn middle(d: &mut Draft<'_>, area: Rect, words: &str) {
         y += line;
     }
     d.say(format_args!("ship empty"), rect, words);
+    if let Some((label, action)) = then {
+        let width = d.wide(Style::Heading, label) + d.px(28.);
+        let rect = Rect { x: area.x + (area.width - width) / 2, y: y + d.px(14.), width, height: d.px(30.) };
+        let ink = d.face(rect, 9., if d.over(action) { 0xdd } else { 0xff });
+        d.p.text(rect, label, Style::Heading, Align::Center, ink);
+        d.say(format_args!("ship then"), rect, label);
+        d.hit(action, rect);
+    }
 }
 
 fn branch(d: &mut Draft<'_>, row: Rect, state: &State) -> i32 {

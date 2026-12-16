@@ -39,7 +39,7 @@ fn dialed(here: &Client) -> String {
 }
 
 /// The line of the scene that starts with these words.
-fn line(app: &mut App, start: &str) -> String {
+pub(super) fn line(app: &mut App, start: &str) -> String {
     let scene = app.scene();
     scene.lines().find(|line| line.starts_with(&format!("{start} "))).map(str::to_owned).unwrap_or_else(|| panic!("no {start}: {scene}"))
 }
@@ -53,7 +53,7 @@ fn place(scene: &str, start: &str) -> [i32; 4] {
 
 /// Waits until the line that starts with `start` has these words.
 #[track_caller]
-fn says(app: &mut App, start: &str, words: &str) {
+pub(super) fn says(app: &mut App, start: &str, words: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
         let scene = app.scene();
@@ -65,7 +65,7 @@ fn says(app: &mut App, start: &str, words: &str) {
     }
 }
 
-fn saved(here: &Client) -> String {
+pub(super) fn saved(here: &Client) -> String {
     here.ok(&["bridge", "list"])
 }
 

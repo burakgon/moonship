@@ -3,14 +3,18 @@
 mod incoming;
 mod measure;
 mod mux;
+mod place;
 mod profile;
 pub(crate) mod preview;
 mod worker;
 use crate::wire::{self, Reply, Request};
 use profile::Host;
+use crate::update::Version;
 use std::io;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
+pub use place::{Step, absent};
 pub use worker::Destination;
 pub(crate) use worker::Keeper;
 #[cfg(target_os = "macos")]
@@ -23,6 +27,7 @@ const USAGE: &str =
     "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--identity /path/to/key] [--bin /absolute/path]
          moonship bridge list | map
          moonship bridge connect | disconnect | reconnect | remove | status <name>
+         moonship bridge install <name>        put Moonship there, or update the one that is
          moonship bridge ping <name> [count]
          moonship bridge bench <name> [count]   measure echo and 16 MiB of output in two temporary Terminals
          moonship --on <name> app | layout | status | open -- <command>... | attach <id> | ...
@@ -126,10 +131,20 @@ pub struct Computer {
     pub route: String,
     pub state: String,
     pub detail: String,
+    /// The Moonship there, if it said its version.
+    pub version: Option<Version>,
+}
+
+impl Computer {
+    /// Its version, if that is before this one.
+    pub fn older(&self) -> Option<Version> {
+        self.version.filter(|version| *version < Version::current())
+    }
 }
 
 fn describe(host: &Host) -> Result<Computer, String> {
-    let text = Paths::for_host(host).map_err(|e| e.to_string())?.status();
+    let paths = Paths::for_host(host).map_err(|e| e.to_string())?;
+    let text = paths.status();
     let state = text.name().to_owned();
     let detail = text.detail();
     Ok(Computer {
@@ -139,8 +154,29 @@ fn describe(host: &Host) -> Result<Computer, String> {
         route: host.route(),
         state,
         detail,
+        version: paths.version(),
     })
 }
+
+/// Why Moonship is not on another computer after all.
+pub enum Failure {
+    /// It could not be put there, in words for a person.
+    Place(String),
+    /// It is there, and does not answer.
+    Connect(String),
+}
+
+/// Puts this version of Moonship on a saved computer, or has the package
+/// there update itself, then reaches it again. A Bridge that is up lives on
+/// with the Moonship it found, so it is taken down first.
+pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(), Failure> {
+    let host = Host::load(name).map_err(Failure::Place)?;
+    place::place(&host, stop, &tell).map_err(Failure::Place)?;
+    tell(Step::Connecting);
+    let again = Paths::for_host(&host).and_then(|paths| paths.stop()).and_then(|()| Destination::connect(&host).map(drop));
+    again.map_err(|e| Failure::Connect(e.to_string()))
+}
+
 pub fn computers() -> Result<Vec<Computer>, String> {
     let mut computers = profile::all()?.iter().map(describe).collect::<Result<Vec<_>, _>>()?;
     computers.extend(incoming::list().map_err(|e| e.to_string())?);
@@ -287,6 +323,29 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             } else {
                 ping(&host, count).map_err(|e| e.to_string())
             }
+        }
+        ["install", name] => {
+            let last = std::cell::Cell::new(None);
+            install(name, &AtomicBool::new(false), |step| {
+                if last.replace(Some(step)) != Some(step) {
+                    match step {
+                        Step::Looking => eprintln!("Looking at {name}…"),
+                        Step::Updating => eprintln!("Updating the package there…"),
+                        Step::Fetching(percent) => eprint!("\rDownloading… {percent} %  "),
+                        Step::Sending(percent) => eprint!("\rInstalling… {percent} %  "),
+                        Step::Connecting => eprintln!("\rConnecting…          "),
+                    }
+                }
+            })
+            .map_err(|failure| {
+                if matches!(last.get(), Some(Step::Fetching(_) | Step::Sending(_))) {
+                    eprintln!();
+                }
+                match failure {
+                    Failure::Place(why) | Failure::Connect(why) => why,
+                }
+            })?;
+            run(&["status", name])
         }
         [op @ ("connect" | "disconnect" | "reconnect" | "remove"), name] => {
             change(op, name, "")?;

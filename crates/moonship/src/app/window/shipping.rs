@@ -4,6 +4,7 @@ use super::*;
 use crate::app::changes::Shown;
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
+use crate::app::computers::Choice;
 use crate::app::shipping::{Front, Outcome as Pressed, Seeing, Step};
 
 impl Viewer {
@@ -73,6 +74,7 @@ impl Viewer {
             step: self.bar.as_ref().map_or(0, Bar::step),
             now: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs()),
             front: self.shown_change(),
+            older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
         }
     }
 
@@ -141,6 +143,11 @@ impl Viewer {
             }
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
             Pressed::About(path, gone) => self.change_menu(view, path, gone),
+            Pressed::Update => {
+                let name = self.connection.name().to_owned();
+                self.open_computers(view, Some(&name));
+                self.computer_choice(view, name, Choice::Install);
+            }
         }
         view.request_frame();
     }
