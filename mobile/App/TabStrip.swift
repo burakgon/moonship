@@ -117,6 +117,8 @@ struct TabStrip: View {
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .leading)
                 }
                 .font(.subheadline.weight(selected ? .medium : .regular))
+                // The row is 44 high: past xxxLarge a press and hold shows the name large.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(selected ? Color.primary : Ink.secondary)
                 .padding(.horizontal, 12).frame(height: 34)
                 .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
@@ -124,6 +126,9 @@ struct TabStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("workspace-tab-\(item.id)")
+            .accessibilityShowsLargeContentViewer {
+                Text(verbatim: item.panes > 1 ? "\(terminal.facts.displayName) +\(item.panes - 1)" : title(terminal))
+            }
             .accessibilityValue(Text(verbatim: terminal.facts.subtitle))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { TerminalMenu(host: host, id: terminal.id) }

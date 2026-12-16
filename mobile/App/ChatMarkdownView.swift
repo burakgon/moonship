@@ -16,7 +16,35 @@ struct ChatMarkdownView: View {
     }
 }
 
-/// The fonts of a chat on a phone: text 16/24, code 13.
+/// A chat's type follows the reader's text size, as Messages does.
+struct ChatFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+    let design: Font.Design
+    let digits: Bool
+
+    init(size: CGFloat, weight: Font.Weight, design: Font.Design, digits: Bool) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.weight = weight
+        self.design = design
+        self.digits = digits
+    }
+
+    func body(content: Content) -> some View {
+        let font = Font.system(size: size, weight: weight, design: design)
+        content.font(digits ? font.monospacedDigit() : font)
+    }
+}
+
+extension View {
+    func chatFont(
+        size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default, digits: Bool = false
+    ) -> some View {
+        modifier(ChatFont(size: size, weight: weight, design: design, digits: digits))
+    }
+}
+
+/// The fonts of a chat on a phone: text 16/24, code 13, at the standard size.
 enum ChatType {
     static let text: CGFloat = 16
     static let leading: CGFloat = 8
@@ -26,18 +54,24 @@ enum ChatType {
 struct ChatBlockView: View {
     let block: MarkdownBlock
     @Environment(\.theme) private var theme
+    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
 
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            Text(ChatSpans.attributed(spans, theme: theme)).font(.system(size: ChatType.text))
+            Text(ChatSpans.attributed(spans, theme: theme, size: text)).chatFont(size: ChatType.text)
                 .lineSpacing(ChatType.leading).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let spans):
-            Text(ChatSpans.attributed(spans, theme: theme))
-                .font(.system(size: [22, 19, 17, 16, 16, 16][min(5, max(0, level - 1))], weight: .semibold))
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            // The runs carry the font, so the heading's size and weight go into them.
+            Text(
+                ChatSpans.attributed(
+                    spans, theme: theme,
+                    size: [22, 19, 17, 16, 16, 16][min(5, max(0, level - 1))] * text / ChatType.text,
+                    weight: .semibold)
+            )
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
         case .code(let lang, let text):
             ChatCode(lang: lang, text: text)
         case .quote(let blocks):
@@ -64,25 +98,29 @@ struct ChatBlockView: View {
     @ViewBuilder
     private func marker(ordered: Bool, number: Int, check: Bool?) -> some View {
         if let check {
-            Image(systemName: check ? "checkmark.square.fill" : "square").font(.system(size: 15))
+            Image(systemName: check ? "checkmark.square.fill" : "square").chatFont(size: 15)
                 .foregroundStyle(check ? Color.primary : Ink.secondary)
                 .accessibilityLabel(check ? Text("Done") : Text("Not done"))
         } else if ordered {
-            Text(verbatim: "\(number).").font(.system(size: ChatType.text).monospacedDigit())
+            Text(verbatim: "\(number).").chatFont(size: ChatType.text, digits: true)
                 .foregroundStyle(Ink.secondary)
         } else {
-            Text(verbatim: "•").font(.system(size: ChatType.text)).foregroundStyle(Ink.secondary)
+            Text(verbatim: "•").chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
         }
     }
 }
 
 enum ChatSpans {
-    static func attributed(_ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text) -> AttributedString {
+    static func attributed(
+        _ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text, weight: Font.Weight = .regular
+    ) -> AttributedString {
         var result = AttributedString()
         for span in spans {
             var piece = AttributedString(span.text)
-            var font: Font = span.code ? .system(size: size - 2, design: .monospaced) : .system(size: size)
-            if span.bold { font = font.weight(.semibold) }
+            var font: Font =
+                span.code
+                ? .system(size: size * 0.88, weight: weight, design: .monospaced) : .system(size: size, weight: weight)
+            if span.bold { font = font.weight(weight == .regular ? .semibold : .bold) }
             if span.italic { font = font.italic() }
             piece.font = font
             if span.strike { piece.strikethroughStyle = .single }
@@ -130,7 +168,7 @@ struct ChatCode: View {
                 Text(verbatim: Self.name(lang)).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: text).font(.system(size: ChatType.code, design: .monospaced))
+                Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
                     .lineSpacing(6).fixedSize().textSelection(.enabled)
             }
         }
@@ -146,6 +184,7 @@ struct ChatTable: View {
     let head: [[MarkdownSpan]]
     let rows: [[[MarkdownSpan]]]
     @Environment(\.theme) private var theme
+    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
 
     private func alignment(_ column: Int) -> Alignment {
         switch align.indices.contains(column) ? align[column] : "none" {
@@ -158,7 +197,7 @@ struct ChatTable: View {
     private var widths: [CGFloat] {
         head.indices.map { column in
             ([head[column]] + rows.map { $0.indices.contains(column) ? $0[column] : [] })
-                .map { ChatSpans.longestWord($0) }.max() ?? 40
+                .map { ChatSpans.longestWord($0, size: cell) }.max() ?? 40
         }
     }
 
@@ -168,7 +207,7 @@ struct ChatTable: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
                     ForEach(head.indices, id: \.self) { column in
-                        Text(ChatSpans.attributed(head[column], theme: theme, size: 15)).fontWeight(.semibold)
+                        Text(ChatSpans.attributed(head[column], theme: theme, size: cell, weight: .semibold))
                             .frame(minWidth: widths[column], alignment: alignment(column))
                     }
                 }
@@ -176,7 +215,7 @@ struct ChatTable: View {
                 ForEach(rows.indices, id: \.self) { row in
                     GridRow {
                         ForEach(head.indices, id: \.self) { column in
-                            Text(ChatSpans.attributed(rows[row][column], theme: theme, size: 15))
+                            Text(ChatSpans.attributed(rows[row][column], theme: theme, size: cell))
                                 .frame(minWidth: widths[column], alignment: alignment(column))
                         }
                     }

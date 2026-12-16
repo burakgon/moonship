@@ -121,6 +121,13 @@
                         if let chat = host.layout.chats.keys.sorted().first, host.terminals[chat] != nil {
                             self.select(host, chat)
                             self.compactColumn = .detail
+                            // -MoonshipTestLandscape: the phone on its side, where the
+                            // tool can't turn the simulator.
+                            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestLandscape") {
+                                for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                                }
+                            }
                             return
                         }
                     }

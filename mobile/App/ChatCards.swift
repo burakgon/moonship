@@ -47,7 +47,9 @@ struct ChatApprovalCard: View {
     @State private var seenEnd = false
     @State private var ready = false
     @State private var sending = false
-    @State private var said: String?
+    @State private var actionsHeight: CGFloat = 110
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .body) private var line: CGFloat = 18
 
     private var choices: [ChatValue] { item["choices"]?.array ?? [] }
 
@@ -63,7 +65,7 @@ struct ChatApprovalCard: View {
                 try await feed.session.request(line)
                 if words { feed.draft = "" }
             } catch ChatFailure.refused(let words) {
-                said = words
+                feed.said[item.id] = words
             } catch {}
         }
     }
@@ -71,79 +73,93 @@ struct ChatApprovalCard: View {
     private func allow(_ choice: String) {
         // Allow only once the end has been in view: a press first shows it.
         guard seenEnd || hidden <= 1 else {
-            withAnimation { position.scrollTo(edge: .bottom) }
+            withAnimation { position.scrollTo(id: "ask-end", anchor: .bottom) }
             return
         }
         send(choice, words: false)
     }
 
-    var body: some View {
+    /// What is asked: the title, the command or file, where and why.
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-                        Text(verbatim: ChatVisible.text(item["title"]?.string ?? ""))
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    if let code = item["code"]?.string {
-                        Text(verbatim: ChatVisible.text(code)).font(.system(size: 14, design: .monospaced))
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 10))
-                            .accessibilityIdentifier("ask-code")
-                    }
-                    ForEach(["what", "why"], id: \.self) { member in
-                        if let words = item[member]?.string, !words.isEmpty {
-                            Text(verbatim: ChatVisible.text(words)).font(.system(size: 14.5))
-                                .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
+                Text(verbatim: ChatVisible.text(item["title"]?.string ?? ""))
+                    .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
             }
-            .scrollPosition($position)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: max(80, room))
+            if let code = item["code"]?.string {
+                Text(verbatim: ChatVisible.text(code)).chatFont(size: 14, design: .monospaced)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 10))
+                    .accessibilityIdentifier("ask-code")
+            }
+            ForEach(["what", "why"], id: \.self) { member in
+                if let words = item[member]?.string, !words.isEmpty {
+                    Text(verbatim: ChatVisible.text(words)).chatFont(size: 14.5)
+                        .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // The end of what is asked: Allow brings it into view first.
+            Color.clear.frame(height: 1).id("ask-end")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A button's words wrap; they never end in an ellipsis.
+    private func label(_ words: String, height: CGFloat) -> some View {
+        Text(verbatim: words).multilineTextAlignment(.center).lineLimit(nil)
+            .frame(maxWidth: .infinity).padding(.vertical, 8).frame(minHeight: height)
+    }
+
+    @ViewBuilder private func deny(_ choice: ChatValue?) -> some View {
+        if let choice, let id = choice["id"]?.string {
+            Button {
+                send(id, words: true)
+            } label: {
+                label(choice["name"]?.string ?? "", height: 48)
+            }
+            .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
+            .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
             .fixedSize(horizontal: false, vertical: true)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
-            } action: { _, left in
-                hidden = left
-                if left <= 1 { seenEnd = true }
+            .accessibilityIdentifier("ask-deny")
+        }
+    }
+
+    @ViewBuilder private func allowButton(_ choice: ChatValue?) -> some View {
+        if let choice, let id = choice["id"]?.string {
+            // ⌘Return, never Return alone.
+            Button {
+                allow(id)
+            } label: {
+                label(choice["name"]?.string ?? "", height: 48)
             }
-            if hidden > 1 {
-                Text("\(Int((hidden / 20).rounded(.up))) more lines").font(.system(size: 13))
-                    .foregroundStyle(Ink.secondary).accessibilityIdentifier("ask-more")
-            }
-            if let said {
-                Text(verbatim: said).font(.system(size: 14)).foregroundStyle(Ink.waitingText)
-                    .accessibilityIdentifier("ask-said")
-            }
-            let main = choices.first { $0["main"]?.bool == true } ?? choices.first { $0["no"]?.bool != true }
-            let no = choices.first { $0["no"]?.bool == true }
-            HStack(spacing: 10) {
-                if let no, let id = no["id"]?.string {
-                    Button {
-                        send(id, words: true)
-                    } label: {
-                        Text(verbatim: no["name"]?.string ?? "").frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.plain).font(.system(size: 16, weight: .medium))
-                    .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
-                    .accessibilityIdentifier("ask-deny")
+            .buttonStyle(.plain).chatFont(size: 16, weight: .semibold)
+            .foregroundStyle(Color(rgb: theme.background))
+            .background(Color.primary, in: .rect(cornerRadius: 14))
+            .fixedSize(horizontal: false, vertical: true)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("ask-allow")
+        }
+    }
+
+    /// Don't Allow and Allow, side by side while their words fit, then the
+    /// agent's standing answers.
+    private var actions: some View {
+        let main = choices.first { $0["main"]?.bool == true } ?? choices.first { $0["no"]?.bool != true }
+        let no = choices.first { $0["no"]?.bool == true }
+        return VStack(spacing: 10) {
+            // At the accessibility sizes they stand one over the other.
+            if type.isAccessibilitySize {
+                VStack(spacing: 10) {
+                    allowButton(main)
+                    deny(no)
                 }
-                if let main, let id = main["id"]?.string {
-                    Button {
-                        allow(id)
-                    } label: {
-                        Text(verbatim: main["name"]?.string ?? "").frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.plain).font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(rgb: theme.background))
-                    .background(Color.primary, in: .rect(cornerRadius: 14))
-                    .accessibilityIdentifier("ask-allow")
+            } else {
+                HStack(spacing: 10) {
+                    deny(no)
+                    allowButton(main)
                 }
             }
             ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
@@ -151,16 +167,77 @@ struct ChatApprovalCard: View {
                     Button {
                         allow(id)
                     } label: {
-                        Text(verbatim: choice["name"]?.string ?? "").frame(maxWidth: .infinity, minHeight: 46)
-                            .multilineTextAlignment(.center)
+                        label(choice["name"]?.string ?? "", height: 46)
                     }
-                    .buttonStyle(.plain).font(.system(size: 15.5, weight: .medium))
+                    .buttonStyle(.plain).chatFont(size: 15.5, weight: .medium)
                     .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            actionsHeight = $0
+        }
+    }
+
+    /// What the card takes besides what it asks: its edges, the line that
+    /// says what is out of sight, and the buttons. The same in both forms.
+    private var chrome: CGFloat { actionsHeight + 10 + 36 + line + 10 }
+    /// Not even the buttons fit beside what is asked: the whole card scrolls,
+    /// in exactly the room the feed leaves.
+    private var tight: Bool { room - chrome < 72 }
+
+    private var more: some View {
+        Text("\(Int((hidden / line).rounded(.up))) more lines").chatFont(size: 13)
+            .foregroundStyle(Ink.secondary).accessibilityIdentifier("ask-more")
+    }
+
+    private func scroller(_ inside: some View, height: CGFloat) -> some View {
+        ScrollView { inside }
+            .scrollPosition($position)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: max(44, height))
+            .fixedSize(horizontal: false, vertical: true)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height - geometry.visibleRect.maxY - (tight ? actionsHeight + 10 : 0))
+            } action: { _, left in
+                hidden = left
+                if left <= 1 { seenEnd = true }
+            }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if tight {
+                scroller(
+                    VStack(alignment: .leading, spacing: 10) {
+                        content
+                        if let said = feed.said[item.id] {
+                            Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+                        }
+                        actions
+                    }, height: room - 28
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if hidden > 1 {
+                        more.padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color(rgb: theme.background).opacity(0.92), in: .capsule)
+                    }
+                }
+            } else {
+                scroller(content, height: room - chrome)
+                if hidden > 1 { more }
+                if let said = feed.said[item.id] {
+                    Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+                        .accessibilityIdentifier("ask-said")
+                }
+                actions
+            }
+        }
         .disabled(!ready || sending)
-        .padding(14)
+        .padding(tight ? 10 : 14)
         .background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Ink.rule) }
         .padding(.horizontal, 10).padding(.bottom, 8)
@@ -168,6 +245,13 @@ struct ChatApprovalCard: View {
             // A card that appears while someone types takes no press for 1.5 seconds.
             if typing { try? await Task.sleep(for: .seconds(1.5)) }
             ready = true
+            #if DEBUG
+                // Pictures: -MoonshipTestCardEnd shows the card's hidden end.
+                if ProcessInfo.processInfo.arguments.contains("-MoonshipTestCardEnd") {
+                    try? await Task.sleep(for: .seconds(1))
+                    position.scrollTo(id: "ask-end", anchor: .bottom)
+                }
+            #endif
         }
     }
 }
@@ -178,12 +262,15 @@ struct ChatQuestionCard: View {
     let item: ChatItem
     let feed: ChatFeed
     let room: CGFloat
+    let typing: Bool
     @Environment(\.theme) private var theme
+    @State private var ready = false
+    @State private var chrome: CGFloat = 160
+    @State private var shown: CGFloat = 0
     @State private var index = 0
     @State private var chosen: [String: [String]] = [:]
     @State private var own: [String: String] = [:]
     @State private var sending = false
-    @State private var said: String?
     @FocusState private var writing: Bool
 
     private var questions: [ChatValue] { item["questions"]?.array ?? [] }
@@ -215,7 +302,7 @@ struct ChatQuestionCard: View {
             do {
                 try await feed.session.request(["do": "answer", "ask": item.id, "answers": answers])
             } catch ChatFailure.refused(let words) {
-                said = words
+                feed.said[item.id] = words
             } catch {}
         }
     }
@@ -228,16 +315,16 @@ struct ChatQuestionCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
                 Text(verbatim: ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? ""))
-                    .font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if questions.count > 1 {
-                    Text("\(index + 1) of \(questions.count)").font(.system(size: 13.5).monospacedDigit())
+                    Text("\(index + 1) of \(questions.count)").chatFont(size: 13.5, digits: true)
                         .foregroundStyle(Ink.secondary)
                 }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array((question["choices"]?.array ?? []).enumerated()), id: \.offset) { _, choice in
+                    ForEach(Array((question["choices"]?.array ?? []).enumerated()), id: \.offset) { number, choice in
                         let choiceID = choice["id"]?.string ?? ""
                         let on = chosen[id]?.contains(choiceID) ?? false
                         Button {
@@ -249,11 +336,11 @@ struct ChatQuestionCard: View {
                                         ? (on ? "checkmark.square.fill" : "square")
                                         : (on ? "largecircle.fill.circle" : "circle")
                                 )
-                                .font(.system(size: 20)).foregroundStyle(on ? Color.primary : Ink.tertiary)
+                                .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: choice["name"]?.string ?? "").font(.system(size: 16))
+                                    Text(verbatim: choice["name"]?.string ?? "").chatFont(size: 16)
                                     if let about = choice["about"]?.string {
-                                        Text(verbatim: about).font(.system(size: 13.5)).foregroundStyle(Ink.secondary)
+                                        Text(verbatim: about).chatFont(size: 13.5).foregroundStyle(Ink.secondary)
                                     }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
@@ -264,13 +351,18 @@ struct ChatQuestionCard: View {
                                 on ? Color(rgb: theme.foreground).opacity(0.08) : .clear, in: .rect(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
+                        // 1–9 choose, unless something else is being written.
+                        .keyboardShortcut(
+                            writing || number > 8
+                                ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
+                        )
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                     if question["own"]?.bool == true {
                         HStack(spacing: 12) {
-                            Image(systemName: "circle").font(.system(size: 20)).foregroundStyle(Ink.tertiary)
+                            Image(systemName: "circle").chatFont(size: 20).foregroundStyle(Ink.tertiary)
                             TextField("Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }))
-                                .font(.system(size: 16)).focused($writing)
+                                .chatFont(size: 16).focused($writing)
                                 .onChange(of: own[id] ?? "") {
                                     if !many && !(own[id] ?? "").isEmpty { chosen[id] = [] }
                                 }
@@ -280,10 +372,15 @@ struct ChatQuestionCard: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: max(120, room))
+            .frame(maxHeight: max(72, room - chrome))
             .fixedSize(horizontal: false, vertical: true)
-            if let said {
-                Text(verbatim: said).font(.system(size: 14)).foregroundStyle(Ink.waitingText)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                shown = $0
+            }
+            if let said = feed.said[item.id] {
+                Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText)
             }
             HStack(spacing: 10) {
                 Button {
@@ -291,7 +388,7 @@ struct ChatQuestionCard: View {
                 } label: {
                     Text("Skip").frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(.plain).font(.system(size: 16, weight: .medium))
+                .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
                 Button {
                     if index + 1 < questions.count {
@@ -302,17 +399,28 @@ struct ChatQuestionCard: View {
                 } label: {
                     Text(index + 1 < questions.count ? "Next" : "Answer").frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(.plain).font(.system(size: 16, weight: .semibold))
+                .buttonStyle(.plain).chatFont(size: 16, weight: .semibold)
                 .foregroundStyle(Color(rgb: theme.background))
                 .background(Color.primary, in: .rect(cornerRadius: 14))
+                .keyboardShortcut(.defaultAction)
                 .disabled((chosen[id] ?? []).isEmpty && (own[id] ?? "").isEmpty)
                 .accessibilityIdentifier("ask-answer")
             }
         }
-        .disabled(sending)
+        .disabled(!ready || sending)
         .padding(14)
         .background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Ink.rule) }
         .padding(.horizontal, 10).padding(.bottom, 8)
+        // What isn't the choices: its title, the buttons and the edges.
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            chrome = max(0, $0 - shown)
+        }
+        .task(id: item.id) {
+            if typing { try? await Task.sleep(for: .seconds(1.5)) }
+            ready = true
+        }
     }
 }

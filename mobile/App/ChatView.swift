@@ -13,6 +13,8 @@ struct ChatView: View {
     @FocusState private var composing: Bool
     /// The chat's height: a card leaves the feed at least 120 points.
     @State private var height: CGFloat = 800
+    @State private var above: CGFloat = 0
+    @State private var composer: CGFloat = 120
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +47,7 @@ struct ChatView: View {
                     Button {
                         withAnimation { position.scrollTo(edge: .bottom) }
                     } label: {
-                        Image(systemName: "arrow.down").font(.system(size: 15, weight: .semibold))
+                        Image(systemName: "arrow.down").chatFont(size: 15, weight: .semibold)
                             .frame(width: 40, height: 40)
                     }
                     .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
@@ -59,24 +61,39 @@ struct ChatView: View {
                     ProgressView()
                 }
             }
-            ChatQueue(feed: feed)
-            if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
-            // The oldest open card: an approval over the composer, a question in its place.
+            VStack(spacing: 0) {
+                ChatQueue(feed: feed)
+                if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                above = $0
+            }
+            // The oldest open card: an approval over the composer, a question in its
+            // place. Whatever its size, the feed keeps 120 points.
             let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
             if let ask, ask["of"]?.string == "choose" {
-                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - 170).frame(maxWidth: 720).id(ask.id)
+                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - above, typing: composing)
+                    .frame(maxWidth: 720).id(ask.id)
             } else {
                 if let ask {
-                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - 300, typing: composing)
+                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - above - composer, typing: composing)
                         .frame(maxWidth: 720).id(ask.id)
                 }
                 ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        composer = $0
+                    }
             }
         }
         .background(Color(rgb: theme.background))
+        // What is in view: the feed runs under the glass at its top.
         .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
+            $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom
         } action: {
             height = $0
         }
@@ -104,10 +121,10 @@ struct ChatRowView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(ChatTime.worked(ms, end: item["end"]?.string))
-                        Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
-                    .font(.system(size: 14.5)).foregroundStyle(Ink.secondary)
+                    .chatFont(size: 14.5).foregroundStyle(Ink.secondary)
                     .frame(minHeight: 34)
                 }
                 .buttonStyle(.plain)
@@ -125,9 +142,9 @@ struct ChatRowView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(ChatTime.summary(folded))
-                            Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                         }
-                        .font(.system(size: 14.5)).foregroundStyle(Ink.secondary).frame(minHeight: 34)
+                        .chatFont(size: 14.5).foregroundStyle(Ink.secondary).frame(minHeight: 34)
                     }
                     .buttonStyle(.plain)
                 }
@@ -140,13 +157,13 @@ struct ChatRowView: View {
         case .note(let item):
             ChatNote(item: item, feed: feed)
         case .ask(let item):
-            ChatAskLine(item: item)
+            ChatAskLine(item: item, said: feed.said[item.id])
         case .files(let turn):
             Button {
                 fleet.panel = .changes(host.id, terminal.id)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 13))
+                    Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
                     Text("\(turn["files"]?.int ?? 0) files")
                     if let add = turn["add"]?.int, add > 0 {
                         Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
@@ -155,7 +172,7 @@ struct ChatRowView: View {
                         Text(verbatim: "−\(del)").foregroundStyle(Ink.removed)
                     }
                 }
-                .font(.system(size: 14.5).monospacedDigit())
+                .chatFont(size: 14.5, digits: true)
                 .padding(.horizontal, 12).frame(height: 36)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 10))
             }
@@ -176,7 +193,7 @@ struct ChatBubble: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(verbatim: item.text).font(.system(size: ChatType.text)).lineSpacing(ChatType.leading - 2)
+            Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading - 2)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
@@ -283,16 +300,16 @@ struct ChatStep: View {
                         if running {
                             ProgressView().controlSize(.mini)
                         } else if item["verb"]?.string == "run" {
-                            Text(verbatim: "›_").font(.system(size: 13, weight: .medium, design: .monospaced))
+                            Text(verbatim: "›_").chatFont(size: 13, weight: .medium, design: .monospaced)
                                 .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
                         } else {
-                            Image(systemName: icon).font(.system(size: 13))
+                            Image(systemName: icon).chatFont(size: 13)
                                 .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
                         }
                     }
                     .frame(width: 18)
-                    Text(verbatim: item["title"]?.string ?? "").font(.system(size: 14.5, weight: .medium))
-                    Text(verbatim: item["what"]?.string ?? "").font(.system(size: 13.5, design: .monospaced))
+                    Text(verbatim: item["title"]?.string ?? "").chatFont(size: 14.5, weight: .medium)
+                    Text(verbatim: item["what"]?.string ?? "").chatFont(size: 13.5, design: .monospaced)
                         .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
                     if let add = item["add"]?.int, add > 0 {
@@ -303,7 +320,7 @@ struct ChatStep: View {
                     }
                     if let time { Text(verbatim: time).foregroundStyle(Ink.tertiary) }
                 }
-                .font(.system(size: 13.5).monospacedDigit())
+                .chatFont(size: 13.5, digits: true)
                 .frame(minHeight: 34).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -319,7 +336,7 @@ struct ChatStep: View {
                 .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") && !$0.hasPrefix("@@") }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: String(line)).font(.system(size: 12.5, design: .monospaced))
+                    Text(verbatim: String(line)).chatFont(size: 12.5, design: .monospaced)
                         .foregroundStyle(line.hasPrefix("+") ? Ink.added : line.hasPrefix("-") ? Ink.removed : .primary)
                         .lineLimit(1).fixedSize()
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -329,13 +346,13 @@ struct ChatStep: View {
                 }
                 if lines.count > 12 {
                     Button("\(lines.count - 12) more lines") { fleet.panel = .changes(host.id, terminal.id) }
-                        .font(.system(size: 13)).padding(.top, 6)
+                        .chatFont(size: 13).padding(.top, 6)
                 }
             }
             .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
         } else if let out = item["out"]?.string, !out.isEmpty {
             ScrollView {
-                Text(verbatim: out).font(.system(size: 12.5, design: .monospaced))
+                Text(verbatim: out).chatFont(size: 12.5, design: .monospaced)
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
             .defaultScrollAnchor(.bottom)
@@ -355,18 +372,18 @@ struct ChatThought: View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: toggle) {
                 HStack(spacing: 10) {
-                    Image(systemName: "brain").font(.system(size: 13)).frame(width: 18)
-                    Text(item.open ? "Thinking" : "Thought").font(.system(size: 14.5, weight: .medium))
+                    Image(systemName: "brain").chatFont(size: 13).frame(width: 18)
+                    Text(item.open ? "Thinking" : "Thought").chatFont(size: 14.5, weight: .medium)
                     Spacer(minLength: 6)
                     if let time = item["ms"]?.int.flatMap(ChatTime.duration) {
-                        Text("for \(time)").font(.system(size: 13.5)).foregroundStyle(Ink.tertiary)
+                        Text("for \(time)").chatFont(size: 13.5).foregroundStyle(Ink.tertiary)
                     }
                 }
                 .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
             }
             .buttonStyle(.plain)
             if open || item.open {
-                Text(verbatim: item.text).font(.system(size: 14.5)).foregroundStyle(Ink.secondary)
+                Text(verbatim: item.text).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
                     .textSelection(.enabled).padding(.leading, 28)
             }
         }
@@ -390,7 +407,7 @@ struct ChatPlanBar: View {
             default: Image(systemName: "circle")
             }
         }
-        .font(.system(size: 13)).foregroundStyle(Ink.secondary).frame(width: 18)
+        .chatFont(size: 13).foregroundStyle(Ink.secondary).frame(width: 18)
     }
 
     var body: some View {
@@ -403,7 +420,7 @@ struct ChatPlanBar: View {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         HStack(spacing: 10) {
                             mark(step["state"]?.string)
-                            Text(verbatim: step["text"]?.string ?? "").font(.system(size: 14.5))
+                            Text(verbatim: step["text"]?.string ?? "").chatFont(size: 14.5)
                                 .foregroundStyle(step["state"]?.string == "done" ? Ink.secondary : .primary)
                         }
                         .frame(minHeight: 32)
@@ -418,12 +435,12 @@ struct ChatPlanBar: View {
                 HStack(spacing: 10) {
                     if steps.indices.contains(current) {
                         mark(steps[current]["state"]?.string)
-                        Text(verbatim: steps[current]["text"]?.string ?? "").font(.system(size: 14.5)).lineLimit(1)
+                        Text(verbatim: steps[current]["text"]?.string ?? "").chatFont(size: 14.5).lineLimit(1)
                     }
                     Spacer(minLength: 6)
-                    Text("\(current + 1) of \(steps.count)").font(.system(size: 13.5).monospacedDigit())
+                    Text("\(current + 1) of \(steps.count)").chatFont(size: 13.5, digits: true)
                         .foregroundStyle(Ink.secondary)
-                    Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold)
                         .foregroundStyle(Ink.secondary).rotationEffect(.degrees(open ? 180 : 0))
                 }
                 .padding(.horizontal, 14).frame(minHeight: 40).contentShape(.rect)
@@ -443,7 +460,7 @@ struct ChatNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: item.text).font(.system(size: 15))
+            Text(verbatim: item.text).chatFont(size: 15)
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
@@ -451,7 +468,7 @@ struct ChatNote: View {
                 Button(name) {
                     Task { try? await feed.session.request(["do": "act", "id": item.id, "action": id]) }
                 }
-                .buttonStyle(.bordered).font(.system(size: 14.5, weight: .medium))
+                .buttonStyle(.bordered).chatFont(size: 14.5, weight: .medium)
             }
         }
     }
@@ -461,6 +478,8 @@ struct ChatNote: View {
 /// iPhone". Cut to a line, whole on a press.
 struct ChatAskLine: View {
     let item: ChatItem
+    /// This device's answer came second: who answered first, in the line.
+    let said: String?
     @State private var whole = false
 
     private var words: String {
@@ -493,15 +512,15 @@ struct ChatAskLine: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
-                        .font(.system(size: 13)).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
+                        .chatFont(size: 13).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
                         .frame(width: 18)
                     Text(
                         verbatim: item.state == "gone"
                             ? String(localized: "No longer asked")
                             : ChatVisible.text(words)
-                                + (ChatWho.name(item["answer"]?["by"]?.string).map { " · " + $0 } ?? "")
+                                + ((said ?? ChatWho.name(item["answer"]?["by"]?.string)).map { " · " + $0 } ?? "")
                     )
-                    .font(.system(size: 14.5)).lineLimit(whole ? nil : 1)
+                    .chatFont(size: 14.5).lineLimit(whole ? nil : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
@@ -520,13 +539,13 @@ struct ChatQueue: View {
     var body: some View {
         ForEach(feed.queued) { item in
             HStack(spacing: 8) {
-                Text(verbatim: item.text).font(.system(size: 14.5)).lineLimit(2)
+                Text(verbatim: item.text).chatFont(size: 14.5).lineLimit(2)
                 Spacer(minLength: 6)
-                Text("Waits").font(.system(size: 13)).foregroundStyle(Ink.secondary)
+                Text("Waits").chatFont(size: 13).foregroundStyle(Ink.secondary)
                 Button("Drop", systemImage: "xmark") {
                     Task { try? await feed.session.request(["do": "drop", "id": item.id]) }
                 }
-                .labelStyle(.iconOnly).font(.system(size: 13)).foregroundStyle(Ink.secondary)
+                .labelStyle(.iconOnly).chatFont(size: 13).foregroundStyle(Ink.secondary)
             }
             .padding(.horizontal, 14).frame(minHeight: 40)
             .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))

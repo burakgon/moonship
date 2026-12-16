@@ -83,6 +83,7 @@ struct ChatComposer: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    @Environment(\.verticalSizeClass) private var sizeClass
     @Environment(\.theme) private var theme
     /// The draft lives with the feed: a card sends it along.
     private var text: String {
@@ -134,9 +135,9 @@ struct ChatComposer: View {
             if !feed.outbox.isEmpty {
                 ForEach(feed.outbox) { entry in
                     HStack {
-                        Text(verbatim: entry.text).font(.system(size: 14.5)).lineLimit(2)
+                        Text(verbatim: entry.text).chatFont(size: 14.5).lineLimit(2)
                         Spacer(minLength: 6)
-                        Text(feed.ready ? "Sending…" : "Waits for the connection").font(.system(size: 13))
+                        Text(feed.ready ? "Sending…" : "Waits for the connection").chatFont(size: 13)
                             .foregroundStyle(Ink.secondary)
                     }
                     .padding(.horizontal, 14).frame(minHeight: 40)
@@ -154,10 +155,10 @@ struct ChatComposer: View {
                         HStack(spacing: 8) {
                             ForEach(attached) { file in
                                 HStack(spacing: 6) {
-                                    Image(systemName: "doc").font(.system(size: 12))
-                                    Text(verbatim: file.name).font(.system(size: 13)).lineLimit(1)
+                                    Image(systemName: "doc").chatFont(size: 12)
+                                    Text(verbatim: file.name).chatFont(size: 13).lineLimit(1)
                                     Button("Remove", systemImage: "xmark") { attached.removeAll { $0.id == file.id } }
-                                        .labelStyle(.iconOnly).font(.system(size: 11))
+                                        .labelStyle(.iconOnly).chatFont(size: 11)
                                 }
                                 .padding(.horizontal, 10).frame(height: 30)
                                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
@@ -165,38 +166,21 @@ struct ChatComposer: View {
                         }
                     }
                 }
-                TextField(placeholder, text: Bindable(feed).draft, axis: .vertical)
-                    .font(.system(size: 16)).lineLimit(1...8).focused(focused)
-                    .accessibilityIdentifier("chat-field")
-                HStack(spacing: 14) {
-                    Menu {
-                        Button("Photo Library", systemImage: "photo.on.rectangle") { picking = true }
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            Button("Camera", systemImage: "camera") { camera = true }
-                        }
-                        Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
-                            .disabled(!UIPasteboard.general.hasImages)
-                        Button("File", systemImage: "doc") { importing = true }
-                    } label: {
-                        Image(systemName: "plus").font(.system(size: 17)).frame(width: 30, height: 30)
+                if sizeClass == .compact {
+                    // A phone on its side: one row, the model and mode under "+".
+                    HStack(alignment: .bottom, spacing: 12) {
+                        plus
+                        field(lines: 1...3)
+                        action
                     }
-                    .accessibilityLabel("Add")
-                    if !optionsLabel.isEmpty {
-                        Button {
-                            options = true
-                        } label: {
-                            Text(verbatim: optionsLabel).font(.system(size: 14.5)).foregroundStyle(Ink.secondary)
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-options")
-                    }
-                    Spacer(minLength: 4)
-                    action
+                    .foregroundStyle(.primary)
+                } else {
+                    field(lines: 1...8)
+                    row
                 }
-                .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+            .padding(.horizontal, 16).padding(.top, sizeClass == .compact ? 8 : 14)
+            .padding(.bottom, sizeClass == .compact ? 8 : 10)
             .background {
                 // In light a white card with a hairline and a soft shadow, as on
                 // the desktop; on a dark ground a tint of its text.
@@ -235,6 +219,50 @@ struct ChatComposer: View {
         .sheet(isPresented: $options) { ChatOptions(feed: feed) }
     }
 
+    private func field(lines: ClosedRange<Int>) -> some View {
+        TextField(placeholder, text: Bindable(feed).draft, axis: .vertical)
+            .chatFont(size: 16).lineLimit(lines).focused(focused)
+            .accessibilityIdentifier("chat-field")
+    }
+
+    private var plus: some View {
+        Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { picking = true }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("Camera", systemImage: "camera") { camera = true }
+            }
+            Button("Paste", systemImage: "doc.on.clipboard") { pasteImage() }
+                .disabled(!UIPasteboard.general.hasImages)
+            Button("File", systemImage: "doc") { importing = true }
+            if sizeClass == .compact && !optionsLabel.isEmpty {
+                Divider()
+                Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
+            }
+        } label: {
+            Image(systemName: "plus").chatFont(size: 17).frame(width: 30, height: 30)
+        }
+        .accessibilityLabel("Add")
+    }
+
+    private var row: some View {
+        HStack(spacing: 14) {
+            plus
+            if !optionsLabel.isEmpty {
+                Button {
+                    options = true
+                } label: {
+                    Text(verbatim: optionsLabel).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-options")
+            }
+            Spacer(minLength: 4)
+            action
+        }
+        .foregroundStyle(.primary)
+    }
+
     @ViewBuilder private var action: some View {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty
         if working && empty && (feed.state?.can.contains("stop") ?? true) {
@@ -242,13 +270,13 @@ struct ChatComposer: View {
                 let hard = feed.state?.can.contains("hard") ?? false
                 Task { try? await feed.session.request(hard ? ["do": "stop", "hard": true] : ["do": "stop"]) }
             }
-            .labelStyle(.iconOnly).font(.system(size: 14))
+            .labelStyle(.iconOnly).chatFont(size: 14)
             .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
             .background(Color.primary, in: .circle)
             .accessibilityIdentifier("chat-stop")
         } else {
             Button("Send", systemImage: "arrow.up") { send(after: false) }
-                .labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold))
+                .labelStyle(.iconOnly).chatFont(size: 15, weight: .semibold)
                 .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
                 .background(empty ? Ink.tertiary : Color.primary, in: .circle)
                 .disabled(empty || sending)
@@ -275,10 +303,10 @@ struct ChatComposer: View {
                         complete(with: asking.mark == "@" ? "@" + name : name)
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: name).font(
-                                .system(size: 14.5, design: asking.mark == "@" ? .monospaced : .default))
+                            Text(verbatim: name).chatFont(
+                                size: 14.5, design: asking.mark == "@" ? .monospaced : .default)
                             if !about.isEmpty {
-                                Text(verbatim: about).font(.system(size: 13)).foregroundStyle(Ink.secondary).lineLimit(
+                                Text(verbatim: about).chatFont(size: 13).foregroundStyle(Ink.secondary).lineLimit(
                                     1)
                             }
                         }

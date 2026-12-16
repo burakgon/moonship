@@ -15,6 +15,8 @@ final class ChatFeed {
     private(set) var problem: String?
     /// Turns a person opened, and folded rows of steps they opened.
     var opened = Set<String>()
+    /// Answers this device gave that came second: "MacBook answered it already."
+    var said: [String: String] = [:]
     /// What is being written in the composer.
     var draft = ""
     /// Messages written here that the chat hasn't taken yet.
