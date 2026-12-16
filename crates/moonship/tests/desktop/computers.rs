@@ -156,7 +156,7 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     works_in(&mut app, &pair, "studio.Atlas", "2", "-after");
     assert!(pair.there.ok(&["read", "2"]).contains("before-after"), "{}", pair.there.ok(&["read", "2"]));
     // Disconnected and connected again by hand, with the list.
-    app.right_click("computer studio");
+    app.menu_of("computer studio");
     app.choose("Disconnect");
     until(|| offline(&mut app));
     app.click("computer studio");
@@ -251,7 +251,7 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     assert!(app.row("local.Orbit").is_none());
-    app.right_click("computer local");
+    app.menu_of("computer local");
     app.choose("Open Folder…");
     see(&mut app, "folders local ");
     app.pick("Atlas");

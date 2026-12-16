@@ -60,10 +60,10 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     see(&mut app, "\npane 4 ");
     assert!(app.scene().contains(&format!("\ntab {other} ")) && !app.scene().contains("\ntab 1 "), "{}", app.scene());
     assert_terminal_folder(&host, "4", "Orbit");
-    app.right_click("workspace local.Orbit");
+    app.menu_of("workspace local.Orbit");
     app.choose(FOLDER_WINDOW);
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("Orbit").canonicalize().unwrap().display()));
-    app.right_click("workspace local.Orbit");
+    app.menu_of("workspace local.Orbit");
     app.choose("Pin to Top");
     until(|| rows(&mut app) == ["Orbit", "Atlas"]);
     assert!(!app.menu_of("workspace local.Orbit").contains(&"Pin to Top".to_owned()));

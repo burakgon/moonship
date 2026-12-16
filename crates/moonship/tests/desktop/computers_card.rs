@@ -221,7 +221,7 @@ fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.scene().contains("\ncomputer build "));
     // From a computer's heading, with its row marked.
-    app.right_click("computer build");
+    app.menu_of("computer build");
     app.choose("Computer Settings…");
     says(&mut app, "computers-row build", " marked ");
     app.click("computers-more build");

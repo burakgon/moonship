@@ -416,7 +416,8 @@ fn a_folder_that_a_program_still_writes_to_stays() {
     until(|| task.folder.join("clock").exists());
     let seen = task.look();
     let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
-    assert!(reason.contains("Stop what writes"), "{reason}");
+    // Git itself can trip over a file that changes while it reads it.
+    assert!(reason.contains("Stop what writes") || reason.contains("Nothing was deleted"), "{reason}");
     task.stands();
     std::fs::write(task.host.0.join("stop"), "").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));

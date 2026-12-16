@@ -271,7 +271,7 @@ fn a_helper_has_a_tab_and_a_row_while_it_works_and_can_be_kept_as_a_tab_of_its_o
     assert_eq!(app.menu(), ["Check the docs"]);
     app.choose("Check the docs");
     until(|| panes(&mut app) == [helper.as_str()]);
-    app.right_click(&format!("tab {helper}"));
+    app.menu_of(&format!("tab {helper}"));
     app.choose("Keep as Its Own Tab");
     until(|| !host.ok(&["layout"]).contains("helper "));
     app.click("tab 2");
