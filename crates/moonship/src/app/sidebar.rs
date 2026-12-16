@@ -907,7 +907,7 @@ impl Bar {
             }
             Some(Drop::Pane { target, side, .. }) if let Some(page) = self.browsers.page(id) => {
                 self.browsers.dock(page, Dock::Beside(target));
-                self.browsers.set_side(page, side);
+                self.browsers.set_side(page, Some(side));
                 select = Some(id);
             }
             Some(Drop::Tab { at }) => {
@@ -957,7 +957,7 @@ impl Bar {
                         Side::Down => Side::Up,
                     };
                     self.browsers.dock(page, Dock::Beside(id));
-                    self.browsers.set_side(page, opposite);
+                    self.browsers.set_side(page, Some(opposite));
                     self.browsers.active = None;
                     select = Some(id);
                 } else {
@@ -1344,7 +1344,7 @@ impl Bar {
         let page = self.browsers.page(key)?;
         let terminal = self.terminal_for(key)?;
         self.browsers.dock(page, Dock::Beside(terminal));
-        self.browsers.set_side(page, Side::Right);
+        self.browsers.set_side(page, None);
         self.lay_out(self.size, self.scale);
         Some(terminal)
     }

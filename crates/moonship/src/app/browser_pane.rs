@@ -35,8 +35,9 @@ struct Page {
     opener: u32,
     workspace: Option<String>,
     dock: Dock,
-    /// The side of the Terminal it stands on, and its share of the room.
-    side: Side,
+    /// The side of the Terminal it stands on, as it was put there: none
+    /// is the right in a wide part and below in a narrow one.
+    side: Option<Side>,
     share: f64,
     title: String,
     /// The Terminals of agents working with it now.
@@ -165,7 +166,7 @@ impl Browsers {
             opener,
             workspace,
             dock: Dock::Tab(Place::Last),
-            side: Side::Right,
+            side: None,
             share: 0.5,
             title: "New Page".into(),
             agents: Vec::new(),
@@ -218,7 +219,7 @@ impl Browsers {
         }
     }
 
-    pub fn set_side(&mut self, number: u32, side: Side) {
+    pub fn set_side(&mut self, number: u32, side: Option<Side>) {
         if let Some(page) = self.get_mut(number) {
             page.side = side;
         }
@@ -325,7 +326,7 @@ impl Browsers {
                 && !ids.contains(&p.key)
                 && let Some(i) = ids.iter().position(|&id| id == terminal)
             {
-                ids.insert(if matches!(p.side, Side::Left | Side::Up) { i } else { i + 1 }, p.key);
+                ids.insert(if matches!(p.side, Some(Side::Left | Side::Up)) { i } else { i + 1 }, p.key);
             }
         }
     }
@@ -443,17 +444,16 @@ impl Browsers {
 fn cut(page: &Page, part: &mut Rect, scale: f64, gap: i32, line: i32) -> Slot {
     let px = |n: f64| (n * scale).round() as i32;
     let parent = *part;
-    let across = matches!(page.side, Side::Left | Side::Right);
-    let compact = across && parent.width < px(560.0) + gap;
+    let compact = matches!(page.side, Some(Side::Left | Side::Right)) && parent.width < px(560.0) + gap;
     let (web_width, terminal_width) = if compact { (px(180.0), px(120.0)) } else { (px(340.0), px(220.0)) };
     let can_row = parent.width >= web_width + terminal_width + gap;
-    let short = !across && parent.height < px(328.0) + gap;
+    let short = matches!(page.side, Some(Side::Up | Side::Down)) && parent.height < px(328.0) + gap;
     let (web_height, terminal_height) = if short { (px(126.0), px(80.0)) } else { (px(208.0), px(120.0)) };
     let can_stack = parent.height >= web_height + terminal_height + gap;
     let side = match page.side {
-        side @ (Side::Left | Side::Right) if can_row => side,
-        side @ (Side::Up | Side::Down) if can_stack => side,
-        _ if can_row => Side::Right,
+        Some(side @ (Side::Left | Side::Right)) if can_row => side,
+        Some(side @ (Side::Up | Side::Down)) if can_stack => side,
+        _ if can_row && (parent.width >= px(760.0) || !can_stack) => Side::Right,
         _ => Side::Down,
     };
     let mut slot = Slot { page: page.number, key: page.key, side, frame: parent, line, divider: Rect::default(), parent, zoom: !(can_row || can_stack), corners: 0 };
@@ -524,7 +524,7 @@ mod tests {
         let mut split = vec![3, 4];
         browsers.in_order(&mut split);
         assert_eq!(split, [3, 4, second]);
-        browsers.set_side(11, Side::Left);
+        browsers.set_side(11, Some(Side::Left));
         let mut split = vec![3, 4];
         browsers.in_order(&mut split);
         assert_eq!(split, [3, second, 4]);
@@ -566,7 +566,7 @@ mod tests {
         let mut browsers = pages(&[10]);
         browsers.dock(10, Dock::Beside(1));
         for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
-            browsers.set_side(10, side);
+            browsers.set_side(10, Some(side));
             for share in [-1.0, 0.5, 2.0] {
                 let mut term = Rect { x: 400, y: 655, width: 1801, height: 1207 };
                 let full = term;
@@ -598,11 +598,16 @@ mod tests {
         browsers.split(4, &mut r, 1.0, 8, 26);
         assert_eq!(browsers.slots[0].side, Side::Down);
         assert_eq!(r.height, 331);
-        // Where both fit side by side, it stays on its side.
+        // Not wide, it goes below; put on a side, it stays where both fit.
         browsers.slots.clear();
-        let mut wide = Rect { width: 650, height: 670, ..Rect::default() };
-        browsers.split(4, &mut wide, 1.0, 8, 26);
-        assert_eq!((browsers.slots[0].side, wide.width), (Side::Right, 302));
+        let mut part = Rect { width: 650, height: 670, ..Rect::default() };
+        browsers.split(4, &mut part, 1.0, 8, 26);
+        assert_eq!(browsers.slots[0].side, Side::Down);
+        browsers.set_side(10, Some(Side::Right));
+        browsers.slots.clear();
+        let mut part = Rect { width: 650, height: 670, ..Rect::default() };
+        browsers.split(4, &mut part, 1.0, 8, 26);
+        assert_eq!((browsers.slots[0].side, part.width), (Side::Right, 302));
         browsers.slots.clear();
         let mut tiny = Rect { width: 200, height: 150, ..Rect::default() };
         browsers.split(4, &mut tiny, 1.0, 8, 26);

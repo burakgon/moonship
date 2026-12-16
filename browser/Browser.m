@@ -931,7 +931,10 @@ static void present(Page *page) {
     return;
   }
   NSWindow *child = page.nativeWindow;
-  roundCorners(page);
+  // A transparent test window lets presses fall through where it is not
+  // opaque: it keeps its square corners.
+  if (!testing)
+    roundCorners(page);
   NSRect screen = [terminal.window convertRectToScreen:[terminal convertRect:chrome toView:nil]];
   if (!NSEqualRects(child.frame, screen))
     [child setFrame:screen display:YES];
