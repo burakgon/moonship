@@ -87,4 +87,13 @@
     <string name="chat_let_go">Vazgeç</string>
     <string name="chat_waits">Bağlantıyı bekliyor</string>
     <string name="chat_sending">Gönderiliyor…</string>
+    <string name="chat_allow_title">İzin verilsin mi?</string>
+    <string name="chat_something_else">Başka bir şey…</string>
+    <string name="chat_skip">Geç</string>
+    <string name="chat_next">İleri</string>
+    <string name="chat_answer">Yanıtla</string>
+    <string name="chat_signin">%1$s bu bilgisayarda oturum açmamış.</string>
+    <string name="chat_signin_action">Terminalde Oturum Aç</string>
+    <string name="chat_limit">%1$s %2$s saatine kadar doldu.</string>
+    <string name="chat_go_on">%1$s’te Devam Et</string>
 </resources>

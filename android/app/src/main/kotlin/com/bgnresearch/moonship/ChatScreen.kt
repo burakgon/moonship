@@ -114,7 +114,15 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
 private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val plan = room.items.lastOrNull { it.kind == "plan" }?.takeIf { plan -> room.state?.working == true && plan.turn == room.items.lastOrNull { it.kind == "turn" }?.id }
     if (plan != null) PlanBar(room, plan)
-    ChatComposer(state, session, room)
+    Blocked(room)
+    val card = room.asking
+    when {
+        card != null && card.json.optString("of") == "choose" -> QuestionCard(room, card)
+        else -> {
+            if (card != null) AllowCard(room, card)
+            ChatComposer(state, session, room)
+        }
+    }
 }
 
 @Composable
@@ -162,7 +170,7 @@ private fun ChatRowView(
         is ChatRow.Run -> RunRow(room, row)
         is ChatRow.Files -> FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
         is ChatRow.Answered -> AnsweredRow(room, row.item)
-        is ChatRow.Note -> NoteRow(row.item)
+        is ChatRow.Note -> NoteRow(room, row.item)
         is ChatRow.Lost -> LostRow(room, row.turn)
         is ChatRow.Other -> Text(row.item.title, Modifier.padding(top = 8.dp), color = ink.muted, fontSize = 14.5.sp)
     }
@@ -421,6 +429,7 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
     }
+    Column {
     Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).testTag("answered-${item.id}"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Glyph(if (gone || denied) G.CircleStop else G.CircleCheck, tint = if (gone || denied) ink.quiet else ink.good, size = 16.dp)
@@ -431,6 +440,10 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         }
         if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    // Answered here too, at the same moment: the other answer counted, and this says whose.
+    room.answerProblem[item.id]?.let { Text(it, Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
+        color = ink.warning, fontSize = 14.sp) }
     }
 }
 
@@ -459,7 +472,7 @@ private fun deviceKind(): String =
     t(if (LocalContext.current.resources.configuration.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)
 
 @Composable
-private fun NoteRow(item: ChatItem) {
+private fun NoteRow(room: ChatRoom, item: ChatItem) {
     val tone = item.json.optString("tone", "plain")
     val color = when (tone) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.quiet }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("note-${item.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -469,6 +482,14 @@ private fun NoteRow(item: ChatItem) {
         Column(Modifier.weight(1f)) {
             Text(item.text, color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
             item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(it, color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
+            // Its action while it still applies: "Go On at 18:00" only while the limit holds.
+            val action = item.json.optJSONObject("action")
+            val applies = action?.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis()
+            if (action != null && applies) Box(Modifier.padding(top = 8.dp).height(36.dp).clip(RoundedCornerShape(12.dp))
+                .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button) { room.act(item, action.optString("id")) }
+                .padding(horizontal = 13.dp).testTag("act-${item.id}"), contentAlignment = Alignment.Center) {
+                Text(action.optString("name"), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }

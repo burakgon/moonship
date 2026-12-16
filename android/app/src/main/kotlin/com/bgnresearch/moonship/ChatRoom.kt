@@ -90,6 +90,15 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
             host.scope.launch { try { line.edit(editingId, text) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
             return
         }
+        val card = asking
+        if (card != null && card.json.optString("of") == "allow" && files.isEmpty()) {
+            val no = card.json.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+                ?.firstOrNull { it.optBoolean("no") }
+            if (no != null) {
+                answer(card, no.optString("id"), text)
+                return
+            }
+        }
         val outgoing = Outgoing(UUID.randomUUID().toString(), text, files.toList(), now)
         files.clear()
         write("")
@@ -158,6 +167,42 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
         refusals.remove(outgoing.key)
         done(outgoing)
     }
+
+    /** Why an answer did not count, in the chat's words: another device answered first. */
+    val answerProblem = mutableStateMapOf<String, String>()
+
+    fun answer(card: ChatItem, choice: String, words: String?) {
+        answerProblem.remove(card.id)
+        if (words != null) write("")
+        host.scope.launch {
+            try { line.answer(card.id, choice, words) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (refusal: ChatRefusal) { answerProblem[card.id] = refusal.words }
+            catch (_: Exception) {}
+        }
+    }
+
+    fun answer(card: ChatItem, answers: Map<String, List<String>>) {
+        answerProblem.remove(card.id)
+        host.scope.launch {
+            try { line.answer(card.id, answers) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (refusal: ChatRefusal) { answerProblem[card.id] = refusal.words }
+            catch (_: Exception) {}
+        }
+    }
+
+    fun act(item: ChatItem, action: String) {
+        host.scope.launch { try { line.act(item.id, action) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    /** Chat or terminal: the same conversation, the other way. */
+    fun form(form: String) {
+        host.scope.launch { try { line.control("form", form) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+    }
+
+    /** The oldest card that waits for an answer. */
+    val asking: ChatItem? get() = state?.asks?.firstNotNullOfOrNull { id -> items.firstOrNull { it.id == id && it.state == "open" } }
 
     fun stop() {
         val hard = state?.can?.contains("hard") == true

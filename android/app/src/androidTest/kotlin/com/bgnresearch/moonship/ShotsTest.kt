@@ -311,6 +311,49 @@ internal class ShotsTest : ProjectClient() {
         capture("chat-came-$theme")
     }
 
+    @Test fun chatAsking() {
+        home()
+        val room = chat("Skip idle frames")
+        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
+        Thread.sleep(1_800)
+        capture("chat-ask-$theme")
+        // The Mac and this phone answer at the same moment: one counts, the other is told whose.
+        val mac = ui.runOnUiThread {
+            com.bgnresearch.moonship.bridge.ChatLine(room.terminal, "mac 0.18.0", "MacBook").also { line ->
+                val bridge = room.host.bridge!!
+                line.connect { opening, receive, end -> bridge.chat(room.terminal, opening, receive, end) }
+            }
+        }
+        waitFor("the Mac", 15_000) { mac.ready }
+        ui.runOnUiThread {
+            room.host.scope.launch { runCatching { mac.answer("i22", "deny") } }
+            room.answer(room.items.first { it.id == "i22" }, "allow", null)
+        }
+        waitFor("answered once", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
+        val by = ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").getString("by") }
+        if (by == "MacBook") waitFor("told whose") { room.answerProblem["i22"]?.contains("MacBook") == true }
+        Thread.sleep(1_200)
+        capture("chat-answered-$theme")
+        ui.runOnUiThread { mac.close() }
+        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("question-i24").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_800)
+        capture("chat-question-$theme")
+        ui.onNodeWithTag("choice-keep").performClick()
+        ui.onNodeWithTag("question-answer").performClick()
+        ui.onNodeWithTag("choice-tabs").performClick()
+        ui.onNodeWithTag("choice-min").performClick()
+        Thread.sleep(400)
+        capture("chat-question-two-$theme")
+        ui.onNodeWithTag("question-answer").performClick()
+        waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
+        Thread.sleep(1_500)
+        capture("chat-limit-line-$theme")
+        val answer = ui.runOnUiThread { room.items.first { it.id == "i24" }.json.getJSONObject("answer").getJSONObject("answers") }
+        assertEquals("keep", answer.getJSONArray("q1").getString(0))
+        assertEquals(2, answer.getJSONArray("q2").length())
+    }
+
     @Test fun chatLong() {
         home()
         val room = chat("Read a long chat")
