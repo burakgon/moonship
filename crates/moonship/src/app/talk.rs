@@ -171,8 +171,17 @@ impl Talks {
                 }
             }
             Event::Scroll(s) => {
-                talk.scroll(&frame, s.dy * if s.precise { 1. } else { 24. });
-                talk.older(&frame);
+                let step = if s.precise { 1. } else { 24. };
+                // Sideways, or with Shift, a wheel moves a wide table.
+                let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
+                if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
+                    if !talk.pan(&frame, s.x, s.y, dx * step / frame.scale.max(1.) * frame.scale) {
+                        return Some(None);
+                    }
+                } else {
+                    talk.scroll(&frame, s.dy * step);
+                    talk.older(&frame);
+                }
             }
             Event::Copy => {
                 if let Some(text) = talk.copied() {

@@ -111,3 +111,62 @@ fn a_chat_on_another_computer_keeps_what_was_seen_while_it_is_lost() {
     let scene = app.scene();
     assert_eq!(scene.matches("\ntalk-said i1 ").count(), 1, "{scene}");
 }
+
+/// A conversation long enough to scroll, and a turn whose answer streams
+/// for some seconds.
+fn streaming() -> String {
+    let mut lines = vec![r#"{"agent":"claude","name":"Claude Code"}"#.to_owned()];
+    let mut set = vec![];
+    for k in 0..12 {
+        set.push(format!(r#"{{"id":"u{k}","kind":"user","text":"Question {k}","files":[],"state":"sent"}}"#));
+        set.push(format!(r#"{{"id":"t{k}","kind":"turn","began":-60000,"ms":4000,"end":"done"}}"#));
+        set.push(format!(r#"{{"id":"x{k}","kind":"text","turn":"t{k}","text":"Answer {k}: a paragraph long enough to wrap onto a second line in a narrower column, so that its height changes with the width of the window and of the panel beside it."}}"#));
+    }
+    lines.push(format!(r#"{{"after":0,"set":[{}]}}"#, set.join(",")));
+    lines.push(r#"{"after":0,"set":[{"id":"u99","kind":"user","text":"Go on","files":[],"state":"sent"},{"id":"t99","kind":"turn","began":0},{"id":"x99","kind":"text","turn":"t99","text":"","open":true}]}"#.into());
+    for k in 0..120 {
+        lines.push(format!(r#"{{"after":60,"grow":{{"id":"x99","text":"Word {k} of the stream, "}}}}"#));
+    }
+    lines.join("\n") + "\n"
+}
+
+/// The first row that begins in the feed, and where.
+fn first_in_view(app: &mut App) -> (String, i32) {
+    let scene = app.scene();
+    let top = rect_of(&scene, "talk-column ")[1];
+    scene
+        .lines()
+        .filter(|l| l.starts_with("talk-") && !l.starts_with("talk-column") && !l.starts_with("talk-state") && !l.starts_with("talk-jump") && !l.starts_with("talks-held"))
+        .filter_map(|l| {
+            let w: Vec<&str> = l.split(' ').collect();
+            let y: i32 = w[3].parse().ok()?;
+            (y >= top).then(|| (format!("{} {}", w[0], w[1]), y))
+        })
+        .next()
+        .unwrap_or_else(|| panic!("nothing in view: {scene}"))
+}
+
+#[test]
+fn what_is_in_view_stays_while_the_panel_opens_and_the_window_narrows_as_an_answer_streams() {
+    let host = Client::new();
+    play(&host, &streaming());
+    let mut app = open(&host);
+    see(&mut app, "Word 3 of the stream");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("wheel {} {} 12", x + w / 2, y + h / 3));
+    see(&mut app, "follow false");
+    let (row, at) = first_in_view(&mut app);
+    for change in ["panel", "resize 1100 800", "panel"] {
+        if change == "panel" {
+            app.click("button panel");
+        } else {
+            app.ask(change);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let scene = app.scene();
+        let line = scene.lines().find(|l| l.starts_with(&format!("{row} "))).unwrap_or_else(|| panic!("{row} left the view after {change}: {scene}"));
+        let now: i32 = line.split(' ').nth(3).unwrap().parse().unwrap();
+        assert!((now - at).abs() <= 2, "{row} moved from {at} to {now} after {change}");
+    }
+    assert!(app.scene().contains("follow false"));
+}

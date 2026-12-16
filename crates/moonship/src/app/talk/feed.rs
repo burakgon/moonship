@@ -48,6 +48,44 @@ pub struct BoxLine {
     pub sign: i8,
 }
 
+/// How a row's words are laid out, for laying them out again when the
+/// row comes near the view after they were let go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lay {
+    Said(f64),
+    Markdown(f64),
+    Thought(f64),
+    Note(f64),
+}
+
+/// An item's words laid out as a row shows them.
+pub fn lay(item: &Item, how: Lay) -> Laid {
+    match how {
+        Lay::Said(most) => {
+            let mut lines = vec![];
+            let height = text::paragraph(&text::plain(item.str("text")), text::SAID, most, 0., 0., &mut lines);
+            let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
+            Laid { lines, height, widest, ..Laid::default() }
+        }
+        Lay::Markdown(room) => text::markdown(item.str("text"), item.open(), room, Ink::Label),
+        Lay::Thought(room) => {
+            let mut lines = vec![];
+            let height = text::paragraph(&text::plain(item.str("text")), text::THOUGHT, room, 0., 0., &mut lines);
+            Laid { lines, height, widest: room, ..Laid::default() }
+        }
+        Lay::Note(room) => {
+            let mut lines = vec![];
+            let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Label };
+            let mut height = text::paragraph(&text::plain(item.str("text")), look, room, 0., 0., &mut lines);
+            let more = item.str("more");
+            if !more.is_empty() {
+                height += text::paragraph(&text::plain(more), text::Look { ink: Ink::Secondary, ..look }, room, 0., height, &mut lines);
+            }
+            Laid { lines, height, widest: room, ..Laid::default() }
+        }
+    }
+}
+
 /// What a press on a row does.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Act {
@@ -73,6 +111,8 @@ pub struct Row {
     pub width: f64,
     pub body: Body,
     pub act: Option<Act>,
+    /// How its words are laid out, where it has words.
+    pub lay: Option<Lay>,
 }
 
 /// What the person opened or closed: turns, runs of steps, steps,
@@ -106,22 +146,47 @@ impl Opened {
 /// Items laid out, kept by id until they change or the column does.
 #[derive(Debug, Default)]
 pub struct Cache {
+    /// By item and part: the item's change and the width it was laid out
+    /// for, and what it gave; or only how high it is, far from the view.
     laid: HashMap<(String, u8), (u64, i64, Rc<Laid>)>,
 }
 
 impl Cache {
-    fn get(&mut self, item: &Item, part: u8, width: f64, make: impl FnOnce() -> Laid) -> Rc<Laid> {
+    fn get(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         let key = (item.id.clone(), part);
-        let w = (width * 4.).round() as i64;
+        let w = width_key(how);
         if let Some((rev, at, laid)) = self.laid.get(&key)
             && *rev == item.rev
             && *at == w
         {
             return laid.clone();
         }
-        let laid = Rc::new(make());
+        let laid = Rc::new(lay(item, how));
         self.laid.insert(key, (item.rev, w, laid.clone()));
         laid
+    }
+
+    /// What is laid out for a row near the view: its words again, if they
+    /// were let go.
+    pub fn near(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
+        let key = (item.id.clone(), part);
+        if let Some((rev, at, laid)) = self.laid.get(&key)
+            && (laid.stub || *rev != item.rev || *at != width_key(how))
+        {
+            let _ = (rev, at);
+            self.laid.remove(&key);
+        }
+        self.get(item, part, how)
+    }
+
+    /// Lets go of a row's words, keeping how high and wide they are.
+    pub fn far(&mut self, id: &str, part: u8) -> Option<Rc<Laid>> {
+        let (_, _, laid) = self.laid.get_mut(&(id.to_owned(), part))?;
+        if laid.stub {
+            return None;
+        }
+        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, ..Laid::default() });
+        Some(laid.clone())
     }
 
     /// Forgets what no row uses now.
@@ -129,6 +194,19 @@ impl Cache {
         if self.laid.len() > used.len() * 2 + 64 {
             self.laid.retain(|key, _| used.contains(key));
         }
+    }
+}
+
+fn width_key(how: Lay) -> i64 {
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w)) = how;
+    (w * 4.).round() as i64
+}
+
+/// The words a row holds, laid out, to be put in place of others.
+pub fn laid_slot(body: &mut Body) -> Option<&mut Rc<Laid>> {
+    match body {
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => Some(laid),
+        _ => None,
     }
 }
 
@@ -237,14 +315,21 @@ impl<'a> Builder<'a> {
     #[allow(clippy::too_many_arguments)]
     fn push(&mut self, item: &Item, part: u8, kind: Kind, height: f64, x: f64, width: f64, body: Body, act: Option<Act>) {
         self.y += self.space(kind);
-        self.rows.push(Row { id: item.id.clone(), part, y: self.y, height, x, width, body, act });
+        self.rows.push(Row { id: item.id.clone(), part, y: self.y, height, x, width, body, act, lay: None });
         self.y += height;
         self.last = Some(kind);
     }
 
-    fn laid(&mut self, item: &Item, part: u8, width: f64, make: impl FnOnce() -> Laid) -> Rc<Laid> {
+    fn laid(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         self.used.insert((item.id.clone(), part));
-        self.cache.get(item, part, width, make)
+        self.cache.get(item, part, how)
+    }
+
+    /// Says how the last row's words are laid out.
+    fn laid_by(&mut self, how: Lay) {
+        if let Some(row) = self.rows.last_mut() {
+            row.lay = Some(how);
+        }
     }
 
     fn turn(&mut self, turn: &'a Item, inside: &'a [Item]) {
@@ -366,27 +451,22 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 let most = (width * 0.8 - 28.).max(40.);
-                let text = item.str("text").to_owned();
-                let laid = self.laid(item, 0, most, || {
-                    let mut lines = vec![];
-                    let height = text::paragraph(&text::plain(&text), text::SAID, most, 0., 0., &mut lines);
-                    let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
-                    Laid { lines, decos: vec![], height, widest }
-                });
+                let laid = self.laid(item, 0, Lay::Said(most));
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
                 let extra = if unsure || failed { 24. } else { 0. };
                 self.push(item, 0, Kind::Bubble, laid.height + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.laid_by(Lay::Said(most));
             }
             "text" => {
-                let (body, open) = (item.str("text").to_owned(), item.open());
-                if body.trim().is_empty() {
+                if item.str("text").trim().is_empty() {
                     return;
                 }
                 let room = width - indent;
-                let laid = self.laid(item, 0, room, || text::markdown(&body, open, room, Ink::Label));
+                let laid = self.laid(item, 0, Lay::Markdown(room));
                 self.push(item, 0, Kind::Text, laid.height, indent, room, Body::Text { laid }, None);
+                self.laid_by(Lay::Markdown(room));
             }
             "thought" => {
                 let open = item.open() || self.opened.thoughts.contains(&item.id);
@@ -403,16 +483,12 @@ impl<'a> Builder<'a> {
                     Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, what: String::new(), right, depth, opens: true, open, spins: false },
                     Some(Act::Thought(item.id.clone())),
                 );
-                let words = item.str("text").to_owned();
-                if open && !words.trim().is_empty() {
+                if open && !item.str("text").trim().is_empty() {
                     let room = width - indent - 25.;
-                    let laid = self.laid(item, 1, room, || {
-                        let mut lines = vec![];
-                        let height = text::paragraph(&text::plain(&words), text::THOUGHT, room, 0., 0., &mut lines);
-                        Laid { lines, decos: vec![], height, widest: room }
-                    });
+                    let laid = self.laid(item, 1, Lay::Thought(room));
                     self.y += 2.;
                     self.push(item, 1, Kind::Box, laid.height + 8., indent + 25., room, Body::Thought { laid }, None);
+                    self.laid_by(Lay::Thought(room));
                 }
             }
             "step" => self.step(item, depth, indent),
@@ -447,21 +523,13 @@ impl<'a> Builder<'a> {
                 }
             }
             "note" => {
-                let words = item.str("text").to_owned();
-                let more = item.str("more").to_owned();
                 let room = width - indent - 24.;
-                let laid = self.laid(item, 0, room, || {
-                    let mut lines = vec![];
-                    let mut height = text::paragraph(&text::plain(&words), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, room, 0., 0., &mut lines);
-                    if !more.is_empty() {
-                        height += text::paragraph(&text::plain(&more), text::Look { style: Style::Entry, line: 20., ink: Ink::Secondary }, room, 0., height, &mut lines);
-                    }
-                    Laid { lines, decos: vec![], height, widest: room }
-                });
+                let laid = self.laid(item, 0, Lay::Note(room));
                 let action = item.j.get("action").and_then(|a| Some((a.str("id")?.to_owned(), a.str("name")?.to_owned())));
                 let height = laid.height.max(20.) + 8. + if action.is_some() { 40. } else { 0. };
                 let act = action.as_ref().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), action }, act);
+                self.laid_by(Lay::Note(room));
             }
             "turn" => {}
             _ => {
@@ -502,8 +570,13 @@ impl<'a> Builder<'a> {
         let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
         match state {
             "doing" if verb == "run" || verb == "agent" => {
-                let since = self.c.doing_since.get(&item.id).copied().unwrap_or(self.now);
-                right.push((took((self.now - since).max(0.)), Ink::Tertiary));
+                // Only a start that can be believed is shown: its own, from
+                // within its turn, or when this window saw it start.
+                let turn = item.turn.as_deref().and_then(|t| self.c.get(t)).and_then(|t| t.j.num("began"));
+                let own = item.j.num("began").filter(|b| *b <= self.now && turn.is_none_or(|t| *b >= t - 1000.));
+                if let Some(since) = own.or_else(|| self.c.doing_since.get(&item.id).copied()) {
+                    right.push((took((self.now - since).max(0.)), Ink::Tertiary));
+                }
             }
             "failed" if j.num("exit").is_none() => right.push(("failed".into(), Ink::Red)),
             "stopped" => right.push(("stopped".into(), Ink::Tertiary)),

@@ -34,6 +34,9 @@ const FAR: f64 = 48.;
 #[derive(Debug, Clone, Copy)]
 pub struct Frame {
     pub area: Rect,
+    /// Where the Terminal's cells would be: the chat's ground covers them
+    /// and leaves the card's own corners to it.
+    pub room: Rect,
     pub feed: Rect,
     pub column: Rect,
     pub dock: Rect,
@@ -51,7 +54,7 @@ impl Frame {
         let dock_height = px(DOCK_TOP + COMPOSER + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
         let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
-        Frame { area, feed, column, dock, scale }
+        Frame { area, room: shown.room, feed, column, dock, scale }
     }
 
     pub fn px(&self, v: f64) -> i32 {
@@ -116,6 +119,8 @@ pub struct Talk {
     /// When it was opened, and how long until its first part was read.
     opened_at: Instant,
     ready: Option<std::time::Duration>,
+    /// How far each table that moves sideways was moved, by its row.
+    pans: std::collections::HashMap<(String, u8), Vec<f64>>,
 }
 
 /// What a chat asks the window to do.
@@ -153,6 +158,7 @@ impl Talk {
             keys: 0,
             opened_at: Instant::now(),
             ready: None,
+            pans: Default::default(),
         }
     }
 
@@ -265,7 +271,7 @@ impl Talk {
             // Keep the row at the top of the view where it is.
             if !self.follow
                 && let Some((_, built)) = &self.built
-                && let Some(row) = built.rows.iter().rev().find(|r| r.y <= self.top)
+                && let Some(row) = built.rows.iter().find(|r| r.y >= self.top).or_else(|| built.rows.iter().rev().find(|r| r.y <= self.top))
             {
                 self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
             }
@@ -297,7 +303,43 @@ impl Talk {
             self.top = end;
         }
         self.top = self.top.clamp(0., end);
+        self.near(room);
         (height, end)
+    }
+
+    /// Lays out again the words of rows near the view, two screens either
+    /// way, and lets go of those of the rest, keeping how high they are.
+    fn near(&mut self, room: f64) {
+        let (from, to) = (self.top - 2. * room, self.top + 3. * room);
+        let Some((_, built)) = &mut self.built else { return };
+        for row in &mut built.rows {
+            let close = row.y + row.height >= from && row.y <= to;
+            Self::ready_row(row, close, &self.conv, &mut self.cache);
+        }
+    }
+
+    fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache) {
+        let Some(how) = row.lay else { return };
+        let (id, part) = (row.id.clone(), row.part);
+        let Some(slot) = feed::laid_slot(&mut row.body) else { return };
+        if close && slot.stub {
+            if let Some(item) = conv.get(&id) {
+                *slot = cache.near(item, part, how);
+            }
+        } else if !close && !slot.stub
+            && let Some(stub) = cache.far(&id, part)
+        {
+            *slot = stub;
+        }
+    }
+
+    /// The words of row `k` laid out, wherever it is.
+    fn materialize(&mut self, k: usize) {
+        if let Some((_, built)) = &mut self.built
+            && let Some(row) = built.rows.get_mut(k)
+        {
+            Self::ready_row(row, true, &self.conv, &mut self.cache);
+        }
     }
 
     /// Scrolls by `dy` points; following again at the end.
@@ -357,11 +399,33 @@ impl Talk {
                 continue;
             }
             let (rx, ry) = (px - row.x, py - row.y);
-            if let Some(found) = inside(row, k, rx, ry) {
+            if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
                 return Some(found);
             }
         }
         None
+    }
+
+    fn pans_of(&self, row: &Row) -> &[f64] {
+        self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Moves the table under a point sideways by `dx` points; whether there
+    /// was one that moves.
+    pub fn pan(&mut self, frame: &Frame, x: f64, y: f64, dx: f64) -> bool {
+        let (height, _) = self.settle(frame);
+        let origin = self.origin(frame, height);
+        let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
+        let Some((_, built)) = &self.built else { return false };
+        let k = built.rows.partition_point(|r| r.y + r.height < py);
+        let Some(row) = built.rows.get(k).filter(|r| py >= r.y) else { return false };
+        let Some(laid) = laid_of(row) else { return false };
+        let (tx, ty) = (px - row.x - text_left(row), py - row.y - text_top(row));
+        let Some((n, pan)) = laid.pans.iter().enumerate().find(|(_, p)| tx >= p.x && tx <= p.x + p.room && ty >= p.y && ty <= p.y + p.height) else { return false };
+        let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
+        offsets.resize(laid.pans.len(), 0.);
+        offsets[n] = (offsets[n] - dx).clamp(0., pan.most());
+        true
     }
 
     fn jump_shown(&self, end: f64) -> bool {
@@ -449,14 +513,17 @@ impl Talk {
         let row = &built.rows[k];
         let laid = laid_of(row)?;
         let (rx, ry) = (px - row.x - text_left(row), py - row.y - text_top(row));
-        Some(Hit::Text(place(laid, k, rx, ry)))
+        Some(Hit::Text(place(laid, k, rx, ry, self.pans_of(row))))
     }
 
     /// The selection, copied as it was written: the source of what it
     /// covers in each item, whole items whole.
-    pub fn copied(&self) -> Option<String> {
+    pub fn copied(&mut self) -> Option<String> {
         let (a, b) = self.selection.clone()?;
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        for k in a.row..=b.row {
+            self.materialize(k);
+        }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
         for k in a.row..=b.row.min(built.rows.len().saturating_sub(1)) {
@@ -509,7 +576,7 @@ impl Talk {
     pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
         let (height, end) = self.settle(frame);
         let c = &t.chrome;
-        p.fill(frame.area, 0., tint(t.background, 0xff));
+        p.fill(frame.room, 0., tint(t.background, 0xff));
         let origin = self.origin(frame, height);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
@@ -530,7 +597,7 @@ impl Talk {
                 (Some(Hit::Act(h)), Some(a)) => h == a,
                 _ => false,
             };
-            paint_row(row, k, p, t, x, y, frame, spin, lit, selection.as_ref());
+            paint_row(row, k, p, t, x, y, frame, spin, lit, selection.as_ref(), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice));
         }
         p.marks.push(Mark::Clip(None));
         if self.jump_shown(end) {
@@ -721,14 +788,14 @@ fn text_top(row: &Row) -> f64 {
 }
 
 /// The place in laid out text nearest a point, in points from its top left.
-fn place(laid: &text::Laid, row: usize, x: f64, y: f64) -> Point {
+fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
     if laid.lines.is_empty() {
         return Point { row, line: 0, char: 0 };
     }
     let line = laid.lines.partition_point(|l| l.y + l.height <= y).min(laid.lines.len() - 1);
     let l = &laid.lines[line];
     let mut char = 0;
-    let x = x - l.x;
+    let x = x - l.x + shift(l, pans);
     for run in &l.runs {
         let count = run.text.chars().count();
         if x < run.x {
@@ -760,7 +827,12 @@ fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
 }
 
 /// What a point in a row finds, in points from the row's top left.
-fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
+/// How far a line's table was moved sideways.
+fn shift(line: &text::Line, pans: &[f64]) -> f64 {
+    if line.pan == 0 { 0. } else { pans.get(usize::from(line.pan) - 1).copied().unwrap_or(0.) }
+}
+
+fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
         for deco in &laid.decos {
@@ -774,7 +846,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
             }
         }
         if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
-            && let Some(run) = line.runs.iter().find(|r| tx >= line.x + r.x && tx <= line.x + r.x + r.width)
+            && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)
         {
             if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
                 return Some(match file_of(link) {
@@ -798,7 +870,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
         {
             return row.act.clone().map(Hit::Act);
         }
-        return Some(Hit::Text(place(laid, k, tx, ty)));
+        return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
     if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
         return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
@@ -810,7 +882,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64) -> Option<Hit> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, selection: Option<&(Point, Point)>) {
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, selection: Option<&(Point, Point)>, pans: &[f64]) {
     let c = &t.chrome;
     let scale = frame.scale;
     let px = |v: f64| (v * scale).round() as i32;
@@ -823,7 +895,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
             p.fill(bubble, 16., tint(c.label, 0x14));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
-            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover);
+            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover, pans);
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "It was not sent." };
                 let again = "Send Again";
@@ -836,7 +908,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
-            text::paint(laid, p, t, x, y, clip, hover);
+            text::paint(laid, p, t, x, y, clip, hover, pans);
         }
         Body::Fold { label, open } => {
             let r = Rect { x, y, width: w, height: h };
@@ -937,7 +1009,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 }).collect(),
                 ..(**laid).clone()
             };
-            text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover);
+            text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover, pans);
             if let Some((_, name)) = action {
                 let bw = text::wide(Style::Heading, name) + 26.;
                 let b = Rect { x, y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };

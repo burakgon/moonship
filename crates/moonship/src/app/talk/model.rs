@@ -96,8 +96,12 @@ impl Conversation {
     fn put(&mut self, j: J) -> bool {
         self.rev += 1;
         let Some(item) = Item::of(j, self.rev) else { return false };
+        // A step seen starting is timed from then; one already running
+        // when the window came is not, unless it says when it began.
         if item.str("state") == "doing" {
-            self.doing_since.entry(item.id.clone()).or_insert_with(js::now_ms);
+            if self.ready {
+                self.doing_since.entry(item.id.clone()).or_insert_with(js::now_ms);
+            }
         } else {
             self.doing_since.remove(&item.id);
         }
