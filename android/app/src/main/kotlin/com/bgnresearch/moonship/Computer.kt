@@ -162,29 +162,6 @@ internal class Computer(
         return ChatRoom(this, id, chat).also { rooms[id] = it }
     }
 
-    /** Whether this computer holds chats (0.18 on): known once one is listed, or asked once a Bridge.
-     * Of its agents, [CHAT_AGENTS] have a chat: Codex's waits behind `--unproven` until a real turn. */
-    var chatsOffered by mutableStateOf<Boolean?>(null)
-        private set
-    private var chatsAsked: Bridge? = null
-
-    /** Asks the Bridge for the chat of [terminal], one that holds none: 0.18 says so in a line,
-     * an earlier host ends the stream with nothing. */
-    fun askChats(terminal: Int) {
-        if (sidebar.chats.isNotEmpty()) { chatsOffered = true; return }
-        val current = bridge?.takeIf { it.active } ?: return
-        if (chatsAsked === current) return
-        chatsAsked = current
-        var said = false
-        try {
-            current.chat(terminal, ByteArray(0), { if (it.isNotEmpty()) said = true }) {
-                scope.launch { if (chatsAsked === current) chatsOffered = said }
-            }
-        } catch (_: Exception) {
-            chatsAsked = null
-        }
-    }
-
     val online get() = phase == Phase.Online
     val interactive get() = online && !background && !retired
     val connecting get() = phase in listOf(Phase.Connecting, Phase.Verifying, Phase.Recovering, Phase.Waiting)

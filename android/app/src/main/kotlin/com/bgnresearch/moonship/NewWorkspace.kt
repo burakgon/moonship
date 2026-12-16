@@ -116,10 +116,9 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     val agents get() = (if (tasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
     /** Chat or Terminal, for an agent this computer holds chats of. */
     var chat by mutableStateOf(fleet.settings.file.getBoolean("chat." + host.id, false))
-    val chats get() = agent.isNotEmpty() && (host.sidebar.chats.isNotEmpty() || host.chatsOffered == true) &&
-        agent in CHAT_AGENTS
+    val chats get() = AgentProgram.named(agent)?.chatName?.let { it in listing.chatAgents } == true
     val asChat get() = chat && chats
-    val takesTask get() = (tasks || asChat) && agent.isNotEmpty()
+    val takesTask get() = tasks && agent.isNotEmpty()
     val branching get() = source.git && bases?.bases?.isEmpty() != true
     val folderAllowed get() = listing.sharedWorkspaces || !source.git
 
@@ -242,8 +241,7 @@ internal fun Fleet.start(form: StartForm) {
                 order.place.find(list) ?: throw StartProblem(host.app.getString(R.string.start_branch_gone))
             }
             val used = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.name.lowercase() }.toSet()
-            // A chat's workspace is named from its first words here; the engine names only its own tasks.
-            val names = if (order.task && !order.chat) listOf("") else {
+            val names = if (order.task) listOf("") else {
                 val first = if (order.words.isBlank()) host.app.getString(R.string.start_default_name) else firstLine(order.words)
                 (0 until 60).map { if (it == 0) first else "$first ${it + 1}" }.filter { it.lowercase() !in used }.take(20)
             }
@@ -255,7 +253,9 @@ internal fun Fleet.start(form: StartForm) {
                     made = if (!order.source.git && !host.projects.listing.sharedWorkspaces) {
                         Started(api.open(order.source.id), "", "")
                     } else api.start(order.source.id, name, base?.key, tasks,
-                        order.agent.takeIf { it.isNotEmpty() && !order.chat }, order.words.takeIf { order.task && !order.chat })
+                        // As a chat: `chat:claude`, its first words the chat's first message.
+                        order.agent.ifEmpty { null }?.let { if (order.chat) AgentProgram.named(it)?.chat ?: it else it },
+                        order.words.takeIf { order.task })
                     break
                 } catch (error: LinkException) {
                     val detail = error.detail
@@ -263,7 +263,7 @@ internal fun Fleet.start(form: StartForm) {
                     else throw error
                 }
             }
-            val result = (made ?: throw StartProblem(reason)).let { if (order.chat) chatIn(host, it, order) else it }
+            val result = made ?: throw StartProblem(reason)
             item.state = Starting.State.Made(result.terminal)
             if (result.warning.isNotBlank()) host.notice = R.string.start_warning
             host.projects.refresh()
@@ -286,21 +286,6 @@ internal fun Fleet.start(form: StartForm) {
 }
 
 private class StartProblem(message: String) : Exception(message)
-
-/** The new workspace's Terminal gives its place to the agent's chat, and the words go as its first message. */
-private suspend fun chatIn(host: Computer, made: Started, order: Order): Started {
-    val workspace = withTimeoutOrNull(15_000) {
-        snapshotFlow { host.projects.listing.workspace(made.terminal) }.first { it != null && it.id.isNotEmpty() }
-    } ?: run { host.projects.refresh(); host.projects.listing.workspace(made.terminal) } ?: throw StartProblem(host.app.getString(R.string.start_branch_gone))
-    val reply = host.request(Request.workspaceProgram(workspace.id, listOf("moonship", "chat", "--agent", order.agent), workspace.folder))
-    val chat = (reply as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
-    runCatching { host.request(Request.close(made.terminal, emptyList())) }
-    if (order.words.isNotBlank()) {
-        val room = withTimeoutOrNull(15_000) { snapshotFlow { host.chat(chat) }.first { it != null } }
-        room?.let { it.write(order.words); it.send(true) }
-    }
-    return Started(chat, made.name, made.warning)
-}
 
 /** A failed start opened again, with everything as it was and the reason. */
 internal fun Fleet.again(item: Starting) {
@@ -411,7 +396,6 @@ private fun ProjectChip(fleet: Fleet, form: StartForm) {
 @Composable
 private fun AgentChip(form: StartForm) {
     @Composable fun name(program: String) = if (program.isEmpty()) t(R.string.terminal) else AgentProgram.named(program)?.label ?: program
-    LaunchedEffect(form.host) { form.source.terminals.firstOrNull()?.let(form.host::askChats) }
     Chip(if (form.asChat) t(R.string.chat_as, name(form.agent)) else name(form.agent), "new-agent", true, {
         if (form.agent.isEmpty()) Sign(S.Prompt, tint = ink.muted, size = 15.dp) else Sign(S.Star, tint = ink.muted, size = 15.dp)
     }) { close ->

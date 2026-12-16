@@ -108,4 +108,5 @@
     <string name="chat_continue_chat">Continue as Chat</string>
     <string name="chat_form_chat">As a Chat</string>
     <string name="chat_form_terminal">In a Terminal</string>
+    <string name="chat_hint_next">Ask for the next step</string>
 </resources>

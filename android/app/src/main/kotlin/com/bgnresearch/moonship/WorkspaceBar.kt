@@ -274,15 +274,15 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
         val session = host.selectedSession
         if (host.profile.isBridge && session != null) {
             val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
-            LaunchedEffect(open) { if (open) host.askChats(session.id) }
-            val chats = if (host.sidebar.chats.isNotEmpty() || host.chatsOffered == true) CHAT_AGENTS else emptySet()
+            val chats = host.projects.listing.chatAgents
             for (command in names) {
                 val program = AgentProgram.named(command)?.takeIf { it.tab } ?: continue
                 // Chat or Terminal, where this computer offers the agent as a chat.
-                if (command in chats) DropdownMenuItem(text = { Text(t(R.string.chat_as, program.label)) },
+                val chat = program.chatName in chats
+                if (chat) DropdownMenuItem(text = { Text(t(R.string.chat_as, program.label)) },
                     leadingIcon = { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) },
-                    modifier = Modifier.testTag("launch-chat-$command"), onClick = { dismiss(); state.launchChat(command) })
-                DropdownMenuItem(text = { Text(if (command in chats) t(R.string.terminal_as, program.label) else program.label) },
+                    modifier = Modifier.testTag("launch-chat-$command"), onClick = { dismiss(); state.launchChat(program) })
+                DropdownMenuItem(text = { Text(if (chat) t(R.string.terminal_as, program.label) else program.label) },
                     leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
                     modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
             }
@@ -308,9 +308,8 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
         // A Claude Code Terminal not started as a chat goes on as one, in its place.
-        val claude = target.session.facts.let { AgentProgram.named(it.app) ?: AgentProgram.named(it.program.substringAfterLast('/')) }?.command == "claude"
-        if (claude && host.profile.isBridge) LaunchedEffect(open) { if (open) host.askChats(target.id) }
-        if (claude && host.chat(target.id) == null && (host.sidebar.chats.isNotEmpty() || host.chatsOffered == true))
+        val claude = target.session.facts.let { AgentProgram.named(it.app) ?: AgentProgram.named(it.program.substringAfterLast('/')) } == AgentProgram.Claude
+        if (claude && host.chat(target.id) == null && AgentProgram.Claude.chatName in host.projects.listing.chatAgents)
             Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target.id) }
         // A chat goes on as the agent's own program in the Terminal, and back.
         host.chat(target.id)?.let { room ->
@@ -340,14 +339,14 @@ internal fun WorkspaceState.launch(program: AgentProgram) {
     }
 }
 
-/** A new tab whose program is the agent's chat, in the workspace's folder. */
-internal fun WorkspaceState.launchChat(agent: String) {
+/** A new tab of the workspace whose program is the agent as a chat: an argv of one word, `chat:claude`. */
+internal fun WorkspaceState.launchChat(program: AgentProgram) {
     val session = host.selectedSession ?: return
     val opening = host.beginOpening() ?: return
     host.scope.launch {
         try {
             val workspace = host.projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
-            val argv = listOf("moonship", "chat", "--agent", agent)
+            val argv = listOf(program.chat)
             val reply = host.request(workspace?.let { Request.workspaceProgram(it.id, argv, it.folder) }
                 ?: Request.open(argv, session.workspaceFolder))
             host.selectOpened((reply as Reply.Opened).id, opening)

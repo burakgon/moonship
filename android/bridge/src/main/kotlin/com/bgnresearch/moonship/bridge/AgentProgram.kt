@@ -5,6 +5,9 @@ enum class AgentProgram(val command: String, val label: String) {
     Antigravity("agy", "Antigravity");
 
     val hook get() = this == Claude || this == Codex
+    /** Its name in a computer's `chatAgents`, and as a chat to start: `chat:claude`. */
+    val chatName get() = if (this == Antigravity) "antigravity" else command
+    val chat get() = "chat:$chatName"
     /** Opens as an agent tab of its own: Antigravity only starts a workspace with a task. */
     val tab get() = this != Antigravity
     internal fun accepts(id: String) = when (this) {

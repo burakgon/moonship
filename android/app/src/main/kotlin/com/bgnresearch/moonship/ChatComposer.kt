@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
@@ -70,6 +71,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         room.editing != null -> t(R.string.chat_editing)
         asking -> t(R.string.chat_hint_instead)
         working -> t(R.string.chat_hint_add)
+        // Only an empty conversation asks what to do; after a turn, the next step.
+        room.items.any { it.kind == "turn" } -> t(R.string.chat_hint_next)
         else -> t(R.string.start_hint, name)
     }
 
@@ -134,7 +137,10 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     Column(Modifier.fillMaxWidth()) {
         Queue(room)
         Suggestions(room, session, field) { value -> field = value; room.write(value.text) }
-        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
+            // In light, white with its edge and a soft shadow, as on the desktop.
+            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
+            .clip(RoundedCornerShape(26.dp))
             .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
             .padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp).testTag("chat-composer")) {
             if (room.files.isNotEmpty()) Files(room)

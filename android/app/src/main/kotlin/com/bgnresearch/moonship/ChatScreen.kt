@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -73,7 +74,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         else state.fleet.open(ReviewPage(session, focus = target.removePrefix("./")))
     }
     val copy = { text: String -> context.copy(text); host.notice = R.string.copied }
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(ink.base).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
         val tall = maxHeight
         Column(Modifier.widthIn(max = CHAT_COLUMN).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -110,6 +111,10 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     invitation?.let { WebReview(it) { invitation = null } }
 }
+
+/** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */
+@Composable
+internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.toInt())
 
 /** What stands under the conversation: the plan of the running turn and the composer. */
 @Composable
@@ -186,7 +191,7 @@ private fun Said(room: ChatRoom, item: ChatItem) {
             val sending = item.state == "sending"
             SelectionContainer {
                 Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp))
-                    .background(ink.text.copy(alpha = .09f)).padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
+                    .background(if (ink.dark) ink.text.copy(alpha = .09f) else Color(0xFFEBEBEC)).padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
                     color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp)
             }
         }
@@ -370,6 +375,26 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
     }
 }
 
+/** The desktop's brain (app/icons.rs, `Icon::Thought`): two lobes and the line between, on a 16 grid. */
+private val brain: List<androidx.compose.ui.graphics.Path> by lazy {
+    val lobe = "M7.8 3.9C7.2 3.3 6.6 3.2 6.2 3.2C4.5 3.2 3.4 4.4 3.4 5.8C2.5 6.3 2 7.1 2 8.1C2 9.3 2.8 10.3 4 10.6" +
+        "C4.2 11.9 5.2 12.8 6.5 12.8C7.1 12.8 7.6 12.6 8 12.3"
+    val other = "M8.2 3.9C8.8 3.3 9.4 3.2 9.8 3.2C11.5 3.2 12.6 4.4 12.6 5.8C13.5 6.3 14 7.1 14 8.1C14 9.3 13.2 10.3 12 10.6" +
+        "C11.8 11.9 10.8 12.8 9.5 12.8C8.9 12.8 8.4 12.6 8 12.3"
+    listOf(lobe, other, "M8 3.9L8 12.3").map { androidx.compose.ui.graphics.vector.PathParser().parsePathString(it).toPath() }
+}
+
+@Composable
+private fun ThoughtSign(tint: Color, size: androidx.compose.ui.unit.Dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val scale = this.size.minDimension / 16f
+        scale(scale, androidx.compose.ui.geometry.Offset.Zero) {
+            for (path in brain) drawPath(path, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.25f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+    }
+}
+
 @Composable
 private fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
     val open = room.opened[item.id] == true
@@ -379,7 +404,7 @@ private fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
             .clickable(role = Role.Button) { room.opened[item.id] = !open }.testTag("thought-${item.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                if (item.open) WorkSign(size = 16.dp) else Glyph(G.Circle, tint = ink.quiet, size = 15.dp)
+                if (item.open) WorkSign(size = 16.dp) else ThoughtSign(ink.quiet, 16.dp)
             }
             Text(t(R.string.chat_thought), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
             if (ms >= 0) Text(t(R.string.chat_for, duration(ms)), color = ink.quiet, fontSize = 14.sp)
@@ -404,7 +429,8 @@ private fun RunRow(room: ChatRoom, row: ChatRow.Run) {
         }
         pluralStringResource(id, count, count)
     }
-    val text = parts.joinToString(", ").replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val text = parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }
     Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
         .clickable(role = Role.Button) { room.opened["run" + row.id] = true }.testTag("run-${row.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -484,7 +510,7 @@ private fun answers(item: ChatItem): String {
 
 @Composable
 private fun deviceKind(): String =
-    t(if (LocalContext.current.resources.configuration.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)
+    t(if (androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)
 
 @Composable
 private fun NoteRow(room: ChatRoom, item: ChatItem) {

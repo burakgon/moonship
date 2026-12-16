@@ -392,7 +392,7 @@ internal class ShotsTest : ProjectClient() {
         val host = ui.runOnUiThread { fleet.saved.first() }
         press("new-workspace")
         waitFor("sheet") { fleet.panel is StartForm }
-        waitFor("the computer holds chats", 20_000) { host.chatsOffered == true || host.sidebar.chats.isNotEmpty() }
+        waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
         ui.onNodeWithTag("new-words").performTextInput("Tell me where the frames go")
         waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
         press("new-agent")

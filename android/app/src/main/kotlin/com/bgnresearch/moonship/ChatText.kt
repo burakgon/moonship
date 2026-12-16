@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -44,7 +45,7 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit): AnnotatedString
     val palette = ink
     val open by rememberUpdatedState(link)
     return remember(spans, palette) {
-        buildAnnotatedString {
+        val built = buildAnnotatedString {
             for (span in spans) {
                 val style = SpanStyle(
                     fontWeight = if (span.bold) FontWeight.SemiBold else null,
@@ -52,8 +53,8 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit): AnnotatedString
                     textDecoration = if (span.strike) TextDecoration.LineThrough else null,
                     fontFamily = if (span.code) FontFamily.Monospace else null,
                     fontSize = if (span.code) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
-                    background = if (span.code) palette.text.copy(alpha = .10f) else Color.Unspecified,
                 )
+                val start = length
                 val target = span.link
                 if (!target.isNullOrEmpty()) {
                     val linked = TextLinkStyles(style = style.merge(SpanStyle(color = palette.tint)))
@@ -62,9 +63,73 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit): AnnotatedString
                     // A link still being written: drawn as a link, nothing to press yet.
                     withStyle(style.merge(SpanStyle(color = palette.tint))) { append(span.text) }
                 } else withStyle(style) { append(span.text) }
+                if (span.code) addStringAnnotation(CODE, "", start, length)
             }
         }
+        // Room beside code: the spaces next to it grow a little, so its tile does not touch the words (copied text stays).
+        AnnotatedString.Builder(built).apply {
+            for (code in built.getStringAnnotations(CODE, 0, built.length)) {
+                if (code.start > 0 && built[code.start - 1] == ' ') addStyle(CODE_ROOM, code.start - 1, code.start)
+                if (code.end < built.length && built[code.end] == ' ') addStyle(CODE_ROOM, code.end, code.end + 1)
+            }
+        }.toAnnotatedString()
     }
+}
+
+private const val CODE = "code"
+private val CODE_ROOM = SpanStyle(letterSpacing = androidx.compose.ui.unit.TextUnit(0.35f, androidx.compose.ui.unit.TextUnitType.Em))
+
+/** Text whose code lies on rounded tiles with room beside it, as on the desktop, in a sentence and in a table. */
+@Composable
+internal fun MdText(
+    text: AnnotatedString, modifier: Modifier = Modifier, style: TextStyle, color: Color = ink.text, textAlign: TextAlign? = null,
+) {
+    val codes = remember(text) { text.getStringAnnotations(CODE, 0, text.length) }
+    if (codes.isEmpty()) return Text(text, modifier, color = color, style = style, textAlign = textAlign)
+    var laid by remember { androidx.compose.runtime.mutableStateOf<TextLayoutResult?>(null) }
+    val tile = ink.text.copy(alpha = if (ink.dark) .12f else .07f)
+    Text(text, modifier.drawBehind {
+        val layout = laid ?: return@drawBehind
+        val pad = 3.dp.toPx()
+        for (code in codes) {
+            if (code.end <= code.start || code.end > layout.layoutInput.text.length) continue
+            for (line in layout.getLineForOffset(code.start)..layout.getLineForOffset(code.end - 1)) {
+                val from = maxOf(code.start, layout.getLineStart(line))
+                val to = minOf(code.end, layout.getLineEnd(line, visibleEnd = true))
+                if (to <= from) continue
+                val a = layout.getHorizontalPosition(from, true)
+                val b = layout.getHorizontalPosition(to, true)
+                val top = layout.getLineTop(line)
+                val inset = (layout.getLineBottom(line) - top) * .13f
+                drawRoundRect(tile, androidx.compose.ui.geometry.Offset(minOf(a, b) - pad, top + inset),
+                    androidx.compose.ui.geometry.Size(kotlin.math.abs(b - a) + pad * 2, layout.getLineBottom(line) - top - inset * 2),
+                    androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+            }
+        }
+    }, color = color, style = style, textAlign = textAlign, onTextLayout = { laid = it })
+}
+
+/** A fence's language as the desktop names it; one it does not know stays as written. */
+internal fun languageName(lang: String): String = when (lang.lowercase()) {
+    "" -> ""
+    "rs", "rust" -> "Rust"
+    "sh", "bash", "shell", "zsh", "console" -> "Shell"
+    "py", "python" -> "Python"
+    "js", "javascript" -> "JavaScript"
+    "ts", "typescript" -> "TypeScript"
+    "tsx" -> "TSX"
+    "swift" -> "Swift"
+    "kt", "kotlin" -> "Kotlin"
+    "go" -> "Go"
+    "json" -> "JSON"
+    "yaml", "yml" -> "YAML"
+    "toml" -> "TOML"
+    "md", "markdown" -> "Markdown"
+    "diff", "patch" -> "Diff"
+    "html" -> "HTML"
+    "css" -> "CSS"
+    "sql" -> "SQL"
+    else -> lang
 }
 
 /** A chat's Markdown, block by block (the shared rules in [ChatMarkdown]). */
@@ -84,10 +149,10 @@ internal fun ChatMarkdownView(
 @Composable
 private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit, color: Color) {
     when (block) {
-        is MdBlock.Paragraph -> Text(spans(block.spans, link), color = color, fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
-        is MdBlock.Heading -> Text(
+        is MdBlock.Paragraph -> MdText(spans(block.spans, link), style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color = color)
+        is MdBlock.Heading -> MdText(
             spans(block.spans, link), Modifier.padding(top = 4.dp).semantics { heading() }, color = color,
-            fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp }, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp }, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
         )
         is MdBlock.Code -> CodeBlock(block, copy)
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
@@ -119,7 +184,7 @@ private fun CodeBlock(block: MdBlock.Code, copy: (String) -> Unit) {
     val codeScroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = .06f))) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(block.lang.ifEmpty { " " }, Modifier.weight(1f), color = ink.muted, fontSize = 12.5.sp)
+            Text(languageName(block.lang).ifEmpty { " " }, Modifier.weight(1f), color = ink.muted, fontSize = 12.5.sp)
             Tool(G.Copy, t(R.string.agent_copy_code), color = ink.muted) { copy(block.text) }
         }
         Text(
@@ -160,7 +225,7 @@ private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit) {
             Column(Modifier.width(total)) {
                 texts.forEachIndexed { index, cells ->
                     Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
-                        for (c in 0 until columns) Text(
+                        for (c in 0 until columns) MdText(
                             cells[c], Modifier.width(widths[c]).padding(vertical = 8.dp),
                             style = if (index == 0) bold else plain, color = ink.text,
                             textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },

@@ -31,9 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
  * next one it says hello with what it holds and hears only what changed. */
-/** Agents a computer can hold a chat with, as 0.18 has them. */
-internal val CHAT_AGENTS = setOf("claude")
-
 internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String) {
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
