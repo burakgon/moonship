@@ -105,7 +105,7 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
     assert!(app.scene().contains("What should Claude Code do?"), "{}", app.scene());
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| chip(&mut app, "place") == "From main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
     app.ask(RETURN);
@@ -213,12 +213,12 @@ fn what_was_written_stays_until_it_is_started() {
     new_card(&mut app);
     assert_eq!(words(&mut app), "Write it down⏎and again");
     // Another project takes it along. A folder without Git has no branches.
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| chip(&mut app, "place") == "From main");
     app.click("chip project");
     assert!(app.scene().lines().any(|line| line.starts_with("context-holds ") && line.ends_with(" Orbit")), "{}", app.scene());
     app.choose("Notes");
     assert_eq!(chip(&mut app, "project"), "Notes");
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
+    assert_eq!(chip(&mut app, "place"), "Project folder");
     app.click("chip place");
     assert!(app.menu().is_empty());
     assert_eq!(words(&mut app), "Write it down⏎and again");
@@ -277,7 +277,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     git(&host, &["checkout", "-q", "main"]);
     new_card(&mut app);
     app.ask("commit Finish scrolling");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| chip(&mut app, "place") == "From main");
     pick(&mut app, "place", "Other Branch…");
     see(&mut app, "picker card ");
     app.ask("commit scr");
@@ -291,7 +291,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     pick(&mut app, "place", "Other Branch…");
     app.ask("commit scr");
     app.ask(RETURN);
-    assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
+    assert_eq!(chip(&mut app, "place"), "From fix/scroll");
     app.ask(RETURN);
     until(|| app.row("local.Finish_scrolling").is_some_and(|row| row.front));
     assert_eq!(git(&host, &["rev-parse", "ms/finish-scrolling"]), tip);
@@ -303,7 +303,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     assert_eq!(chip(&mut app, "place"), "New branch from ms/finish-scrolling");
     until(|| !app.scene().contains(" reading\n"));
     pick(&mut app, "place", "Work in the Project Folder");
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
+    assert_eq!(chip(&mut app, "place"), "Project folder");
 }
 
 #[test]

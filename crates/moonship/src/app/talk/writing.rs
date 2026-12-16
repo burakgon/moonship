@@ -34,7 +34,9 @@ impl Talk {
     /// 60, the plan away, and only then does the command scroll in its box.
     /// A question is cut instead, its inside scrolling.
     pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
-        let held = if self.conv.state.get("held").is_some() { 28. } else { 0. };
+        // The queue held after a turn that failed: said only while
+        // something waits in it.
+        let held = if self.conv.state.get("held").is_some() && !self.queued().is_empty() { 28. } else { 0. };
         self.card_width.set(width);
         self.code_room.set(None);
         self.plan_hidden.set(false);
@@ -113,7 +115,7 @@ impl Talk {
         let empty = self.composer.empty();
         let files_ready = self.composer.files.iter().all(File::ready);
         let queued = self.queued();
-        let held = self.conv.state.str("held").map(str::to_owned);
+        let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !self.queued().is_empty());
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow");
         let placeholder = if fresh {
             "What should it do?"

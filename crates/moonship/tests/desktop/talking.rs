@@ -492,6 +492,9 @@ fn the_new_workspace_card_shows_the_form_as_a_chip_that_switches() {
     // starts; a press makes it Chat, no menu, and the settings follow.
     let shown = app.scene();
     assert!(shown.lines().any(|l| l.starts_with("chip agent ") && l.ends_with(" Claude Code")), "{shown}");
+    // One calm row beside Start at 1280.
+    let tops: Vec<i32> = shown.lines().filter(|l| l.starts_with("chip ") || l.starts_with("button start ")).map(|l| l.split(' ').nth(3).unwrap().parse::<i32>().unwrap()).collect();
+    assert!(tops.len() == 5 && tops.iter().max().unwrap() - tops.iter().min().unwrap() <= 4, "{shown}");
     assert!(shown.lines().any(|l| l.starts_with("chip form ") && l.ends_with(" Terminal")), "{shown}");
     app.click("chip form");
     see(&mut app, " Chat\n");
@@ -875,4 +878,32 @@ fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
     let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
     see(&mut app, " asked 2 made 2 failed 0");
+}
+
+#[test]
+fn a_held_queue_is_said_only_while_something_waits_in_it() {
+    let host = Client::new();
+    let script = format!(
+        "{}\n{}\n{}\n{}\n",
+        r#"{"agent":"claude","name":"Claude Code"}"#,
+        r#"{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}"#,
+        r#"{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}"#,
+        r#"{"after":2500,"set":[{"id":"i2","kind":"turn","began":0,"ms":3000,"end":"failed"}]}"#
+    );
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    // Queued while it works, then the turn fails: the queue is held, and
+    // said so, with Send Now.
+    app.ask("commit Then the docs");
+    press(&mut app, 0x24, COMMAND, ["\r", "\r", "\r"]);
+    see(&mut app, "\ntalk-dock queued-");
+    see(&mut app, "\ntalk-dock go ");
+    // Taken out of the queue, nothing waits: nothing is said.
+    let unqueue = app.scene().lines().find(|l| l.starts_with("talk-dock unqueue-")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("talk-dock {unqueue}"));
+    until(|| !app.scene().contains("talk-dock queued-"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!app.scene().contains("\ntalk-dock go "), "{}", app.scene());
 }

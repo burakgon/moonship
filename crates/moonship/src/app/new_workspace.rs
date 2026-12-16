@@ -186,6 +186,8 @@ struct Form {
     chips: Vec<(Part, Rect)>,
     start: Rect,
     note: Option<Rect>,
+    /// Whether the branch's chip says less, to keep one row.
+    short: bool,
 }
 
 const PAD: f64 = 18.;
@@ -452,17 +454,36 @@ impl NewWorkspace {
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
         let width = px(86.);
         let parts = self.parts();
-        let mut widths: Vec<i32> = parts
-            .iter()
-            .map(|&part| {
-                let caret = if self.opens(part) { 18. } else { 0. };
-                px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label(part)) + caret + 11.)
-            })
-            .collect();
-        // Where the card is too narrow for one row, where it starts and the
-        // button have the second one to themselves.
+        let widths_of = |short: bool| -> Vec<i32> {
+            parts
+                .iter()
+                .map(|&part| {
+                    let caret = if self.opens(part) { 18. } else { 0. };
+                    px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label_as(part, short)) + caret + 11.)
+                })
+                .collect()
+        };
         let gap = px(GAP);
-        let two = widths.iter().sum::<i32>() + 3 * gap + width > wide;
+        let over = |widths: &[i32]| widths.iter().sum::<i32>() + gap * widths.len() as i32 + width > wide;
+        // One row beside Start, as long as it can be: the branch says less
+        // first, then the project's and the agent's names end short; only
+        // a narrow card takes a second row.
+        let mut short = false;
+        let mut widths = widths_of(false);
+        if over(&widths) {
+            short = true;
+            widths = widths_of(true);
+        }
+        let named: Vec<usize> = parts.iter().enumerate().filter(|(_, p)| matches!(p, Part::Project | Part::Agent)).map(|(i, _)| i).collect();
+        while over(&widths) {
+            let Some(&longest) = named.iter().filter(|&&i| widths[i] > px(90.)).max_by_key(|&&i| widths[i]) else { break };
+            widths[longest] -= 1;
+        }
+        let two = over(&widths);
+        if two {
+            short = false;
+            widths = widths_of(false);
+        }
         let fit = |widths: &mut [i32], room: i32| {
             // The longest gives way first.
             while widths.iter().sum::<i32>() + gap * widths.len() as i32 > room + gap {
@@ -501,13 +522,28 @@ impl NewWorkspace {
             })
             .collect();
         let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: start.y + start.height + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, words, chips, start, note }
+        Form { card, words, chips, start, note, short }
     }
 
     /// Whether a chip opens a menu. The form's switches, with two to
     /// choose from.
     fn opens(&self, part: Part) -> bool {
         part != Part::Form && (part != Part::Place || self.branching())
+    }
+
+    /// What a chip says; the branch's in fewer words where `short`.
+    fn label_as(&self, part: Part, short: bool) -> String {
+        match part {
+            Part::Place if short => {
+                let whole = self.where_to();
+                match whole.strip_prefix("New branch from ") {
+                    Some(base) => visible(&format!("From {base}")),
+                    None if whole == "In the project folder" => "Project folder".into(),
+                    None => visible(&whole),
+                }
+            }
+            part => self.label(part),
+        }
     }
 
     fn label(&self, part: Part) -> String {
@@ -734,7 +770,7 @@ impl NewWorkspace {
                 p.sized(Rect { x: end - p.px(10.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
                 end -= p.px(14.);
             }
-            p.text(Rect { x, width: end - x + 1, ..r }, &self.label(part), Style::Tab, Align::Start, c.label);
+            p.text(Rect { x, width: end - x + 1, ..r }, &self.label_as(part, form.short), Style::Tab, Align::Start, c.label);
         }
         let ready = self.ready();
         let faint = if !ready { 0x50 } else if self.hover == Some(Part::Start) { 0xdd } else { 0xff };
@@ -767,7 +803,9 @@ impl NewWorkspace {
             Part::Form => format!("{} opens in a Terminal. Press to open it as a chat", title(&self.agent)),
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
-            _ if self.place == Place::Folder => "It works on the same files as the project".into(),
+            _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
+            // Its whole words, where the chip says less.
+            _ if form.short => format!("{}. A folder and a branch of its own. What is not committed stays where it is", visible(&self.where_to())),
             _ => "A folder and a branch of its own. What is not committed stays where it is".into(),
         })
     }
@@ -792,7 +830,7 @@ impl NewWorkspace {
                 _ => "place",
             };
             let focus = if self.focus == part { " focus" } else { "" };
-            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label(part));
+            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label_as(part, form.short));
         }
         let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
         if let (Some(rect), Some((says, wrong))) = (form.note, self.note()) {
