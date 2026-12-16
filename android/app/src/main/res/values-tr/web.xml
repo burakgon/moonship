@@ -37,4 +37,5 @@
     <string name="web_drag">Tarayıcı denetimlerini taşı</string>
     <string name="web_share">Paylaş</string>
     <string name="web_markup">İşaretle ve gönder…</string>
+    <string name="web_address_or_port">Adres veya port</string>
 </resources>

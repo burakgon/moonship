@@ -203,6 +203,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is FileBrowser -> FilesScreen(fleet, below)
                             is ProjectFilesPage -> ProjectFilesScreen(fleet, below)
                             is ReviewPage -> ReviewScreen(fleet, below)
+                            is CommitPage -> CommitScreen(fleet, below)
                             is BrowserPage -> BrowserScreen(fleet, below)
                             is LivePage -> LiveScreens(fleet, below)
                             is MarkupPage -> MarkupScreen(fleet, below)

@@ -126,7 +126,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("diff-list"), state = list) {
             items(patch.lines.size, key = { it }) { index ->
-                if (index >= patch.header && patch.lines[index].kind != PatchKind.Header) {
+                if (index >= patch.header) {
                     val line = patch.lines[index]
                     val note = selectedNotes.any { index in it.range }
                     val picked = range?.contains(index) == true || extending == index || matches.getOrNull(match) == index
@@ -150,10 +150,21 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (allowNotes && extending == null && !searching) t(R.string.review_tip) else "", Modifier.weight(1f),
                 color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2)
+            if (page.older && !view.repo.readOnly) TextButton({ page.confirming = true }, Modifier.testTag("review-apply"),
+                enabled = page.ready && !page.uncertain && view.reviewed.editable && extending == null) {
+                Text(t(if (file.staged) R.string.review_unstage else R.string.review_stage))
+            }
             Tool(G.ChevronUp, t(R.string.review_previous), color = ink.text, enabled = patch.hunks.isNotEmpty()) { move(false) }
             Tool(G.ChevronDown, t(R.string.review_next), color = ink.text, enabled = patch.hunks.isNotEmpty()) { move(true) }
         }
     }
+
+    if (page.confirming && view.reviewed.editable) Confirm(
+        t(if (file.staged) R.string.review_unstage_title else R.string.review_stage_title),
+        t(if (file.staged) R.string.review_unstage_body else R.string.review_stage_body,
+            visibleText(file.path), page.host.profile.name),
+        t(if (file.staged) R.string.review_unstage else R.string.review_stage), { page.confirming = false },
+    ) { page.apply(view) }
 
     range?.let { span ->
         val start = patch.lines[span.first]

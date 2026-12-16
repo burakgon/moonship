@@ -81,4 +81,6 @@
         <item quantity="other">Its %1$d tabs close.</item>
     </plurals>
     <string name="wide_choose">Choose a workspace</string>
+    <string name="start_default_name">Workspace</string>
+    <string name="key_compose">Compose</string>
 </resources>

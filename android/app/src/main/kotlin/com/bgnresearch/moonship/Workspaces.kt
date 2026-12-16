@@ -111,24 +111,34 @@ internal class Entry(val workspace: WorkspaceInfo, val hue: Int, val main: Boole
 
 /** Projects stay together in the computer's order; pinned rows come first.
  * Each project keeps its colour, the next free one where two would match. */
-internal fun Computer.entries(rows: List<WorkspaceInfo>): List<Entry> {
+internal fun Computer.entries(rows: List<WorkspaceInfo>): List<Entry> =
+    entries(rows, projects.listing.workspaces, sidebar.pins)
+
+/** Pure for tests: [all] gives each project its colour, so a search never recolours one. */
+internal fun entries(rows: List<WorkspaceInfo>, all: List<WorkspaceInfo>, pins: Set<Int>): List<Entry> {
+    val hues = hues(all)
     val roots = linkedMapOf<String, MutableList<WorkspaceInfo>>()
     for (row in rows) roots.getOrPut(row.root) { mutableListOf() }.add(row)
-    val taken = mutableListOf<Int>()
-    val hues = roots.mapValues { (_, all) ->
-        val first = ((fnv(all.first().project) shr 8) % 8u).toInt()
-        (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
-    }
     val folders = mutableSetOf<String>()
-    val own = projects.listing.workspaces.associateWith { folders.add(it.folder) }
+    val own = all.associateWith { folders.add(it.folder) }
     val ordered = roots.values.flatten()
-    val pins = sidebar.pins
     return ordered.sortedBy { row -> if (row.terminals.any { it in pins }) 0 else 1 }.map { row ->
-        Entry(row, hues.getValue(row.root), own[row] != false && row.folder == row.root || row.name == row.project)
+        Entry(row, hues[row.root] ?: 0, own[row] != false && row.folder == row.root || row.name == row.project)
     }
 }
 
-private fun fnv(text: String): UInt = text.encodeToByteArray().fold(2166136261u) { hash, byte ->
+/** A colour for each project that stays with its name, the next free one where two would look the same. */
+internal fun hues(all: List<WorkspaceInfo>): Map<String, Int> {
+    val taken = mutableListOf<Int>()
+    val roots = linkedMapOf<String, String>()
+    for (row in all) roots.getOrPut(row.root) { row.project }
+    return roots.mapValues { (_, project) ->
+        val first = ((fnv(project) shr 8) % 8u).toInt()
+        (0 until 8).map { (first + it) % 8 }.minBy { hue -> taken.count { it == hue } }.also(taken::add)
+    }
+}
+
+internal fun fnv(text: String): UInt = text.encodeToByteArray().fold(2166136261u) { hash, byte ->
     (hash xor byte.toUByte().toUInt()) * 16777619u
 }
 

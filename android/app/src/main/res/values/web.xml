@@ -37,4 +37,5 @@
     <string name="web_drag">Move browser controls</string>
     <string name="web_share">Share</string>
     <string name="web_markup">Mark up and send…</string>
+    <string name="web_address_or_port">Address or port</string>
 </resources>

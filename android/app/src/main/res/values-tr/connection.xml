@@ -98,4 +98,5 @@
     <string name="stalled_input">Eksik tuş onayları</string>
     <string name="stalled_scroll">Eksik kaydırma onayları</string>
     <string name="remove_computer">Bu bilgisayarı kaldır…</string>
+    <string name="connection">Bağlantı</string>
 </resources>

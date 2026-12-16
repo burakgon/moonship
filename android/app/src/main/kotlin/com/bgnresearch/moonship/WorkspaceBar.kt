@@ -70,9 +70,10 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val pr = ship.pr
                 when {
-                    ship.files > 0 && ship.linesComplete -> {
-                        Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("−${ship.removed}", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
+                        // Zero is never shown: "+2", not "+2 −0".
+                        if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        if (ship.removed > 0) Text("−${ship.removed}", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     ship.files > 0 -> Text(pluralStringResource(R.plurals.file_count, ship.files, ship.files), fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold)
@@ -107,14 +108,28 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     var more by remember { mutableStateOf(false) }
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
     val room = LocalPanelRoom.current
-    if ((!fleet.panelOpen || !room) && ship != null && ship.files > 0 && ship.linesComplete) {
+    val pr = ship?.pr
+    if ((!fleet.panelOpen || !room) && ship != null && (ship.files > 0 || ship.ahead > 0 || pr != null)) {
         Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable {
             // Without room for the panel, Changes opens over the card.
             if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
         }.testTag("workspace-changes")
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
-            Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)
+            when {
+                ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
+                    if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
+                    if (ship.removed > 0) Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)
+                }
+                ship.files > 0 -> Text(pluralStringResource(R.plurals.file_count, ship.files, ship.files), color = ink.muted, fontSize = 13.sp)
+                pr != null -> {
+                    Sign(S.PullRequest, tint = ink.muted, size = 15.dp)
+                    Text("#${pr.number}", color = ink.muted, fontSize = 13.sp)
+                }
+                else -> {
+                    Sign(S.Commit, tint = ink.muted, size = 15.dp)
+                    Text(ship.ahead.toString(), color = ink.muted, fontSize = 13.sp)
+                }
+            }
         }
     }
     Box {

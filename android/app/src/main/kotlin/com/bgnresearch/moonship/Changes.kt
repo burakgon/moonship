@@ -73,6 +73,11 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
             item("branch") { BranchLine(page) }
             ship?.pr?.let { pr -> item("pr") { PullLine(pr) } }
             if (desk.supported && ship != null) item("next") { NextStep(fleet, page) }
+            // A computer before shipping: what is staged is committed, as before.
+            if (page.canCommit) item("older-commit") {
+                Action(t(R.string.commit_staged), Modifier.padding(vertical = 6.dp).testTag("review-commit"), G.GitCommitHorizontal,
+                    enabled = page.ready && page.anchor.selected) { page.openCommit(fleet) }
+            }
             if (changed.isNotEmpty()) files(fleet, page, changed, panel)
             commits(fleet, page, panel)
             if (nothing) item("none") {
@@ -336,7 +341,13 @@ private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Sign(S.Commit, tint = ink.quiet, size = 15.dp)
             Text(visibleText(commit.name), Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(age(commit.detail), color = ink.quiet, fontSize = 13.sp)
+            val days = age(commit.detail)
+            if (days != null) Text(when {
+                days == 0L -> t(R.string.ship_today)
+                days < 14 -> t(R.string.ship_days, days)
+                days < 120 -> t(R.string.ship_weeks, days / 7)
+                else -> t(R.string.ship_months, days / 30)
+            }, color = ink.quiet, fontSize = 13.sp)
         }
     }
 }

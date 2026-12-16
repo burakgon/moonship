@@ -201,7 +201,7 @@ internal class Starting(val id: Long, val order: Order, private val before: Set<
     }
     var state by mutableStateOf<State>(State.Underway)
     val host get() = order.host
-    val name get() = if (order.words.isBlank()) "Workspace" else firstLine(order.words)
+    val name get() = if (order.words.isBlank()) host.app.getString(R.string.start_default_name) else firstLine(order.words)
 
     /** Whether the list shows it by itself now. */
     fun listed(listing: ProjectListing): Boolean = when (val now = state) {
@@ -235,7 +235,7 @@ internal fun Fleet.start(form: StartForm) {
             }
             val used = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.name.lowercase() }.toSet()
             val names = if (order.task) listOf("") else {
-                val first = if (order.words.isBlank()) "Workspace" else firstLine(order.words)
+                val first = if (order.words.isBlank()) host.app.getString(R.string.start_default_name) else firstLine(order.words)
                 (0 until 60).map { if (it == 0) first else "$first ${it + 1}" }.filter { it.lowercase() !in used }.take(20)
             }
             val tasks = host.projects.listing.workspaceTasks

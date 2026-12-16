@@ -33,28 +33,22 @@ internal fun files(changes: List<Change>): List<ChangedFile> = changes.groupBy {
     ChangedFile(path, status, all.any { it.staged }, all.any { !it.staged }, all)
 }
 
-/** "today", "3d", "2w": how old a commit is, from the review's date. */
-internal fun age(detail: String, today: LocalDate = LocalDate.now()): String {
-    val date = try { LocalDate.parse(detail.substringAfterLast('·').trim()) } catch (_: Exception) { return "" }
-    val days = ChronoUnit.DAYS.between(date, today)
-    return when {
-        days <= 0 -> "today"
-        days < 14 -> "${days}d"
-        days < 120 -> "${days / 7}w"
-        else -> "${days / 30}mo"
-    }
+/** How old a commit is, in days from the review's date: 0 today, null unknown. */
+internal fun age(detail: String, today: LocalDate = LocalDate.now()): Long? {
+    val date = try { LocalDate.parse(detail.substringAfterLast('·').trim()) } catch (_: Exception) { return null }
+    return ChronoUnit.DAYS.between(date, today).coerceAtLeast(0)
 }
 
-/** The commits of this branch since its base: HEAD's newest commits down to
- * the base's tip. Where that tip is not among them, the commits that are
- * only here when the branch was never pushed; otherwise none are claimed. */
-internal fun sinceBase(commits: List<ReviewRevision>, branches: List<ReviewRevision>, base: String, ahead: Int?, published: Boolean): List<ReviewRevision> {
-    val tip = (branches.firstOrNull { it.name == "origin/$base" } ?: branches.firstOrNull { it.name == base })?.short
-    val at = if (tip == null) -1 else commits.indexOfFirst { it.short == tip }
+/** How many of HEAD's newest commits ([commits], short ids) are this branch's
+ * since its base: down to the base's tip. Where that tip is not among them,
+ * the commits only here while the branch was never pushed; otherwise none. */
+internal fun sinceBase(commits: List<String>, branches: List<Pair<String, String>>, base: String, ahead: Int?, published: Boolean): Int {
+    val tip = (branches.firstOrNull { it.first == "origin/$base" } ?: branches.firstOrNull { it.first == base })?.second
+    val at = if (tip == null) -1 else commits.indexOf(tip)
     return when {
-        at >= 0 -> commits.take(at)
-        ahead != null && !published -> commits.take(ahead)
-        else -> emptyList()
+        at >= 0 -> at
+        ahead != null && !published -> ahead.coerceAtMost(commits.size)
+        else -> 0
     }
 }
 
@@ -92,8 +86,9 @@ internal class ShipDesk(private val page: ReviewPage) {
             try {
                 val history = page.api().history()
                 val ship = status
-                commits = sinceBase(history.commits, history.branches, ship?.base?.ifEmpty { null } ?: "main",
-                    ship?.ahead, ship?.published ?: false).take(50)
+                val count = sinceBase(history.commits.map { it.short }, history.branches.map { it.name to it.short },
+                    ship?.base?.ifEmpty { null } ?: "main", ship?.ahead, ship?.published ?: false)
+                commits = history.commits.take(count.coerceAtMost(50))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

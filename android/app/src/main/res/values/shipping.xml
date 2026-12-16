@@ -44,4 +44,8 @@
     <string name="ship_body">Description</string>
     <string name="ship_into">into %1$s</string>
     <string name="ship_open_now">Open pull request</string>
+    <string name="ship_today">today</string>
+    <string name="ship_days">%1$dd</string>
+    <string name="ship_weeks">%1$dw</string>
+    <string name="ship_months">%1$dmo</string>
 </resources>

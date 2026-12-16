@@ -18,20 +18,16 @@ class Preferences(context: Context) {
         private set
     var fontSize by mutableFloatStateOf(file.getFloat("size", 13f).coerceIn(8f, 30f))
         private set
-    var lineSpacing by mutableFloatStateOf(file.getFloat("spacing", 1.18f).coerceIn(1f, 1.8f))
-        private set
-    var cursor by mutableStateOf(TerminalCursor.entries.getOrNull(file.getInt("cursor", 1)) ?: TerminalCursor.UNDERLINE)
-        private set
-    var bright by mutableStateOf(file.getBoolean("bright", true))
-        private set
-    var contrast by mutableStateOf(file.getBoolean("contrast", true))
-        private set
-    var blink by mutableStateOf(file.getBoolean("blink", false))
-        private set
+    // Settings that left in 0.17 keep their defaults; values saved by older versions are ignored.
+    val lineSpacing = 1.18f
+    val cursor = TerminalCursor.UNDERLINE
+    val bright = true
+    val contrast = true
+    val blink = false
     // Follows the system's "remove animations" as well as an earlier choice here.
-    var reduceMotion by mutableStateOf(file.getBoolean("reduceMotion", false) ||
-        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
-        private set
+    // The system's "remove animations" decides.
+    val reduceMotion = android.provider.Settings.Global.getFloat(context.contentResolver,
+        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     var haptics by mutableStateOf(file.getBoolean("haptics", true))
         private set
     var keepKeyboard by mutableStateOf(file.getBoolean("keepKeyboard", true))
@@ -59,17 +55,8 @@ class Preferences(context: Context) {
 
     fun selectTheme(name: String) { theme = name; file.edit { putString("theme", name) } }
     fun size(value: Float) { fontSize = value.coerceIn(8f, 30f); file.edit { putFloat("size", fontSize) } }
-    fun spacing(value: Float) {
-        lineSpacing = value.coerceIn(1f, 1.8f)
-        file.edit { putFloat("spacing", lineSpacing) }
-    }
-    fun cursor(value: TerminalCursor) { cursor = value; file.edit { putInt("cursor", value.ordinal) } }
     fun toggle(key: String, value: Boolean) {
         when (key) {
-            "bright" -> bright = value
-            "contrast" -> contrast = value
-            "blink" -> blink = value
-            "reduceMotion" -> reduceMotion = value
             "haptics" -> haptics = value
             "keepKeyboard" -> keepKeyboard = value
             "lock" -> locked = value

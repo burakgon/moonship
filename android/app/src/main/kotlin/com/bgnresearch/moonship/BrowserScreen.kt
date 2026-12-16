@@ -80,9 +80,9 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                         Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("browser-options")) { menu = true }
                         BrowserMenu(fleet, page, tab, menu) { menu = false }
                     }
-                } else Top(t(if (private) R.string.web_private else R.string.browser), host.profile.name,
+                } else if (private) Top(t(R.string.web_private), host.profile.name,
                     { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
-                }
+                } else EmptyBar(fleet, page)
             }
             if (page.tool == null) ErrorNote(page.problem?.let { t(it) })
             if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -98,30 +98,37 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     BrowserDialogs(fleet, page)
 }
 
+/** The empty browser: the same bar, its address field ready for an address or a port. */
+@Composable
+private fun EmptyBar(fleet: Fleet, page: BrowserPage) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(page) { focus.requestFocus() }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Tool(G.ArrowLeft, t(R.string.web_back), Modifier.testTag("browser-exit")) { fleet.back() }
+        val hint = t(R.string.web_address_or_port)
+        androidx.compose.foundation.text.BasicTextField(page.edit, { page.edit = it.take(8192); page.problem = null },
+            Modifier.weight(1f).height(38.dp).focusRequester(focus).testTag("web-address")
+                .semantics { contentDescription = hint },
+            singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = ink.text, fontSize = 15.sp),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(ink.tint),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { page.visit(page.edit) })) { field ->
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(19.dp)).background(ink.text.copy(alpha = .08f)).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterStart) {
+                if (page.edit.isEmpty()) Text(hint, color = ink.quiet, fontSize = 15.sp)
+                field()
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+    }
+}
+
 @Composable
 private fun ColumnScope.BrowserStart(fleet: Fleet, page: BrowserPage) {
-    val host = page.host
-    val browser = page.browser
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 600.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Spacer(Modifier.height(10.dp))
-            Glyph(G.Compass, size = 43.dp)
-            Text(t(R.string.web_title), fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold)
-            CopyText(t(R.string.web_hint, host.profile.name))
-            Action(t(R.string.web_url), Modifier.testTag("browser-enter"), G.Globe) { page.address(false) }
-            Group {
-                BrowserServers(page)
-                if (browser.closed.isNotEmpty()) {
-                    Rule()
-                    Detail(t(R.string.web_reopen), Modifier.testTag("browser-reopen"),
-                        subtitle = browser.closed.first().checked().authority, icon = G.RotateCcw, enabled = !page.busy) {
-                        page.reopen()
-                    }
-                }
-            }
-            WebSuggestions(page)
-        }
+    // Under the bar only the computer's development servers.
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
+        BrowserServers(page, several = fleet.saved.count { it.profile.isBridge && it.interactive } > 1)
     }
 }
 

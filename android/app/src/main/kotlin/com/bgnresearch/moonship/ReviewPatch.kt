@@ -117,8 +117,8 @@ internal class ReviewPatch(val original: String) {
     }
 
     private companion object {
-        val headers = listOf("diff --git ", "index ", "--- ", "+++ ", "new file mode ", "deleted file mode ", "old mode ",
-            "new mode ", "similarity index ", "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ")
+        // Mechanical lines only: a rename or a mode change is the change itself and stays.
+        val headers = listOf("diff --git ", "index ", "--- ", "+++ ", "new file mode ", "deleted file mode ")
         val marker = Regex("""^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@(?: |$)""")
         fun coordinates(text: String): Pair<Int, Int>? {
             val parts = marker.find(text)?.groupValues ?: return null

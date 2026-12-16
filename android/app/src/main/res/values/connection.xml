@@ -98,4 +98,5 @@
     <string name="stalled_input">Missing key confirmations</string>
     <string name="stalled_scroll">Missing scroll confirmations</string>
     <string name="remove_computer">Remove this computer…</string>
+    <string name="connection">Connection</string>
 </resources>

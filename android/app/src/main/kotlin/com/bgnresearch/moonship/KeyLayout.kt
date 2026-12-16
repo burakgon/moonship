@@ -99,9 +99,8 @@ internal data class KeyLayout(
         return copy(
             left = if (fallback) primary else lhs,
             right = if (fallback) secondary else rhs,
-            delay = delay.coerceIn(150, 800),
-            horizontal = horizontal.coerceIn(30, 220),
-            vertical = vertical.coerceIn(30, 220),
+            // Repeat speeds, symbols and a manual keyboard left in 0.17: saved values give way to the defaults.
+            delay = 330, horizontal = 70, vertical = 70, symbols = false, manual = false,
         )
     }
 

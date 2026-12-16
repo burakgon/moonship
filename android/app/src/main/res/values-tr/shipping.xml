@@ -44,4 +44,8 @@
     <string name="ship_body">Açıklama</string>
     <string name="ship_into">%1$s dalına</string>
     <string name="ship_open_now">Pull request aç</string>
+    <string name="ship_today">bugün</string>
+    <string name="ship_days">%1$d g</string>
+    <string name="ship_weeks">%1$d hf</string>
+    <string name="ship_months">%1$d ay</string>
 </resources>

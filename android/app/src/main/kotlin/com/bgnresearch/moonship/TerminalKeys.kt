@@ -212,7 +212,7 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                 Box {
                     ShelfButton(S.Plus, t(R.string.key_more), Modifier.testTag("terminal-more"), enabled = target.enabled) { more = true }
                     DropdownMenu(more, { more = false }) {
-                        Choice(G.SquarePen, R.string.compose, "compose") { more = false; if (target.enabled) state.composing = Target(session) }
+                        Choice(G.SquarePen, R.string.key_compose, "compose") { more = false; if (target.enabled) state.composing = Target(session) }
                         Choice(G.Image, R.string.key_photo, "attach-photo") { more = false; if (target.enabled) state.attaching = Attaching(Target(session), true) }
                         Choice(G.File, R.string.key_file, "attach-file") { more = false; if (target.enabled) state.attaching = Attaching(Target(session), false) }
                         Choice(G.ClipboardPaste, R.string.paste, "terminal-paste") {

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -229,16 +230,18 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     }
     Page(p.name, fleet::back, p.endpoint.account) {
         Group {
-            Detail(host.status(), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop, tone = host.indicator(), onClick = open)
-            Rule()
-            Detail(t(R.string.diagnostics), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
+            Detail(host.status(), Modifier.testTag("manage-status"), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop,
+                tone = host.indicator()) { fleet.open(Panel.Diagnostics(host)) }
         }
         if (host.failure != null && !host.connecting) ErrorNote(host.failure?.let { t(it.message()) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(label, t(R.string.name), Modifier.weight(1f).testTag("manage-name")) { label = it }
+        // The name keeps what is typed when the field is left.
+        fun keep() {
             val changed = p.copy(name = label.trim())
-            Tool(G.Check, t(R.string.save), Modifier.testTag("manage-name-save"), enabled = changed.valid && changed.name != p.name) { host.change(changed) }
+            if (changed.valid && changed.name != host.profile.name) host.change(changed)
         }
+        Field(label, t(R.string.name), Modifier.testTag("manage-name").onFocusChanged { if (!it.isFocused) keep() },
+            submit = ::keep) { label = it }
+        Section(t(R.string.connection))
         Group {
             Toggle(t(R.string.connect_on_launch), p.automatic, Modifier.testTag("manage-launch"), icon = G.Plug) { host.change(p.copy(automatic = it)) }
             if (p.endpoint.fingerprints.isNotEmpty()) {
@@ -256,10 +259,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 Rule()
                 Detail(t(R.string.address_alt), subtitle = p.alternate, icon = G.Network)
             }
-        }
-        if (p.isBridge && p.simpleRoute) {
-            Section(t(R.string.connection_route))
-            Group {
+            if (p.isBridge && p.simpleRoute) {
+                Rule()
                 if (p.access != null) {
                     DirectSummary(fleet, host)
                 } else if (p.canEnroll) {
@@ -267,6 +268,13 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                         enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
                     if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else Detail(t(R.string.route_direct), icon = G.Radio)
+                if (p.supportsStandby && host.online && host.hasLogin) {
+                    Rule()
+                    val title = if (p.usesStandby) t(R.string.standby_status, t(host.standby.state.label))
+                        else t(R.string.standby_enable)
+                    Toggle(title, p.usesStandby, subtitle = t(R.string.standby_explanation), icon = G.Network,
+                        modifier = Modifier.testTag("manage-standby")) { host.change(p.copy(standby = it)) }
+                }
                 if (p.access != null && p.canEnroll) {
                     Rule()
                     Detail(t(R.string.revoke), Modifier.testTag("manage-revoke"), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH && !host.revoking,

@@ -46,6 +46,18 @@ internal class ReviewPage(
     var composing by mutableStateOf(false)
     var choosingFolder by mutableStateOf(false)
     var query by mutableStateOf("")
+    /** Older computers: the staged commit and staging of a file, as before shipping. */
+    var confirming by mutableStateOf(false)
+    var commitMessage by mutableStateOf("")
+    val older get() = !desk.supported && !terminal.raw
+    val canCommit get() = older && host.profile.greeting != null && source == null &&
+        repo?.let { !it.readOnly && it.changes.any(Change::staged) } == true
+
+    fun openCommit(fleet: Fleet) {
+        if (!ready || !canCommit || !anchor.selected || fleet.panel !== this ||
+            fleet.selected !== host || fleet.locked || terminal.ended) return
+        fleet.open(CommitPage(this))
+    }
 
     var uncertain by mutableStateOf(false)
         private set
@@ -130,6 +142,24 @@ internal class ReviewPage(
             val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
             anchor.check()
             detail = PatchView(reviewed, patch)
+        }
+    }
+
+    fun apply(value: PatchView) {
+        confirming = false
+        if (!ready || !older || detail !== value || !value.reviewed.editable) return
+        run(onError = {
+            uncertain = true
+            problem = it.projectMessage()
+        }) {
+            val service = api()
+            service.apply(value.reviewed)
+            host.notice = if (value.file.staged) R.string.review_unstaged_done else R.string.review_staged_done
+            detail = null
+            repo = null
+            val updated = service.list()
+            anchor.check()
+            repo = updated
         }
     }
 

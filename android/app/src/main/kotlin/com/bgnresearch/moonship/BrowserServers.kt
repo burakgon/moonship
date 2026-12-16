@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -41,7 +42,7 @@ internal fun PreviewReview(visit: WebVisit, close: () -> Unit, approve: () -> Un
 
 
 @Composable
-internal fun BrowserServers(page: BrowserPage) {
+internal fun BrowserServers(page: BrowserPage, several: Boolean = false) {
     val host = page.host
     val browser = page.browser
     var found by remember { mutableStateOf<ServerInventory?>(null) }
@@ -55,9 +56,10 @@ internal fun BrowserServers(page: BrowserPage) {
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { failure = error.failure().message() }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp)) {
-            Text(t(R.string.web_apps), Modifier.weight(1f))
-            Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("server-refresh")) { revision++ }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp)) {
+            Text(if (several) t(R.string.web_apps) + " · " + host.profile.name else t(R.string.web_apps), Modifier.weight(1f),
+                color = ink.muted, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Tool(G.RefreshCw, t(R.string.refresh), Modifier.testTag("server-refresh"), color = ink.muted) { revision++ }
         }
         ErrorNote(failure?.let { t(it) }) { revision++ }
         found?.takeIf { it.valid }?.let { report ->
