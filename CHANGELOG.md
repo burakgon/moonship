@@ -12,6 +12,7 @@
 
 - A new workspace starts Claude Code as a chat. Choose Terminal beside the agent if you want that.
 - On the iPhone and iPad, a button over a Claude Code tab continues its conversation as a chat, and as a terminal again. On Android the … menu has it.
+- On the iPhone and iPad, a long chat scrolls smoothly and stays where you read while older messages load above.
 - On the iPhone and iPad, the + for a new tab stays in sight, however many tabs are open.
 - On Android, no false message about unreadable data comes after a conversation changed its form.
 
