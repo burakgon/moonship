@@ -18,7 +18,7 @@ fn chat_with(ms: &Moonship, env: &[(&str, &str)]) -> (String, Client) {
 }
 
 fn stand_in() -> Moonship {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     ms
 }

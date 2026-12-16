@@ -92,6 +92,83 @@ pub fn scanned(line: &str, name: &str) -> Option<J> {
     number.parse::<f64>().ok().map(J::Num)
 }
 
+/// Whether the agent may start in its folder, and the card that asks the
+/// person where neither the agent's record nor Moonship's says so.
+#[derive(Debug)]
+pub struct Gate {
+    agent: crate::chat::trust::Agent,
+    name: &'static str,
+    folder: std::path::PathBuf,
+    config: Option<std::path::PathBuf>,
+    open: bool,
+    card: Option<String>,
+    asked: u32,
+}
+
+impl Gate {
+    pub fn new(agent: crate::chat::trust::Agent, name: &'static str, folder: &str, config: Option<std::path::PathBuf>) -> Gate {
+        let folder = std::path::PathBuf::from(folder);
+        let open = crate::chat::trust::trusted(agent, &folder, config.as_deref());
+        Gate { agent, name, folder, config, open, card: None, asked: 0 }
+    }
+
+    /// Whether the agent may start.
+    pub fn open(&self) -> bool {
+        self.open
+    }
+
+    /// The card to set, if the folder is not trusted by now and no card
+    /// asks already.
+    pub fn ask(&mut self) -> Option<J> {
+        if self.open || self.card.is_some() {
+            return None;
+        }
+        if crate::chat::trust::trusted(self.agent, &self.folder, self.config.as_deref()) {
+            self.open = true;
+            return None;
+        }
+        self.asked += 1;
+        let id = format!("trust-{}-{}", self.asked, &crate::chat::journal_id()[..8]);
+        self.card = Some(id.clone());
+        let shown = crate::chat::trust::shown(self.agent, &self.folder);
+        Some(
+            J::obj()
+                .with("id", id)
+                .with("kind", "ask")
+                .with("of", "allow")
+                .with("title", "Do you trust this folder?")
+                .with("what", shown.display().to_string())
+                .with("why", format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name))
+                .with("choices", J::Arr(vec![J::obj().with("id", "trust").with("name", "Trust and Go On").with("main", true), J::obj().with("id", "deny").with("name", "Don’t Trust").with("no", true)]))
+                .with("state", "open"),
+        )
+    }
+
+    /// The person's answer, if `ask` is this gate's card: whether they
+    /// trust the folder. A yes is kept for the next chat there.
+    pub fn answer(&mut self, ask: &str, choice: &str) -> Option<bool> {
+        if self.card.as_deref() != Some(ask) {
+            return None;
+        }
+        self.card = None;
+        let yes = choice == "trust";
+        if yes {
+            let _ = crate::chat::trust::remember(&crate::chat::trust::shown(self.agent, &self.folder));
+            self.open = true;
+        }
+        Some(yes)
+    }
+
+    /// What the chat says after a no.
+    pub fn refused(&self) -> J {
+        J::obj()
+            .with("id", format!("note-untrusted-{}", self.asked))
+            .with("kind", "note")
+            .with("tone", "bad")
+            .with("text", format!("{} was not started. Its folder is not trusted.", self.name))
+    }
+}
+
 /// What a card says when the agent gave only part of what it asks to do.
 pub const PARTIAL: &str = "The agent does not say more.";
 
@@ -118,6 +195,8 @@ pub enum Event {
     /// It was never given to the agent, whose process did not start: it
     /// failed, and may be sent again.
     NotSent(String),
+    /// The agent will not start: every message waiting for it failed.
+    NotStarted,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
     /// What the driver knows of the state: `phase` (only starting,
@@ -171,6 +250,8 @@ pub trait Driver {
     fn blocked(&self) -> bool {
         process::leaving()
     }
+    /// A message waits for the agent, which may not start: it asks.
+    fn waiting(&mut self) {}
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

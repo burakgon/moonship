@@ -6,7 +6,7 @@ pub(super) const STAND_IN: &str = include_str!("claude.pl");
 
 /// A Moonship whose `claude` is the stand-in, and a chat with it.
 pub(super) fn claude_chat() -> (Moonship, String, Client) {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
@@ -108,7 +108,8 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     assert!(card.contains(r#""title":"Run this command?""#) && card.contains(r#""code":"cargo bench idle_frames""#), "{card}");
     // The step it is for, so that a window keeps it out of the feed meanwhile.
     assert!(card.contains(r#""step":"toolu_1""#), "{card}");
-    assert!(card.contains(r#"{"id":"always","name":"Always allow `cargo bench` commands in this conversation","standing":true}"#), "{card}");
+    // A button's words, plain; the rule whole as Claude has it.
+    assert!(card.contains(r#"{"id":"always","name":"Always allow cargo bench in this chat","about":"Bash(cargo bench:*)","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
     let ask = field(&card, "id").unwrap();
     let mut answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));
@@ -144,7 +145,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#), "{card}");
     assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
     assert!(card.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n"#), "{card}");
-    assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
+    assert!(card.contains(r#""name":"Allow all edits in this chat""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let turn = quiet(&mut client);

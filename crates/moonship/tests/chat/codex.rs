@@ -4,7 +4,7 @@ use super::claude::{quiet, send};
 use super::*;
 
 fn codex_chat() -> (Moonship, String, Client) {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     write_program(&ms.dir.join("bin/codex"), include_str!("codex.pl").as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "codex", "--unproven"]);
@@ -21,7 +21,7 @@ fn log(ms: &Moonship) -> String {
 
 #[test]
 fn codex_is_not_offered_until_a_real_turn_has_run_through_it() {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     let out = ms.run(&["chat", "--agent", "codex"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
 }
@@ -38,7 +38,7 @@ fn a_message_to_codex_streams_back_and_its_approvals_questions_edits_and_stop_ar
     // An approval: the command itself, and Codex's standing answer for it.
     send(&mut client, "approve the bench");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    assert!(card.contains(r#""code":"cargo bench""#) && card.contains("Always allow `cargo bench` in this conversation"), "{card}");
+    assert!(card.contains(r#""code":"cargo bench""#) && card.contains(r#""name":"Always allow cargo bench in this chat","about":"cargo bench""#), "{card}");
     assert!(card.contains(r#""step":"cmd1""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));

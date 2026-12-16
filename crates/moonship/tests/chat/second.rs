@@ -36,7 +36,7 @@ fn epoch(ms: &Moonship, id: &str) -> Option<String> {
 /// A chat whose first message has gone through (or, for the ways that
 /// fail at first, has been tried): its Moonship, Terminal and client.
 fn begun(way: Way, first: bool) -> (Moonship, String, Client) {
-    let ms = Moonship::with_agents();
+    let ms = agents();
     std::fs::write(ms.dir.join("claude.pl"), STAND_IN).unwrap();
     let wrapper = format!("#!/bin/sh\nCLAUDE_CONFIG_DIR=\"$HOME/elsewhere\" exec /usr/bin/perl '{}' \"$@\"\n", ms.dir.join("claude.pl").display());
     write_program(&ms.dir.join("bin/claude"), wrapper.as_bytes());
