@@ -632,7 +632,6 @@ impl Viewer {
         if let Some(f) = &mut self.files
             && let Some(dock) = bar.file_dock()
             && m.kind == MouseKind::Down
-            && m.button == 0
             && bar.main_area().contains(m.x, m.y)
         {
             if m.x >= f64::from(dock.x) {

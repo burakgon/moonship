@@ -2406,6 +2406,9 @@ impl Viewer {
             (false, true) => Some("Closing Helpers discards their unsent replies."),
             _ => None,
         };
+        // The question is answered before a file or a review has the keys
+        // again.
+        self.set_aside();
         self.closing = Some(card);
         self.forget_pointer(view);
         self.place();

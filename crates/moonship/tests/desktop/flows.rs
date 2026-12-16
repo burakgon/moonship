@@ -9,6 +9,8 @@ mod creation;
 mod editing;
 #[path = "handing.rs"]
 mod handing;
+#[path = "menus.rs"]
+mod menus;
 #[path = "opening.rs"]
 mod opening;
 #[path = "return_to_work.rs"]
