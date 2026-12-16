@@ -1,6 +1,8 @@
 //! Drive the native window through the same pointer and keyboard path as a user.
 use super::*;
 
+#[path = "computers.rs"]
+mod computers;
 #[path = "conversations.rs"]
 mod conversations;
 #[path = "creation.rs"]

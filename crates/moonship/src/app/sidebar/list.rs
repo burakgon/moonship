@@ -432,10 +432,12 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list: those
+    /// of a computer that is folded are not there.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
-        self.list.action(rows.into_iter().nth(number)?)
+        let seen = self.list.groups.iter().enumerate().filter(|(_, group)| !self.list.folded.contains(&group.name));
+        let mut rows = seen.flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.nth(number)?)
     }
 
     pub(super) fn lay_out_list(&mut self) {

@@ -1513,20 +1513,14 @@ impl Viewer {
         }
         if self.connection.remote() && matches!(event, Event::Browser { .. }) { return; }
         if self.connection.stale() {
-            // A lost connection must not trap an open preview or block stopping a port.
-            if self
-                .switching
-                .as_ref()
-                .is_some_and(Switcher::has_servers)
-            {
-                match &event {
-                    Event::Key(k) => return self.switch_key(view, k),
-                    Event::Mouse(m) => return self.switch_mouse(view, m),
-                    _ => {}
-                }
-            }
+            // A lost connection must not trap an open preview or block
+            // stopping a port, nor keep the user here: Search and the keys
+            // for the list's rows lead to other computers.
+            let searching = self.switching.is_some();
+            let passes = |c: Command| c.without_computer() || searching && matches!(c, Command::SelectAll | Command::CloseTerminal);
             match &event {
-                Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Computers | Command::Quit | Command::ToggleSidebar | Command::Settings | Command::DevelopmentServers | Command::Direct | Command::PairPhone)) => return,
+                Event::Command(n) if !Command::numbered(*n).is_some_and(passes) => return,
+                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_) if searching => {}
                 _ if self.screen.is_some() => {},
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,

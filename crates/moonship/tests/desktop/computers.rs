@@ -1,0 +1,162 @@
+//! One list for every computer: going from one to another, folding one, and
+//! one that is lost while it is in front.
+use super::*;
+
+/// Two workspaces on each computer, and a window on this one. Both use the
+/// same names and the same Terminal numbers.
+fn both(pair: &Pair) -> App {
+    for host in [&pair.here, &pair.there] {
+        terminal_in(host, "Orbit", "Orbit shell");
+        terminal_in(host, "Atlas", "Atlas shell");
+        host.ok(&["focus", "1"]);
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Atlas").is_some() && app.row("local.Atlas").is_some() && app.scene().contains("\npane 1 "));
+    app
+}
+
+/// The workspaces of the list from its top, as they can be seen.
+fn rows(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    scene.lines().filter_map(|line| line.strip_prefix("workspace ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+}
+
+/// Waits until this workspace is in front, and what is typed goes to its
+/// Terminal alone.
+#[track_caller]
+fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &str) {
+    let (computer, _) = name.split_once('.').unwrap();
+    see(app, &format!("active-computer {computer} "));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while !app.row(name).is_some_and(|row| row.front) || !app.scene().contains(&format!("\npane {id} ")) {
+        assert!(std::time::Instant::now() < deadline, "{name} is not in front: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    app.ask(&format!("commit {text}"));
+    let (host, other) = if computer == "local" { (&pair.here, &pair.there) } else { (&pair.there, &pair.here) };
+    until(|| host.ok(&["read", id]).contains(text));
+    for id in ["1", "2"] {
+        assert!(!other.ok(&["read", id]).contains(text), "{text} reached the other computer");
+    }
+}
+
+#[test]
+fn the_keys_for_rows_go_to_the_rows_that_are_seen_on_whichever_computer() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let seen = rows(&mut app);
+    assert_eq!(seen, ["local.Orbit", "local.Atlas", "studio.Orbit", "studio.Atlas"]);
+    for (at, (name, id)) in [("local.Orbit", "1"), ("local.Atlas", "2"), ("studio.Orbit", "1"), ("studio.Atlas", "2")].iter().enumerate().rev() {
+        app.ask(&format!("command {}", 27 + at));
+        works_in(&mut app, &pair, name, id, &format!("key-{at}"));
+    }
+    // A ninth row there is not.
+    app.ask("command 35");
+    works_in(&mut app, &pair, "local.Orbit", "1", "still-here");
+    // A computer put away has no rows to count.
+    app.ask("command 29");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    app.click("computer local");
+    assert_eq!(rows(&mut app), ["studio.Orbit", "studio.Atlas"]);
+    app.ask("command 28");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "second-seen");
+}
+
+#[test]
+fn a_row_of_another_computer_opens_while_an_agent_works_here_and_its_row_goes_on_telling() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let agent = r"printf '\033]7501;state=working:app=codex:msg=TWVhc3VyaW5n\007'; read x; printf '\033]7501;state=blocked:kind=question:app=codex:msg=V2hpY2ggb25lPw\007'; exec cat";
+    let out = pair.here.command(&["open", "--", "sh", "-c", agent]).current_dir(pair.here.0.join("Atlas")).output().unwrap();
+    assert!(out.status.success());
+    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "working" && row.says == "Measuring"));
+    app.click("workspace studio.Atlas");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "over-there");
+    let row = app.row("local.Atlas").unwrap();
+    assert_eq!((row.state.as_str(), row.front, row.says.as_str()), ("working", false, "Measuring"));
+    pair.here.ok(&["write", "3", "\r"]);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting" && row.says == "Which one?" && row.terminal == "3"));
+    // Its row leads to the agent that asks, not to the shell used last.
+    app.click("workspace local.Atlas");
+    see(&mut app, "active-computer local ");
+    see(&mut app, "\npane 3 ");
+    app.ask("commit this-one");
+    until(|| pair.here.ok(&["read", "3"]).contains("this-one"));
+}
+
+fn offline(app: &mut App) -> bool {
+    app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline "))
+}
+
+#[test]
+fn a_computer_lost_while_in_front_lets_the_user_go_on_elsewhere_and_takes_nothing_typed() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    for way in ["command 28", "button search", "workspace local.Atlas"] {
+        app.click("workspace studio.Orbit");
+        works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+        pair.run(&["bridge", "disconnect", "studio"]);
+        until(|| offline(&mut app));
+        assert!(app.row("studio.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+        app.ask("commit LOST");
+        match way.split_once(' ') {
+            Some(("command", _)) => drop(app.ask(way)),
+            _ => app.click(way),
+        }
+        if way == "button search" {
+            see(&mut app, "switcher card ");
+            app.ask("commit local Atlas");
+            send_key(&mut app, 0x24, 0);
+        }
+        works_in(&mut app, &pair, "local.Atlas", "2", "elsewhere");
+        pair.run(&["bridge", "connect", "studio"]);
+        until(|| !offline(&mut app) && app.row("studio.Orbit").is_some());
+    }
+    for id in ["1", "2"] {
+        assert!(!pair.there.ok(&["read", id]).contains("LOST") && !pair.here.ok(&["read", id]).contains("LOST"));
+    }
+}
+
+#[test]
+fn an_agent_that_waits_here_can_be_answered_while_the_computer_in_front_is_lost() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let agent = r"printf '\033]7501;state=working:app=codex\007'; read x; printf '\033]7501;state=blocked:kind=question:app=codex\007'; exec cat";
+    let out = pair.here.command(&["open", "--", "sh", "-c", agent]).current_dir(pair.here.0.join("Atlas")).output().unwrap();
+    assert!(out.status.success());
+    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "working"));
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| offline(&mut app));
+    pair.here.ok(&["write", "3", "\r"]);
+    until(|| app.ask("badge").trim() == "ok 1");
+    app.ask("show-waiting-agent");
+    see(&mut app, "active-computer local ");
+    see(&mut app, "\npane 3 ");
+    app.ask("commit answered");
+    until(|| pair.here.ok(&["read", "3"]).contains("answered"));
+}
+
+#[test]
+fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.click("workspace studio.Atlas");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "before");
+    // The route breaks; nobody disconnected it.
+    let journal = pair.here.0.join("connections");
+    let pid = std::fs::read_to_string(&journal).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-KILL", &pid]).status().unwrap().success());
+    until(|| std::fs::read_to_string(&journal).unwrap().lines().count() == 2 && app.scene().contains("bridge studio 0 0 0 0 online"));
+    works_in(&mut app, &pair, "studio.Atlas", "2", "-after");
+    assert!(pair.there.ok(&["read", "2"]).contains("before-after"), "{}", pair.there.ok(&["read", "2"]));
+    // Disconnected and connected again by hand, with the list.
+    app.right_click("computer studio");
+    app.choose("Disconnect");
+    until(|| offline(&mut app));
+    app.click("computer studio");
+    until(|| !offline(&mut app) && app.scene().contains("bridge studio 0 0 0 0 online"));
+    works_in(&mut app, &pair, "studio.Atlas", "2", "-again");
+}
