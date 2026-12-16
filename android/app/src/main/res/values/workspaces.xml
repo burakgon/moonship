@@ -1,0 +1,95 @@
+<resources>
+    <string name="new_space">New workspace</string>
+    <string name="from_here">New workspace from here…</string>
+    <string name="open_folder_here">Open folder…</string>
+    <string name="computer_details">Computer settings…</string>
+    <string name="new_tab_here">New tab</string>
+    <string name="rename_space">Rename…</string>
+    <string name="space_offline">Offline</string>
+    <string name="space_empty">Open a folder to get started.</string>
+    <string name="space_name">Name</string>
+    <string name="space_working">Working</string>
+    <string name="space_done">Done</string>
+    <string name="space_failed">Failed</string>
+    <string name="space_waiting">Waiting for you</string>
+    <string name="tab_close_now">Close tab</string>
+    <string name="tab_rename_now">Rename tab…</string>
+    <string name="space_full">Full screen</string>
+    <string name="space_send">Send to agent</string>
+    <string name="space_updated">The workspace changed. Review it again.</string>
+    <string name="space_delete">Delete</string>
+    <string name="space_find">Find</string>
+    <string name="space_screens">Screens</string>
+    <string name="space_question">There’s a question for you</string>
+    <string name="online">Connected</string>
+    <string name="new_space_menu">New workspace…</string>
+    <string name="rename_title">Rename workspace</string>
+    <string name="space_ended">Ended</string>
+    <plurals name="back_waiting">
+        <item quantity="one">Back, %1$d waiting</item>
+        <item quantity="other">Back, %1$d waiting</item>
+    </plurals>
+    <string name="key_more">Compose, photo, file or paste</string>
+    <string name="key_photo">Photo</string>
+    <string name="key_file">File</string>
+    <plurals name="file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="start_from">New branch from %1$s</string>
+    <string name="start_new_branch">New branch</string>
+    <string name="start_folder">In the project folder</string>
+    <string name="start_in_folder">Work in the project folder</string>
+    <string name="start_other">Other branch…</string>
+    <string name="start_hint">What should %1$s do?</string>
+    <string name="start_name">Name this workspace</string>
+    <string name="start_offline">%1$s is not connected.</string>
+    <string name="start_update">Update Moonship on %1$s to start its agents with a task.</string>
+    <string name="start_which">Start from which branch?</string>
+    <string name="start_no_branch">No branch found</string>
+    <string name="start_current_commit">Current commit</string>
+    <string name="start_branch_gone">That branch is gone. Choose another one to start from.</string>
+    <string name="start_warning">The workspace was made, but some files could not be copied. Check .worktreeinclude.</string>
+    <string name="start_starting">Starting…</string>
+    <string name="start_dismiss">Dismiss</string>
+    <string name="start_again">Try again…</string>
+    <string name="delete_title">Delete “%1$s”?</string>
+    <string name="remove_title">Remove “%1$s” from the list?</string>
+    <string name="delete_looking">Looking at what is there…</string>
+    <string name="delete_lost">Lost for good, as Git ignores them: %1$s.</string>
+    <plurals name="delete_lost_more">
+        <item quantity="one">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+        <item quantity="other">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+    </plurals>
+    <string name="delete_working_one">%1$s is still working there.</string>
+    <plurals name="delete_working_many">
+        <item quantity="one">%1$d agent is still working there.</item>
+        <item quantity="other">%1$d agents are still working there.</item>
+    </plurals>
+    <string name="delete_folder_goes">Its folder goes.</string>
+    <string name="delete_both_go">Its folder and its branch go.</string>
+    <string name="delete_missing">Its folder is gone already.</string>
+    <string name="delete_shared">The folder stays: another workspace uses it.</string>
+    <string name="delete_kept">The folder and everything in it stay where they are.</string>
+    <string name="remove_space">Remove from list…</string>
+    <string name="delete_space">Delete…</string>
+    <plurals name="delete_unsaved">
+        <item quantity="one">%1$d open file with changes you did not save.</item>
+        <item quantity="other">%1$d open files with changes you did not save.</item>
+    </plurals>
+    <plurals name="delete_branch_stays">
+        <item quantity="one">Its folder goes. The branch %1$s stays: 1 commit is nowhere else.</item>
+        <item quantity="other">Its folder goes. The branch %1$s stays: %2$d commits are nowhere else.</item>
+    </plurals>
+    <plurals name="delete_stash">
+        <item quantity="one">1 uncommitted file is kept in Git’s stash.</item>
+        <item quantity="other">%1$d uncommitted files are kept in Git’s stash.</item>
+    </plurals>
+    <plurals name="delete_tabs">
+        <item quantity="one">Its tab closes.</item>
+        <item quantity="other">Its %1$d tabs close.</item>
+    </plurals>
+    <string name="wide_choose">Choose a workspace</string>
+    <string name="start_default_name">Workspace</string>
+    <string name="key_compose">Compose</string>
+</resources>

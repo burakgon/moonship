@@ -93,22 +93,16 @@ internal class Computer(
         private set
     val sessions = mutableStateMapOf<Int, Session>()
     val projects = WorkspaceLibrary(this)
+    val ships = ShipBook(this)
     val agents = AgentBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
     val facts = mutableStateMapOf<Int, Facts>()
-    var floating by mutableStateOf<Session?>(null)
-        private set
-    private var compactPreview = false
-    var minimized by mutableStateOf(false)
-        private set
     var expanded by mutableStateOf(false)
         private set
     var zoomed by mutableStateOf(false)
         private set
     var fullScreen by mutableStateOf(false)
-        private set
-    var overview by mutableStateOf(false)
         private set
     var connectionId by mutableLongStateOf(0L)
         private set
@@ -149,7 +143,6 @@ internal class Computer(
     private var shouldFit = false
     private var opening by mutableStateOf<Opening?>(null)
     val openingTerminal get() = opening != null
-    private var previews = emptySet<Int>()
     private var sliding: PaneSlide? = null
     private var visibleViews = emptySet<Int>()
     var pendingClose by mutableStateOf<PendingClose?>(null)
@@ -464,7 +457,7 @@ internal class Computer(
         val layout = sidebar.rows
         val active = visibleViews
         fun current() = link === source && client.allowsUpgrade && client.inputRevision == revision &&
-            wantsConnection && interactive && visible && pathReady && !overview && source.login.ssh.active &&
+            wantsConnection && interactive && visible && pathReady && source.login.ssh.active &&
             profile.route == Route.Automatic && expected.sameTarget(profile) && profile.greeting == client.greeting &&
             profile.access == expected.access && profile.directAddresses == expected.directAddresses &&
             target === selectedSession && target.inputEpoch == input && target.acceptsInput && target.view?.inputEnabled == true &&
@@ -510,7 +503,7 @@ internal class Computer(
         val started = now()
         fun current(): Boolean = !retired && !background && !connecting && token == connectionId &&
             source === link && !revoking && reviewed.sameConfiguration(profile) && approved() &&
-            selectedId == selected && owner === selectedSession && pendingClose == null && !overview &&
+            selectedId == selected && owner === selectedSession && pendingClose == null &&
             (mode != Route.Direct || browser.ports.none { !it.direct }) &&
             (source == null || interactive && client != null && client.active && client.canReplace &&
                 client.pendingWrites == 0 && client.inputRevision == revision && owner?.inputEpoch == inputEpoch &&
@@ -563,7 +556,6 @@ internal class Computer(
         link = null
         sessions.values.toList().forEach(Session::detach)
         if (source.login != null && next.direct != null) {
-            // The SSH session may still serve previews, transfers or a
             // port forward. Transfer the login and retire only the viewer.
             source.bridge?.close()
             if (tools !== source.login) tools?.close()
@@ -692,10 +684,6 @@ internal class Computer(
             selected = id
             saveSelection()
         }
-        if (overview) {
-            overview = false
-            previews = emptySet()
-        }
         shouldFit = true
         reconcile()
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))
@@ -709,8 +697,6 @@ internal class Computer(
         bridge?.interactive = value
         if (!value) {
             upgrade?.cancel()
-            overview = false
-            previews = emptySet()
             selectedSession?.cancelInput()
         }
         reconcile()
@@ -744,81 +730,15 @@ internal class Computer(
     }
 
     fun full() { fullScreen = !fullScreen; reconcile() }
-    fun float(candidate: Session) {
-        if (!interactive || candidate === selectedSession || selectedSession == null ||
-            sessions[candidate.id] !== candidate || candidate.closing
-        ) return
-        if (group?.ids?.contains(candidate.id) == true) zoomed = true
-        floating = candidate
-        minimized = false
-        compactPreview = false
-        reconcile()
-    }
-
-    fun closeFloating(candidate: Session) {
-        if (floating !== candidate) return
-        floating = null
-        reconcile()
-    }
-
-    fun minimize(candidate: Session) {
-        if (floating !== candidate) return
-        minimized = !minimized
-        reconcile()
-    }
-
-    fun compactFloating(candidate: Session, small: Boolean) {
-        if (floating !== candidate || small == compactPreview) return
-        compactPreview = small
-        reconcile()
-    }
-
-    fun switchFloating(candidate: Session) {
-        val previous = selectedSession ?: return
-        if (!interactive || !visible || overview || fullScreen || floating !== candidate ||
-            sessions[candidate.id] !== candidate || candidate.closing || candidate.id in group?.ids.orEmpty()
-        ) return
-        floating = previous
-        select(candidate.id)
-    }
-
-    fun overview(value: Boolean) {
-        if (value) opening = null
-        if (overview == value) return
-        overview = value
-        if (value) {
-            cancelClose()
-            selectedSession?.view?.hideKeyboard()
-            selectedSession?.cancelInput()
-            selectedSession?.keyboard = false
-        } else previews = emptySet()
-        reconcile()
-    }
-
-    fun preview(ids: List<Int>) {
-        if (!overview) return
-        val next = ids.take(12).toSet()
-        if (previews == next) return
-        previews = next
-        reconcile()
-    }
-
     fun wantsScreen(owner: Session, source: Bridge): Boolean =
         visible && interactive && bridge === source && source.active &&
             sessions[owner.id] === owner && owner.id in visibleViews && owner.id in sidebar.ordered
 
     private fun reconcile() {
-        floating?.let { if (it === selectedSession || sessions[it.id] !== it) floating = null }
         val visiblePanes = if (visible && online && !background) group?.ids.orEmpty() else emptyList()
         sliding = sliding?.takeIf { it.current && visiblePanes.singleOrNull() == it.source.id }
-        val extra = when {
-            visiblePanes.isEmpty() -> emptyList()
-            overview -> previews.filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceIn(0, 8))
-            else -> listOfNotNull(sliding?.destination?.id, floating?.id?.takeUnless {
-                minimized || compactPreview || fullScreen
-            })
-                .distinct().filterNot { it in visiblePanes }.take((12 - visiblePanes.size).coerceAtLeast(0))
-        }
+        val extra = if (visiblePanes.isEmpty()) emptyList() else
+            listOfNotNull(sliding?.destination?.id).filterNot { it in visiblePanes }
         val visibleIds = visiblePanes + extra
         visibleViews = visibleIds.toSet()
         for ((id, value) in sessions.toMap()) {
@@ -828,14 +748,14 @@ internal class Computer(
             } else {
                 value.preview(id in extra)
                 bridge?.let { if (!value.attached && value.error == null && !value.ended) value.attach(it) }
-                if (shouldFit && !overview && id == selected) value.select() else value.fit()
+                if (shouldFit && id == selected) value.select() else value.fit()
             }
         }
         if (visiblePanes.isNotEmpty() && interactive) shouldFit = false
         recent.removeAll { it in visibleIds || it !in sessions }
         recent.addAll(visibleIds)
         trim()
-        val next = selected?.takeIf { visible && interactive && !overview }
+        val next = selected?.takeIf { visible && interactive }
         if (focused != next && bridge != null) {
             focused?.takeIf { it in sessions }?.let { bridge?.submit(Request.focused(it, false)) }
             next?.let { bridge?.submit(Request.focused(it, true)) }
@@ -863,7 +783,6 @@ internal class Computer(
             cancelClose()
             if (link == null) connection?.cancel()
             selectedSession?.cancelInput()
-            overview(false)
             reconcile()
             bridge?.pause()
             return
@@ -995,7 +914,7 @@ internal class Computer(
     }
 
     fun shellEnded(id: Int, status: Int?) {
-        facts[id]?.let { facts[id] = it.copy(exitStatus = status ?: -1) }
+        facts[id]?.let { facts[id] = it.copy(exitStatus = ((status ?: 0) and 0xff) shl 8) }
         if (status == null) notice = R.string.failure_ended
     }
 
@@ -1242,12 +1161,12 @@ internal class Computer(
     private fun clearSessions() {
         sessions.values.toList().forEach(Session::close)
         sessions.clear()
-        floating = null
         facts.clear()
         sidebar = Sidebar()
         programs = emptyList()
         agents.clear()
-        projects.clearDrafts()
+        projects.clear()
+        ships.clear()
         recent.clear()
         connectedBefore = false
         automaticAttempt = false

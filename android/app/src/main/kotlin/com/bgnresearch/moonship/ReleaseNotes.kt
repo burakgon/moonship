@@ -65,8 +65,14 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
         }
         CopyText(t(R.string.release_offline_hint), Modifier.padding(horizontal = 5.dp))
         Group {
-            Detail(t(R.string.release_return), Modifier.testTag("release-return"),
-                subtitle = t(R.string.release_return_hint), icon = icon(G.FolderOpen))
+            Detail(t(R.string.release_list), Modifier.testTag("release-list"),
+                subtitle = t(R.string.release_list_hint), icon = icon(G.Folders))
+            Rule(inset)
+            Detail(t(R.string.release_start), Modifier.testTag("release-start"),
+                subtitle = t(R.string.release_start_hint), icon = icon(G.FolderOpen))
+            Rule(inset)
+            Detail(t(R.string.release_ship), Modifier.testTag("release-ship"),
+                subtitle = t(R.string.release_ship_hint), icon = icon(G.GitCommitHorizontal))
             Rule(inset)
             Detail(t(R.string.release_preview), Modifier.testTag("release-preview"),
                 subtitle = t(R.string.release_github_hint), icon = icon(G.BookOpen),
@@ -75,6 +81,7 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 },
             ) { preview = true }
         }
+        CopyText(t(R.string.release_computer), Modifier.testTag("release-host").padding(horizontal = 5.dp))
         Section(t(R.string.release_previous, "0.15.8-dev (6)"), Modifier.testTag("previous-release"))
         Group {
             Detail(t(R.string.release_paste), Modifier.testTag("release-paste"),
@@ -88,26 +95,11 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
         Group {
             Detail(t(R.string.release_history), subtitle = t(R.string.release_history_hint), icon = icon(G.Info))
         }
-        Section(t(R.string.release_since, "0.14.0"), Modifier.testTag("release-since"))
-        Group {
-            Detail(t(R.string.projects), Modifier.testTag("release-projects"),
-                subtitle = t(R.string.release_projects_hint), icon = icon(G.Folders))
-            Rule(inset)
-            Detail(t(R.string.tasks), Modifier.testTag("release-tasks"),
-                subtitle = t(R.string.release_tasks_hint), icon = icon(G.ListChecks))
-            Rule(inset)
-            Detail(t(R.string.bots), Modifier.testTag("release-bots"),
-                subtitle = t(R.string.release_bots_hint), icon = icon(G.Bot))
-        }
-        CopyText(t(R.string.release_computer), Modifier.testTag("release-host").padding(horizontal = 5.dp))
         Section(t(R.string.release_previous, "0.15.2-dev (3)"), Modifier.testTag("earlier-release"))
         Group {
             Detail(t(R.string.release_input), subtitle = t(R.string.release_input_hint), icon = icon(G.PanelsTopLeft))
             Rule(inset)
             Detail(t(R.string.release_focus), subtitle = t(R.string.release_focus_hint), icon = icon(G.MessagesSquare))
-            Rule(inset)
-            Detail(t(R.string.release_close), Modifier.testTag("release-workspace"),
-                subtitle = t(R.string.release_close_hint), icon = icon(G.FolderOpen))
         }
     }
 }

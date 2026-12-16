@@ -141,6 +141,5 @@ interface TerminalCallbacks {
     fun onSwipe(direction: TerminalDirection, fraction: Float, phase: TerminalGesture) {}
     /** Focus coordinates are local pixels. Scale is relative to the start of this pinch. */
     fun onPinch(x: Float, y: Float, scale: Float, phase: TerminalGesture) {}
-    fun onOverview() {}
     fun onShortcut(event: KeyEvent): Boolean = false
 }

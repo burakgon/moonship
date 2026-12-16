@@ -33,7 +33,7 @@ internal class PaneSlide(
     private val host = source.host
     private val rows = host.sidebar.rows
     private val client = host.bridge
-    val current get() = source.selected && host.visible && !host.overview && host.bridge === client &&
+    val current get() = source.selected && host.visible && host.bridge === client &&
         host.group?.ids?.singleOrNull() == source.id && host.sidebar.rows == rows &&
         !destination.closing && host.sessions[destination.id] === destination
     val across = direction == TerminalDirection.LEFT || direction == TerminalDirection.RIGHT
@@ -105,11 +105,11 @@ internal fun BoxScope.SlidePreview(slide: PaneSlide, motion: Motion) {
             drawRoundRect(indicator, place.topLeft, place.size, corner, style = Stroke(1.3.dp.toPx()))
         }
         Column(Modifier.weight(1f, fill = false)) {
-            Text(slide.source.session.paneLabel, color = ink.muted, maxLines = 1,
+            Text(visibleText(slide.source.session.tabTitle), color = ink.muted, maxLines = 1,
                 fontSize = 12.sp, lineHeight = 16.sp, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Glyph(slide.icon, size = 18.dp)
-                Text(target.paneLabel, Modifier.padding(start = 4.dp), maxLines = 1,
+                Text(visibleText(target.tabTitle), Modifier.padding(start = 4.dp), maxLines = 1,
                     fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp,
                     overflow = TextOverflow.Ellipsis)
             }

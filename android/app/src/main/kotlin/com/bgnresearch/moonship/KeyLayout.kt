@@ -99,9 +99,8 @@ internal data class KeyLayout(
         return copy(
             left = if (fallback) primary else lhs,
             right = if (fallback) secondary else rhs,
-            delay = delay.coerceIn(150, 800),
-            horizontal = horizontal.coerceIn(30, 220),
-            vertical = vertical.coerceIn(30, 220),
+            // Repeat speeds, symbols and a manual keyboard left in 0.17: saved values give way to the defaults.
+            delay = 330, horizontal = 70, vertical = 70, symbols = false, manual = false,
         )
     }
 
@@ -109,13 +108,13 @@ internal data class KeyLayout(
         symbols, manual).joinToString(":")
 
     companion object {
+        // esc, tab, ctrl and the arrows first, as the mock-up draws them.
         private val primary = listOf(
-            "key-1", "key-3", "mod-4", "key-4", "key-2", "mod-2", "mod-1",
-            "key-7", "key-9", "key-10", "key-8", "key-13", "key-14",
+            "key-1", "key-3", "mod-4", "key-9", "key-10", "key-7", "key-8",
+            "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14",
         )
         private val secondary = listOf("ctrl-C", "ctrl-D", "ctrl-Z", "ctrl-L") +
-            "/-|~:_$`\\&*!={}".map { "char-${it.code}" } +
-            listOf("tool-Paste", "tool-Search", "tool-Top", "tool-Settings")
+            "/-|~:_$`\\&*!={}".map { "char-${it.code}" }
 
         fun decode(encoded: String?): KeyLayout {
             val items = encoded?.takeIf { it.length <= 4096 }?.split(':', limit = 8)

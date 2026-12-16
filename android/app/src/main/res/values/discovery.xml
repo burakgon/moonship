@@ -18,7 +18,6 @@
     <string name="discover_file_failed">Choose a current Tailscale status JSON file up to 4 MB.</string>
     <string name="discover_review">Selecting an address fills the connection form. You’ll verify the computer before signing in.</string>
     <string name="discover_change">Change source</string>
-    <string name="discover_servers">Find development servers</string>
     <string name="discover_verified_only">Verified computers only</string>
     <string name="discover_online">Online computers</string>
     <string name="discover_export">Online at export</string>

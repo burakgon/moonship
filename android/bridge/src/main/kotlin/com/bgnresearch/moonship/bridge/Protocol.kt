@@ -212,9 +212,10 @@ class Request private constructor(
         46 -> 125_000L
         47 -> 40_000L
         57 -> 90_000L
-        // The remote Bridge budgets 75 s for a sequence of gh invocations.
+        // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
-            "github", "github-state", "link" -> 80_000L
+            "ship", "pr", "bases" -> 80_000L
+            "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }
         else -> 20_000L
@@ -222,7 +223,7 @@ class Request private constructor(
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
-        56 -> directoryOperation != "list" && directoryOperation != "github" && directoryOperation != "bot-history"
+        56 -> directoryOperation !in setOf("list", "ship", "bases")
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21

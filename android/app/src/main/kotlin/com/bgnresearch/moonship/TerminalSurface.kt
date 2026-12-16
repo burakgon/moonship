@@ -72,7 +72,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         return true
     }
     override fun onActivate() {
-        if (host.sessions[id] !== session || host.overview || session.closing) return
+        if (host.sessions[id] !== session || session.closing) return
         if (!session.active) host.select(id)
         if (session.acceptsInput || session.waitingForGrid) {
             if (host.app.settings.keyLayout.manual && !session.keyboard) session.view?.requestFocus()
@@ -83,7 +83,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         }
     }
     override fun onLink(url: String) {
-        if (host.sessions[id] !== session || session.closing || host.overview) return
+        if (host.sessions[id] !== session || session.closing) return
         val link = WebInvitation(host, url, Target(session))
         link.site?.let(host.browser::remember)
         workspace.link = link
@@ -153,13 +153,8 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         if (phase == TerminalGesture.END || phase == TerminalGesture.CANCEL) {
             pinching = null
             if (phase != TerminalGesture.END || !current) return
-            if (scale < .83f) onOverview()
-            if (scale > 1.16f && (host.group?.ids?.size ?: 0) > 1) host.presentPane(session, split = false)
+            workspace.fleet.settings.size(workspace.fleet.settings.fontSize * scale.coerceIn(.6f, 1.8f))
         }
-    }
-
-    override fun onOverview() {
-        if (session === host.sessions[id] && workspace.keyBarAvailable) host.overview(true)
     }
 
     override fun onShortcut(event: KeyEvent) = workspace.paste != null || workspace.shortcut(event)
@@ -288,9 +283,7 @@ internal fun TerminalCanvas(
                     key(session) {
                         val motion = remember(state) { Motion(session, state) }
                         motion.navigation = navigation
-                        DisposableEffect(state) { onDispose { state.touch.panes.remove(id) } }
                         val frame = Modifier.offset(rect.left.dp, rect.top.dp).size(rect.width.dp, rect.height.dp)
-                            .onGloballyPositioned { state.touch.panes[id] = it.boundsInWindow() }
                         PaneSurface(state, session, motion, plan.cells.size > 1, frame)
                     }
                 }
@@ -317,7 +310,7 @@ private fun SplitHandle(host: Computer, handle: Handle) {
     var shift by remember(handle, target, rows) { mutableFloatStateOf(0f) }
     val label = t(R.string.split_drag)
     fun divide(ratio: Int): Boolean {
-        if (!target.valid || host.overview || host.sidebar.rows != rows) return false
+        if (!target.valid || host.sidebar.rows != rows) return false
         host.perform(Request.divide(handle.id, handle.side, ratio.coerceIn(50_000, 950_000)))
         return true
     }
@@ -365,7 +358,7 @@ private fun PaneSurface(
         .padding(2.dp) else Modifier
     val reduce = prefs.reduceMotion
     val tint = ink.tint
-    Box(modifier.testTag("pane-${session.id}").paneArea(workspace.drag, PaneArea.Pane, host, session)
+    Box(modifier.testTag("pane-${session.id}")
         .clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
         Column(Modifier.fillMaxSize().graphicsLayer {
             val slide = motion.slide?.takeIf { !reduce && it.current }
@@ -381,32 +374,26 @@ private fun PaneSurface(
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val options = t(R.string.pane_options, session.paneLabel)
+                    val options = t(R.string.pane_options, visibleText(session.tabTitle))
                     val info = session.facts
                     val status = info.summary()
                     Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
-                        .paneArea(workspace.drag, PaneArea.Title, host, session)
                         .semantics { stateDescription = status }
                         .selectable(active, enabled = !session.closing, role = Role.Tab) {
                             if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Glyph(G.GripVertical, tint = ink.quiet, size = 15.dp)
                         Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text(visibleText(session.tabTitle), Modifier.weight(1f).padding(horizontal = 7.dp),
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
                     }
-                    androidx.compose.material3.IconButton(
-                        onClick = { host.select(session.id); workspace.actions = Target(session) },
-                        modifier = Modifier.size(34.dp).semantics { contentDescription = options },
-                    ) { Glyph(G.Ellipsis, tint = ink.muted, size = 18.dp) }
                 }
             }
             if (session.showChat) WorkspaceChat(workspace, session)
-            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp, vertical = 2.dp))
+            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 2.dp))
         }
         if (!session.showChat && session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
             CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = tint, strokeWidth = 2.dp)
@@ -428,8 +415,5 @@ private fun PaneSurface(
             }
         }
         motion.slide?.let { SlidePreview(it, motion) }
-        if (motion.scale < 0.9f) {
-            Glyph(G.LayoutGrid, tint = tint, size = 40.dp, modifier = Modifier.align(Alignment.Center))
-        }
     }
 }

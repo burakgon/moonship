@@ -1,0 +1,61 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.window.layout.FoldingFeature
+
+/** Whether a wide screen has room for the panel beside the card. */
+internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Width from which the list stays at the left of the workspace. */
+internal val WIDE = 840.dp
+
+/** The phone's list, or a wide screen: the list at the left, the tabs and
+ * terminal in one card, and Changes | Files at the right, which can be put
+ * away. An open foldable in book posture keeps its halves apart at the hinge. */
+@Composable
+internal fun Window(fleet: Fleet, host: Computer?) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A phone held sideways stays a phone: too low for the list beside a terminal.
+        if (maxWidth < WIDE || maxHeight < 480.dp || fleet.saved.isEmpty()) {
+            key(host) { if (host == null) Home(fleet) else Workspace(fleet, host) }
+            return@BoxWithConstraints
+        }
+        val density = LocalDensity.current
+        val hinge = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL && it.isSeparating }?.bounds
+        val list = hinge?.let { with(density) { it.left.toDp() } } ?: if (maxWidth >= 1100.dp) 320.dp else 296.dp
+        val gap = hinge?.let { with(density) { it.width().toDp() } } ?: 0.dp
+        val room = maxWidth - list - gap
+        Row(Modifier.fillMaxSize().background(ink.base).testTag("wide")) {
+            Box(Modifier.width(list).fillMaxHeight()) { Home(fleet, compact = true) }
+            Spacer(Modifier.width(gap))
+            val card = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                .background(Color(ink.terminal.background or 0xff000000.toInt())).border(1.dp, ink.hairline, RoundedCornerShape(12.dp))
+            Box(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp, bottom = 8.dp, end = 8.dp, start = if (hinge != null) 8.dp else 0.dp)) {
+                if (host != null) Box(card) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= 720.dp)) {
+                        key(host) { Workspace(fleet, host, back = false) }
+                    }
+                }
+                else Box(card, contentAlignment = Alignment.Center) {
+                    Text(t(R.string.wide_choose), color = ink.quiet, fontSize = 15.sp)
+                }
+            }
+            // The panel needs room beside a terminal that is still worth reading.
+            if (host != null && fleet.panelOpen && room >= 720.dp) SidePanel(fleet, host, Modifier.width(340.dp).fillMaxHeight())
+        }
+    }
+}

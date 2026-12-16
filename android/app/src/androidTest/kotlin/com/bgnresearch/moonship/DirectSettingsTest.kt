@@ -76,42 +76,6 @@ internal class DirectSettingsTest : EmulatorClient() {
         waitFor("shell remains interactive") { "route verified" in owner.screen!!.text }
     }
 
-    @Test fun switchingBothWaysChecksTheSelectedPtyAndHonorsOpenForwards() {
-        val owner = grant()
-        val original = ui.runOnUiThread { host.link }
-        val token = ui.runOnUiThread { host.connectionId }
-        val page = settings()
-        click("direct-mode-SSH")
-        assertSame(original, ui.runOnUiThread { host.link })
-        apply()
-        settled(owner, Route.SSH)
-        ui.runOnUiThread {
-            assertTrue(host.hasLogin)
-            assertEquals(token, host.connectionId)
-            assertEquals(Route.SSH, page.mode)
-        }
-        submit("printf 'verified %s\\n' ssh")
-        waitFor("SSH is interactive") { "verified ssh" in owner.screen!!.text }
-        runBlocking(Dispatchers.Main) { host.browser.forward(4173, 0, false, false) }
-        settings()
-        click("direct-mode-Direct")
-        ui.onNodeWithTag("direct-apply").assertIsNotEnabled()
-        ui.runOnUiThread { host.browser.closePort(host.browser.ports.single()) }
-        apply()
-        settled(owner, Route.Direct)
-        assertFalse(ui.runOnUiThread { PortsPage(host).ssh })
-        settings()
-        click("direct-mode-Automatic")
-        apply()
-        settled(owner, Route.Automatic)
-        ui.runOnUiThread {
-            assertEquals(token, host.connectionId)
-            assertTrue(PortsPage(host).ssh)
-            assertNull(host.profile.login)
-        }
-        submit("printf 'verified %s\\n' automatic")
-        waitFor("automatic mode is interactive") { "verified automatic" in owner.screen!!.text }
-    }
 
     @Test fun directRevocationRequiresConfirmationAndTheExactGrant() {
         grant()

@@ -170,7 +170,6 @@ suspend fun Project.open(folders: WorkspaceFolders): WorkspaceResult {
 suspend fun Project.open(
     project: WorkspaceProject, workspace: WorkspaceTree, agent: AgentProgram? = null,
 ): WorkspaceResult {
-    verify(task == null)
     verify(project.source === this && workspace in project.workspaces && !workspace.missing, Failure.Conflict)
     verify(agent == null || agent in project.agents)
     return launchWorkspace {

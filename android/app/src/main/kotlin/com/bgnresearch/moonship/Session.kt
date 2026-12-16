@@ -201,12 +201,12 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     var chatOverride by mutableStateOf<Boolean?>(null)
         private set
-    val showChat get() = facts.conversation && (chatOverride ?: host.app.settings.openChat) && !host.fullScreen
+    val showChat get() = facts.conversation && (chatOverride ?: true) && !host.fullScreen
 
     fun presentChat(chat: Boolean?) {
         if (host.sessions[id] !== this || !facts.conversation || closing) return
         if (active) host.leaveOpening()
-        if (chat ?: host.app.settings.openChat) {
+        if (chat ?: true) {
             view?.hideKeyboard()
             keyboard = false
             cancelInput()
@@ -215,7 +215,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
     val attached get() = stream != null || shell != null
     val retainsView get() = attached || recovering || error != null
-    val eligible get() = document == null && !showChat && !recovering && host.interactive && host.visible && !host.overview && active && !closing && !ended && !isPreview &&
+    val eligible get() = document == null && !showChat && !recovering && host.interactive && host.visible && active && !closing && !ended && !isPreview &&
         !host.openingTerminal && issue == null && facts.exitStatus == null && error == null
     val acceptsInput get() = eligible && ready
     val canSwitch get() = ready && attached && !recovering && !closing && !ended && issue == null &&
@@ -336,7 +336,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         }
     }
 
-    private fun canFit(size: GridSize) = !isPreview && !host.overview && host.interactive && attached &&
+    private fun canFit(size: GridSize) = !isPreview && host.interactive && attached &&
         (view?.canResize(size.columns, size.rows) ?: (history == null))
 
     fun fit() {

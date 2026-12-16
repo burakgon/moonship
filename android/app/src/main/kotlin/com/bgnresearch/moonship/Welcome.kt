@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -102,10 +103,6 @@ private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
 
 @Composable
 internal fun Welcome(fleet: Fleet) {
-    if (fleet.saved.isNotEmpty()) {
-        Computers(fleet, home = true)
-        return
-    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth > 720.dp && (maxHeight < 620.dp || maxWidth >= 900.dp) && !largeText
         val short = maxHeight < 716.dp || largeText
@@ -181,16 +178,12 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
             else Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
         }) {
-            ActivityTool(fleet, onlyWaiting = true)
-            Tool(G.Settings, t(R.string.settings)) { fleet.open(Panel.Settings) }
-            Tool(G.Plus, t(R.string.add_computer)) { fleet.open(Panel.Add) }
         }
         Column(
             Modifier.weight(1f).widthIn(max = 650.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (fleet.saved.size > 2 || query.isNotEmpty()) Field(query, t(R.string.search), Modifier.testTag("computer-filter"), icon = G.Search) { query = it }
             if (shown.isEmpty()) CopyText(t(if (fleet.saved.isEmpty()) R.string.no_computers else R.string.no_results))
             for (host in shown) key(host.id) {
                 val p = host.profile
@@ -215,33 +208,9 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                         else if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
                         else fleet.connect(host)
                     }
-                    if (host.interactive && host.profile.isBridge) {
-                        Rule()
-                        Destinations(fleet, host, LaunchPoint.Computer)
-                    }
-                    if (host.canReadVideo) {
-                        Rule()
-                        Detail(t(R.string.live_screens), Modifier.testTag("computer-live-${host.id}"), icon = G.Monitor) {
-                            allow { fleet.open(LivePage(host)) }
-                        }
-                    }
                 }
             }
-            Group {
-                Detail(t(R.string.inbox), Modifier.testTag("quick-all-mail"), icon = G.MessagesSquare) {
-                    fleet.open(Mailbox(fleet))
-                }
-                Rule()
-                Detail(t(R.string.activity), Modifier.testTag("quick-all-activity"), icon = G.Activity) {
-                    fleet.open(Panel.Activity)
-                }
-                if (fleet.saved.any { it.canReadServices }) {
-                    Rule()
-                    Detail(t(R.string.servers), Modifier.testTag("quick-all-servers"), icon = G.Server) {
-                        allow { fleet.open(ServicesPage()) }
-                    }
-                }
-            }
+            Action(t(R.string.add_computer), Modifier.testTag("add-computer"), G.Plus, secondary = true) { fleet.open(Panel.Add) }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -261,16 +230,18 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     }
     Page(p.name, fleet::back, p.endpoint.account) {
         Group {
-            Detail(host.status(), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop, tone = host.indicator(), onClick = open)
-            Rule()
-            Detail(t(R.string.diagnostics), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
+            Detail(host.status(), Modifier.testTag("manage-status"), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop,
+                tone = host.indicator()) { fleet.open(Panel.Diagnostics(host)) }
         }
         if (host.failure != null && !host.connecting) ErrorNote(host.failure?.let { t(it.message()) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Field(label, t(R.string.name), Modifier.weight(1f).testTag("manage-name")) { label = it }
+        // The name keeps what is typed when the field is left.
+        fun keep() {
             val changed = p.copy(name = label.trim())
-            Tool(G.Check, t(R.string.save), Modifier.testTag("manage-name-save"), enabled = changed.valid && changed.name != p.name) { host.change(changed) }
+            if (changed.valid && changed.name != host.profile.name) host.change(changed)
         }
+        Field(label, t(R.string.name), Modifier.testTag("manage-name").onFocusChanged { if (!it.isFocused) keep() },
+            submit = ::keep) { label = it }
+        Section(t(R.string.connection))
         Group {
             Toggle(t(R.string.connect_on_launch), p.automatic, Modifier.testTag("manage-launch"), icon = G.Plug) { host.change(p.copy(automatic = it)) }
             if (p.endpoint.fingerprints.isNotEmpty()) {
@@ -288,10 +259,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 Rule()
                 Detail(t(R.string.address_alt), subtitle = p.alternate, icon = G.Network)
             }
-        }
-        if (p.isBridge && p.simpleRoute) {
-            Section(t(R.string.connection_route))
-            Group {
+            if (p.isBridge && p.simpleRoute) {
+                Rule()
                 if (p.access != null) {
                     DirectSummary(fleet, host)
                 } else if (p.canEnroll) {
@@ -318,24 +287,12 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 }
             }
         }
-        if (host.canReadServices) Group {
-            if (host.canReadVideo) {
-                Detail(t(R.string.live_screens), Modifier.testTag("manage-live"), icon = G.Monitor) {
-                    allow { fleet.open(LivePage(host)) }
-                }
-                Rule()
-            }
-            Detail(t(R.string.web_apps), Modifier.testTag("manage-servers"),
-                subtitle = if (host.interactive) null else t(R.string.web_tunnel_private), icon = G.Server) {
-                allow { fleet.open(ServicesPage(host)) }
-            }
-        }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)
         if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
         else Action(t(R.string.connect), icon = G.LogIn, onClick = open)
-        Action(t(R.string.forget), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
+        Action(t(R.string.remove_computer), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
         if (forget) Confirm(t(R.string.forget_title, p.name), t(R.string.forget_body),
-            t(R.string.forget), { forget = false }, danger = true) { fleet.forget(host) }
+            t(R.string.remove), { forget = false }, danger = true) { fleet.forget(host) }
         if (authorize) Confirm(t(R.string.pair_direct), t(R.string.route_enroll_review, p.endpoint.account),
             t(R.string.pair_direct), { authorize = false }) {
             authorize = false

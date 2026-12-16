@@ -90,8 +90,6 @@ internal fun CommitScreen(fleet: Fleet, page: CommitPage) {
             HorizontalDivider(color = ink.hairline)
             val button = Modifier.padding(14.dp)
             when {
-                page.checkHistory -> Action(t(R.string.review_history), button.testTag("commit-check-history"),
-                    icon = G.ClockArrowDown, onClick = ::back)
                 error != null -> Action(t(R.string.changes), button.testTag("commit-return"),
                     icon = G.ArrowLeft, secondary = true, onClick = ::back)
                 approval == null -> Action(t(R.string.commit_review), button.testTag("commit-review"),

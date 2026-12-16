@@ -20,9 +20,6 @@ internal class ProjectContinuityTest : ProjectClient() {
     @Test fun typingAndEnterImmediatelyAfterNewTabNeverReachThePreviousShell() =
         typeDuringLaunch(KeyEvent.KEYCODE_T, "new-tab")
 
-    @Test fun typingAndEnterImmediatelyAfterSplitNeverReachThePreviousShell() =
-        typeDuringLaunch(KeyEvent.KEYCODE_D, "split")
-
     @Test fun failedOpenKeepsAnUnsubmittedLineWithoutApplyingRapidEnter() =
         typeDuringLaunch(KeyEvent.KEYCODE_T, "failed-open", missing = true)
 
@@ -100,28 +97,6 @@ internal class ProjectContinuityTest : ProjectClient() {
         waitFor("selected tab") { host.selected == id && session.view?.inputEnabled == true }
     }
 
-    private fun reviewAgent(program: String) {
-        press("workspace-new-tab")
-        click("launch-agent")
-        waitFor("installed program in selected folder") {
-            val page = fleet.panel as? AgentTabPage
-            page?.current == true && page.installed.any { it.command == program }
-        }
-        click("tab-select-$program")
-        click("tab-review")
-        waitFor("approved program without inherited grants") {
-            (fleet.panel as? AgentTabPage)?.review?.let {
-                it.program.command == program && !it.browser && !it.questions && !it.gitReview
-            } == true
-        }
-        capture("interactive-review")
-        click("tab-start")
-        waitFor("approved program visible on its own terminal") {
-            fleet.panel == null && session.ready &&
-                session.screen?.text?.contains("Interactive $program B0 Q0 R0") == true
-        }
-        capture("interactive-launched")
-    }
 
     private fun chooseOtherComputer(computer: Computer, id: Int) {
         press("workspace-projects")
@@ -140,73 +115,6 @@ internal class ProjectContinuityTest : ProjectClient() {
         }
     }
 
-    @Test fun sameNamedProjectsOnIndependentCoresStartAnAgentOnlyOnTheSelectedComputer() {
-        assumeTrue(options.getString("second") == "yes" && options.getString("projects") == "yes")
-        loginDirect()
-        val other = JSONObject(File(context.cacheDir, "test-second").readText())
-        val second = other.getString("project")
-        assertNotEquals(project, second)
-        assertEquals(project.substringAfterLast('/'), second.substringAfterLast('/'))
-        val direct = ui.runOnUiThread { host }
-        val work = terminal(project, "Build")
-        submit("for i in $(seq 1 200); do echo direct-\$i; done; printf 'Direct %s\\n' connected")
-        waitFor("own response") { session.screen?.text?.contains("Direct connected") == true }
-        ui.runOnUiThread { session.view!!.scrollToRow(70) }
-        waitFor("direct scrollback") {
-            session.history?.top == 70L && session.view?.visibleText?.startsWith("direct-") == true
-        }
-        val directHome = terminal("", "Notes")
-        ui.runOnUiThread { fleet.home() }
-        ui.onNodeWithContentDescription(context.getString(R.string.add_computer)).performClick()
-        loginSSH(other)
-        val ssh = ui.runOnUiThread { host }
-        assertNotEquals(direct.profile.keeper, ssh.profile.keeper)
-        val foreign = terminal(second, "Build")
-        assertEquals(work, foreign)
-        submit("for i in $(seq 1 200); do echo ssh-\$i; done; printf 'SSH %s\\n' connected")
-        waitFor("independent response") { session.screen?.text?.contains("SSH connected") == true }
-        ui.runOnUiThread {
-            assertFalse(session.view!!.readingHistory)
-            session.view!!.scrollToRow(40)
-        }
-        waitFor("SSH scrollback") {
-            session.history?.top == 40L && session.view?.visibleText?.startsWith("ssh-") == true
-        }
-        val sshHome = terminal("", "Notes")
-        assertEquals(directHome, sshHome)
-        chooseOtherComputer(direct, work)
-        waitFor("return to direct workspace") {
-            host.projects.active?.folder == project && session.screen?.text?.contains("Direct connected") == true &&
-                session.history?.top == 70L && session.view?.visibleText?.startsWith("direct-") == true
-        }
-        assertEquals(sshHome, ui.runOnUiThread { ssh.selected })
-        reviewAgent("codex")
-        val interactive = ui.runOnUiThread { session }
-        assertEquals(project, ui.runOnUiThread { interactive.facts.folder })
-        chooseOtherComputer(ssh, foreign)
-        waitFor("return to SSH workspace") {
-            host.projects.active?.folder == second && session.screen?.text?.contains("SSH connected") == true &&
-                session.history?.top == 40L && session.view?.visibleText?.startsWith("ssh-") == true
-        }
-        assertEquals(interactive.id, ui.runOnUiThread { direct.selected })
-        assertEquals(2, ui.runOnUiThread { ssh.sessions.size })
-        capture("ssh-history")
-        ui.onNodeWithContentDescription(context.getString(R.string.terminal_live)).performClick()
-        submit("printf 'SSH %s\\n' resumed")
-        waitFor("input delivered to selected SSH session") { session.screen?.text?.contains("SSH resumed") == true }
-        capture("returned-ssh")
-        chooseOtherComputer(direct, work)
-        waitFor("original output") {
-            session.history?.top == 70L && session.view?.visibleText?.startsWith("direct-") == true
-        }
-        capture("direct-history")
-        assertFalse(ui.runOnUiThread { session.screen!!.text.contains("SSH resumed") })
-        tab(interactive.id)
-        waitFor("same running agent") {
-            session === interactive && session.view?.visibleText?.contains("Interactive codex B0 Q0 R0") == true
-        }
-        capture("returned-agent")
-    }
 
     @Test fun anEarlierRowIsStillVisibleAfterReadingASiblingTab() {
         assumeTrue(options.getString("projects") == "yes")
@@ -298,8 +206,8 @@ internal class ProjectContinuityTest : ProjectClient() {
         val draft = "printf 'draft %s\\n' first\nprintf 'line %s\\n' second"
         val original = ui.runOnUiThread { session }
         fun compose() {
-            press("workspace-tools")
-            click("compose-command")
+            press("terminal-more")
+            click("compose")
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
         }
         fun dismiss() {

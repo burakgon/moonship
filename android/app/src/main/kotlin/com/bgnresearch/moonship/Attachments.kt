@@ -189,25 +189,19 @@ internal class DraftDestination private constructor(
     }
 
     companion object {
+        /** Types the path into the terminal itself, as a file dropped on a terminal does. */
+        fun terminal(target: Target): DraftDestination {
+            val session = target.session
+            return DraftDestination(target.host, session.facts.label + " · #${target.id}", session.references,
+                { target.selected && session.acceptsInput }, { "" }, { if (target.selected) session.paste(it) }, 1_048_576)
+        }
+
         fun command(target: Target): DraftDestination {
             val session = target.session
             return DraftDestination(target.host, session.facts.label + " · #${target.id}", session.references,
                 { target.selected }, { session.draft }, { session.draft = it }, 1_048_576)
         }
 
-        fun agent(page: AgentPage): DraftDestination {
-            val base = page.parent
-            val terminal = page.shown
-            val key = page.destination
-            val address = page.address
-            val draft = page.draft
-            val program = page.program
-            val label = program.agentTitle() + " · #${key ?: page.source ?: "?"}"
-            return DraftDestination(page.host, label, draft.references, {
-                page.ready && page.parent === base && page.shown === terminal && page.destination == key &&
-                    page.draft === draft && page.program == program && draft.editable && page.address == address &&
-                    !draft.stale(address)
-            }, { draft.text }, { draft.change(it, address) }, AgentMessage.MAX_BYTES)
-        }
+
     }
 }

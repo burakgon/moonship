@@ -113,7 +113,8 @@ class MoonshipApp : Application() {
         scope.launch(Dispatchers.IO) {
             SharedDocument.prune(this@MoonshipApp)
             Attachment.prune(this@MoonshipApp)
-            PageClip.prune(this@MoonshipApp)
+            // Page recordings left with 0.17; their leftover clips go once.
+            java.io.File(cacheDir, "recordings").deleteRecursively()
         }
         readProfiles()
     }
