@@ -55,18 +55,36 @@ const DEPTH: usize = 64;
 /// it is JSON and no object in it names a member twice: never a byte order
 /// mark, a comment or a trailing comma, which some readers take.
 pub fn parse(text: &str) -> Option<Value> {
-    let mut parser = Parser { text: text.as_bytes(), at: 0 };
+    let mut parser = Parser { text: text.as_bytes(), at: 0, lenient: false };
     let value = parser.value(0)?;
     parser.space();
     (parser.at == text.len()).then_some(value)
 }
 
+/// As `parse`, for what an agent writes, which no person edits: nesting to
+/// 512 deep, and a lone surrogate (a string cut inside a character, as
+/// JavaScript cuts them) read as U+FFFD.
+pub fn parse_lenient(text: &str) -> Option<Value> {
+    let mut parser = Parser { text: text.as_bytes(), at: 0, lenient: true };
+    let value = parser.value(0)?;
+    parser.space();
+    (parser.at == text.len()).then_some(value)
+}
+
+/// How deep what an agent writes may nest.
+const DEPTH_LENIENT: usize = 512;
+
 struct Parser<'a> {
     text: &'a [u8],
     at: usize,
+    lenient: bool,
 }
 
 impl Parser<'_> {
+    fn depth(&self) -> usize {
+        if self.lenient { DEPTH_LENIENT } else { DEPTH }
+    }
+
     fn space(&mut self) {
         while self.text.get(self.at).is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')) {
             self.at += 1;
@@ -83,8 +101,8 @@ impl Parser<'_> {
         self.space();
         let start = self.at;
         let kind = match *self.text.get(self.at)? {
-            b'{' if depth < DEPTH => self.object(depth)?,
-            b'[' if depth < DEPTH => self.array(depth)?,
+            b'{' if depth < self.depth() => self.object(depth)?,
+            b'[' if depth < self.depth() => self.array(depth)?,
             b'"' => Kind::String(self.string()?),
             b't' => self.word(b"true", Kind::Bool)?,
             b'f' => self.word(b"false", Kind::Bool)?,
@@ -150,12 +168,18 @@ impl Parser<'_> {
                         b't' => '\t',
                         b'u' => match self.hex()? {
                             high @ 0xd800..=0xdbff => {
-                                let low = if self.eat(b'\\') && self.eat(b'u') { self.hex()? } else { return None };
-                                if !(0xdc00..=0xdfff).contains(&low) {
-                                    return None;
+                                let back = self.at;
+                                let low = if self.eat(b'\\') && self.eat(b'u') { self.hex() } else { None };
+                                match low {
+                                    Some(low @ 0xdc00..=0xdfff) => char::from_u32(0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00))?,
+                                    _ if self.lenient => {
+                                        self.at = back;
+                                        '\u{fffd}'
+                                    }
+                                    _ => return None,
                                 }
-                                char::from_u32(0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00))?
                             }
+                            0xdc00..=0xdfff if self.lenient => '\u{fffd}',
                             unit => char::from_u32(unit)?,
                         },
                         _ => return None,

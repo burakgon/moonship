@@ -20,6 +20,47 @@ impl J {
         json::parse(text).map(|value| Self::from(&value, text))
     }
 
+    /// As JSON a person reads: two spaces in for each level.
+    pub fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty(&mut out, 0);
+        out
+    }
+
+    fn write_pretty(&self, out: &mut String, depth: usize) {
+        let pad = |out: &mut String, depth: usize| out.extend(std::iter::repeat_n("  ", depth));
+        match self {
+            J::Arr(values) if !values.is_empty() => {
+                out.push_str("[\n");
+                for (k, value) in values.iter().enumerate() {
+                    pad(out, depth + 1);
+                    value.write_pretty(out, depth + 1);
+                    out.push_str(if k + 1 < values.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push(']');
+            }
+            J::Obj(members) if !members.is_empty() => {
+                out.push_str("{\n");
+                for (k, (name, value)) in members.iter().enumerate() {
+                    pad(out, depth + 1);
+                    out.push_str(&J::Str(name.clone()).text());
+                    out.push_str(": ");
+                    value.write_pretty(out, depth + 1);
+                    out.push_str(if k + 1 < members.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push('}');
+            }
+            other => out.push_str(&other.text()),
+        }
+    }
+
+    /// A line an agent wrote, read leniently (`json::parse_lenient`).
+    pub fn parse_agent(text: &str) -> Option<J> {
+        json::parse_lenient(text).map(|value| Self::from(&value, text))
+    }
+
     fn from(value: &json::Value, text: &str) -> J {
         match &value.kind {
             json::Kind::Null => J::Null,

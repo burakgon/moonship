@@ -131,7 +131,9 @@ pub fn process(pid: Pid) -> Option<Process> {
     // The longer name, when the process has one; else the command's.
     let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
     let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
-    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started })
+    // NODEV, all ones, is no terminal.
+    let tty = (info.tdev != u32::MAX && info.tdev != 0).then_some(u64::from(info.tdev));
+    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started, tty })
 }
 
 /// Generation of one listening TCP socket. The offsets are from the 64-bit

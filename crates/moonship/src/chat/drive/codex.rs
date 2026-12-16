@@ -164,7 +164,22 @@ impl Codex {
     }
 
     fn line(&mut self, line: &str) {
-        let Some(message) = J::parse(line) else { return };
+        let Some(message) = J::parse_agent(line) else {
+            // A request that still cannot be read is answered, so that the
+            // agent does not wait for it for ever.
+            if line.contains("\"method\"")
+                && let Some(id) = super::scanned(line, "id")
+            {
+                let error = J::obj().with("code", -32700.0).with("message", "Moonship could not read this request.");
+                let mut answer = J::obj();
+                answer.set("id", id);
+                answer.set("error", error);
+                if let Some(p) = self.process.as_mut() {
+                    p.say(&answer.text());
+                }
+            }
+            return;
+        };
         match (message.get("id"), message.str("method")) {
             (Some(id), Some(method)) => {
                 let id = id.clone();

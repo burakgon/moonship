@@ -181,8 +181,10 @@ fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journa
 fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     let ms = stand_in();
     let (id, mut client) = chat_with(&ms, &[]);
-    // A mode chosen in the chat lasts as long as its agent does (rule 7).
+    // A mode chosen in the chat lasts as long as its program does (rule 7);
+    // the model goes on after a reboot too.
     assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
+    assert!(client.ask(r#"{"do":"option","id":"model","value":"haiku"}"#).contains(r#""ok":true"#));
     send(&mut client, "before the reboot");
     quiet(&mut client);
     send(&mut client, "approve");
@@ -205,5 +207,5 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     send(&mut client, "after the reboot");
     quiet(&mut client);
     let started = log(&ms).lines().rev().find(|l| l.starts_with("argv ")).unwrap().to_owned();
-    assert!(started.contains("--resume") && !started.contains("--permission-mode"), "{started}");
+    assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{started}");
 }

@@ -1,14 +1,15 @@
 //! Agents over the Agent Client Protocol (ACP): JSON-RPC 2.0, one object a
-//! line, both ways (t3.md 2.3, orca.md 2.3). Antigravity (`agy acp`) and
-//! OpenCode (`opencode acp`) speak it. One process, one session.
+//! line, both ways (t3.md 2.3, orca.md 2.3). Antigravity (`agy acp`) speaks
+//! it. One process, one session.
 //!
 //! ACP gives a message no id of the client's: a message is `sent` once the
 //! agent tells anything of the turn its prompt began, and the answer to
 //! `session/prompt` ends the turn. Option ids of permission requests go
 //! back unchanged, and every request can be declined, also on a stop.
 //!
-//! Antigravity has run real turns through this file; OpenCode has not, as
-//! it is not installed here: `PROVEN` names what may be offered.
+//! Antigravity has run real turns through this file: `PROVEN` names what may
+//! be offered. OpenCode's place here was taken out until someone can prove
+//! it; see the commit that removed it.
 
 use super::process::Process;
 use super::{Driver, Event, Message};
@@ -84,7 +85,6 @@ impl Acp {
     pub fn name(agent: &str) -> &'static str {
         match agent {
             "antigravity" => "Antigravity",
-            "opencode" => "OpenCode",
             _ => "Agent",
         }
     }
@@ -95,14 +95,13 @@ impl Acp {
         }
         let (program, args): (&str, &[&str]) = match self.agent.as_str() {
             "antigravity" => ("agy", &["acp"]),
-            "opencode" => ("opencode", &["acp"]),
             other => return Err(format!("{other} speaks no ACP that Moonship knows.")),
         };
         let path = crate::agents::Paths::default().find(program).ok_or_else(|| format!("{} is not installed on this computer.", Self::name(&self.agent)))?;
         let mut command = crate::agents::command(&path);
         command.args(args).current_dir(&self.folder).env("PWD", &self.folder);
         // The updater could replace agy while it runs (orca.md 1.3).
-        command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true").env("OPENCODE_CLIENT", "acp");
+        command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
         self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("{} did not start ({e}).", Self::name(&self.agent)))?);
         self.ready = false;
         self.booted = Some(Instant::now());
@@ -184,7 +183,23 @@ impl Acp {
     }
 
     fn line(&mut self, line: &str) {
-        let Some(message) = J::parse(line) else { return };
+        let Some(message) = J::parse_agent(line) else {
+            // A request that still cannot be read is answered, so that the
+            // agent does not wait for it for ever.
+            if line.contains("\"method\"")
+                && let Some(id) = super::scanned(line, "id")
+            {
+                let error = J::obj().with("code", -32700.0).with("message", "Moonship could not read this request.");
+                let mut answer = J::obj();
+                answer.set("jsonrpc", "2.0");
+                answer.set("id", id);
+                answer.set("error", error);
+                if let Some(p) = self.process.as_mut() {
+                    p.say(&answer.text());
+                }
+            }
+            return;
+        };
         match (message.get("id"), message.str("method")) {
             (Some(id), Some(method)) => {
                 let id = id.clone();
@@ -431,7 +446,7 @@ impl Acp {
                         item.set("code", diff.as_str());
                         item.set("diff", diff.as_str());
                     }
-                    (None, J::Obj(members)) if !members.is_empty() => item.set("code", input.text()),
+                    (None, J::Obj(members)) if !members.is_empty() => item.set("code", input.pretty()),
                     _ => {}
                 }
             }

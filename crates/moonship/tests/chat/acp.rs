@@ -20,13 +20,6 @@ fn log(ms: &Moonship) -> String {
 }
 
 #[test]
-fn opencode_is_not_offered_until_a_real_turn_has_run_through_it() {
-    let ms = Moonship::with_agents();
-    let out = ms.run(&["chat", "--agent", "opencode"]);
-    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
-}
-
-#[test]
 fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_left_open() {
     let (ms, mut client) = acp_chat();
     let id = send(&mut client, "hello agy");

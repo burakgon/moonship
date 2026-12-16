@@ -131,6 +131,7 @@ unsafe extern "C" {
     fn tcsetpgrp(fd: c_int, group: Pid) -> c_int;
     fn getpgrp() -> Pid;
     fn getpid() -> Pid;
+    fn getsid(pid: Pid) -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -154,6 +155,15 @@ pub struct Process {
     pub parent: Pid,
     pub foreground: Pid,
     pub started: u64,
+    /// Its controlling terminal's device, if it has one.
+    pub tty: Option<u64>,
+}
+
+/// The session process `pid` is in: the pid of the one that began it.
+pub fn session(pid: Pid) -> Option<Pid> {
+    // SAFETY: getsid takes no pointer.
+    let sid = unsafe { getsid(pid) };
+    (sid > 0).then_some(sid)
 }
 
 /// Fills `bytes` from the kernel's random source, at most 256 of them.

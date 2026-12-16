@@ -87,6 +87,7 @@ impl Show {
             _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
             _ => match last_end {
                 Some("done") => ("done", "", words.unwrap_or("Done").to_owned()),
+                Some("stopped") => ("done", "", "Stopped".to_owned()),
                 Some("failed" | "unknown") => ("error", "", words.unwrap_or("Failed").to_owned()),
                 _ => ("idle", "", String::new()),
             },

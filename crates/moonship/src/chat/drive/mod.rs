@@ -6,7 +6,6 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
-pub mod pi;
 pub mod process;
 
 /// A command without the `cd` into the chat's own folder it begins with,
@@ -79,6 +78,20 @@ mod tests {
     }
 }
 
+/// The value of member `name` in a line that does not read as JSON, found
+/// by its text: a string's or a number's. So that a request that cannot be
+/// read is still answered, and nothing waits for ever.
+pub fn scanned(line: &str, name: &str) -> Option<J> {
+    let at = line.find(&format!("\"{name}\""))? + name.len() + 2;
+    let rest = line[at..].trim_start().strip_prefix(':')?.trim_start();
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let end = quoted.find('"')?;
+        return Some(J::Str(quoted[..end].to_owned()));
+    }
+    let number: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+    number.parse::<f64>().ok().map(J::Num)
+}
+
 /// What a card says when the agent gave only part of what it asks to do.
 pub const PARTIAL: &str = "The agent does not say more.";
 
@@ -99,10 +112,8 @@ pub enum Event {
     Sent(String),
     /// The agent may have it: it was written and the agent was lost before
     /// it said.
-    #[allow(dead_code)] // told by the agents' drivers
     Unsure(String),
     /// The agent will never read it: back to the head of the queue.
-    #[allow(dead_code)] // told by the agents' drivers
     Unread(String),
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
@@ -112,13 +123,14 @@ pub enum Event {
     /// takes a member back.
     State(J),
     /// The agent's own id of this conversation, for its resume.
-    #[allow(dead_code)] // told by the agents' drivers
     Session(String),
+    /// What the chat now goes on with, as if the person had chosen it:
+    /// the mode Claude went back to after an approved plan.
+    Chosen(&'static str, String),
 }
 
 /// A user message on its way to the agent.
 #[derive(Debug)]
-#[allow(dead_code)] // read by the agents' drivers
 pub struct Message<'a> {
     pub id: &'a str,
     /// The client's key, a UUID: the agent's own id of the message where it
@@ -146,10 +158,15 @@ pub trait Driver {
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("This agent cannot go on as a Terminal.".into())
     }
-    /// Back from the Terminal: what was said there since the message with
-    /// key `after`, as items.
-    fn back(&mut self, _after: Option<&str>) -> Vec<J> {
-        Vec::new()
+    /// Back from the Terminal: how to read what was said there since the
+    /// message with key `after`, as items; it runs on a thread of its own.
+    fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
+        Box::new(Vec::new)
+    }
+    /// Whether a message must wait before it goes to the agent: the last
+    /// process is not proven gone yet.
+    fn blocked(&self) -> bool {
+        process::leaving()
     }
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {

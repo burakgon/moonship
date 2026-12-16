@@ -24,6 +24,10 @@ pub const TEXT_MAX: usize = 1 << 20;
 const SET_BYTES: usize = 1 << 20;
 /// The most a page gives at once.
 pub const PAGE_MAX: usize = 200;
+/// About how much one page of items may say.
+const PAGE_BYTES: usize = 1 << 20;
+/// What one item may say, in a line of at most 4 MB.
+const ITEM_BYTES: usize = (4 << 20) - 1024;
 /// Request keys remembered for their answers.
 const KEYS: usize = 1024;
 /// Uploads: the most a file holds, and how many may be under way.
@@ -123,7 +127,14 @@ impl Talk {
     /// is done to it before what was left open is ended.
     pub fn open_then(chat: &str, first: impl FnOnce(&mut Talk)) -> Result<Talk, String> {
         let path = journal::path(chat).ok_or("no state folder for conversations")?;
-        let (journal, head, seen) = Journal::open(&path).map_err(|e| format!("no conversation {chat} here ({e})"))?;
+        let (journal, head, seen) = Journal::open(&path).map_err(|e| match e.kind() {
+            // One program to a conversation: it says where the other is.
+            std::io::ErrorKind::WouldBlock => match super::holder(chat) {
+                Some(terminal) => format!("This conversation is open in Terminal {terminal} already."),
+                None => "This conversation is open in another Terminal already.".to_owned(),
+            },
+            _ => format!("no conversation {chat} here ({e})"),
+        })?;
         let mut talk = Self::with(chat, head, journal, seen);
         first(&mut talk);
         talk.settle_after_open();
@@ -359,9 +370,11 @@ impl Talk {
 
     /// Makes an item new or whole again: in order, numbered, written to
     /// the journal unless it still streams, and told to every client.
-    pub fn put(&mut self, item: J) {
+    /// Keeps an item and tells clients of it; whether it is on the disk
+    /// (one still streaming is told only).
+    pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
-        let Some(item) = self.normalize(item) else { return };
+        let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
         let kind = item.str("kind").unwrap_or_default().to_owned();
@@ -413,6 +426,7 @@ impl Talk {
         }
         self.gone.retain(|(g, _)| *g != id);
         self.after_put(&item, new);
+        streams || place.is_some()
     }
 
     /// An item with `id`, `kind` and `at` first, then `turn`, then the
@@ -587,7 +601,8 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
-        if self.running.is_some() || self.held.is_some() || self.in_terminal() {
+        // A message waits while the last agent process is not proven gone.
+        if self.running.is_some() || self.held.is_some() || self.in_terminal() || driver.blocked() {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -605,7 +620,12 @@ impl Talk {
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
         }
-        self.put(item.clone());
+        // Written before it goes (rule 1): what is not on the disk does not
+        // go to the agent at all.
+        if !self.put(item.clone()) {
+            self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
+            return;
+        }
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
@@ -629,7 +649,9 @@ impl Talk {
     /// What a driver tells, taken in.
     pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
         match event {
-            Event::Set(item) => self.put(item),
+            Event::Set(item) => {
+                self.put(item);
+            }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => self.user_state(&id, "sent", None),
@@ -660,6 +682,7 @@ impl Talk {
                     let _ = self.journal.append(&J::obj().with("session", session).text(), true);
                 }
             }
+            Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
         }
         self.next(driver);
     }
@@ -788,6 +811,9 @@ impl Talk {
             state.set("held", held.as_str());
         }
         let mut can = self.told.arr("can").to_vec();
+        if self.in_terminal() {
+            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear")));
+        }
         if stuck && self.running.is_some() {
             can.push(J::from("hard"));
         }
@@ -910,7 +936,7 @@ impl Talk {
                 }
                 "page" => self.page(request),
                 "item" => match request.str("id").and_then(|id| self.item(id)) {
-                    Some(item) => Ok(J::obj().with("item", item)),
+                    Some(item) => Ok(J::obj().with("item", bounded(item, ITEM_BYTES))),
                     None => Err("There is no such item.".into()),
                 },
                 "commands" => Ok(J::obj().with("commands", driver.commands())),
@@ -920,6 +946,8 @@ impl Talk {
                     Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
                     None => Err("There is no such item.".into()),
                 },
+                // The agent's own program has the conversation meanwhile.
+                "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
                 _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
             }
@@ -1007,6 +1035,9 @@ impl Talk {
         let mut ask = self.memory(id).filter(|i| i.str("kind") == Some("ask")).cloned().ok_or("There is no such question.")?;
         match ask.str("state") {
             Some("answered") => {
+                // The same request again, once the keys' memory forgot it
+                // (it holds the last few, and none after a renewal): the
+                // card keeps the key it was answered with.
                 let answer = ask.get("answer").cloned().unwrap_or_default();
                 if answer.str("key") == Some(key) {
                     return Ok(J::obj());
@@ -1060,7 +1091,19 @@ impl Talk {
             return Err("That is not one of the choices.".into());
         }
         driver.option(id, &value)?;
+        if let Some(id) = ["model", "effort", "mode"].into_iter().find(|known| *known == id) {
+            self.chosen(id, &value);
+        }
         Ok(J::obj())
+    }
+
+    /// The model, effort or mode the person chose, kept in the journal's
+    /// head: a renewal goes on with all three, a reboot with the first two.
+    fn chosen(&mut self, id: &'static str, value: &J) {
+        if self.head.get(id) != Some(value) {
+            self.head.set(id, value.clone());
+            let _ = self.journal.append(&J::obj().with(id, value.clone()).text(), true);
+        }
     }
 
     fn edit(&mut self, request: &J) -> Result<J, String> {
@@ -1097,8 +1140,22 @@ impl Talk {
             None => self.entries.len(),
         };
         let count = request.num("count").map_or(40, |c| c.max(0.0) as usize).min(PAGE_MAX);
-        let start = end.saturating_sub(count);
-        let items: Vec<J> = self.entries[start..end].iter().filter_map(|e| self.item(&e.id)).map(|i| wire(&i)).collect();
+        let mut start = end.saturating_sub(count);
+        // A page stops at about a megabyte of items, the newest kept: the
+        // next page asks from the oldest it got.
+        let mut items = Vec::new();
+        let mut bytes = 0;
+        for at in (start..end).rev() {
+            let Some(item) = self.item(&self.entries[at].id).map(|i| wire(&i)) else { continue };
+            let size = item.text().len();
+            if !items.is_empty() && bytes + size > PAGE_BYTES {
+                start = at + 1;
+                break;
+            }
+            bytes += size;
+            items.push(item);
+        }
+        items.reverse();
         Ok(J::obj().with("items", J::Arr(items)).with("more", start > 0))
     }
 
@@ -1174,6 +1231,37 @@ pub fn wire(item: &J) -> J {
         }
         let end = diff[..end].rfind('\n').map_or(end, |at| at + 1);
         item.set("diff", &diff[..end]);
+    }
+    item
+}
+
+/// An item that fits a line of 4 MB: its longest parts cut where it is
+/// longer (an output keeps its end, anything else its beginning), and
+/// `cut` says so: how much an output misses, else true.
+fn bounded(mut item: J, max: usize) -> J {
+    for _ in 0..8 {
+        let over = item.text().len().saturating_sub(max);
+        if over == 0 {
+            break;
+        }
+        let Some((field, len)) = ["out", "text", "code", "diff", "what", "why"].into_iter().filter_map(|f| item.str(f).map(|v| (f, v.len()))).max_by_key(|&(_, len)| len) else { break };
+        let keep = len.saturating_sub(over + 1024);
+        let value = item.str(field).unwrap_or_default().to_owned();
+        if field == "out" {
+            let (kept, dropped) = tail(&value, keep);
+            let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
+            item.set("out", kept);
+            item.set("cut", cut);
+        } else {
+            let mut end = keep;
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            item.set(field, &value[..end]);
+            if item.str("kind") != Some("step") {
+                item.set("cut", true);
+            }
+        }
     }
     item
 }
@@ -1291,6 +1379,29 @@ mod tests {
     }
 
     #[test]
+    fn an_item_fits_a_line_of_four_megabytes_and_says_it_was_cut() {
+        let mut t = talk("item");
+        let mut d = Taker::default();
+        let huge = "c".repeat(5 << 20);
+        t.put(J::obj().with("id", "i1").with("kind", "ask").with("of", "allow").with("title", "Write this file?").with("code", huge.as_str()).with("state", "open"));
+        let answer = t.request(&person(), &request(r#"{"key":"k","do":"item","id":"i1"}"#), &mut d);
+        assert!(answer.len() <= 4 << 20, "{}", answer.len());
+        assert!(answer.contains(r#""cut":true"#));
+    }
+
+    #[test]
+    fn a_message_the_disk_did_not_take_fails_and_never_goes_to_the_agent() {
+        let mut t = talk("full");
+        let mut d = Taker::default();
+        let path = t.1.join("c.jsonl");
+        t.journal.refuse_writes(&path);
+        let answer = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"hello","when":"now"}"#), &mut d);
+        assert!(d.sent.is_empty(), "{answer}");
+        let item = t.recent(5).into_iter().find(|i| i.str("kind") == Some("user")).unwrap();
+        assert_eq!((item.str("state"), item.str("why")), (Some("failed"), Some("Could not keep it on disk.")));
+    }
+
+    #[test]
     fn an_answer_counts_once_and_the_second_is_told_whose_did() {
         let mut t = talk("answer");
         let mut d = Taker::default();
@@ -1303,6 +1414,12 @@ mod tests {
         assert_eq!(d.answered.len(), 1);
         assert_eq!(t.item("i40").unwrap().str("state"), Some("answered"));
         assert!(last_state(&t).arr("asks").is_empty());
+        // The phone asks again with its key, after the keys' memory let it
+        // go (as after a renewal): the same answer, nothing twice.
+        t.keys.clear();
+        let again = t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","choice":"allow"}"#), &mut d);
+        assert!(again.contains(r#""ok":true"#), "{again}");
+        assert_eq!(d.answered.len(), 1);
     }
 
     #[test]

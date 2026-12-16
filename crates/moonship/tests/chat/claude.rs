@@ -203,9 +203,17 @@ fn an_agent_that_takes_no_notice_of_a_stop_is_ended_hard_ten_seconds_later() {
     assert!(stuck.contains(r#""phase":"stopping""#), "{stuck}");
     let ended = client.ask_lines(r#"{"do":"stop","hard":true}"#).join("\n");
     assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""phase":"quiet""#), "{ended}");
-    // Nothing of it goes on running.
-    let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
-    assert!(left.stdout.is_empty(), "{left:?}");
+    // Nothing of it goes on running, once its grace is over; the chat
+    // answered meanwhile.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
+        if left.stdout.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{left:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

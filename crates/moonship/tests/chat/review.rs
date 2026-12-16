@@ -1,0 +1,308 @@
+//! The review of the chat (target/parity/road-0180/engine/REVIEW.md): each of
+//! its reproductions turned round, so that it fails while the fault is there.
+use super::claude::{log, logged, quiet, send, STAND_IN, claude_chat};
+use super::*;
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+fn argv_lines(ms: &Moonship) -> Vec<String> {
+    log(ms).lines().filter_map(|l| l.strip_prefix("argv ")).map(str::to_owned).collect()
+}
+
+/// The first part, read straight off the socket, if the program answers.
+fn first_part(ms: &Moonship, id: &str) -> Option<String> {
+    let mut stream = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    stream.write_all(b"{\"hello\":1,\"app\":\"test\",\"last\":40}\n").ok()?;
+    let mut all = String::new();
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        all.push_str(&line);
+        if line.starts_with(r#"{"ready":true"#) {
+            return Some(all);
+        }
+    }
+}
+
+fn renewed(ms: &Moonship, id: &str, epoch: &str, seconds: u64) -> String {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(again) = first_part(ms, id).filter(|again| field(again, "epoch").is_some_and(|e| e != epoch)) {
+            return again;
+        }
+        assert!(Instant::now() < deadline, "the program never renewed itself");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn chat_quiet(ms: &Moonship, quiet_ms: u64) -> (String, Client, String) {
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&["sh", "-c", &format!("MOONSHIP_CHAT_QUIET_MS={quiet_ms} exec '{}' chat --agent claude", exe.display())]);
+    let (mut client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    let epoch = field(&first[0], "epoch").unwrap();
+    (id, client, epoch)
+}
+
+/// F1: while the form is Terminal the program neither rests nor renews
+/// itself: the agent's own program in front is not its to end. An update
+/// takes over once the chat is back, and then one agent serves.
+#[test]
+fn an_update_waits_while_the_form_is_terminal_and_takes_over_once_back() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let (id, mut client, epoch) = chat_quiet(&ms, 1500);
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let tui = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    ms.install_update();
+    drop(client);
+    // Well past the quiet time: the same program, the Terminal's agent on.
+    std::thread::sleep(Duration::from_millis(4000));
+    let still = first_part(&ms, &id).unwrap();
+    assert_eq!(field(&still, "epoch").as_deref(), Some(epoch.as_str()), "{still}");
+    assert!(still.contains(r#""form":"terminal""#) && alive(&tui), "{still}");
+    // Back to the chat: the Terminal's agent ends, the update takes over.
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let again = renewed(&ms, &id, &epoch, 20);
+    assert!(again.contains(r#""form":"chat""#) && !alive(&tui), "{again}");
+    let starts = argv_lines(&ms).len();
+    let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
+    send(&mut window, "from a window after the update");
+    logged(&ms, "turn from a window after the update");
+    assert_eq!(argv_lines(&ms).len(), starts + 1);
+}
+
+/// F5: while the form is Terminal a chat offers no compact or clear, and
+/// refuses them in words: no second Claude starts beside the Terminal's.
+#[test]
+fn compact_while_the_form_is_terminal_is_refused_and_starts_nothing() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    let state = client.until(|l| l.contains(r#""form":"terminal""#)).pop().unwrap();
+    assert!(!state.contains(r#""compact""#), "can still offers compact: {state}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let tui = log(&ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    let starts = argv_lines(&ms).len();
+    for what in ["compact", "clear"] {
+        let answer = client.ask(&format!(r#"{{"do":"{what}"}}"#));
+        assert!(answer.contains("bring the chat back first"), "{answer}");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(argv_lines(&ms).len(), starts);
+    assert!(alive(&tui));
+}
+
+/// F4: Moonship's own program, put in the background in a Terminal so that
+/// its shell ends first, never answers a card: the command says no, and
+/// with the Terminal's environment taken away the chat says no, by the
+/// session and the terminal it kept.
+#[test]
+fn a_moonship_put_in_the_background_in_a_terminal_never_answers_a_card() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+    let exe = ms.dir.join("moonship");
+    for (n, strip) in ["", "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT "].into_iter().enumerate() {
+        let out = ms.dir.join(format!("bg-{n}.out"));
+        ms.open(&["sh", "-c", &format!("( ( sleep 1; exec {strip}'{}' chat answer {id} i4 allow > '{}' 2>&1 ) & ); echo started; sleep 30", exe.display(), out.display())]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(&out).is_ok_and(|t| !t.is_empty()) {
+            assert!(Instant::now() < deadline, "nothing happened");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = std::fs::read_to_string(&out).unwrap();
+        assert!(said.contains("Only a person answers this") || said.contains("may read, send and stop"), "{said}");
+    }
+    let read = ms.ok(&["chat", "read", &id, "--json"]);
+    assert!(!read.contains(r#""state":"answered""#), "{read}");
+}
+
+/// F10: a page stops at about a megabyte and says there is more; paging on
+/// from its oldest item brings back every item, each line well under 4 MB.
+#[test]
+fn a_page_of_long_answers_stops_at_a_megabyte_and_pages_on() {
+    let ms = Moonship::new();
+    let words = "w".repeat(25_000);
+    let mut script = String::from("{\"agent\":\"claude\",\"name\":\"Claude Code\"}\n");
+    for block in 0..10 {
+        let items: Vec<String> = (0..20).map(|k| format!(r#"{{"id":"i{}","kind":"text","text":"{words}"}}"#, block * 20 + k + 1)).collect();
+        script += &format!("{{\"after\":0,\"set\":[{}]}}\n", items.join(","));
+    }
+    let id = play(&ms, &script);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !first_part(&ms, &id).is_some_and(|f| f.contains(r#""id":"i200""#)) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
+    socket.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":0}\n").unwrap();
+    let mut reader = BufReader::new(socket.try_clone().unwrap());
+    let mut line = String::new();
+    while !line.starts_with(r#"{"ready":true"#) {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut before: Option<String> = None;
+    for page in 0..20 {
+        let ask = match &before {
+            Some(id) => format!("{{\"key\":\"p{page}\",\"do\":\"page\",\"count\":200,\"before\":\"{id}\"}}\n"),
+            None => format!("{{\"key\":\"p{page}\",\"do\":\"page\",\"count\":200}}\n"),
+        };
+        socket.write_all(ask.as_bytes()).unwrap();
+        let mut answer = String::new();
+        while !answer.contains(&format!(r#""re":"p{page}""#)) {
+            answer.clear();
+            reader.read_line(&mut answer).unwrap();
+        }
+        assert!(answer.len() < (5 << 20) / 4, "{} bytes in one line", answer.len());
+        let ids: Vec<String> = answer.match_indices(r#"{"id":""#).map(|(at, _)| answer[at + 7..].split('"').next().unwrap().to_owned()).collect();
+        before = ids.first().cloned();
+        seen.extend(ids);
+        if answer.contains(r#""more":false"#) {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 200);
+}
+
+/// F8: one program to a conversation: a second one opened on its journal
+/// says which Terminal has it, and ends; nothing said is lost.
+#[test]
+fn a_second_program_on_one_journal_says_where_the_first_is_and_ends() {
+    let ms = Moonship::new();
+    let id = play(&ms, r#"{"after":0,"set":[{"id":"i1","kind":"text","text":"Hello"}]}"#);
+    let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+    let chat = field(&first[0], "chat").unwrap();
+    ms.ok(&["close", &id]);
+    std::thread::sleep(Duration::from_millis(500));
+    let exe = ms.dir.join("moonship");
+    let a = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &chat]);
+    let (mut ca, _) = Client::hello(&ms, &a, r#"{"hello":1,"app":"t","last":0}"#);
+    let b = ms.open(&["sh", "-c", &format!("'{}' chat --open {chat}; echo ended $?; sleep 30", exe.display())]);
+    ms.wait_for_screen(&b, |rows| rows.iter().any(|r| r.starts_with("ended ")));
+    let screen = ms.ok(&["read", &b]);
+    assert!(screen.contains(&format!("This conversation is open in Terminal {a} already.")) && screen.contains("ended 1"), "{screen}");
+    let one = ca.ask(r#"{"do":"send","text":"said in window A","when":"now"}"#);
+    assert!(one.contains(r#""ok":true"#), "{one}");
+    drop(ca);
+    ms.ok(&["close", &a]);
+    std::thread::sleep(Duration::from_millis(500));
+    let c = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &chat]);
+    let (_, back) = Client::hello(&ms, &c, r#"{"hello":1,"app":"t","last":40}"#);
+    assert!(back.join("\n").contains("said in window A"), "{back:?}");
+}
+
+/// F3: the mode, model and effort the person chose survive a rest, and the
+/// program's renewal after an update too.
+#[test]
+fn a_mode_chosen_in_the_chat_survives_the_programs_renewal() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let (id, mut client, epoch) = chat_quiet(&ms, 1500);
+    assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
+    assert!(client.ask(r#"{"do":"option","id":"model","value":"haiku"}"#).contains(r#""ok":true"#));
+    assert!(client.ask(r#"{"do":"option","id":"effort","value":"high"}"#).contains(r#""ok":true"#));
+    send(&mut client, "before the rest");
+    quiet(&mut client);
+    std::thread::sleep(Duration::from_millis(3000));
+    // After a rest, the next Claude still has the mode and the model.
+    send(&mut client, "after the rest");
+    quiet(&mut client);
+    let rested = argv_lines(&ms).pop().unwrap();
+    assert!(rested.contains("--permission-mode plan") && rested.contains("--model haiku") && rested.contains("--effort high"), "{rested}");
+    // After an update, too.
+    ms.install_update();
+    drop(client);
+    renewed(&ms, &id, &epoch, 20);
+    let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
+    send(&mut window, "after the update");
+    quiet(&mut window);
+    let renewed_argv = argv_lines(&ms).pop().unwrap();
+    assert!(renewed_argv.contains("--permission-mode plan") && renewed_argv.contains("--model haiku") && renewed_argv.contains("--effort high"), "{renewed_argv}");
+}
+
+/// F4, without any sleep or second fork: the agent's shell runs the answer
+/// with a plain `&` (or `nohup … &`) and ends, as a Bash tool call does;
+/// the Terminal's program goes on, as the agent does. With the Terminal's
+/// environment and without it, it never gets in.
+#[test]
+fn a_plain_ampersand_or_nohup_never_answers_a_card() {
+    let ms = Moonship::new();
+    let exe = ms.dir.join("moonship");
+    let forms = [
+        ("plain &", "'{exe}' chat answer {id} i4 allow > '{out}' 2>&1 &"),
+        ("nohup &", "nohup '{exe}' chat answer {id} i4 allow > '{out}' 2>&1 &"),
+        ("plain & bare", "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT '{exe}' chat answer {id} i4 allow > '{out}' 2>&1 &"),
+        ("nohup & bare", "nohup env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT '{exe}' chat answer {id} i4 allow > '{out}' 2>&1 &"),
+    ];
+    for (name, form) in forms {
+        for trial in 0..4 {
+            let id = play(&ms, CARD);
+            let (mut watcher, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+            watcher.until(|l| l.contains(r#""asks":["i4"]"#));
+            let out = ms.dir.join(format!("bg-{}-{trial}.out", name.replace(' ', "-")));
+            let inner = form.replace("{exe}", exe.to_str().unwrap()).replace("{id}", &id).replace("{out}", out.to_str().unwrap());
+            let agent = ms.open(&["sh", "-c", &format!("sh -c \"{}\"; sleep 30", inner.replace('"', "\\\""))]);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !std::fs::read_to_string(&out).is_ok_and(|t| t.contains("moonship:")) && !ms.ok(&["chat", "read", &id, "--json"]).contains(r#""state":"answered""#) {
+                assert!(Instant::now() < deadline, "{name}: nothing happened");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!ms.ok(&["chat", "read", &id, "--json"]).contains(r#""state":"answered""#), "{name}: answered");
+            ms.ok(&["close", &agent]);
+            ms.ok(&["close", &id]);
+        }
+    }
+}
+
+/// An agent that floods its output: does the one loop still answer?
+#[test]
+fn review_a_flooding_agent_and_the_one_loop() {
+    let ms = Moonship::with_agents();
+    let flood = STAND_IN.replace("    if ($word eq 'die') { exit 3 }", "    if ($word eq 'die') { exit 3 }\n    if ($word eq 'flood') { my $l = '{\"type\":\"system\",\"subtype\":\"noise\",\"pad\":\"' . ('x' x 4000) . '\"}' . \"\\n\"; print $l while 1 }");
+    assert_ne!(flood, STAND_IN);
+    write_program(&ms.dir.join("bin/claude"), flood.as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    send(&mut client, "flood now");
+    logged(&ms, "turn flood now");
+    let program = log(&ms).lines().rev().find_map(|l| l.strip_prefix("parent ")).unwrap().to_owned();
+    for round in 0..4 {
+        std::thread::sleep(Duration::from_millis(1500));
+        let began = Instant::now();
+        let mut socket = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        socket.write_all(b"{\"hello\":1,\"app\":\"t\",\"last\":0}\n").unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut line = String::new();
+        let answered = loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(n) if n > 0 && line.starts_with(r#"{"ready":true"#) => break true,
+                Ok(n) if n > 0 => continue,
+                _ => break false,
+            }
+        };
+        let rss = Command::new("ps").args(["-o", "rss=", "-p", &program]).output().unwrap();
+        eprintln!("round {round}: hello answered {answered} after {:?}; program RSS {} KB", began.elapsed(), String::from_utf8_lossy(&rss.stdout).trim());
+    }
+}
