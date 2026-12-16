@@ -151,7 +151,10 @@ pub enum Request {
     Preview { service: [u8; 16] },
     /// Bridge-only, on a fresh stream: the chat of Terminal `id`, its own
     /// socket's lines passed through both ways from here on.
-    Chat { id: u32 },
+    /// `inside`: the caller speaks for a program in one of its computer's
+    /// Terminals, as the first hop found; the chat then lets it read, send
+    /// and stop only.
+    Chat { id: u32, inside: bool },
     /// Go on with the conversation of the agent in Terminal `id` as a chat:
     /// a new Tab in its place, from the resume command the agent reported,
     /// once the agent there is gone. Answered `Opened`.
@@ -463,7 +466,7 @@ impl Request {
             Request::Document(call) => { call.write(w.tag(Self::DOCUMENT_TAG)); &mut w }
             Request::DevelopmentServers => w.tag(43),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
-            Request::Chat { id } => w.tag(Self::CHAT_TAG).u32(*id),
+            Request::Chat { id, inside } => w.tag(Self::CHAT_TAG).u32(*id).u32(u32::from(*inside)),
             Request::AsChat { id } => w.tag(Self::AS_CHAT_TAG).u32(*id),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
@@ -607,7 +610,7 @@ impl Request {
             Self::RECORD_TAG if r.0.len() < crate::review::record::REQUEST_LIMIT => Request::Record(Box::new(crate::review::record::Call::read(&mut r)?)),
             Self::DOCUMENT_TAG => Request::Document(Box::new(crate::review::files::Call::read(&mut r)?)),
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
-            Self::CHAT_TAG => Request::Chat { id: r.u32()? },
+            Self::CHAT_TAG => Request::Chat { id: r.u32()?, inside: r.u32()? != 0 },
             Self::AS_CHAT_TAG => Request::AsChat { id: r.u32()? },
             42 => {
                 let id = r.u32()?;
@@ -1106,7 +1109,7 @@ mod tests {
             (41, Request::Models { agent: "agy".into() }),
             (43, Request::DevelopmentServers),
             (44, Request::Preview { service: [7; 16] }),
-            (59, Request::Chat { id: 7 }),
+            (59, Request::Chat { id: 7, inside: true }),
             (60, Request::AsChat { id: 7 }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),

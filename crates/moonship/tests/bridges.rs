@@ -1394,3 +1394,35 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
 
 #[path = "agents/desktop.rs"]
 mod agent_environment;
+
+/// Review F2: a program in a Terminal of this computer never answers a card
+/// of a chat on a connected computer. The first hop, here, finds it inside a
+/// Terminal and says so with the stream; with the Terminal's environment
+/// taken away it is found by its parents all the same.
+#[test]
+fn a_program_in_a_terminal_here_never_answers_a_card_there() {
+    let pair = Pair::new();
+    let card = pair.there.0.join("card.jsonl");
+    std::fs::write(&card, "{\"after\":0,\"hold\":true,\"set\":[{\"id\":\"i1\",\"kind\":\"ask\",\"of\":\"allow\",\"title\":\"Run this command?\",\"code\":\"rm -rf build\",\"choices\":[{\"id\":\"allow\",\"name\":\"Allow\"}],\"state\":\"open\"}]}\n").unwrap();
+    let asking = pair.there.ok(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", card.to_str().unwrap()]);
+    let asking = asking.trim().to_owned();
+    until(|| pair.there.run(&["chat", "read", &asking]).status.success());
+    // Here, inside a Terminal, as an agent would run it, without the
+    // Terminal's environment.
+    let out = pair.here.0.join("agent.out");
+    let script = format!(
+        "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT HOME='{h}' MOONSHIP_SETTINGS='{h}/config/settings' MOONSHIP_RUNTIME_DIR='{h}/r' MOONSHIP_RESTORE='{h}/state/restore' PATH='{h}:/usr/bin:/bin' '{}' --on studio chat answer {asking} i1 allow > '{}' 2>&1; echo \"exit $?\" >> '{}'; sleep 30",
+        env!("CARGO_BIN_EXE_moonship"),
+        out.display(),
+        out.display(),
+        h = pair.here.0.display()
+    );
+    pair.here.ok(&["open", "--", "/bin/sh", "-c", &script]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("exit ")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    let read = pair.there.ok(&["chat", "read", &asking, "--json"]);
+    assert!(said.contains("exit 1") && said.contains("may read, send and stop") && !read.contains(r#""state":"answered""#), "{said} {read}");
+    // A person here, outside every Terminal, may.
+    pair.run(&["--on", "studio", "chat", "answer", &asking, "i1", "allow"]);
+    assert!(pair.there.ok(&["chat", "read", &asking, "--json"]).contains(r#""state":"answered""#));
+}

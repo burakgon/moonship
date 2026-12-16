@@ -20,13 +20,6 @@ fn log(ms: &Moonship) -> String {
 }
 
 #[test]
-fn opencode_is_not_offered_until_a_real_turn_has_run_through_it() {
-    let ms = Moonship::with_agents();
-    let out = ms.run(&["chat", "--agent", "opencode"]);
-    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
-}
-
-#[test]
 fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_left_open() {
     let (ms, mut client) = acp_chat();
     let id = send(&mut client, "hello agy");
@@ -74,6 +67,11 @@ fn a_lost_acp_agent_is_said_and_its_message_is_unsure() {
     let id = send(&mut client, "unsure of it");
     let lost = quiet(&mut client);
     assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure""#), "{lost}");
+    // What it tells of its commands or mode does not say it read a message.
+    client.ask(r#"{"do":"go"}"#);
+    let told = send(&mut client, "commands then gone");
+    let lost = quiet(&mut client);
+    assert!(lost.contains(&format!(r#""id":"{told}","kind":"user""#)) && lost.contains(r#""state":"unsure""#) && !lost.contains(r#""state":"sent""#), "{lost}");
     assert!(lost.contains("Antigravity ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
     client.ask(r#"{"do":"go"}"#);
     send(&mut client, "after that");

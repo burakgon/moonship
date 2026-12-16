@@ -23,6 +23,47 @@ pub fn path(chat: &str) -> Option<PathBuf> {
     Some(folder()?.join(format!("{chat}.jsonl")))
 }
 
+/// How long a conversation is kept after its tab closed.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Lets go of conversations whose tab closed more than 30 days ago, with
+/// their files: never one a program holds (its lock), nor one `saved` names
+/// (the layout kept for a reboot, which may not be brought back yet). The
+/// last line written is when its tab last had it.
+pub fn sweep(saved: &[u8]) {
+    // Programs in Terminals are not told `MOONSHIP_RESTORE`: theirs is the
+    // user's state folder, wherever this program's is.
+    let mut folders: Vec<PathBuf> = folder().into_iter().collect();
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    if let Some(theirs) = state.map(|s| s.join("moonship").join("chats")).filter(|f| !folders.contains(f)) {
+        folders.push(theirs);
+    }
+    for folder in folders {
+        sweep_in(&folder, saved);
+    }
+}
+
+fn sweep_in(folder: &Path, saved: &[u8]) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        if !old || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
+            continue;
+        }
+        // In use: a program has it open.
+        let Ok(file) = File::open(entry.path()) else { continue };
+        if !crate::sys::try_lock(&file).unwrap_or(false) {
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(folder.join(chat));
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 /// A chat's id: 32 hexadecimal digits in lower case.
 pub fn valid(chat: &str) -> bool {
     chat.len() == 32 && chat.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -58,6 +99,7 @@ impl Journal {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
         }
         let file = OpenOptions::new().create_new(true).read(true).append(true).mode(0o600).open(path)?;
+        lock(&file)?;
         let mut journal = Journal { file, end: 0 };
         journal.append(&head.text(), true)?;
         Ok(journal)
@@ -67,6 +109,7 @@ impl Journal {
     /// where each item's last line is, in the order the file has them.
     pub fn open(path: &Path) -> io::Result<(Journal, J, Vec<Seen>)> {
         let mut file = OpenOptions::new().read(true).append(true).open(path)?;
+        lock(&file)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         // A line the last program did not finish writing is no line.
@@ -117,9 +160,12 @@ impl Journal {
         let mut bytes = Vec::with_capacity(line.len() + 1);
         bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
-        self.file.write_all(&bytes)?;
-        if sync {
-            self.file.sync_data()?;
+        let written = self.file.write_all(&bytes).and_then(|()| if sync { self.file.sync_data() } else { Ok(()) });
+        if let Err(e) = written {
+            // A line cut short (a full disk) is taken back whole, so that
+            // every later place stays right and no later line is swallowed.
+            let _ = self.file.set_len(self.end);
+            return Err(e);
         }
         let place = (self.end, line.len() as u32);
         self.end += bytes.len() as u64;
@@ -131,6 +177,22 @@ impl Journal {
         let mut bytes = vec![0; place.1 as usize];
         self.file.read_exact_at(&mut bytes, place.0).ok()?;
         J::parse(std::str::from_utf8(&bytes).ok()?)
+    }
+}
+
+/// One program to a conversation: a second one is told so, and ends. A
+/// lock may outlive its holder for a moment, in a child the holder forked
+/// that has not yet run its program: it is asked again for a little while.
+fn lock(file: &File) -> io::Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    loop {
+        if crate::sys::try_lock(file)? {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= until {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "in use"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -197,5 +259,61 @@ mod tests {
         let next = journal.append(r#"{"id":"i3","kind":"text","at":3}"#, false).unwrap();
         assert_eq!(journal.read(next).unwrap().str("kind"), Some("text"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+impl Journal {
+    /// The disk refuses every write from now on, as a full one does: the
+    /// journal at `path` is read only.
+    pub fn refuse_writes(&mut self, path: &Path) {
+        self.file = File::open(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    /// Review F9: a line the disk takes only part of is taken back whole:
+    /// every later place stays right, and the next open loses no line. Made
+    /// on a real full disk: a disk image of a megabyte (macOS, `hdiutil`).
+    #[test]
+    #[ignore = "makes and mounts a disk image of a megabyte: cargo test -- --ignored a_full_disk"]
+    fn a_full_disk_takes_back_a_torn_line_and_every_later_place_stays_right() {
+        let dir = std::env::temp_dir().join(format!("ms-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("full.dmg");
+        let mount = dir.join("disk");
+        let made = std::process::Command::new("hdiutil").args(["create", "-size", "1m", "-fs", "HFS+", "-volname", "full", "-quiet"]).arg(&image).status().unwrap();
+        assert!(made.success());
+        let attached = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-quiet", "-mountpoint"]).arg(&mount).arg(&image).status().unwrap();
+        assert!(attached.success());
+        let path = mount.join("c.jsonl");
+        let result = std::panic::catch_unwind(|| {
+            let mut journal = Journal::create(&path, &J::obj().with("agent", "claude")).unwrap();
+            journal.append(r#"{"id":"i1","kind":"user","at":1,"text":"one","state":"sent"}"#, true).unwrap();
+            // Fill the disk but for a little, then a line longer than that.
+            let filler = mount.join("filler");
+            let mut fill = File::create(&filler).unwrap();
+            let block = vec![b'x'; 4096];
+            while fill.write_all(&block).is_ok() {}
+            drop(fill);
+            let long = format!(r#"{{"id":"i2","kind":"text","at":2,"text":"{}"}}"#, "w".repeat(64 << 10));
+            let failed = journal.append(&long, true).unwrap_err();
+            assert_eq!(failed.raw_os_error(), Some(28), "{failed}");
+            // Space again: the next line lands where it says, and is read back.
+            std::fs::remove_file(&filler).unwrap();
+            let place = journal.append(r#"{"id":"i3","kind":"user","at":3,"text":"three","state":"sending"}"#, true).unwrap();
+            assert_eq!(journal.read(place).and_then(|i| i.str("id").map(str::to_owned)).as_deref(), Some("i3"));
+            drop(journal);
+            let (_, _, seen) = Journal::open(&path).unwrap();
+            let ids: Vec<&str> = seen.iter().map(|s| s.id.as_str()).collect();
+            assert_eq!(ids, ["i1", "i3"]);
+        });
+        let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).status();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap();
     }
 }
