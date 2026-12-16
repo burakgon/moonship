@@ -431,6 +431,8 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
     for row in rows {
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == row.workspace) else { continue };
         let tabs: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
+        // A page is found as a tab of its workspace.
+        let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
         let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
         found.push(Entry {
@@ -444,7 +446,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             inferred: row.guessed(),
             tab: false,
         });
-        for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))) {
+        for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
             let name = bar.name(id).into_owned();
             if fold(&name) == fold(&row.name) {
                 continue;

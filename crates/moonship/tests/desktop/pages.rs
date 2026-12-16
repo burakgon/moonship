@@ -256,3 +256,19 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty() && tabs(&mut app).1 == "3");
 }
+
+#[test]
+fn search_finds_a_page_as_a_tab_of_its_workspace_and_brings_it_in_front() {
+    let host = Client::new();
+    let mut app = two(&host);
+    let agent = app.ask("page agent 2 http://localhost:5173/flight");
+    let number = agent.trim_start_matches("ok").trim().to_owned();
+    app.ask(&format!("page title {number} Flight control"));
+    until(|| pages(&mut app).len() == 1);
+    let (key, ..) = pages(&mut app).remove(0);
+    app.search("flight control");
+    until(|| app.picks().iter().any(|pick| pick.contains("Flight control")));
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains(&format!("\nbrowser-focus {number}\n")));
+    assert_eq!(pages(&mut app)[0].0, key);
+}
