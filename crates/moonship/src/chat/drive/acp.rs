@@ -333,10 +333,10 @@ impl Acp {
                     match part.str("type") {
                         Some("diff") => {
                             let (path, diff) = diff(part, &self.folder);
-                            let (old, new) = (part.str("oldText").unwrap_or_default(), part.str("newText").unwrap_or_default());
+                            let counted = |mark: char| diff.lines().filter(|l| l.starts_with(mark) && !l.starts_with("+++") && !l.starts_with("---")).count();
+                            step.set("add", counted('+'));
+                            step.set("del", counted('-'));
                             step.set("diff", diff);
-                            step.set("add", new.lines().count());
-                            step.set("del", old.lines().count());
                             step.set("what", path);
                         }
                         Some("content") => out += part.get("content").and_then(|c| c.str("text")).unwrap_or_default(),
@@ -503,10 +503,7 @@ impl Acp {
 fn diff(part: &J, folder: &str) -> (String, String) {
     let path = part.str("path").unwrap_or_default();
     let path = path.strip_prefix(folder).map(|p| p.trim_start_matches('/')).unwrap_or(path).to_owned();
-    let (old, new) = (part.str("oldText").unwrap_or_default(), part.str("newText").unwrap_or_default());
-    let mut diff = format!("--- a/{path}\n+++ b/{path}\n");
-    diff += &old.lines().map(|l| format!("-{l}\n")).collect::<String>();
-    diff += &new.lines().map(|l| format!("+{l}\n")).collect::<String>();
+    let diff = crate::chat::diff::unified(&path, part.str("oldText"), part.str("newText").unwrap_or_default());
     (path, diff)
 }
 

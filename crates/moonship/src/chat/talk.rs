@@ -301,6 +301,24 @@ impl Talk {
         turn.item.as_ref()?.str("end").map(str::to_owned)
     }
 
+    /// What the last turn came to, for the row of the list: done, the
+    /// first sentence of its last answer; failed, the reason it was told.
+    pub fn last_words(&self) -> Option<String> {
+        let turn = self.entries.iter().rev().find(|e| e.kind == "turn")?;
+        let item = turn.item.as_ref()?;
+        let (kind, field) = match item.str("end")? {
+            "done" => ("text", "text"),
+            "failed" => ("note", "text"),
+            _ => return None,
+        };
+        let said = self.entries.iter().rev().take_while(|e| e.id != turn.id).filter(|e| e.kind == kind && e.turn.as_deref() == Some(turn.id.as_str())).find_map(|e| {
+            let item = e.item.as_ref()?;
+            (kind == "text" || item.str("tone") == Some("bad")).then(|| item.str(field).map(str::to_owned)).flatten()
+        })?;
+        let line = super::show::sentence(&said);
+        (!line.is_empty()).then_some(line)
+    }
+
     /// The last `count` items, oldest first.
     pub fn recent(&self, count: usize) -> Vec<J> {
         let start = self.entries.len().saturating_sub(count);
@@ -424,7 +442,24 @@ impl Talk {
             first.push(("turn".to_owned(), J::Str(turn)));
         }
         first.extend(members);
-        Some(J::Obj(first))
+        let mut item = J::Obj(first);
+        // A command that first goes into the chat's own folder is named
+        // without that in a step's line; `what` stays whole.
+        // So is a command asked to run, in the row of the list only: the
+        // card shows `code` whole.
+        let field = match (item.str("kind"), item.str("verb"), item.str("title")) {
+            (Some("step"), Some("run"), _) => Some("what"),
+            (Some("ask"), _, Some("Run this command?")) => Some("code"),
+            _ => None,
+        };
+        if let Some(field) = field {
+            let folder = self.head.str("folder").unwrap_or_default();
+            match item.str(field).and_then(|what| super::drive::short(what, folder)) {
+                Some(short) => item.set("short", short),
+                None => drop(item.remove("short")),
+            }
+        }
+        Some(item)
     }
 
     /// What follows an item: a turn that begins, or ends. A new turn lets
@@ -758,15 +793,15 @@ impl Talk {
         state
     }
 
-    /// What the running turn does now, in a few words: its last step that
-    /// is still under way.
+    /// What the running turn does now, in a few words: its step under
+    /// way, else the one it did last ("Running python3 -m unittest", "Ran
+    /// …"); none before the first.
     fn doing(&self) -> Option<String> {
         let turn = self.running.as_deref()?;
-        let step = self.entries.iter().rev().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(turn)).find_map(|e| {
-            let item = e.item.as_ref()?;
-            (item.str("state") == Some("doing")).then_some(item)
-        })?;
-        let words = format!("{} {}", step.str("title").unwrap_or_default(), step.str("what").unwrap_or_default());
+        let steps = || self.entries.iter().rev().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(turn)).filter_map(|e| e.item.as_ref());
+        let step = steps().find(|item| item.str("state") == Some("doing")).or_else(|| steps().next())?;
+        let what = step.str("short").or_else(|| step.str("what")).unwrap_or_default();
+        let words = format!("{} {}", step.str("title").unwrap_or_default(), what.lines().next().unwrap_or_default());
         Some(words.trim().chars().take(120).collect())
     }
 
@@ -1368,6 +1403,17 @@ mod tests {
         assert_eq!(item.str("out").unwrap().len(), OUT_SHOWN);
         assert_eq!(item.num("cut"), Some(6000.0 - OUT_SHOWN as f64));
         assert_eq!(t.item("i2").unwrap().str("out").unwrap().len(), 6000);
+    }
+
+    #[test]
+    fn a_step_names_its_command_short_and_keeps_it_whole() {
+        let mut t = talk("short");
+        t.head.set("folder", "/w/orbit");
+        t.put(request(r#"{"id":"s1","kind":"step","verb":"run","title":"Ran","what":"cd /w/orbit && python3 -m unittest","state":"done"}"#));
+        let step = t.item("s1").unwrap();
+        assert_eq!((step.str("what"), step.str("short")), (Some("cd /w/orbit && python3 -m unittest"), Some("python3 -m unittest")));
+        t.put(request(r#"{"id":"s1","kind":"step","verb":"run","title":"Ran","what":"ls","state":"done"}"#));
+        assert_eq!(t.item("s1").unwrap().get("short"), None);
     }
 
     #[test]

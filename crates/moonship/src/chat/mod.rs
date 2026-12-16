@@ -4,6 +4,7 @@
 //! journal and serves it on a socket of its own; the same command reads,
 //! sends, stops and answers from a script.
 
+pub mod diff;
 mod drive;
 mod host;
 mod journal;

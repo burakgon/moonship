@@ -45,7 +45,13 @@ pub(super) fn quiet(client: &mut Client) -> String {
 
 #[test]
 fn a_message_streams_back_as_items_and_its_turn_ends_done() {
-    let (ms, _, mut client) = claude_chat();
+    let (ms, terminal, mut client) = claude_chat();
+    // The model is named as the one that answers: before a turn, the one
+    // Claude's default stands for; no effort while it is the model's own.
+    let (_, first) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"t","last":0}"#);
+    let first = first.join("\n");
+    assert!(first.contains(r#"{"id":"model","name":"Model","value":"default","shown":"Opus 5.5""#), "{first}");
+    assert!(first.contains(r#"{"id":"effort","name":"Effort","value":"","shown":"""#), "{first}");
     let id = send(&mut client, "hello there 🌙");
     let turn = quiet(&mut client);
     assert!(turn.contains(&format!(r#""id":"{id}","kind":"user""#)) && turn.contains(r#""state":"sent""#), "{turn}");
@@ -63,6 +69,16 @@ fn a_message_streams_back_as_items_and_its_turn_ends_done() {
     send(&mut client, "and again");
     let again = quiet(&mut client);
     assert!(again.contains("You said: and again"), "{again}");
+    // Once Claude said which model answers, that one.
+    let (_, first) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"t","last":0}"#);
+    assert!(first.join("\n").contains(r#"{"id":"model","name":"Model","value":"default","shown":"Haiku 5.5""#), "{first:?}");
+    // The row of the list says what the turn came to.
+    let row = format!("{terminal}\tdone\t-\tclaude\tYou said: and again");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["status"]).contains(&row) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -117,9 +133,14 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     assert!(log.contains(r#""behavior":"deny","message":"The user declined this tool call and said:\nuse cargo test instead""#), "{log}");
     let turn = quiet(&mut client);
     assert!(turn.contains(r#""state":"refused""#), "{turn}");
+    // The edit as a diff of the file as it is: the lines it changes, three
+    // around them, their numbers.
+    std::fs::create_dir_all(ms.dir.join("folder/src")).unwrap();
+    std::fs::write(ms.dir.join("folder/src/render.rs"), "1\n2\n3\n4\na\nb\n7\n8\n9\n10\n").unwrap();
     send(&mut client, "edit it");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#) && card.contains(r#""code":"-a\n-b\n+a\n+c\n+d""#), "{card}");
+    assert!(card.contains(r#""title":"Make this edit?""#) && card.contains(r#""what":"src/render.rs""#), "{card}");
+    assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
     assert!(card.contains(r#""name":"Allow all edits in this conversation""#), "{card}");
     let ask = field(&card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));

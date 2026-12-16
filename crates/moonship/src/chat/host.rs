@@ -381,7 +381,8 @@ impl Host {
         let state = self.talk.state();
         let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
         let end = self.talk.last_end();
-        self.show.status(&state, end.as_deref(), ask.as_ref());
+        let words = if state.str("phase") == Some("quiet") { self.talk.last_words() } else { None };
+        self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
     }
 
     fn accept(&mut self) {

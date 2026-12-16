@@ -91,8 +91,9 @@ has no `turn`; a message sent into a running turn has it.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
-            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?}
-            `what` is a path in the folder, a command, words searched. `diff` is unified, at most 64 KB; `out` at most 4 KB of
+            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?}
+            `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
+            `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
             the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose

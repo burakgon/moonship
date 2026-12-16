@@ -9,6 +9,76 @@ pub mod codex;
 pub mod pi;
 pub mod process;
 
+/// A command without the `cd` into the chat's own folder it begins with,
+/// as agents write in front of nearly every command in a worktree:
+/// `cd "/…/orbit" && python3 -m unittest` is `python3 -m unittest`. Also
+/// `cd "$(git rev-parse --show-toplevel)"`, quoted or not, before `&&` or
+/// `;`. None when it begins otherwise.
+pub fn short(command: &str, folder: &str) -> Option<String> {
+    let rest = command.trim_start().strip_prefix("cd")?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    // The folder named, as the shell reads it.
+    let (target, after) = if let Some(quoted) = rest.strip_prefix('"') {
+        let end = quoted.find('"')?;
+        (quoted[..end].to_owned(), &quoted[end + 1..])
+    } else if let Some(quoted) = rest.strip_prefix('\'') {
+        let end = quoted.find('\'')?;
+        (quoted[..end].to_owned(), &quoted[end + 1..])
+    } else if rest.starts_with("$(") {
+        let end = rest.find(')')?;
+        (rest[..=end].to_owned(), &rest[end + 1..])
+    } else {
+        let mut target = String::new();
+        let mut chars = rest.char_indices();
+        let mut end = rest.len();
+        while let Some((at, c)) = chars.next() {
+            match c {
+                '\\' => target.extend(chars.next().map(|(_, c)| c)),
+                ' ' | '\t' | ';' | '&' => {
+                    end = at;
+                    break;
+                }
+                c => target.push(c),
+            }
+        }
+        (target, &rest[end..])
+    };
+    let after = after.trim_start();
+    let after = after.strip_prefix("&&").or_else(|| after.strip_prefix(';'))?.trim_start();
+    if after.is_empty() {
+        return None;
+    }
+    let ours = |path: &str| {
+        let path = path.trim_end_matches('/');
+        let folder = folder.trim_end_matches('/');
+        let bare = |p: &str| p.strip_prefix("/private").filter(|p| p.starts_with("/tmp") || p.starts_with("/var")).unwrap_or(p).to_owned();
+        !folder.is_empty() && bare(path) == bare(folder)
+    };
+    (target == "$(git rev-parse --show-toplevel)" || ours(&target)).then(|| after.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_command_is_named_without_going_into_the_chats_own_folder_first() {
+        let folder = "/private/tmp/ml/Moonship Workspaces/orbit-05598913/write-a-function";
+        let short = |command: &str| super::short(command, folder);
+        assert_eq!(short(&format!("cd \"{folder}\" && python3 -m unittest discover -s tests")).as_deref(), Some("python3 -m unittest discover -s tests"));
+        assert_eq!(short("cd '/tmp/ml/Moonship Workspaces/orbit-05598913/write-a-function/'; ls -la").as_deref(), Some("ls -la"));
+        assert_eq!(short("cd /private/tmp/ml/Moonship\\ Workspaces/orbit-05598913/write-a-function && git status").as_deref(), Some("git status"));
+        assert_eq!(short("cd \"$(git rev-parse --show-toplevel)\" && cargo test").as_deref(), Some("cargo test"));
+        assert_eq!(short("cd $(git rev-parse --show-toplevel); cargo test").as_deref(), Some("cargo test"));
+        // Another folder, a cd alone, or no cd: as it is.
+        assert_eq!(short("cd /tmp && ls"), None);
+        assert_eq!(short(&format!("cd \"{folder}\"")), None);
+        assert_eq!(short("cdk deploy && ls"), None);
+        assert_eq!(short("python3 -m unittest"), None);
+    }
+}
+
 /// What a card says when the agent gave only part of what it asks to do.
 pub const PARTIAL: &str = "The agent does not say more.";
 
