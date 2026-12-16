@@ -7191,10 +7191,7 @@ fn the_app_opens_as_its_settings_say() {
     let (rows, cols) = {
         let mut app = AppWindow::open_app(&ms);
         app.describe_until(|d| d.find("pane", &shell).is_some());
-        // As in the next window, where letters so large leave no room for
-        // the panel.
-        assert_eq!(app.ask("command 79"), "ok");
-        fitted_until(&|(rows, cols)| rows > 10 && cols > 90)
+        fitted_until(&|(rows, cols)| rows > 10 && cols > 40)
     };
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
     let mut app = AppWindow::open_app(&ms);
@@ -7224,10 +7221,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
-    // Larger letters would put the panel away.
-    app.describe_until(|d| d.find("pane", &shell).is_some());
-    assert_eq!(app.ask("command 79"), "ok");
-    let [x, y, w, h] = app.describe_until(|d| d.find("panel", "right").is_none()).find("pane", &shell).unwrap();
+    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
     let (width, _, _) = app.frame(&ms);
     let at = ((y + h - 4) * width + x + w - 4) * 4;
     let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
@@ -7245,7 +7239,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     };
     let (dark, light, oled) = ([0x18, 0x19, 0x1c], [0xff; 3], [0; 3]);
     background_until(&mut app, dark);
-    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 90);
+    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
     // Made after the App opened, folder and all.

@@ -16,7 +16,7 @@ use super::{
     text_field::visible,
     theme::Theme,
 };
-use crate::projects::CHANGED;
+use crate::projects::{CHANGED, CHECK, UNSURE};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::{
     fmt::Write as _,
@@ -105,7 +105,10 @@ const HIGH: f64 = 32.;
 const BODY: f64 = 122.;
 const LEAST: f64 = 22.;
 const PATIENCE: Duration = Duration::from_millis(300);
-const LOST: &str = "The connection broke off. Press Open again: if it is there already, it is shown.";
+/// How long GitHub gets to show what it opened without saying so.
+const SOON: Duration = Duration::from_secs(2);
+const SILENT: &str = "GitHub didn’t answer. Nothing is sent twice: try again.";
+const LOST: &str = "The connection broke off. Nothing is sent twice: try again.";
 
 struct Form {
     card: Rect,
@@ -145,9 +148,22 @@ fn ask(connection: &Connection, args: &[&str]) -> Answer {
 /// Opens it as the user wrote it. A key is refused before anything is done
 /// once the branch moved, as it does when an agent commits: then the form is
 /// asked for once more, and it must still go the same way. Nothing else is
-/// ever tried twice.
+/// ever tried twice. Where no answer comes it may be open all the same, and
+/// the form tells.
 fn open(connection: &Connection, id: &str, key: Option<String>, way: &Way, [mode, title, body]: [&str; 3]) -> Answer {
-    let confirm = |key: &str| ask(connection, &["pr", id, key, mode, title, body]);
+    let confirm = |key: &str| {
+        let answer = ask(connection, &["pr", id, key, mode, title, body]);
+        let why = match &answer {
+            Answer::Failed(reason) if reason == UNSURE => SILENT,
+            Answer::Failed(reason) if reason == CHECK => LOST,
+            _ => return answer,
+        };
+        std::thread::sleep(SOON);
+        match ask(connection, &["pr", id]) {
+            Answer::Open(pull) => Answer::Open(pull),
+            _ => Answer::Failed(why.into()),
+        }
+    };
     if let Some(key) = key {
         match confirm(&key) {
             Answer::Failed(reason) if reason == CHANGED => {}
