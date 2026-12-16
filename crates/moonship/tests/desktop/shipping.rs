@@ -17,9 +17,15 @@ case "$1 $2" in
                 printf '%s\n' "$input" >> "$HOME/writes"
                 while [ -f "$HOME/wait" ]; do sleep 0.05; done
                 [ ! -f "$HOME/refuses" ] || exit 1
+                # It opens, but the answer is lost and nobody sees it yet.
+                [ ! -f "$HOME/lost" ] || { mv "$HOME/after" "$HOME/later"; exit 1; }
                 cp "$HOME/after" "$HOME/reply"
                 cat "$HOME/created" ;;
-            *) printf '%s\n' "$input" >> "$HOME/asked"; while [ -f "$HOME/wait" ]; do sleep 0.05; done; cat "$HOME/reply" ;;
+            *)
+                printf '%s\n' "$input" >> "$HOME/asked"
+                while [ -f "$HOME/wait" ]; do sleep 0.05; done
+                cat "$HOME/reply"
+                [ ! -f "$HOME/later" ] || mv "$HOME/later" "$HOME/reply" ;;
         esac ;;
 esac
 "#;
@@ -840,6 +846,7 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
     see(&mut ship.app, "\nrequest note ");
     let card = request(&mut ship.app);
     assert!(card.contains(&"title focus text Draw less faster".to_owned()) && card.contains(&"open Open pull request".to_owned()), "{card:?}");
+    assert!(card.contains(&"note GitHub didn’t answer. Nothing is sent twice: try again.".to_owned()), "{card:?}");
     // Closed and opened again it is as it was.
     ship.app.ask(ESCAPE);
     assert!(!ship.app.scene().contains("\nrequest "));
@@ -849,6 +856,20 @@ fn a_pull_request_that_is_refused_keeps_its_words_and_is_never_opened_twice() {
     // It had been opened after all, or by somebody else.
     github_says(&ship.host, &ship.folder, "OPEN SUCCESS");
     ship.app.ask(RETURN);
+    ship.see(" View #128\n");
+    assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
+    assert_eq!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().matches("createPullRequest(").count(), 1);
+}
+
+#[test]
+fn a_pull_request_whose_answer_is_lost_is_found_without_a_press() {
+    let mut ship = Ship::at_github("");
+    github_opens(&ship.host, &ship.folder, false);
+    std::fs::write(ship.host.0.join("lost"), "").unwrap();
+    ship.see(" Open pull request…\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " text - Draw less\n");
+    ship.app.click("request open");
     ship.see(" View #128\n");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
     assert_eq!(std::fs::read_to_string(ship.host.0.join("writes")).unwrap().matches("createPullRequest(").count(), 1);
