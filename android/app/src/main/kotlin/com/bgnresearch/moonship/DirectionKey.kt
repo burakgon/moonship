@@ -196,7 +196,8 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
             // The dot follows the finger a little way, as a stick would.
             val far = max(1f, hypot(pull.x, pull.y))
             val reach = if (still) 0f else min(far * .3f, 6f * scale)
-            Box(Modifier.offset((pull.x / far * reach).dp, (pull.y / far * reach).dp).size(7.dp * scale).clip(CircleShape)
+            Box(Modifier.offset { IntOffset((pull.x / far * reach).dp.roundToPx(), (pull.y / far * reach).dp.roundToPx()) }
+                .size(7.dp * scale).clip(CircleShape)
                 .background(ink.text.copy(alpha = if (way == null) .32f else .9f)))
         }
         // The finger covers the key: where it goes stands above the finger.
