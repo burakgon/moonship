@@ -5,21 +5,9 @@
     <string name="computer_details">Bilgisayar ayarları…</string>
     <string name="new_tab_here">Yeni sekme</string>
     <string name="rename_space">Yeniden adlandır…</string>
-    <string name="delete_space">Çalışma alanını sil…</string>
-    <string name="forget_space">Çalışma alanını unut…</string>
-    <string name="space_delete_question">%1$s silinsin mi?</string>
-    <string name="space_delete_folder">Çalışma alanının klasörü ve terminalleri kaldırılacak.</string>
-    <string name="space_keep_folder">Klasör ve dosyalar bu bilgisayarda kalacak.</string>
-    <string name="space_closing">Kapanacak terminal · %1$d</string>
-    <string name="space_stash">Git %1$d dosyadaki değişiklikleri zulaya ekleyecek.</string>
-    <string name="space_branch">%2$d benzersiz işleme içeren %1$s korunacak.</string>
-    <string name="space_lost">Bu dosyalar silinecek</string>
-    <string name="space_more">Ve %1$d dosya daha</string>
-    <string name="space_kept">Bilgisayarda korundu</string>
     <string name="space_offline">Çevrimdışı</string>
     <string name="space_empty">Başlamak için bir klasör açın.</string>
     <string name="space_name">Ad</string>
-    <string name="space_forget_hint">Klasör ve tüm dosyalar bilgisayarda kalacak.</string>
     <string name="space_working">Çalışıyor</string>
     <string name="space_done">Bitti</string>
     <string name="space_failed">Başarısız</string>
@@ -62,4 +50,34 @@
     <string name="start_starting">Başlatılıyor…</string>
     <string name="start_dismiss">Kaldır</string>
     <string name="start_again">Yeniden dene…</string>
+    <string name="delete_title">“%1$s” silinsin mi?</string>
+    <string name="remove_title">“%1$s” listeden kaldırılsın mı?</string>
+    <string name="delete_looking">Orada ne olduğuna bakılıyor…</string>
+    <string name="delete_lost">Git onları yok saydığı için kalıcı olarak gider: %1$s.</string>
+    <string name="delete_lost_more">Git onları yok saydığı için kalıcı olarak gider: %1$s ve %2$d tane daha.</string>
+    <string name="delete_working_one">%1$s orada hâlâ çalışıyor.</string>
+    <string name="delete_working_many">Orada hâlâ %1$d ajan çalışıyor.</string>
+    <string name="delete_folder_goes">Klasörü gider.</string>
+    <string name="delete_both_go">Klasörü ve dalı gider.</string>
+    <string name="delete_missing">Klasörü zaten yok.</string>
+    <string name="delete_shared">Klasör kalır: başka bir çalışma alanı onu kullanıyor.</string>
+    <string name="delete_kept">Klasör ve içindeki her şey yerinde kalır.</string>
+    <string name="remove_space">Listeden kaldır…</string>
+    <string name="delete_space">Sil…</string>
+    <plurals name="delete_unsaved">
+        <item quantity="one">Kaydetmediğin değişiklikleri olan %1$d açık dosya.</item>
+        <item quantity="other">Kaydetmediğin değişiklikleri olan %1$d açık dosya.</item>
+    </plurals>
+    <plurals name="delete_branch_stays">
+        <item quantity="one">Klasörü gider. %1$s dalı kalır: 1 commit başka hiçbir yerde yok.</item>
+        <item quantity="other">Klasörü gider. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
+    </plurals>
+    <plurals name="delete_stash">
+        <item quantity="one">Commit edilmemiş 1 dosya Git\'in stash\'inde saklanır.</item>
+        <item quantity="other">Commit edilmemiş %1$d dosya Git\'in stash\'inde saklanır.</item>
+    </plurals>
+    <plurals name="delete_tabs">
+        <item quantity="one">Sekmesi kapanır.</item>
+        <item quantity="other">%1$d sekmesi kapanır.</item>
+    </plurals>
 </resources>

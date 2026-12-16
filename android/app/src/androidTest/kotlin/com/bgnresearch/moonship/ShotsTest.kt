@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import org.junit.Test
 
@@ -90,5 +92,85 @@ internal class ShotsTest : ProjectClient() {
         waitFor("in the new workspace", 30_000) { fleet.selected != null && fleet.starts.isEmpty() }
         Thread.sleep(1_500)
         capture("new-started-$theme")
+    }
+
+    private fun open(name: String): String {
+        val id = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.first { it.name == name || it.project == name }.id }
+        click("workspace-$id")
+        waitFor("workspace $name") { fleet.selected?.projects?.active?.id == id }
+        return id
+    }
+
+    @Test fun changes() {
+        home()
+        val id = open("Flaky test")
+        waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
+        press("workspace-changes")
+        waitFor("files and commits", 20_000) {
+            val page = fleet.panel as? ReviewPage
+            page?.repo != null && page.desk.commits?.isNotEmpty() == true && page.desk.counts.size >= 2
+        }
+        Thread.sleep(800)
+        capture("changes-$theme")
+        press("change-retry.rs")
+        waitFor("diff") { (fleet.panel as? ReviewPage)?.detail != null }
+        Thread.sleep(1_500)
+        ui.onNodeWithTag("diff-list").assertExists()
+        capture("diff-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("back to changes") { (fleet.panel as? ReviewPage)?.detail == null }
+        press("next-more")
+        Thread.sleep(500)
+        capture("changes-menu-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        press("next-step")
+        waitFor("commit sheet") { (fleet.panel as? ReviewPage)?.desk?.committing != null }
+        ui.onNodeWithTag("commit-message").performTextInput("Wait for the server in the retry test")
+        click("commit-file-CHANGELOG.md")
+        Thread.sleep(700)
+        capture("commit-$theme")
+        press("commit-confirm")
+        waitFor("committed", 20_000) {
+            val desk = (fleet.panel as? ReviewPage)?.desk
+            desk?.committing == null && desk?.working == null && desk?.status?.files == 0 && desk.status?.next == "push"
+        }
+        Thread.sleep(1_200)
+        capture("committed-$theme")
+        press("next-step")
+        waitFor("pushed", 30_000) {
+            val desk = (fleet.panel as? ReviewPage)?.desk
+            desk?.working == null && desk?.status?.ahead == 0 && desk.status?.published == true
+        }
+        Thread.sleep(1_200)
+        capture("pushed-$theme")
+    }
+
+    @Test fun pullRequest() {
+        home()
+        val id = open("atlas")
+        waitFor("pull request on the pill", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr != null }
+        press("workspace-changes")
+        waitFor("pull request read", 30_000) {
+            val desk = (fleet.panel as? ReviewPage)?.desk
+            desk?.status?.pr?.number == 128 && desk.commits?.isNotEmpty() == true
+        }
+        Thread.sleep(800)
+        capture("view-$theme")
+        remoteFiles { it.upload(byteArrayOf(1), "no-pr", it.list().path) }
+        press("next-more")
+        Thread.sleep(400)
+        ui.onNodeWithText(context.getString(R.string.refresh)).performClick()
+        waitFor("open pull request", 30_000) { (fleet.panel as? ReviewPage)?.desk?.status?.next == "open" }
+        Thread.sleep(600)
+        capture("open-$theme")
+        press("next-step")
+        waitFor("pull request form", 30_000) { (fleet.panel as? ReviewPage)?.desk?.pulling != null }
+        Thread.sleep(900)
+        capture("pull-$theme")
+        press("pull-draft")
+        press("pull-confirm")
+        waitFor("opened", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr?.number == 129 }
+        Thread.sleep(900)
+        capture("opened-$theme")
     }
 }

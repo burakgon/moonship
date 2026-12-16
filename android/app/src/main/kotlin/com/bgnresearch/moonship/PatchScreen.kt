@@ -44,7 +44,6 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
     val list = rememberLazyListState()
     val mode = if (view.repo.readOnly) visibleText(view.repo.branch)
         else t(if (file.staged) R.string.review_staged else R.string.review_working)
-    val stage = t(if (file.staged) R.string.review_unstage else R.string.review_stage)
     val selectedNotes = page.matches(file).filter { it.fingerprint == patch.fingerprint }
     val allowNotes = !page.terminal.raw && page.ready
     var showHeader by remember(view) { mutableStateOf(false) }
@@ -169,19 +168,8 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Tool(G.ChevronUp, t(R.string.review_previous), enabled = patch.hunks.isNotEmpty()) { move(false) }
             Tool(G.ChevronDown, t(R.string.review_next), enabled = patch.hunks.isNotEmpty()) { move(true) }
-            if (!view.repo.readOnly) Action(stage, Modifier.weight(1f).testTag("review-apply"),
-                icon = if (file.staged) G.Minus else G.Plus, secondary = file.staged,
-                enabled = page.ready && !page.uncertain && view.reviewed.editable && extending == null) {
-                page.confirming = true
-            }
         }
     }
-
-    if (page.confirming && view.reviewed.editable) Confirm(
-        t(if (file.staged) R.string.review_unstage_title else R.string.review_stage_title),
-        t(if (file.staged) R.string.review_unstage_body else R.string.review_stage_body,
-            visibleText(file.path), page.host.profile.name), stage, { page.confirming = false },
-    ) { page.apply(view) }
 
     range?.let { span ->
         val start = patch.lines[span.first]

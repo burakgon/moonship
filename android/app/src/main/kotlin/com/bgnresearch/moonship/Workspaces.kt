@@ -369,7 +369,6 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
     val line = speaker?.says().orEmpty().ifBlank { abbreviate(row.folder.ifBlank { host.profile.endpoint.account }) }
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
-    var forget by remember { mutableStateOf(false) }
     val usable = live && host.projects.available && row.id.isNotEmpty()
     val id = row.id.ifBlank { row.folder }
     val pull = host.ships.pull(row.id)?.number
@@ -430,11 +429,10 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
                 menu = false
                 if (pinTarget in host.sessions) host.perform(Request.pin(pinTarget, pinned == null))
             }
-            if (usable && row.deletable) MenuChoice(R.string.delete_space, "row-delete", danger = true) {
+            // The same command: a folder Moonship made goes, any other stays.
+            if (usable) MenuChoice(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", danger = true) {
                 menu = false
                 fleet.open(DeleteWorkspace(host, row))
-            } else if (usable && row.terminals.isEmpty()) MenuChoice(R.string.forget_space, "row-forget", danger = true) {
-                menu = false; forget = true
             }
         }
     }
@@ -453,10 +451,6 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
                 Text(t(R.string.save))
             } },
             dismissButton = { TextButton({ rename = false }) { Text(t(R.string.cancel)) } })
-    }
-    if (forget) Confirm(visibleText(entry.name), t(R.string.space_forget_hint), t(R.string.forget), { forget = false }, danger = true) {
-        forget = false
-        host.projects.forget(fleet, row)
     }
 }
 

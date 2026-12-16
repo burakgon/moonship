@@ -393,7 +393,7 @@ private fun PaneSurface(
                 }
             }
             if (session.showChat) WorkspaceChat(workspace, session)
-            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp, vertical = 2.dp))
+            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 2.dp))
         }
         if (!session.showChat && session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
             CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = tint, strokeWidth = 2.dp)

@@ -57,6 +57,10 @@ internal data class Order(
 /** The default branch goes by its own name, wherever its newest commit is. */
 private fun plain(name: String) = name.removePrefix("origin/")
 
+/** Words that only lead on to the next one (the host's `leads_on`). */
+private val leadsOn = setOf("a", "an", "the", "of", "for", "to", "in", "on", "at", "by", "and", "or", "with", "from", "into", "so",
+    "that", "is", "as", "if", "ve", "ile", "için", "bir", "bu")
+
 /** The computer's rule for a name from a task's first line, for showing it before the answer. */
 internal fun firstLine(task: String): String {
     val line = task.split('\r', '\n', ' ', ' ').firstOrNull { it.isNotBlank() }.orEmpty()
@@ -66,6 +70,12 @@ internal fun firstLine(task: String): String {
         val next = if (title.isEmpty()) word else "$title $word"
         if (next.codePointCount(0, next.length) > 36 || next.encodeToByteArray().size > 58) {
             if (title.isEmpty()) title.append(word.take(36))
+            // A name cut after "for the" reads as if it went on.
+            while (true) {
+                val cut = title.lastIndexOf(' ')
+                if (cut < 0 || !title.substring(0, cut).contains(' ') || title.substring(cut + 1).lowercase() !in leadsOn) break
+                title.setLength(cut)
+            }
             break
         }
         title.setLength(0)
@@ -346,7 +356,7 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             leading()
             Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
-            if (opens) Text("▾", color = ink.quiet, fontSize = 11.sp)
+            if (opens) Sign(S.Down, tint = ink.quiet, size = 12.dp)
         }
         if (opens) DropdownMenu(open, { open = false }) { menu { open = false } }
     }
@@ -354,7 +364,7 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
 
 @Composable
 private fun ProjectChip(fleet: Fleet, form: StartForm) {
-    val several = fleet.saved.count { it.profile.isBridge } > 1
+    val several = fleet.saved.count { it.profile.isBridge && it.interactive } > 1
     val label = if (several) form.source.project + " · " + form.host.profile.name else form.source.project
     Chip(visibleText(label), "new-project", true, { Tile(form.source.project, form.host.hueOf(form.source.root), 18.dp) }) { close ->
         for (computer in fleet.saved.filter { it.profile.isBridge && it.projects.available }) {

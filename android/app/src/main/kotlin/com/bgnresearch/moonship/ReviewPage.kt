@@ -10,7 +10,6 @@ import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectException
 import com.bgnresearch.moonship.bridge.ProjectIssue
 import com.bgnresearch.moonship.bridge.Repository
-import com.bgnresearch.moonship.bridge.ReviewHistory
 import com.bgnresearch.moonship.bridge.ReviewRevision
 import com.bgnresearch.moonship.bridge.ReviewedChange
 import com.bgnresearch.moonship.bridge.ShellReview
@@ -37,8 +36,6 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         private set
     var source by mutableStateOf<ReviewRevision?>(null)
         private set
-    var history by mutableStateOf<ReviewHistory?>(null)
-        private set
     var detail by mutableStateOf<PatchView?>(null)
         private set
     var comment by mutableStateOf<ReviewComment?>(null)
@@ -47,16 +44,6 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     var composing by mutableStateOf(false)
     var choosingFolder by mutableStateOf(false)
     var query by mutableStateOf("")
-    var confirming by mutableStateOf(false)
-    var commitMessage by mutableStateOf("")
-    val canCommit get() = !terminal.raw && host.profile.greeting != null && source == null &&
-        repo?.let { !it.readOnly && it.changes.any(Change::staged) } == true
-
-    fun openCommit(fleet: Fleet) {
-        if (!ready || !canCommit || !anchor.selected || fleet.panel !== this ||
-            fleet.selected !== host || fleet.locked || terminal.ended) return
-        fleet.open(CommitPage(this))
-    }
 
     var uncertain by mutableStateOf(false)
         private set
@@ -68,8 +55,16 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     }
 
     private var client: GitReview? = null
+    /** The next step: commit, push, pull request, delete. */
+    val desk = ShipDesk(this)
+    /** The last write's answer, said once under the button. */
+    var done by mutableStateOf<String?>(null)
+    var lastPull by mutableStateOf<com.bgnresearch.moonship.bridge.PullRequest?>(null)
 
-    init { refresh() }
+    init {
+        refresh()
+        desk.read()
+    }
 
     fun folder() = rawFolder
 
@@ -81,7 +76,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         refresh()
     }
 
-    private fun api(): GitReview {
+    internal fun api(): GitReview {
         val origin = anchor
         origin.check()
         if (!terminal.raw && terminal.facts.folder != projectFolder) throw ProjectException(ProjectIssue.FolderChanged)
@@ -111,30 +106,14 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         if (source !== selection) query = ""
         detail = null
         source = selection
-        history = null
         repo = null
         uncertain = false
         run(onError = { problem = it.projectMessage() }) {
             val list = api().list(selection)
             anchor.check()
             repo = list
+            if (selection == null) desk.details(files(list.changes))
         }
-    }
-
-    fun showHistory() {
-        if (!ready) return
-        run(onError = { problem = it.projectMessage() }) {
-            val lists = api().history()
-            anchor.check()
-            history = lists
-        }
-    }
-
-    fun checkCommit() {
-        if (!ready) return
-        repo = null
-        detail = null
-        showHistory()
     }
 
     fun preview(file: Change) {
@@ -149,33 +128,15 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         }
     }
 
-    fun apply(value: PatchView) {
-        confirming = false
-        if (!ready || detail !== value || !value.reviewed.editable) return
-        run(onError = {
-            uncertain = true
-            problem = it.projectMessage()
-        }) {
-            val service = api()
-            service.apply(value.reviewed)
-            host.notice = if (value.file.staged) R.string.review_unstaged_done else R.string.review_staged_done
-            detail = null
-            repo = null
-            val updated = service.list()
-            anchor.check()
-            repo = updated
-        }
-    }
-
     fun back(fleet: Fleet) {
         when {
             notesVisible -> { notesVisible = false; problem = null }
-            history != null -> if (repo == null) refresh() else history = null
             detail != null -> if (!busy) {
                 detail = null
                 problem = null
                 if (uncertain) refresh()
             }
+            source != null -> if (!busy) refresh(null)
             else -> fleet.back()
         }
     }

@@ -25,7 +25,5 @@
     <string name="project_folder_changed">Terminalin klasörü değişti. Bu aracı terminalden tekrar açın.</string>
     <string name="project_update_failed">Git hazırlama alanını güncelleyemedi. Yenileyip değişikliği inceleyin.</string>
     <string name="project_unconfirmed">Güncelleme onaylanmadı. Yeniden denemeden önce sayfayı yenileyip sonucu kontrol edin.</string>
-    <string name="project_branch_local">Yerel dal</string>
-    <string name="project_branch_remote">Uzak dal</string>
     <string name="project_opened">Çalışma alanı açıldı. Terminallerden erişebilirsiniz.</string>
 </resources>

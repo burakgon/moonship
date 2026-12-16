@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.*
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.pluralStringResource
 
 internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : TaskPanel(), Overlay {
     private val token = host.connectionId
@@ -26,7 +27,7 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
     var answer by mutableStateOf<Kept?>(null)
     var error by mutableStateOf<String?>(null)
     val current get() = host.connectionId == token && host.interactive &&
-        host.projects.listing.workspaces.any { it.id == row.id && it.folder == row.folder && it.deletable }
+        host.projects.listing.workspaces.any { it.id == row.id && it.folder == row.folder }
 
     init {
         run({ error = it.explanation() }) {
@@ -41,7 +42,11 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
             val result = api.delete(seen)
             answer = result
             host.scope.launch { host.projects.refresh(true) }
-            if (result.branch.isEmpty() && result.stash.isEmpty() && fleet.panel === this) fleet.home()
+            if (fleet.panel === this) {
+                fleet.back()
+                // Leaving a workspace that is gone: back to the list.
+                if (fleet.selected === host && host.projects.active?.id == row.id) fleet.home()
+            }
         }
     }
 }
@@ -49,35 +54,59 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
 internal fun Exception.explanation() = (this as? LinkException)?.detail?.takeIf { it.isNotBlank() }
     ?.take(512)?.let(::visibleText)
 
+/** The question before a workspace goes, as the desktop asks it: what is
+ * lost for good, what still works there, then what goes and what stays. */
 @Composable
 internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
-    fun done() { if (page.answer == null) fleet.back() else fleet.home() }
-    Sheet(t(R.string.space_delete_question, page.row.displayName), ::done) {
-        CopyText(page.host.profile.name + " · " + page.row.folder)
-        if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        ErrorNote(page.error ?: page.problem?.let { t(it) })
-        page.preview?.let { seen ->
-            Text(t(if (seen.folder == "deleted") R.string.space_delete_folder else R.string.space_keep_folder))
-            CopyText(t(R.string.space_closing, seen.terminals))
-            if (seen.uncommitted > 0) Text(t(R.string.space_stash, seen.uncommitted))
-            if (seen.commits > 0) Text(t(R.string.space_branch, seen.branch, seen.commits))
-            if (seen.lost.isNotEmpty()) {
-                Text(t(R.string.space_lost), color = ink.danger)
-                seen.lost.forEach { CopyText(visibleText(it)) }
-                if (seen.more != 0) CopyText(t(R.string.space_more, seen.more))
+    val row = page.row
+    val name = visibleText(row.displayName)
+    val sessions = row.terminals.mapNotNull(page.host.sessions::get)
+    val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.stripTitle) }
+    val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }
+    AlertDialog(onDismissRequest = { if (!page.busy) fleet.back() },
+        title = { Text(t(if (row.deletable) R.string.delete_title else R.string.remove_title, name)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("delete-question")) {
+                val seen = page.preview
+                val problem = page.error ?: page.problem?.let { t(it) }
+                if (seen == null && problem == null) Text(t(R.string.delete_looking), color = ink.muted)
+                if (seen != null) {
+                    if (seen.lost.isNotEmpty()) {
+                        val shown = seen.lost.take(4).joinToString(", ") { visibleText(it) }
+                        val rest = (seen.lost.size - 4).coerceAtLeast(0) + seen.more
+                        Text(if (rest > 0) t(R.string.delete_lost_more, shown, rest) else t(R.string.delete_lost, shown), color = ink.danger)
+                    }
+                    if (unsaved > 0) Text(pluralStringResource(R.plurals.delete_unsaved, unsaved, unsaved), color = ink.danger)
+                    when (working.size) {
+                        0 -> Unit
+                        1 -> Text(t(R.string.delete_working_one, working.first()), color = ink.warning)
+                        else -> Text(t(R.string.delete_working_many, working.size), color = ink.warning)
+                    }
+                    Text(when {
+                        seen.folder == "deleted" && seen.branch.isEmpty() -> t(R.string.delete_folder_goes)
+                        seen.folder == "deleted" && seen.commits > 0 ->
+                            pluralStringResource(R.plurals.delete_branch_stays, seen.commits, visibleText(seen.branch), seen.commits)
+                        seen.folder == "deleted" -> t(R.string.delete_both_go)
+                        seen.folder == "missing" -> t(R.string.delete_missing)
+                        seen.folder == "shared" -> t(R.string.delete_shared)
+                        else -> t(R.string.delete_kept)
+                    }, color = ink.muted)
+                    if (seen.uncommitted > 0) Text(pluralStringResource(R.plurals.delete_stash, seen.uncommitted, seen.uncommitted), color = ink.muted)
+                    if (seen.terminals > 0) Text(pluralStringResource(R.plurals.delete_tabs, seen.terminals, seen.terminals), color = ink.muted)
+                    if (!page.current) Text(t(R.string.space_updated), color = ink.danger)
+                }
+                if (problem != null) Text(problem, color = ink.danger)
             }
-            if (!page.current) ErrorNote(t(R.string.space_updated))
-            Button({ page.confirm(fleet, seen) }, Modifier.fillMaxWidth().testTag("delete-confirm"),
-                enabled = page.current && !page.busy, colors = ButtonDefaults.buttonColors(containerColor = ink.danger)) {
-                Text(t(R.string.space_delete))
+        },
+        confirmButton = {
+            val seen = page.preview
+            Button({ if (seen != null) page.confirm(fleet, seen) }, Modifier.testTag("delete-confirm"),
+                enabled = seen != null && page.current && !page.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = ink.danger, contentColor = Color.White)) {
+                Text(t(if (row.deletable) R.string.space_delete else R.string.remove))
             }
-        }
-        page.answer?.let { kept ->
-            Text(t(R.string.space_kept))
-            CopyText(listOf(kept.stash, kept.branch).filter { it.isNotBlank() }.joinToString("\n"))
-            Action(t(R.string.close), onClick = ::done)
-        }
-    }
+        },
+        dismissButton = { TextButton({ fleet.back() }, enabled = !page.busy) { Text(t(R.string.cancel)) } })
 }
 
 internal class ShareDraft(val target: Target) : Panel

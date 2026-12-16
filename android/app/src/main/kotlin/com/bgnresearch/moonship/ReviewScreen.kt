@@ -18,22 +18,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Change
-import com.bgnresearch.moonship.bridge.ReviewHistory
 
 @Composable
 internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
     val back = { page.back(fleet) }
     BackHandler(onBack = back)
     val viewed = page.detail
-    val history = page.history
     val edit = page.comment
     when {
         edit != null -> ReviewEditor(page, edit)
         page.notesVisible -> ReviewNotes(page, back)
-        history != null -> HistoryScreen(page, history, back)
         else -> TwoPanes(
             showDetail = viewed != null,
-            master = { ChangeList(fleet, page) },
+            master = { if (page.source == null) ChangesList(fleet, page) else ChangeList(fleet, page) },
             detail = { expanded ->
                 if (viewed != null) PatchScreen(fleet, page, viewed, expanded, back)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -75,86 +72,21 @@ internal fun NotesTool(page: ReviewPage) {
     }
 }
 
+/** The files of one commit of the branch, opened from Changes. */
 @Composable
 private fun ChangeList(fleet: Fleet, page: ReviewPage) {
     val repo = page.repo
-    val filter = page.query.trim()
-    val grouped = remember(repo, filter) {
-        repo?.changes.orEmpty().filter {
-            filter.isEmpty() || it.path.contains(filter, true) || it.from?.contains(filter, true) == true
-        }.groupBy { it.staged }
-    }
-    var searching by remember { mutableStateOf(page.query.isNotEmpty()) }
+    val commit = page.source
     Column(Modifier.fillMaxSize()) {
-        Top(t(R.string.changes), page.host.profile.name, { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
-            if (page.detail == null) NotesTool(page)
-            Tool(G.Search, t(R.string.review_filter), active = searching) {
-                searching = !searching
-                if (!searching) page.query = ""
-            }
-            if (page.terminal.raw) Tool(G.FolderOpen, t(R.string.review_change_directory), enabled = !page.busy) {
-                page.choosingFolder = true
-            }
-            Tool(G.RefreshCw, t(R.string.refresh), enabled = !page.busy) { page.refresh() }
+        Top(visibleText(commit?.name.orEmpty()), commit?.short, { Tool(G.ArrowLeft, t(R.string.back)) { page.refresh(null) } }) {
+            NotesTool(page)
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         ErrorNote(page.status?.let { t(it) }) { page.refresh() }
-        if (repo != null) {
-            Group(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                Detail(visibleText(repo.branch), subtitle = visibleText(repo.root), icon = G.GitBranch)
-                if (!page.terminal.raw) {
-                    Rule()
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = page::showHistory, enabled = page.ready, modifier = Modifier.testTag("review-history")) {
-                            Glyph(G.ClockArrowDown, size = 18.dp)
-                            Spacer(Modifier.width(7.dp))
-                            Text(t(R.string.review_history))
-                        }
-                        if (repo.readOnly) TextButton(onClick = { page.refresh(null) }, enabled = page.ready,
-                            modifier = Modifier.testTag("review-working")) {
-                            Text(t(R.string.review_working))
-                        }
-                        if (page.canCommit) TextButton(onClick = { page.openCommit(fleet) },
-                            enabled = page.ready && page.anchor.selected, modifier = Modifier.testTag("review-commit")) {
-                            Glyph(G.GitCommitHorizontal, size = 18.dp)
-                            Spacer(Modifier.width(7.dp))
-                            Text(t(R.string.commit_staged))
-                        }
-                    }
-                }
-            }
-        } else if (page.source != null) TextButton(onClick = { page.refresh(null) }, enabled = !page.busy) {
-            Text(t(R.string.review_working))
-        }
-        if (searching) Field(page.query, t(R.string.review_filter), Modifier.padding(horizontal = 12.dp),
-            icon = G.Search, focus = true) { page.query = it }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp)) {
-            if (repo != null && repo.changes.isEmpty()) {
-                item {
-                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Glyph(G.CircleCheck, tint = ink.good, size = 32.dp)
-                        Text(t(R.string.review_clean), fontWeight = FontWeight.Medium)
-                        CopyText(t(if (repo.readOnly) R.string.review_clean_revision else R.string.review_clean_tree))
-                    }
-                }
-            } else if (grouped.isEmpty() && repo != null) {
-                item { CopyText(t(R.string.no_matches), Modifier.padding(16.dp)) }
-            }
-            for (staged in listOf(false, true)) {
-                val changes = grouped[staged] ?: continue
-                item(key = staged.toString()) {
-                    val title = when {
-                        repo?.readOnly == true -> R.string.changes
-                        staged -> R.string.review_staged
-                        else -> R.string.review_unstaged
-                    }
-                    Section(t(title) + " · " + changes.size, Modifier.padding(start = 11.dp, bottom = 6.dp))
-                }
-                items(changes, key = { it.key }) { change ->
-                    ChangeRow(page, change)
-                    Rule(17.dp)
-                }
+            items(repo?.changes.orEmpty(), key = { it.key }) { change ->
+                ChangeRow(page, change)
+                Rule(17.dp)
             }
         }
     }
@@ -190,44 +122,6 @@ private fun ChangeRow(page: ReviewPage, file: Change) {
             }
         },
     ) { page.preview(file) }
-}
-
-@Composable
-private fun HistoryScreen(page: ReviewPage, history: ReviewHistory, back: () -> Unit) {
-    var branches by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    val source = if (branches) history.branches else history.commits
-    val rows = source.filter {
-        it.name.contains(query, true) || it.detail.contains(query, true) || it.short.contains(query, true)
-    }
-    Column(Modifier.fillMaxSize()) {
-        Top(t(R.string.review_history), page.host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), onClick = back) })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !branches, onClick = { branches = false }, label = { Text(t(R.string.review_commits)) })
-            FilterChip(selected = branches, onClick = { branches = true }, label = { Text(t(R.string.review_compare)) },
-                modifier = Modifier.testTag("history-branches"))
-        }
-        Field(query, t(R.string.review_history_search), Modifier.padding(horizontal = 13.dp, vertical = 4.dp), G.Search) {
-            query = it
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 9.dp)) {
-            if (rows.isEmpty()) item { CopyText(t(R.string.no_matches), Modifier.padding(18.dp)) }
-            items(rows, key = { it.key }) { item ->
-                val info = when (item.detail) {
-                    "Remote branch" -> t(R.string.project_branch_remote)
-                    "Local branch" -> t(R.string.project_branch_local)
-                    else -> visibleText(item.detail)
-                }
-                Detail(visibleText(item.name), Modifier.testTag("revision-" + item.short),
-                    subtitle = item.short + " · " + info, icon = if (branches) G.GitBranch else G.GitCommitHorizontal,
-                    enabled = page.ready, end = {
-                        if (page.source?.key == item.key) Glyph(G.Check)
-                        else Glyph(G.ChevronRight, size = 17.dp, tint = ink.quiet)
-                    }) { page.refresh(item) }
-                Rule()
-            }
-        }
-    }
 }
 
 @Composable

@@ -55,17 +55,31 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 color = ink.muted, overflow = TextOverflow.MiddleEllipsis)
         }
         val ship = row?.id?.let { host.ships.answers[it] }
-        if (ship != null && ship.files > 0 && current != null) {
+        // The pill stands when there is something: changes, commits to push, or a pull request.
+        if (ship != null && (ship.files > 0 || ship.ahead > 0 || ship.pr != null) && current != null) {
             val label = t(R.string.changes)
             Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
                 .clickable(role = Role.Button) { state.openChanges() }
                 .semantics(mergeDescendants = true) { contentDescription = label }
                 .testTag("workspace-changes").padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (ship.linesComplete) {
-                    Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("−${ship.removed}", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                } else Text(pluralStringResource(R.plurals.file_count, ship.files, ship.files), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                val pr = ship.pr
+                when {
+                    ship.files > 0 && ship.linesComplete -> {
+                        Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("−${ship.removed}", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    ship.files > 0 -> Text(pluralStringResource(R.plurals.file_count, ship.files, ship.files), fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    pr != null -> {
+                        Sign(S.PullRequest, tint = ink.muted, size = 16.dp)
+                        Text("#${pr.number}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    else -> {
+                        Sign(S.Commit, tint = ink.muted, size = 16.dp)
+                        Text(ship.ahead.toString(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
         if (current != null) Box {

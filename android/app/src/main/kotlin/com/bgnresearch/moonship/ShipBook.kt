@@ -47,10 +47,14 @@ internal class ShipBook(private val host: Computer) {
                     return@launch
                 }
                 supported = true
-                answers[workspace] = local
+                val before = answers[workspace]
+                // What GitHub said stays while Git tells the same: same tip, files and commits.
+                val same = before != null && before.checked && before.head == local.head && before.branch == local.branch &&
+                    before.files == local.files && before.ahead == local.ahead && before.published == local.published
+                answers[workspace] = if (same) before!!.copy(added = local.added, removed = local.removed) else local
                 val now = android.os.SystemClock.elapsedRealtime()
                 val stale = now - (checkedAt[workspace] ?: Long.MIN_VALUE / 2) > 60_000
-                if (local.refresh && (force || github && stale)) {
+                if (local.refresh && (force || github && stale || before?.checked == true && !same)) {
                     checkedAt[workspace] = now
                     val remote = api.status(workspace, refresh = true)
                     if (host.bridge === bridge && remote != null && reading[workspace] == ticket) answers[workspace] = remote

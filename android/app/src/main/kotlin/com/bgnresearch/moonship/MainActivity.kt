@@ -202,7 +202,6 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is FileBrowser -> FilesScreen(fleet, below)
                             is ProjectFilesPage -> ProjectFilesScreen(fleet, below)
                             is ReviewPage -> ReviewScreen(fleet, below)
-                            is CommitPage -> CommitScreen(fleet, below)
                             is BrowserPage -> BrowserScreen(fleet, below)
                             is LivePage -> LiveScreens(fleet, below)
                             is MarkupPage -> MarkupScreen(fleet, below)
@@ -218,8 +217,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
             }
         }
         if (!fleet.locked && !undoVisible) {
-            val aboveTools = page is FileBrowser || page is ProjectFilesPage || page is ReviewPage ||
-                page is CommitPage || (page == null && host != null)
+            val aboveTools = page is FileBrowser || page is ProjectFilesPage || (page == null && host != null)
             SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
         }
     }

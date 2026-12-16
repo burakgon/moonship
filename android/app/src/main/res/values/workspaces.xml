@@ -5,21 +5,9 @@
     <string name="computer_details">Computer settings…</string>
     <string name="new_tab_here">New tab</string>
     <string name="rename_space">Rename…</string>
-    <string name="delete_space">Delete workspace…</string>
-    <string name="forget_space">Forget workspace…</string>
-    <string name="space_delete_question">Delete %1$s?</string>
-    <string name="space_delete_folder">The workspace folder and its terminals will be removed.</string>
-    <string name="space_keep_folder">The folder and files will stay on this computer.</string>
-    <string name="space_closing">Terminals to close · %1$d</string>
-    <string name="space_stash">Git will stash changes in %1$d files.</string>
-    <string name="space_branch">Keeping %1$s with %2$d unique commits.</string>
-    <string name="space_lost">These files will be deleted</string>
-    <string name="space_more">And %1$d more</string>
-    <string name="space_kept">Kept on the computer</string>
     <string name="space_offline">Offline</string>
     <string name="space_empty">Open a folder to get started.</string>
     <string name="space_name">Name</string>
-    <string name="space_forget_hint">The folder and all files will stay on the computer.</string>
     <string name="space_working">Working</string>
     <string name="space_done">Done</string>
     <string name="space_failed">Failed</string>
@@ -62,4 +50,34 @@
     <string name="start_starting">Starting…</string>
     <string name="start_dismiss">Dismiss</string>
     <string name="start_again">Try again…</string>
+    <string name="delete_title">Delete “%1$s”?</string>
+    <string name="remove_title">Remove “%1$s” from the list?</string>
+    <string name="delete_looking">Looking at what is there…</string>
+    <string name="delete_lost">Lost for good, as Git ignores them: %1$s.</string>
+    <string name="delete_lost_more">Lost for good, as Git ignores them: %1$s and %2$d more.</string>
+    <string name="delete_working_one">%1$s is still working there.</string>
+    <string name="delete_working_many">%1$d agents are still working there.</string>
+    <string name="delete_folder_goes">Its folder goes.</string>
+    <string name="delete_both_go">Its folder and its branch go.</string>
+    <string name="delete_missing">Its folder is gone already.</string>
+    <string name="delete_shared">The folder stays: another workspace uses it.</string>
+    <string name="delete_kept">The folder and everything in it stay where they are.</string>
+    <string name="remove_space">Remove from list…</string>
+    <string name="delete_space">Delete…</string>
+    <plurals name="delete_unsaved">
+        <item quantity="one">%1$d open file with changes you did not save.</item>
+        <item quantity="other">%1$d open files with changes you did not save.</item>
+    </plurals>
+    <plurals name="delete_branch_stays">
+        <item quantity="one">Its folder goes. The branch %1$s stays: 1 commit is nowhere else.</item>
+        <item quantity="other">Its folder goes. The branch %1$s stays: %2$d commits are nowhere else.</item>
+    </plurals>
+    <plurals name="delete_stash">
+        <item quantity="one">1 uncommitted file is kept in Git’s stash.</item>
+        <item quantity="other">%1$d uncommitted files are kept in Git’s stash.</item>
+    </plurals>
+    <plurals name="delete_tabs">
+        <item quantity="one">Its tab closes.</item>
+        <item quantity="other">Its %1$d tabs close.</item>
+    </plurals>
 </resources>

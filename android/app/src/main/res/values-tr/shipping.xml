@@ -1,0 +1,47 @@
+<resources>
+    <string name="ship_none">Değişiklik yok</string>
+    <string name="ship_from">%1$s dalından</string>
+    <string name="ship_open_state">Açık</string>
+    <string name="ship_merged">Birleştirildi</string>
+    <string name="ship_closed">Kapalı</string>
+    <string name="ship_draft">Taslak</string>
+    <string name="ship_checks_failing">Denetimler başarısız</string>
+    <string name="ship_checks_running">Denetimler sürüyor</string>
+    <plurals name="ship_commit">
+        <item quantity="one">%1$d dosyayı commit et…</item>
+        <item quantity="other">%1$d dosyayı commit et…</item>
+    </plurals>
+    <plurals name="ship_push">
+        <item quantity="one">%1$d commit gönder</item>
+        <item quantity="other">%1$d commit gönder</item>
+    </plurals>
+    <string name="ship_push_branch">Dalı gönder</string>
+    <string name="ship_open">Pull request aç…</string>
+    <string name="ship_view">#%1$d görüntüle</string>
+    <string name="ship_delete">Çalışma alanını sil…</string>
+    <string name="ship_more">Diğer adımlar</string>
+    <string name="ship_reading">Okunuyor…</string>
+    <string name="ship_committing">Commit ediliyor…</string>
+    <string name="ship_pushing">Gönderiliyor…</string>
+    <string name="ship_opening">Açılıyor…</string>
+    <string name="ship_pull_exists">Bu dal için #%1$d zaten açık.</string>
+    <string name="ship_push_title">%1$s gönderilsin mi?</string>
+    <string name="ship_push_to">Hedef: %1$s</string>
+    <string name="ship_hooks">Bu deponun hook\'larını çalıştırır</string>
+    <string name="ship_upstream">Dalın upstream\'ini ayarlar.</string>
+    <string name="ship_push">Gönder</string>
+    <plurals name="ship_commits">
+        <item quantity="one">%2$s dalından beri %1$d commit</item>
+        <item quantity="other">%2$s dalından beri %1$d commit</item>
+    </plurals>
+    <string name="ship_message">Commit mesajı</string>
+    <string name="ship_chosen">%2$d dosyadan %1$d</string>
+    <plurals name="ship_commit_now">
+        <item quantity="one">%1$d dosyayı commit et</item>
+        <item quantity="other">%1$d dosyayı commit et</item>
+    </plurals>
+    <string name="ship_title">Başlık</string>
+    <string name="ship_body">Açıklama</string>
+    <string name="ship_into">%1$s dalına</string>
+    <string name="ship_open_now">Pull request aç</string>
+</resources>

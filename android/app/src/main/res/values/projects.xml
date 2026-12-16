@@ -25,7 +25,5 @@
     <string name="project_folder_changed">The terminal folder changed. Reopen this tool from the terminal.</string>
     <string name="project_update_failed">Git couldn’t update the index. Refresh and review the change.</string>
     <string name="project_unconfirmed">Update wasn’t confirmed. Refresh to check what happened before trying again.</string>
-    <string name="project_branch_local">Local branch</string>
-    <string name="project_branch_remote">Remote branch</string>
     <string name="project_opened">Workspace opened. Find it in Terminals.</string>
 </resources>
