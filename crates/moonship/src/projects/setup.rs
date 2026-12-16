@@ -453,7 +453,10 @@ pub fn change(root: &str, args: &[&str]) -> Result<String, String> {
     let now = state(root, all.get(root));
     let proposal = || propose(Path::new(root));
     match args {
-        ["--on"] => {
+        // With the command it was shown for, only that one: a file that
+        // says something else since leaves it unticked, as it is now.
+        ["--on", shown] if now.as_ref().is_some_and(|now| now.command != *shown) => {}
+        ["--on"] | ["--on", _] => {
             let Some(now) = now else { return Err("This project proposes no setup. Set one with --set.".into()) };
             let hash = if now.from.is_empty() { String::new() } else { proposal().map(|p| p.hash).unwrap_or_default() };
             all.insert(root.to_owned(), Saved { command: now.command, on: true, hash });
@@ -477,7 +480,7 @@ pub fn change(root: &str, args: &[&str]) -> Result<String, String> {
         ["--clear"] => {
             all.remove(root);
         }
-        _ => return Err("Use --on, --off, --set COMMAND or --clear.".into()),
+        _ => return Err("Use --on [COMMAND], --off, --set COMMAND or --clear.".into()),
     }
     store(&all)?;
     Ok(state(root, all.get(root)).map_or_else(|| "{}".to_owned(), |s| s.json()))

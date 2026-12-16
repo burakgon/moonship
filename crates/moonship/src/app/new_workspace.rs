@@ -413,8 +413,9 @@ impl NewWorkspace {
     }
 
     /// Waits a moment for what was changed to be kept: a workspace started
-    /// now runs what the card shows.
-    fn settle(&mut self) {
+    /// now runs what the card shows, and a change made just before the card
+    /// is put away is not lost.
+    pub fn settle(&mut self) {
         let until = Instant::now() + Duration::from_secs(3);
         while let Some((changed, answer)) = self.asking.take() {
             let answer = match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -449,12 +450,18 @@ impl NewWorkspace {
         self.command.as_ref().filter(|_| self.setting_up())
     }
 
+    /// Ticks the line, or takes the tick back. A tick names the command it
+    /// shows: the computer ticks none other.
     fn tick(&mut self) {
         let Some(setup) = &mut self.setup else { return };
         setup.on = !setup.on;
-        let change = if setup.on { "--on" } else { "--off" };
+        let (on, command) = (setup.on, setup.command.clone());
         self.says = None;
-        self.change_setup(&[change]);
+        if on {
+            self.change_setup(&["--on", &command]);
+        } else {
+            self.change_setup(&["--off"]);
+        }
     }
 
     /// Opens the field with the command, or an empty one where nothing is

@@ -535,7 +535,8 @@ fn kept(host: &Client, wanted: &str) {
     assert_eq!(saved_setup(host), wanted);
 }
 
-const COMMAND_E: &str = "command 43";
+/// ⌘E, as the keyboard sends it: Ctrl+Shift+E on Linux.
+const COMMAND_E: &str = if cfg!(target_os = "macos") { "key down e 100000 65 65 45" } else { "key down e 60000 05 65 45" };
 
 #[test]
 fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_new_workspace() {
@@ -550,6 +551,20 @@ fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_
     assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
     until(|| saved_setup(&host).contains(r#""on":true"#));
     maybe_save_frame(&mut app, &host.0, "setup-ticked");
+    // A file that changed while the card was open is not ticked for what
+    // the card showed before.
+    app.click("setup-line");
+    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
+    std::fs::write(host.0.join("Orbit/orca.yaml"), "scripts:\n  setup: make deps\n").unwrap();
+    app.click("setup-line");
+    kept(&host, r#"{"command":"make deps","on":false,"from":"orca.yaml"}"#);
+    until(|| setup_line(&mut app).as_deref() == Some("off Run make deps first"));
+    std::fs::remove_file(host.0.join("Orbit/orca.yaml")).unwrap();
+    app.ask(ESCAPE);
+    new_card(&mut app);
+    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
+    app.click("setup-line");
+    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":true,"from":"pnpm-lock.yaml"}"#);
     app.ask("commit Install it");
     app.ask(RETURN);
     until(|| app.row("local.Install_it").is_some_and(|row| row.front));

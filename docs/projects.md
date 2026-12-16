@@ -65,9 +65,9 @@ is set up, the card has one line under the choices:
 Press it, or press Space when it has the focus, to tick it. The tick is your
 yes. From then on each new workspace of the project runs the command first,
 also one that an agent, the command line or your phone starts. Press it again
-to stop. **Edit…** at the end of the line, or **⌘E**, shows the whole command
-to change: Return keeps it, Escape leaves it. Empty it to go back to what the
-project proposes. Where Moonship sees nothing, **Setup Command…** in the menu
+to stop. **Edit…** at the end of the line, or **⌘E** (**Ctrl+Shift+E** on
+Linux), shows the whole command to change: Return keeps it, Escape leaves it.
+Empty it to go back to what the project proposes. Where Moonship sees nothing, **Setup Command…** in the menu
 of the project’s row opens the same field. With **Work in the Project Folder**
 nothing new is made, and nothing runs.
 
@@ -200,10 +200,11 @@ moonship projects setup FOLDER --clear
   confirm.
 - `setup` says the setup of the project that the folder is in:
   `{"command","on","from"}`, where `from` is the file it was proposed from and
-  empty for your own command, or `{}`. `--on` ticks what is shown, `--off`
-  unticks it, `--set` keeps your own command ticked, and `--clear` goes back to
-  what the project proposes. `list` has the same as `setup` on the row of a
-  project’s own folder, and `"setups":true` where the computer runs them.
+  empty for your own command, or `{}`. `--on` ticks what is shown, and with a
+  command only if it is still that one. `--off` unticks it, `--set` keeps your
+  own command ticked, and `--clear` goes back to what the project proposes.
+  `list` has the same as `setup` on the row of a project’s own folder, and
+  `"setups":true` where the computer runs them.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked

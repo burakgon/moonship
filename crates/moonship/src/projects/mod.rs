@@ -72,9 +72,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
   forget ID                             forget a closed workspace and keep files
-  setup FOLDER [--on | --off | --set COMMAND | --clear]
+  setup FOLDER [--on [COMMAND] | --off | --set COMMAND | --clear]
                                         show the command a new workspace of the
-                                        project runs before its agent, or change it
+                                        project runs before its agent, or change it;
+                                        --on COMMAND ticks it only if it is that one
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
 

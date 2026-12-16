@@ -34,6 +34,13 @@ fn a_project_proposes_its_setup_and_only_a_person_saves_it() {
     assert_eq!(setup(&["--off"]), r#"{"command":"make deps","on":false,"from":""}"#);
     // Cleared, it is what the project proposes, unticked.
     assert_eq!(setup(&["--clear"]), r#"{"command":"bun i","on":false,"from":"conductor.json"}"#);
+    // A tick with the command it was shown for ticks only that one: one the
+    // file changed since stays unticked, with what the file says now.
+    fs::write(repo.join("conductor.json"), r#"{"scripts":{"setup":"bun install"}}"#).unwrap();
+    assert_eq!(setup(&["--on", "bun i"]), r#"{"command":"bun install","on":false,"from":"conductor.json"}"#);
+    assert_eq!(setup(&["--on", "bun install"]), r#"{"command":"bun install","on":true,"from":"conductor.json"}"#);
+    fs::write(repo.join("conductor.json"), r#"{"scripts":{"setup":"bun i"}}"#).unwrap();
+    assert_eq!(setup(&["--clear"]), r#"{"command":"bun i","on":false,"from":"conductor.json"}"#);
     // A program in a Terminal cannot change it.
     let out = host.0.join("inside");
     let line = format!(

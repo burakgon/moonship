@@ -127,7 +127,13 @@ impl Viewer {
 
     /// Puts the card away. What is on it is there again the next time.
     fn put_card_away(&mut self, view: View) {
-        if let Some(card) = self.starting.card.take() {
+        if let Some(mut card) = self.starting.card.take() {
+            card.settle();
+            if card.kept()
+                && let Some(bar) = &mut self.bar
+            {
+                bar.projects.refresh();
+            }
             self.starting.draft = card.words.field.value;
         }
         native::set_pointer(Pointer::Arrow);
