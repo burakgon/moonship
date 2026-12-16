@@ -217,6 +217,18 @@ fn orbit_offers_its_commands_and_its_cards_name_what_they_ask() {
 }
 
 #[test]
+fn a_window_that_stayed_open_across_an_update_still_answers() {
+    let ms = Moonship::new();
+    let id = play(&ms, CARD);
+    let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    window.until(|l| l.contains(r#""asks":["i4"]"#));
+    // Its program's file is replaced under it, as an update does.
+    ms.install_update();
+    let answer = window.ask(r#"{"do":"answer","ask":"i4","choice":"allow"}"#);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+}
+
+#[test]
 fn a_program_that_left_its_terminal_by_a_double_fork_may_not_answer_but_the_person_may() {
     let ms = Moonship::new();
     let id = play(&ms, CARD);

@@ -18,7 +18,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|-]
+const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--message TEXT|- | --first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
@@ -71,8 +71,9 @@ pub fn refused(agent: &str) -> String {
 }
 
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
-/// its first words (`--message TEXT`): `moonship chat --agent AGENT`. None
-/// for any other program.
+/// its first words (`--message TEXT`): `moonship chat --agent AGENT`, the
+/// words after `--first`, which takes them literally. None for any other
+/// program.
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
     let agent = named(argv.first()?)?;
     if !agents().contains(&agent) {
@@ -81,8 +82,9 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
     match &argv[1..] {
         [] => {}
+        // The words as they are, even "-".
         [flag, text] if flag == "--message" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
-            program.extend([flag.clone(), text.clone()]);
+            program.extend(["--first".to_owned(), text.clone()]);
         }
         _ => return Some(Err(format!("Name {} alone, or with --message and the first words.", argv[0]))),
     }
@@ -119,7 +121,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                         std::io::stdin().take(talk::TEXT_MAX as u64).read_to_string(&mut text).map_err(|e| e.to_string())?;
                         new.message = Some(text);
                     }
-                    "--message" => new.message = Some(value),
+                    "--message" | "--first" => new.message = Some(value),
                     _ => return Err(USAGE.into()),
                 }
             }
