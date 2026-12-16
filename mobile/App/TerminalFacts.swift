@@ -112,6 +112,18 @@ struct TerminalMenu: View {
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
+        if let terminal = host.terminals[id] {
+            if terminal.chatID != nil {
+                // The chat goes on as its agent's own program in a Terminal.
+                Button("Continue as Terminal", systemImage: "apple.terminal") {
+                    Task { try? await terminal.chatFeed().session.request(["do": "form", "form": "terminal"]) }
+                }
+            } else if host.canChat(terminal.facts.program) {
+                Button("Continue as Chat", systemImage: "bubble.left.and.text.bubble.right") {
+                    fleet.continueAsChat(host, id)
+                }
+            }
+        }
         Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
         Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
     }

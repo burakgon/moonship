@@ -11,6 +11,21 @@ private func line(_ json: String) -> [String: ChatValue] {
 
 /// The contract's lines, applied without a computer.
 @MainActor @Suite struct ChatLines {
+    @Test func aTerminalGoesOnAsAChatByTag60() throws {
+        #expect(try Request.asChat(7).encode() == Data([5, 0, 0, 0, 60, 7, 0, 0, 0]))
+    }
+
+    @Test func theComputerNamesItsChatAgentsAndOneWithoutTheFieldHasNone() throws {
+        let with =
+            #"{"version":1,"workspaces":[],"agents":["claude"],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":["claude","agy"],"chatAgents":["claude","antigravity"]}"#
+        #expect(
+            try JSONDecoder().decode(ProjectCatalog.self, from: Data(with.utf8)).chatAgents == [
+                "claude", "antigravity",
+            ])
+        let before = #"{"version":1,"workspaces":[],"agents":["claude"]}"#
+        #expect(try JSONDecoder().decode(ProjectCatalog.self, from: Data(before.utf8)).chatAgents.isEmpty)
+    }
+
     @Test func aPhoneAsksForAChatAsAPersonNotAProgramInATerminal() throws {
         // Tag 59, the Terminal, then inside: 0. Nine bytes after the length.
         #expect(try Request.chat(0x0102_0304).encode() == Data([9, 0, 0, 0, 59, 4, 3, 2, 1, 0, 0, 0, 0]))

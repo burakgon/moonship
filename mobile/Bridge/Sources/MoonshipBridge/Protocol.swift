@@ -182,6 +182,9 @@ public enum Request: Sendable {
     case restore
     /// The chat of a Terminal (request 59); the stream then carries its lines.
     case chat(TerminalID)
+    /// A Terminal's agent goes on as a chat; answered `Opened` with the new
+    /// tab, which takes the old one's place.
+    case asChat(TerminalID)
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case history(String)
@@ -238,6 +241,8 @@ public enum Request: Sendable {
         case .chat(let id):
             // Then `inside`: 0, a person's client, never a program in a Terminal.
             w.tag(59, id, 0)
+        case .asChat(let id):
+            w.tag(60, id)
         case .find(let id, let query, let from, let back):
             w.tag(25, id)
             w.string(query)

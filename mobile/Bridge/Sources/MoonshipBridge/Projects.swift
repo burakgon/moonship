@@ -42,13 +42,16 @@ public struct ProjectCatalog: ProjectResponse {
     public let workspaces: [ProjectWorkspace]
     public private(set) var workspaceTasks = false
     public private(set) var taskAgents: [String] = []
+    /// The agents this computer can talk with in a chat, proven there by a
+    /// real turn. A computer without the field has none.
+    public private(set) var chatAgents: [String] = []
     public let agents: [String]
     /// The computer keeps the names of workspaces and lets several use one
     /// folder. Earlier ones have a workspace for each folder.
     public let named: Bool
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -65,6 +68,7 @@ public struct ProjectCatalog: ProjectResponse {
         workspaces = try list.decode([ProjectWorkspace].self, forKey: .workspaces)
         workspaceTasks = try list.decodeIfPresent(Bool.self, forKey: .workspaceTasks) == true
         if workspaceTasks { taskAgents = try list.decodeIfPresent([String].self, forKey: .taskAgents) ?? [] }
+        chatAgents = try list.decodeIfPresent([String].self, forKey: .chatAgents) ?? []
         agents = try list.decode([String].self, forKey: .agents)
         named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
     }

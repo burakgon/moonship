@@ -1025,3 +1025,8 @@
 "you, on the iPad" = "sen, iPad’de";
 "The rest didn't come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar bas.";
 "Only the first 4 MB are shown." = "Yalnızca ilk 4 MB gösteriliyor.";
+"%@ as a Chat" = "Sohbet olarak %@";
+"Chat" = "Sohbet";
+"Continue as Chat" = "Sohbet Olarak Sürdür";
+"Continue as Terminal" = "Terminalde Sürdür";
+"Form" = "Biçim";

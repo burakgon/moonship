@@ -110,6 +110,15 @@ import Testing
         #expect(ChatAsk.settle(typing: false) == .zero)
     }
 
+    @Test func aChatIsStartedByItsAgentsChatName() {
+        #expect(StartOrder.program("claude", chat: true) == "chat:claude")
+        // Antigravity's program is agy; a chat knows it as antigravity.
+        #expect(StartOrder.program("agy", chat: true) == "chat:antigravity")
+        #expect(StartOrder.program("claude", chat: false) == "claude")
+        // A Terminal stays a Terminal.
+        #expect(StartOrder.program("", chat: true) == "")
+    }
+
     @Test func theEndOfACutCommandIsNotTheEndOfTheWhole() {
         // The end of the beginning was seen; then the whole arrives: Allow shows its end first.
         var known = ChatAllowState()
