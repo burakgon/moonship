@@ -590,7 +590,17 @@ impl Talk {
                 }
             }
             Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
-            Hit::File(path, line) => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
+            Hit::File(path, line) => {
+                // A path written whole: in the chat's folder, Files opens
+                // it; elsewhere on this computer, the computer's own way.
+                let folder = self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
+                match path.strip_prefix(&format!("{folder}/")).filter(|_| !folder.is_empty()) {
+                    Some(inside) => self.wants.push(Want::File(self.terminal, inside.to_owned(), *line)),
+                    None if path.starts_with('/') && !self.route.remote() => self.wants.push(Want::Open(format!("file://{path}"))),
+                    None if path.starts_with('/') => {}
+                    None => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
+                }
+            }
             Hit::Copy(text) => self.wants.push(Want::Clipboard(text.clone())),
             Hit::Jump => self.follow_end(),
             Hit::Text(_) => {}
@@ -814,6 +824,7 @@ impl Talk {
                 Body::Summary { .. } => "changes",
                 Body::Failed { .. } => "failed",
                 Body::Other { .. } => "other",
+                Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
@@ -931,6 +942,12 @@ fn shift(line: &text::Line, pans: &[f64]) -> f64 {
 }
 
 fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
+    // A file sent with a message opens as Files opens it, where the chat's
+    // computer said where it is.
+    if let Body::Files { chips } = &row.body {
+        let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + feed::CHIP)?;
+        return (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1));
+    }
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
         for deco in &laid.decos {
@@ -1144,6 +1161,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if !by.is_empty() {
                 let words = format!("· {by}");
                 p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
+            }
+        }
+        Body::Files { chips } => {
+            for chip in chips {
+                let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(feed::CHIP) };
+                p.fill(r, 10., tint(c.label, 0x14));
+                p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
+                p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
             }
         }
         Body::Summary { files, add, del } => {

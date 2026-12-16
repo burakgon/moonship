@@ -787,3 +787,24 @@ fn the_keyboard_alone_answers_every_card() {
     press(&mut app, 0x24, COMMAND | OPTION, ["\r"; 3]);
     until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"always""#)));
 }
+
+#[test]
+fn what_was_sent_with_a_message_stands_over_it_and_opens_as_files_opens_it() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("notes.md"), "# Notes\nIdle frames.\n").unwrap();
+    let files = format!(r#"[{{"name":"notes.md","type":"text/markdown","bytes":21,"path":{}}},{{"name":"window.png","type":"image/png","bytes":300000,"path":""}}]"#, quoted(&folder.join("notes.md").display().to_string()));
+    let script = format!("{}\n{{\"after\":0,\"set\":[{{\"id\":\"i1\",\"kind\":\"user\",\"text\":\"Read these\",\"files\":{files},\"state\":\"sent\"}}]}}\n", DONE.lines().next().unwrap());
+    play(&host, &script);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-files i1 ");
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("talk-files i1 ") && l.ends_with(" notes.md, window.png")), "{scene}");
+    let before = app.scene();
+    let [x, y, _, h] = rect_of(&scene, "talk-files i1 ");
+    app.ask(&format!("click {} {}", x + 30, y + h / 2));
+    see(&mut app, "\nfile-opening ");
+    until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("notes.md")) && !app.scene().contains("no longer in the project"));
+    let _ = before;
+}

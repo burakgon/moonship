@@ -38,7 +38,26 @@ pub enum Body {
     Failed { title: String, more: String },
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
+    /// What was sent with a message: a chip for each file, a picture's with
+    /// its symbol, where it is from the row's left and top.
+    Files { chips: Vec<Chip> },
 }
+
+/// A file sent with a message, as a chip.
+#[derive(Debug, Clone)]
+pub struct Chip {
+    pub name: String,
+    pub picture: bool,
+    /// Where the chat's computer keeps it; empty where it was not said.
+    pub path: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+
+/// A file chip's height, and the room between chips.
+pub const CHIP: f64 = 36.;
+const CHIP_GAP: f64 = 6.;
 
 /// A line of a box: a diff's, a command's output, what was found.
 #[derive(Debug, Clone)]
@@ -258,6 +277,7 @@ enum Kind {
     Summary,
     Note,
     Failed,
+    Files,
 }
 
 pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, now: f64) -> Built {
@@ -309,7 +329,8 @@ impl<'a> Builder<'a> {
         use Kind::*;
         let Some(last) = self.last else { return 0. };
         match (last, kind) {
-            (_, Bubble) => 22.,
+            (Files, Bubble) => 6.,
+            (_, Bubble | Files) => 22.,
             (Bubble, Fold) => 16.,
             (_, Fold) => 8.,
             (Bubble, Text) => 16.,
@@ -476,6 +497,37 @@ impl<'a> Builder<'a> {
         match item.kind.as_str() {
             "user" => {
                 if item.str("state") == "waiting" {
+                    return;
+                }
+                // What was sent with it, over it, to the right as it is.
+                let files = item.j.arr("files");
+                if !files.is_empty() {
+                    let room = width * 0.8;
+                    let mut chips = vec![];
+                    let (mut x, mut y, mut widest) = (0., 0., 0f64);
+                    for f in files {
+                        let name = f.str("name").unwrap_or("file").to_owned();
+                        let w = (11. + 15. + 8. + text::wide(Style::Entry, &name) + 12.).min(room);
+                        if x > 0. && x + w > room {
+                            (x, y) = (0., y + CHIP + CHIP_GAP);
+                        }
+                        let picture = f.str("type").is_some_and(|t| t.starts_with("image/"));
+                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w });
+                        x += w + CHIP_GAP;
+                        widest = widest.max(x - CHIP_GAP);
+                    }
+                    // Each line of chips ends at the right.
+                    let mut lines: Vec<f64> = chips.iter().map(|c| c.y).collect();
+                    lines.dedup();
+                    for &line in &lines {
+                        let end = chips.iter().filter(|c| c.y == line).map(|c| c.x + c.width).fold(0., f64::max);
+                        for c in chips.iter_mut().filter(|c| c.y == line) {
+                            c.x += widest - end;
+                        }
+                    }
+                    self.push(item, 2, Kind::Files, y + CHIP, width - widest, widest, Body::Files { chips }, None);
+                }
+                if item.str("text").trim().is_empty() && !files.is_empty() {
                     return;
                 }
                 let most = (width * 0.8 - 28.).max(40.);
@@ -842,6 +894,7 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
         Body::Failed { title, more } => format!("{title} {more}"),
+        Body::Files { chips } => chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
     }
 }
 
