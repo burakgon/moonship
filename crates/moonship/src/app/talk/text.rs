@@ -207,7 +207,8 @@ pub type Pieces = Vec<(String, Ink)>;
 
 /// A line of a file in rows at most `width` points wide, in the colours of
 /// its kind, as `path` names it; a row that goes on starts two characters
-/// in. What could look like something else is named, as `as_is` does.
+/// in, and at a word where there is one near. What could look like
+/// something else is named, as `as_is` does.
 pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces> {
     let line = as_is(line).replace("␊\n", "␊");
     let mut toned: Vec<(&str, Ink)> = vec![];
@@ -233,9 +234,11 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
             rest = &rest[unit.len()..];
             let w = wide(style, unit);
             if used + w > width && used > indent + 0.1 {
+                let word = last_word(&mut row, if rows.is_empty() { 0 } else { 2 }, style, width);
                 rows.push(std::mem::take(&mut row));
                 row.push(("  ".to_owned(), Ink::Label));
-                used = indent;
+                used = indent + word.iter().map(|(text, _)| wide(style, text)).sum::<f64>();
+                row.extend(word);
             }
             match row.last_mut() {
                 Some((text, last)) if *last == ink => text.push_str(unit),
@@ -246,6 +249,24 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
     }
     rows.push(row);
     rows
+}
+
+/// Takes off what stands after the row's last space, where that leaves it
+/// two thirds full. `from` is where the row's own words begin.
+fn last_word(row: &mut Pieces, from: usize, style: Style, width: f64) -> Pieces {
+    let whole: String = row.iter().map(|(text, _)| text.as_str()).collect();
+    let cut = whole[from..].rfind(' ').map(|at| from + at + 1).filter(|&at| at < whole.len() && wide(style, &whole[..at]) >= width * 2. / 3.);
+    let Some(cut) = cut else { return vec![] };
+    let (mut word, mut at) = (vec![], 0);
+    row.retain_mut(|(text, ink)| {
+        let start = at;
+        at += text.len();
+        if at > cut {
+            word.push((text.split_off(cut.saturating_sub(start)), *ink));
+        }
+        !text.is_empty()
+    });
+    word
 }
 
 /// A row of what is asked to run, in colours: the names `as_is` gives
@@ -934,6 +955,22 @@ mod tests {
         let words = wrap_words("To keep this build's numbers", Style::Entry, wide(Style::Entry, "To keep this"));
         assert_eq!(words.join(" "), "To keep this build's numbers");
         assert!(words.len() > 1);
+    }
+
+    #[test]
+    fn a_line_of_a_file_goes_on_at_a_word_where_one_is_near() {
+        let read = |row: &Pieces| row.iter().map(|(text, _)| text.as_str()).collect::<String>();
+        let line = "An orbit is the path one body follows around another under gravity.";
+        let rows: Vec<String> = file_rows(line, "notes.md", Style::Diff, wide(Style::Diff, "An orbit is the path one body follows ar")).iter().map(read).collect();
+        assert_eq!(rows, ["An orbit is the path one body follows ", "  around another under gravity."]);
+        // Nothing to break at: where it is full, and every character is there.
+        let long = "x".repeat(30);
+        let rows: Vec<String> = file_rows(&long, "a.txt", Style::Diff, wide(Style::Diff, "0123456789")).iter().map(read).collect();
+        assert_eq!(rows.iter().map(|row| row.trim()).collect::<String>(), long);
+        // The colours stay with their words.
+        let code = file_rows("let dirty = self.panes.iter().any(Pane::dirty);", "a.rs", Style::Diff, wide(Style::Diff, "let dirty = self.panes.iter().an"));
+        assert!(code[0].iter().any(|(text, ink)| text == "let" && *ink != Ink::Label), "{code:?}");
+        assert_eq!(code.iter().map(read).collect::<String>().replace("  ", ""), "let dirty = self.panes.iter().any(Pane::dirty);");
     }
 
     #[test]
