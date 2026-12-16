@@ -307,3 +307,36 @@ fn the_first_keys_after_a_row_of_another_computer_wait_for_its_screen() {
     assert_eq!(pair.there.ok(&["read", "1"]).matches("first-").count(), 1);
     assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
 }
+
+#[test]
+fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back() {
+    let pair = Pair::new();
+    github_fixture(&pair.there);
+    let commit = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "First"];
+    let out = Command::new("git").args(commit).current_dir(pair.there.0.join("Orbit")).env("HOME", &pair.there.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    terminal_in(&pair.here, "Atlas", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front) && app.row("local.Atlas").is_some());
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| offline(&mut app));
+    let says = |app: &mut App, what: &str| app.scene().lines().any(|line| line.starts_with(what) && line.ends_with(" studio is not connected."));
+    let off = |app: &mut App| app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off"));
+    for way in ["command 81", "button new-workspace"] {
+        if way.starts_with("command") { app.ask(way); } else { app.click(way); }
+        see(&mut app, "new-workspace card ");
+        assert!(says(&mut app, "new-note ") && off(&mut app), "{}", app.scene());
+        send_key(&mut app, 0x35, 0);
+        assert!(!app.scene().contains("new-workspace card "));
+    }
+    app.ask("command 81");
+    app.ask("commit Fix the paste");
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("new-workspace card "), "{}", app.scene());
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| !off(&mut app) && app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
+    send_key(&mut app, 0x24, 0);
+    until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
+}

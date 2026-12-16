@@ -81,7 +81,10 @@ impl Viewer {
 
     fn compose(&mut self, view: View, source: Source, here: bool) {
         let Some(bar) = &self.bar else { return };
-        if self.connection.stale() || self.connection.retired() || !bar.projects.ready {
+        // On a computer that was lost the card says so, and what is written
+        // on it can be started once that is back.
+        let waits = self.connection.stale() && !self.connection.disconnected();
+        if waits || self.connection.retired() || !bar.projects.ready {
             return;
         }
         let words = std::mem::take(&mut self.starting.draft);
@@ -326,7 +329,7 @@ impl Viewer {
         if std::mem::take(&mut self.starting.early) {
             self.new_selected_workspace(view);
         }
-        let changed = self.starting.card.as_mut().is_some_and(NewWorkspace::wake) | self.starting.folders.as_mut().is_some_and(Folders::wake);
+        let changed = self.starting.card.as_mut().is_some_and(|card| card.wake(view)) | self.starting.folders.as_mut().is_some_and(Folders::wake);
         if changed {
             view.request_frame();
         }
