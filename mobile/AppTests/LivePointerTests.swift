@@ -6,65 +6,6 @@ import UIKit
 @testable import Moonship
 
 @MainActor struct LivePointerTests {
-    @Test func accessibilityFollowsTheImageAcrossZoomScrollAndRotation() throws {
-        let view = ZoomPicture.ZoomView()
-        let picture = CGSize(width: 720, height: 1248)
-        view.photo.image = UIGraphicsImageRenderer(size: picture).image { _ in }
-        view.frame = CGRect(x: 20, y: 40, width: 860, height: 520)
-        view.layoutIfNeeded()
-        func verify(_ region: CGRect) {
-            let expected = UIAccessibility.convertToScreenCoordinates(region, in: view)
-            let actual = view.accessibilityFrame
-            #expect(abs(actual.minX - expected.minX) < 1)
-            #expect(abs(actual.minY - expected.minY) < 1)
-            #expect(abs(actual.width - expected.width) < 1)
-            #expect(abs(actual.height - expected.height) < 1)
-        }
-        verify(CGRect(x: 280, y: 0, width: 300, height: 520))
-        view.setZoomScale(view.minimumZoomScale * 2, animated: false)
-        view.contentOffset = .init(x: 0, y: 240)
-        view.layoutIfNeeded()
-        verify(CGRect(x: 130, y: 240, width: 600, height: 520))
-        view.setZoomScale(view.minimumZoomScale, animated: false)
-        view.frame.size = .init(width: 300, height: 700)
-        view.layoutIfNeeded()
-        verify(CGRect(x: 0, y: 90, width: 300, height: 520))
-        // The live viewport centers through insets instead of moving its content.
-        let live = UIScrollView(frame: .init(x: 0, y: 0, width: 860, height: 520))
-        let surface = UIView(frame: .init(x: 0, y: 0, width: 300, height: 520))
-        live.addSubview(surface)
-        live.contentInset = .init(top: 0, left: 280, bottom: 0, right: 280)
-        live.contentOffset = .init(x: -280, y: 0)
-        let frame = try #require(live.previewAccessibilityFrame(of: surface))
-        #expect(frame == UIAccessibility.convertToScreenCoordinates(surface.bounds, in: surface))
-    }
-
-    @Test func zoomedStillKeepsTheSameContentAtTheCenterWithOrWithoutTools() {
-        let view = ZoomPicture.ZoomView()
-        view.photo.image = UIGraphicsImageRenderer(size: .init(width: 750, height: 1000)).image { _ in }
-        view.frame = CGRect(x: 0, y: 0, width: 375, height: 560)
-        view.layoutIfNeeded()
-        #expect(view.zoomScale == view.minimumZoomScale)
-        view.setZoomScale(view.minimumZoomScale * 2.5, animated: false)
-        view.contentOffset = CGPoint(x: 160, y: 240)
-        view.layoutIfNeeded()
-        func center() -> CGPoint {
-            view.photo.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)
-        }
-        let target = center()
-        for size in [CGSize(width: 375, height: 644), CGSize(width: 495, height: 644), CGSize(width: 375, height: 560)]
-        {
-            view.frame.size = size
-            view.layoutIfNeeded()
-            #expect(abs(view.zoomScale / view.minimumZoomScale - 2.5) < 0.01)
-            #expect(abs(center().x - target.x) < 1 && abs(center().y - target.y) < 1)
-        }
-        view.setZoomScale(view.minimumZoomScale, animated: false)
-        view.frame.size = .init(width: 644, height: 355)
-        view.layoutIfNeeded()
-        #expect(view.zoomScale == view.minimumZoomScale)
-    }
-
     @Test func unansweredCommandsAreNeverReportedAsViewOnly() {
         typealias Notice = LivePlayback.ControlNotice
         for videoEnded in [true, false] {

@@ -20,14 +20,17 @@ struct KeyBarTests {
         #expect(KeyBandMetrics(available: 188, minimum: 44).visible == 4)
     }
 
-    @Test func defaultKeysKeepTheExistingBarAndShortcutCodes() throws {
+    @Test func defaultKeysPutEscTabControlAndTheArrowsFirst() throws {
         let bar = KeyBarLayout.standard
-        #expect(bar.keys(leftSide: true).map { $0.cap(symbols: false) } == ["esc", "⇥", "ctrl", "opt", "⇧", "✎"])
+        #expect(
+            bar.keys(leftSide: true).map { $0.cap(symbols: false) } == [
+                "esc", "tab", "ctrl", "↑", "↓", "←", "→", "opt", "⇧",
+            ])
         #expect(bar.keys(leftSide: false).map { $0.cap(symbols: false) }.joined() == "⌃C⌃D⌃Z⌃L/-|~:_$\u{60}\\&*!={}")
         #expect(bar == bar.validated())
         let keys = StripKey.common + StripKey.navigation + StripKey.functions + StripKey.controls + StripKey.characters
         let codes = keys.compactMap { if case .code(let n) = $0 { Int(n) } else { nil as Int? } }
-        #expect(codes.sorted() == KeyChord.codes)
+        #expect(codes.sorted() == Array(1...14) + Array(21...55))
         #expect(Set(keys.map(\.id)).count == keys.count)
         for key in keys {
             #expect(StripKey.named(key.id) == key)

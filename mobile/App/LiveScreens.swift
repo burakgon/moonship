@@ -12,9 +12,9 @@ extension SharedSurface.Kind {
     }
     var heading: LocalizedStringKey {
         switch self {
-        case .display: "Displays"
+        case .display: "Screens"
         case .window: "Windows"
-        case .browser: "Browsers"
+        case .browser: "Browser pages"
         case .simulator: "Simulators"
         }
     }
@@ -41,7 +41,7 @@ struct LiveScreens: View {
     @State private var location: DirectDestination?
     @State private var search = ""
     private var order: [SharedSurface.Kind] {
-        let groups: [SharedSurface.Kind] = [.display, .browser, .simulator, .window]
+        let groups: [SharedSurface.Kind] = [.display, .window, .browser, .simulator]
         if let preferred { return [preferred] + groups.filter { $0 != preferred } }
         return groups
     }
@@ -83,13 +83,10 @@ struct LiveScreens: View {
         Group {
             if !host.canRequestVideo {
                 ContentUnavailableView {
-                    Label("Connect with Direct", systemImage: "bolt.horizontal.circle")
+                    Label("Screens come over Moonship Direct", systemImage: "display")
                 } description: {
-                    Text(
-                        "Pair with Moonship Direct to share a single window. For the whole desktop, use OpenScreens."
-                    )
+                    Text("Pair this phone with Moonship Direct on the Mac to see its screens, windows and simulators.")
                 } actions: {
-                    desktop
                     if host.profile.route == nil && host.profile.mode == .moonship {
                         NavigationLink("Moonship Direct") { DirectSettings(host: host) }
                             .buttonStyle(.borderedProminent)
@@ -102,7 +99,7 @@ struct LiveScreens: View {
                     Text("Check Moonship Direct on the Mac and refresh the list.")
                 } actions: {
                     Button("Try again") { revision = UUID() }
-                    desktop
+
                 }
             } else if let catalog {
                 switch catalog.state {
@@ -112,10 +109,8 @@ struct LiveScreens: View {
                         Label("Window sharing is off", systemImage: "macwindow")
                     } description: {
                         Text(
-                            "Use OpenScreens for the desktop. To share one window, turn on screen sharing in Moonship Direct on the Mac."
+                            "To share one window, turn on screen sharing in Moonship Direct on the Mac."
                         )
-                    } actions: {
-                        desktop
                     }
                 case .permission:
                     ContentUnavailableView {
@@ -125,14 +120,14 @@ struct LiveScreens: View {
                             "On the Mac, allow Moonship Direct in Privacy & Security → Screen & System Audio Recording. No audio is captured."
                         )
                     } actions: {
-                        desktop
+
                     }
                 }
             } else {
                 ProgressView("Looking for windows…")
             }
         }
-        .sheetTitle("Live screens")
+        .sheetTitle("Screens")
         .toolbar {
             if host.canRequestVideo {
                 ToolbarItem(placement: .primaryAction) {
@@ -142,18 +137,6 @@ struct LiveScreens: View {
         }
     }
 
-    private var desktop: some View {
-        Button {
-            fleet.panel = .desktop(host.id)
-        } label: {
-            Label("Open with OpenScreens", systemImage: "display")
-                .labelStyle(FormActionLabel()).frame(minHeight: 44)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(.primary).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityIdentifier("live-desktop")
-    }
-
     private func sources(_ catalog: ScreenCatalog) -> some View {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = catalog.sources.filter {
@@ -161,21 +144,6 @@ struct LiveScreens: View {
                 || $0.title.localizedCaseInsensitiveContains(term)
         }
         return List {
-            if term.isEmpty {
-                Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: host.profile.name).font(.headline)
-                            Text(catalog.allowsInput ? "View or control · QUIC" : "View only · QUIC")
-                                .font(.subheadline).foregroundStyle(theme.muted)
-                        }
-                    } icon: {
-                        Image(systemName: "lock.shield.fill").foregroundStyle(StatusInk.finished.color)
-                    }.labelStyle(FormActionLabel()).padding(.vertical, 4)
-                } footer: {
-                    Text("Choose a window to share only that app, or a display to see everything on it.")
-                }
-            }
             ForEach(order, id: \.self) { kind in
                 let rows = matches.filter { $0.kind == kind }
                 if !rows.isEmpty {
@@ -188,10 +156,8 @@ struct LiveScreens: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     if !type.isAccessibilitySize {
-                                        Image(systemName: kind.icon).font(.title2).foregroundStyle(
-                                            StatusInk.working.color
-                                        )
-                                        .frame(width: 32)
+                                        Image(systemName: kind.icon).font(.title3).foregroundStyle(Ink.secondary)
+                                            .frame(width: 32)
                                     }
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(verbatim: row.name).font(.headline)
@@ -203,16 +169,15 @@ struct LiveScreens: View {
                                             .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                                     }
                                     Spacer(minLength: 0)
-                                    if !type.isAccessibilitySize {
-                                        Image(systemName: "play.circle").font(.title2).foregroundStyle(
-                                            StatusInk.working.color
-                                        ).accessibilityHidden(true)
-                                    }
                                 }.frame(minHeight: 58).contentShape(.rect)
                             }.buttonStyle(.plain).accessibilityIdentifier("live-source-" + row.id)
                         }
                     } header: {
                         Text(kind.heading)
+                    } footer: {
+                        if kind == order.last {
+                            Text(catalog.allowsInput ? "View or control · QUIC" : "View only · QUIC")
+                        }
                     }
                 }
             }
@@ -221,9 +186,8 @@ struct LiveScreens: View {
                 EmptySearch("No matching screens", text: $search, id: "live")
                     .listRowInsets(.init()).listRowBackground(Color.clear)
             }
-            if term.isEmpty { Section { desktop } }
         }
-        .listFilter("Find a window", text: $search, id: "live")
+        .listFilter("Find a screen or window", text: $search, id: "live")
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await refresh() }
     }

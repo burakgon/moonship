@@ -142,7 +142,7 @@ struct ComputerEditor: View {
                     isOn: Binding(
                         get: { profile.standby == true }, set: { profile.standby = $0 }
                     )
-                ).accessibilityIdentifier("standby")
+                ).toggleStyle(GreenSwitch()).accessibilityIdentifier("standby")
             } footer: {
                 Text(
                     "Keep a second SSH sign-in ready while viewing a terminal. It uses the alternate address when set. This may use more battery and data. Both connections can fail together."
@@ -152,7 +152,8 @@ struct ComputerEditor: View {
         if profile.mode != .moonship && profile.route == nil {
             Section {
                 Toggle(
-                    "Use Mosh for shells", isOn: Binding(get: { profile.mosh == true }, set: { profile.mosh = $0 }))
+                    "Use Mosh for shells", isOn: Binding(get: { profile.mosh == true }, set: { profile.mosh = $0 })
+                ).toggleStyle(GreenSwitch())
             } footer: {
                 Text(
                     "Start with SSH, then carry terminal traffic over UDP. Requires mosh-server on the computer. Use a named session to keep programs running after the app closes."
@@ -211,7 +212,7 @@ struct ComputerEditor: View {
                         "Name (optional)", text: $profile.name,
                         prompt: Text("Name (optional)").foregroundStyle(theme.muted)
                     ).focused($field, equals: .name).accessibilityIdentifier("computer-name").id(ConnectionField.name)
-                    Toggle("Connect on launch", isOn: $profile.automatic)
+                    Toggle("Connect on launch", isOn: $profile.automatic).toggleStyle(GreenSwitch())
                 } footer: {
                     if profile.mode == .moonship {
                         Text("Choose SSH if Moonship isn’t installed on the computer.").foregroundStyle(theme.muted)
@@ -333,8 +334,6 @@ struct ComputerEditor: View {
             // Keep changes from other scenes and the current handshake.
             profile.endpoint.fingerprints = host.profile.endpoint.fingerprints
             profile.direct = accountChanged ? nil : host.profile.direct
-            profile.bookmarks = host.profile.bookmarks
-            profile.savedTabs = host.profile.savedTabs
             profile.installation = accountChanged ? nil : host.profile.installation
             profile.keeper = host.profile.keeper
             profile.selected = host.profile.selected
@@ -427,7 +426,7 @@ struct SignIn: View {
             } else {
                 Section {
                     if offersDirect && (method == 1 || remember) {
-                        Toggle("Use Direct when available", isOn: $requestDirect)
+                        Toggle("Use Direct when available", isOn: $requestDirect).toggleStyle(GreenSwitch())
                             .accessibilityIdentifier("prefer-direct")
                         if requestDirect {
                             Text("Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup.")
@@ -439,7 +438,7 @@ struct SignIn: View {
                         Text("SSH key").tag(1)
                     }.pickerStyle(.segmented)
                     if method == 0 {
-                        Toggle("Save in Keychain", isOn: $remember)
+                        Toggle("Save in Keychain", isOn: $remember).toggleStyle(GreenSwitch())
                             .accessibilityIdentifier("save-ssh-login")
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SSH password").font(.subheadline.weight(.medium)).accessibilityHidden(true)

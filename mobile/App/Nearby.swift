@@ -44,11 +44,11 @@ final class Nearby: NSObject, @preconcurrency NetServiceBrowserDelegate, @precon
     @ObservationIgnored private var services = [String: NetService]()
     @ObservationIgnored private var onSelect: ((ComputerHint) -> Void)?
 
-    func start(forScreen: Bool = false) {
+    func start() {
         stop()
         error = nil
         busy = true
-        for type in forScreen ? ["_rfb._tcp."] : ["_moonship._udp.", "_ssh._tcp."] {
+        for type in ["_moonship._udp.", "_ssh._tcp."] {
             let browser = NetServiceBrowser()
             browser.delegate = self
             browsers.append(browser)

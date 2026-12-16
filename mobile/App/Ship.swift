@@ -1,0 +1,138 @@
+import MoonshipBridge
+import SwiftUI
+
+/// What deleting a workspace takes away and what it keeps, read from the
+/// computer that has its folder. The key of this answer deletes exactly it.
+struct WorkspaceDeletion: View {
+    let host: Computer
+    let item: ProjectWorkspace
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
+    @State private var preview: DeletionPreview?
+    @State private var problem: String?
+    @State private var busy = false
+    @State private var connection: UUID?
+    @State private var kept: DeletedWorkspace?
+
+    private enum Tone { case lost, busy, plain }
+
+    /// In the order of what matters: what is lost, what still works there,
+    /// and then what becomes of the rest. The desktop's words (`upkeep.rs`).
+    private func lines(_ plan: DeletionPreview) -> [(Tone, String)] {
+        var lines = [(Tone, String)]()
+        if !plan.lost.isEmpty {
+            let shown = plan.lost.prefix(4).map(ReviewSource.visible).joined(separator: ", ")
+            let rest = max(0, plan.lost.count - 4) + plan.more
+            lines.append(
+                (
+                    .lost,
+                    rest > 0
+                        ? String(localized: "Lost for good, as Git ignores them: \(shown) and \(rest) more.")
+                        : String(localized: "Lost for good, as Git ignores them: \(shown).")
+                ))
+        }
+        let unsaved = plan.terminals.compactMap { host.terminals[$0] }.flatMap(\.projectDrafts).filter(\.changed).count
+        if unsaved > 0 {
+            lines.append((.lost, String(localized: "\(unsaved) open files with changes you did not save.")))
+        }
+        let working = plan.terminals.filter { host.state(of: $0) == .working }
+        if working.count == 1, let name = host.facts[working[0]]?.displayName {
+            lines.append((.busy, String(localized: "\(ReviewSource.visible(name)) is still working there.")))
+        } else if working.count > 1 {
+            lines.append((.busy, String(localized: "\(working.count) agents are still working there.")))
+        }
+        let branch = ReviewSource.visible(plan.branch)
+        let fate: String =
+            switch plan.folder {
+            case "deleted" where plan.branch.isEmpty: String(localized: "Its folder goes.")
+            case "deleted" where plan.commits > 0:
+                String(
+                    localized: "Its folder goes. The branch \(branch) stays: \(plan.commits) commits are nowhere else.")
+            case "deleted": String(localized: "Its folder and its branch go.")
+            case "missing": String(localized: "Its folder is gone already.")
+            case "shared": String(localized: "The folder stays: another workspace uses it.")
+            default: String(localized: "The folder and everything in it stay where they are.")
+            }
+        lines.append((.plain, fate))
+        if plan.uncommitted > 0 {
+            lines.append((.plain, String(localized: "\(plan.uncommitted) uncommitted files are kept in Git’s stash.")))
+        }
+        if !plan.terminals.isEmpty {
+            lines.append((.plain, String(localized: "Its \(plan.terminals.count) tabs close.")))
+        }
+        return lines
+    }
+
+    var body: some View {
+        let name = ReviewSource.visible(item.name)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(item.canDelete ? "Delete “\(name)”?" : "Remove “\(name)” from the list?")
+                .font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            if let kept {
+                Text("Kept on the computer").foregroundStyle(Ink.secondary)
+                ForEach([kept.stash, kept.branch].filter { !$0.isEmpty }, id: \.self) { line in
+                    Text(verbatim: line).font(.subheadline).textSelection(.enabled)
+                }
+            } else if let preview {
+                ForEach(Array(lines(preview).enumerated()), id: \.offset) { _, line in
+                    Text(verbatim: line.1).font(.subheadline)
+                        .foregroundStyle(
+                            line.0 == .lost ? Ink.failed : line.0 == .busy ? Ink.waitingText : Ink.secondary
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if problem == nil {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+            if let problem { Text(verbatim: problem).font(.subheadline).foregroundStyle(Ink.failed) }
+            Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                Button(kept == nil ? "Cancel" : "Done") { fleet.panel = nil }
+                    .buttonStyle(.bordered).controlSize(.large).frame(maxWidth: .infinity)
+                    .keyboardShortcut(.cancelAction)
+                if kept == nil {
+                    Button(role: .destructive, action: delete) {
+                        Text(item.canDelete ? "Delete" : "Remove").fontWeight(.semibold).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(Ink.failed).controlSize(.large)
+                    .disabled(preview == nil || busy || connection != host.connectionID)
+                    .accessibilityIdentifier("confirm-delete-workspace")
+                }
+            }
+        }
+        .padding(22)
+        .presentationDetents([.medium, .large])
+        .task {
+            connection = host.connectionID
+            guard let bridge = host.bridge, host.canInteract else {
+                problem = WorkspaceIssue.offline.localizedDescription
+                return
+            }
+            do { preview = try await bridge.previewDeletion(item.id) } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private func delete() {
+        guard let preview, !busy, connection == host.connectionID, let bridge = host.bridge else { return }
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do {
+                let done = try await bridge.delete(preview)
+                host.projects.refresh(on: host)
+                if done.stash.isEmpty && done.branch.isEmpty {
+                    if case .delete = fleet.panel { fleet.panel = nil }
+                } else {
+                    kept = done
+                }
+            } catch {
+                // Never again by itself: the list says what happened.
+                host.projects.refresh(on: host)
+                problem = error.localizedDescription
+            }
+        }
+    }
+}

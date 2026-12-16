@@ -6,7 +6,6 @@ import SwiftUI
 struct ProjectPicker: View {
     let host: Computer
     let terminal: Terminal
-    var standalone = false
     var inInspector = false
     var initial: ProjectTarget?
     @Environment(Fleet.self) private var fleet
@@ -47,8 +46,6 @@ struct ProjectPicker: View {
             } else {
                 if inInspector {
                     picker
-                } else if standalone {
-                    fileBrowser.sheetTitle("Open file")
                 } else {
                     fileBrowser.navigationTitle("Open file").navigationBarTitleDisplayMode(.inline)
                 }
@@ -121,7 +118,9 @@ struct ProjectPicker: View {
                 get: { draft != nil },
                 set: { shown in
                     if !shown {
-                        if let draft, !draft.inTab, !draft.retained { terminal.projectDrafts.removeAll { $0 === draft } }
+                        if let draft, !draft.inTab, !draft.retained {
+                            terminal.projectDrafts.removeAll { $0 === draft }
+                        }
                         draft = nil
                     }
                 })
@@ -386,9 +385,6 @@ struct ProjectPicker: View {
 
     private func present(_ value: ProjectDraft, line: Int?) {
         if inInspector && (fleet.panel != nil || fleet.currentTerminal !== terminal) { return }
-        if standalone {
-            guard case .project(host.id, terminal.id) = fleet.panel, fleet.currentTerminal === terminal else { return }
-        }
         focused = false
         if !value.inTab {
             terminal.projectDrafts.removeAll { (!$0.inTab && !$0.retained) || $0 === value }
@@ -396,8 +392,7 @@ struct ProjectPicker: View {
         }
         terminal.recentFiles.remember(value.file.path, in: value.file.key)
         if let line { value.go(to: line) }
-        if inInspector || standalone {
-            if standalone { fleet.panel = nil }
+        if inInspector {
             host.showDocument(value, in: terminal)
         } else {
             draft = value
