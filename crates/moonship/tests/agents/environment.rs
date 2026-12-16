@@ -105,6 +105,18 @@ fn a_replaced_shell_leaves_the_callers_exports_and_explicit_program_in_place() {
 }
 
 #[test]
+fn an_agent_started_from_a_shell_keeps_what_that_shell_exports() {
+    let host = Host::new();
+    let rc = if cfg!(target_os = "macos") { ".zshrc" } else { ".bash_profile" };
+    std::fs::write(host.0.join(rc), "export ACCOUNT=usual\n").unwrap();
+    host.install("bin/codex", "#!/bin/sh\necho \"$ACCOUNT\"\n");
+    let out = host.command(&["open", "--", "codex"]).env("SHELL", SHELL).env("ACCOUNT", "chosen").output().unwrap();
+    assert!(out.status.success());
+    host.ok(&["wait", "1"]);
+    assert_eq!(host.ok(&["read", "1"]), "chosen");
+}
+
+#[test]
 fn an_empty_home_and_relative_search_paths_never_choose_the_project() {
     let host = Host::new();
     host.install("codex", "#!/bin/sh\nexit 1\n");
@@ -123,7 +135,7 @@ echo hello
 export FIXTURE=private
 exec /bin/bash --norc --noprofile "$@"
 "#);
-    host.install("bin/codex", "#!/bin/sh\n[ \"$FIXTURE\" = private ] && echo ready\n");
+    host.install(".volta/bin/codex", "#!/bin/sh\n[ \"$FIXTURE\" = private ] && echo ready\n");
     let out = host.command(&["open", "--", "codex"]).env("SHELL", host.0.join("bash")).output().unwrap();
     assert!(out.status.success());
     host.ok(&["wait", "1"]);
@@ -137,7 +149,7 @@ fn closing_or_interrupting_a_terminal_during_login_ends_its_detached_shell() {
     for action in [&["close", "1"][..], &["write", "1", "\x03"]] {
         let host = Host::new();
         host.install("bash", "#!/bin/sh\necho $$ > \"$HOME/shell-pid\"\nexec sleep 15\n");
-        host.install("bin/codex", "#!/bin/sh\ntouch \"$HOME/ran\"\n");
+        host.install(".volta/bin/codex", "#!/bin/sh\ntouch \"$HOME/ran\"\n");
         let out = host.command(&["open", "--", "codex"]).env("SHELL", host.0.join("bash")).output().unwrap();
         assert!(out.status.success());
         let file = host.0.join("shell-pid");

@@ -501,6 +501,12 @@ pub fn search_path() -> std::ffi::OsString {
     path
 }
 
+/// Whether this process itself would find `name`.
+pub fn on_path(name: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| dir.is_absolute() && crate::sys::executable(&dir.join(name)))
+}
+
 /// Other tools such as gh keep their own, narrower search.
 pub fn program_path(name: &str) -> Option<PathBuf> {
     let path = search_path();

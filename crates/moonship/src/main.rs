@@ -387,7 +387,9 @@ fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> 
     let remote = bridge::selected().is_some();
     let cwd = if remote { std::path::PathBuf::new() } else { std::env::current_dir().map_err(|e| e.to_string())? };
     let mut argv: Vec<_> = command.iter().map(|s| s.to_string()).collect();
-    if !remote {
+    // Found here, it runs with what this shell has, such as a key exported
+    // a moment ago. A startup file would put its own value back.
+    if !remote && argv.first().is_some_and(|name| !agents::on_path(name)) {
         agents::pin(&mut argv);
     }
     // The program starts where this command runs, with what it has.
