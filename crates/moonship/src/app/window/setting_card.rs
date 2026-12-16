@@ -59,6 +59,8 @@ impl Viewer {
                 match Command::numbered(*number) {
                     Some(Command::SelectAll) => card.select_all(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     // Anything else takes the window.
                     Some(_) => {

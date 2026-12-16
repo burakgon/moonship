@@ -72,6 +72,8 @@ impl Viewer {
         let Some(card) = &mut self.hooking else { return false };
         let (size, scale) = (self.size, self.glyphs.scale);
         match event {
+            // A history is never emptied out of sight.
+            Event::Command(number) if Command::numbered(*number) == Some(Command::ClearScrollback) => return true,
             Event::Command(number) => {
                 let command = Command::numbered(*number);
                 self.put_away_hook(view);
