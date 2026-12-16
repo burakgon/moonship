@@ -446,6 +446,8 @@ impl Viewer {
                 match Command::numbered(*number) {
                     Some(Command::SelectAll) => card.select_all(),
                     Some(Command::Computers | Command::CloseTerminal) => self.put_computers_away(view),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(_) => {
                         self.put_computers_away(view);
@@ -487,11 +489,13 @@ impl Viewer {
         if desktop::direct::pair() {
             return self.put_computers_away(view);
         }
-        if self.computers.is_none() {
+        // Opened for it alone, one step back leaves it.
+        let alone = self.computers.is_none();
+        if alone {
             self.open_computers(view, None);
         }
         if let Some(card) = &mut self.computers {
-            card.phone(view);
+            card.phone(view, !alone);
         }
     }
 

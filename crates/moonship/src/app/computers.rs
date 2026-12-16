@@ -306,6 +306,8 @@ type Read = mpsc::Receiver<Result<phone::Card, phone::Problem>>;
 struct Phone {
     reading: Option<Read>,
     card: Option<Result<phone::Card, phone::Problem>>,
+    /// Come to from the rows, it goes back to them.
+    rows: bool,
 }
 
 enum Face {
@@ -438,8 +440,13 @@ impl Computers {
     }
 
     /// Shows the code a phone scans: reading this computer's addresses and
-    /// host keys takes a moment, beside the window.
-    pub fn phone(&mut self, view: View) {
+    /// host keys takes a moment, beside the window. `rows`: it was come to
+    /// from them.
+    pub fn phone(&mut self, view: View, rows: bool) {
+        let rows = match &self.face {
+            Face::Phone(phone) => phone.rows,
+            _ => rows,
+        };
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let reading = std::thread::Builder::new().name("phone-code".into()).spawn(move || {
@@ -447,7 +454,7 @@ impl Computers {
                 waker.wake();
             }
         });
-        self.face = Face::Phone(Phone { reading: reading.is_ok().then_some(rx), card: None });
+        self.face = Face::Phone(Phone { reading: reading.is_ok().then_some(rx), card: None, rows });
         self.focus = None;
     }
 
@@ -939,7 +946,7 @@ impl Computers {
     fn back(&mut self, machines: &[Machine]) -> Outcome {
         self.held = None;
         match &mut self.face {
-            Face::List => Outcome::Close,
+            Face::List | Face::Phone(Phone { rows: false, .. }) => Outcome::Close,
             Face::Phone(_) => {
                 self.listed();
                 Outcome::Stay
