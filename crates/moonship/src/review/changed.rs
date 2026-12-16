@@ -70,9 +70,12 @@ pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
     Ok(Changes { files: files.into_values().collect(), added, removed, complete })
 }
 
+/// How many lines came and went, where a file has any.
+type Lines = Option<(usize, usize)>;
+
 /// The rows of `--numstat -z`: a file, a renamed one by its new name, and
-/// its lines where it has any.
-fn numbers(diff: &str) -> Result<Vec<(&str, Option<(usize, usize)>)>> {
+/// its lines.
+fn numbers(diff: &str) -> Result<Vec<(&str, Lines)>> {
     let mut rows = Vec::new();
     let mut fields = diff.split_terminator('\0');
     while let Some(row) = fields.next() {

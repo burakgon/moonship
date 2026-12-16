@@ -2905,7 +2905,6 @@ impl Viewer {
             }
             return;
         };
-        bar.cell = cell.0;
         bar.lay_out(self.size, scale);
         for pane in &mut self.panes {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
