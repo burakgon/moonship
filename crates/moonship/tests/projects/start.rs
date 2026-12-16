@@ -275,6 +275,40 @@ exec /bin/cat
 }
 
 #[test]
+fn without_a_worktreeinclude_the_ignored_env_files_come_along_but_none_from_an_ignored_folder() {
+    let host = Host::new();
+    let repo = host.repo();
+    fs::write(repo.join(".gitignore"), ".env*\n.dev.vars\nnode_modules/\n.envrc\n").unwrap();
+    fs::write(repo.join(".env.example"), "tracked").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Ignore env files"]);
+    fs::create_dir_all(repo.join("apps/web")).unwrap();
+    fs::create_dir_all(repo.join("node_modules/pkg")).unwrap();
+    for path in [".env", ".env.local", "apps/web/.env.production", "apps/web/.dev.vars", ".envrc", "node_modules/pkg/.env", ".environment"] {
+        fs::write(repo.join(path), path).unwrap();
+    }
+    let source = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    let reply = host.ok(&["projects", "create", id, "Env"]);
+    assert!(!reply.contains("warning"), "{reply}");
+    let destination = PathBuf::from(field(&host.ok(&["projects", "bases", id]), "destination")).join("env");
+    for path in [".env", ".env.local", "apps/web/.env.production", "apps/web/.dev.vars"] {
+        assert_eq!(fs::read_to_string(destination.join(path)).unwrap(), path);
+    }
+    // direnv would stop at .envrc; nothing comes from inside an ignored
+    // folder; a name that only begins so is another file.
+    for path in [".envrc", "node_modules/pkg/.env", ".environment"] {
+        assert!(!destination.join(path).exists(), "{path}");
+    }
+    assert_eq!(fs::read_to_string(destination.join(".env.example")).unwrap(), "tracked");
+    // An empty .worktreeinclude means: nothing.
+    fs::write(repo.join(".worktreeinclude"), "").unwrap();
+    host.ok(&["projects", "create", id, "Bare"]);
+    let bare = PathBuf::from(field(&host.ok(&["projects", "bases", id]), "destination")).join("bare");
+    assert!(bare.exists() && !bare.join(".env").exists());
+}
+
+#[test]
 fn a_copy_problem_is_reported_without_following_links_overwriting_or_losing_the_workspace() {
     use std::os::unix::fs::symlink;
     let host = Host::new();

@@ -1,6 +1,8 @@
 //! Worktree setup on the worker, between Git's checkout and the first
 //! launch. Git interprets both pattern sets. It never opens the selector
 //! by path, and no file from the source can replace a destination.
+//! Without a `.worktreeinclude`, the ignored env files come along; an
+//! empty one means nothing.
 use super::super::{FAILED, git, valid_path};
 use crate::runtime::Runtime;
 use crate::sys::document;
@@ -35,9 +37,29 @@ impl Drop for Patterns {
     }
 }
 
+/// Without a `.worktreeinclude`, the env files a project almost always
+/// needs: those ignored named `.env`, `.env.*` and `.dev.vars`, at any
+/// depth, never from inside an ignored folder. `.envrc` is not one:
+/// direnv would stop at it in every new folder.
+fn env_files(root: &Path) -> io::Result<Vec<u8>> {
+    // Ignored folders are named whole, not walked: nothing in
+    // node_modules is looked at.
+    let listed = git(root, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], None, FAILED).map_err(io::Error::other)?;
+    let mut input = Vec::new();
+    for name in listed.split(|b| *b == 0).filter(|p| !p.is_empty() && !p.ends_with(b"/")) {
+        let base = name.rsplit(|b| *b == b'/').next().unwrap_or(name);
+        if base == b".env" || base.starts_with(b".env.") || base == b".dev.vars" {
+            input.extend_from_slice(b"./");
+            input.extend_from_slice(name);
+            input.push(0);
+        }
+    }
+    ignored(root, &input)
+}
+
 fn selected(root: &Path, from: &File) -> io::Result<Vec<u8>> {
     let file = match document::read(from, ".worktreeinclude") {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return env_files(root),
         result => result?,
     };
     let mut patterns = Vec::new();
