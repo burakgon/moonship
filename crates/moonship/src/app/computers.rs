@@ -186,13 +186,12 @@ impl Form {
         if let Some(says) = &self.says {
             return (says.clone(), true);
         }
-        let mut hint = "An SSH address or a name from ~/.ssh/config. Your keys stay where they are.".to_owned();
-        hint.push_str(match (&self.editing, self.reconnect) {
-            (None, _) => " Moonship has to be installed there too.",
-            (Some(_), true) => " Saving connects it again.",
-            (Some(_), false) => "",
-        });
-        (hint, false)
+        let hint = match (&self.editing, self.reconnect) {
+            (None, _) => "An SSH address or a name from ~/.ssh/config. Your keys stay where they are. Moonship has to be installed there too.",
+            (Some(_), true) => "An SSH address or a name from ~/.ssh/config. Saving connects it again.",
+            (Some(_), false) => "An SSH address or a name from ~/.ssh/config.",
+        };
+        (hint.into(), false)
     }
 
     /// The name and the route to save, or what is wrong with them.
@@ -327,7 +326,9 @@ pub struct Computers {
     focus: Option<Spot>,
     hover: Option<Spot>,
     held: Option<Spot>,
-    inside: bool,
+    /// The row under the pointer: those above it stay, even gone, so that
+    /// no other row moves under it.
+    pointed: Option<usize>,
     /// How far the rows are scrolled, in points.
     top: f64,
 }
@@ -380,7 +381,7 @@ fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
 
 impl Computers {
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, inside: false, top: 0. }
+        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, pointed: None, top: 0. }
     }
 
     /// What was written in it for a new computer, as it goes away.
@@ -484,19 +485,17 @@ impl Computers {
         }
     }
 
-    /// The rows in their places: those that went stay as long as the
-    /// pointer is over the card, and new ones come last.
+    /// The rows in their places: one that went stays as long as the
+    /// pointer is on it or under it, and new ones come last.
     fn rows(&self, machines: &[Machine]) -> Vec<Machine> {
+        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed") };
         let mut rows: Vec<_> = self
             .order
             .iter()
-            .map(|name| {
-                machines.iter().find(|m| &m.name == name).cloned().unwrap_or_else(|| Machine {
-                    name: name.clone(),
-                    address: String::new(),
-                    route: String::new(),
-                    link: Link::Busy("Removed"),
-                })
+            .enumerate()
+            .filter_map(|(at, name)| match machines.iter().find(|m| &m.name == name) {
+                Some(machine) => Some(machine.clone()),
+                None => self.pointed.filter(|&pointed| at <= pointed).map(|_| gone(name)),
             })
             .collect();
         rows.extend(machines.iter().filter(|m| !self.order.contains(&m.name)).cloned());
@@ -722,6 +721,7 @@ impl Computers {
 
     pub fn input(&mut self, view: View, event: &Event, machines: &[Machine], size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
+        let listed = matches!(self.face, Face::List);
         let rows = self.rows(machines);
         let layout = self.lay_out(&rows, size, scale);
         let outcome = match event {
@@ -755,18 +755,22 @@ impl Computers {
                 Outcome::Stay
             }
             Event::Left => {
-                (self.hover, self.held, self.inside) = (None, None, false);
+                (self.hover, self.held, self.pointed) = (None, None, None);
                 Outcome::Stay
             }
             Event::Mouse(mouse) => {
                 let outcome = self.mouse(mouse, &rows, &layout, scale, machines);
-                self.inside = layout.card.contains(mouse.x, mouse.y);
+                let over = layout.list.contains(mouse.x, mouse.y).then(|| layout.rows.iter().position(|r| r.contains(mouse.x, mouse.y))).flatten();
+                self.pointed = over.filter(|_| listed && matches!(self.face, Face::List));
                 outcome
             }
             _ => Outcome::Stay,
         };
         // Rows keep their places only under the pointer.
-        self.order = if self.inside { self.rows(machines).into_iter().map(|m| m.name).collect() } else { machines.iter().map(|m| m.name.clone()).collect() };
+        self.order = match self.pointed {
+            Some(_) => self.rows(machines).into_iter().map(|m| m.name).collect(),
+            None => machines.iter().map(|m| m.name.clone()).collect(),
+        };
         outcome
     }
 
@@ -1436,14 +1440,19 @@ mod tests {
         let mut card = Computers::open(None, None);
         let three = [machine("a", Link::Online), machine("b", Link::Offline), machine("c", Link::Offline)];
         card.order = three.iter().map(|m| m.name.clone()).collect();
-        card.inside = true;
+        let names = |card: &Computers, machines: &[Machine]| card.rows(machines).into_iter().map(|m| m.name).collect::<Vec<_>>();
+        // On b, a goes and d comes: b stays where it was.
+        card.pointed = Some(1);
         let two = [three[1].clone(), three[2].clone(), machine("d", Link::Offline)];
-        let rows: Vec<_> = card.rows(&two).into_iter().map(|m| (m.name, m.link)).collect();
-        assert_eq!(rows[0], ("a".into(), Link::Busy("Removed")));
-        assert_eq!(rows.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
-        card.inside = false;
-        card.order = two.iter().map(|m| m.name.clone()).collect();
-        assert_eq!(card.rows(&two).len(), 3);
+        assert_eq!(card.rows(&two)[0].link, Link::Busy("Removed"));
+        assert_eq!(names(&card, &two), ["a", "b", "c", "d"]);
+        // On a, one under it may go.
+        card.pointed = Some(0);
+        let first = [three[0].clone(), three[2].clone()];
+        assert_eq!(names(&card, &first), ["a", "c"]);
+        // Away from the rows, they settle.
+        card.pointed = None;
+        assert_eq!(names(&card, &two), ["b", "c", "d"]);
     }
 
     #[test]
