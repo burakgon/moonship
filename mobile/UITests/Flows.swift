@@ -3494,6 +3494,8 @@ final class Flows: XCTestCase {
         capture("Workspaces", fold: false)
         rows.firstMatch.tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
+        // A wide screen keeps the list beside the workspace: no way back is needed.
+        guard !app.buttons["new-workspace"].isHittable else { return }
         XCTAssertTrue(app.buttons["BackButton"].exists)
         // The system's back gesture from the left edge, over the key bar.
         // Over the terminal itself the swipe does not start yet.
@@ -3579,7 +3581,9 @@ final class Flows: XCTestCase {
         button("Close").tap()
         button("list-settings").tap()
         for item in ["Theme", "Key bar", "Lock Moonship", "Agent alerts"] {
-            XCTAssertTrue(element(item).waitForExistence(timeout: 3) || app.staticTexts[item].exists, item)
+            let control = element(item)
+            for _ in 0..<3 where !control.exists { presentedContent().swipeUp() }
+            XCTAssertTrue(control.waitForExistence(timeout: 3), item)
         }
         capture("Settings", fold: false)
     }
