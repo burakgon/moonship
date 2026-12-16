@@ -12,6 +12,8 @@ pub(super) struct Opening {
     pub confirming: bool,
     reveal: Option<Instant>,
     pub rejected: bool,
+    /// When it was asked for: where its arc is in its turn.
+    pub since: Instant,
 }
 
 impl Opening {
@@ -27,6 +29,7 @@ impl Opening {
             confirming: false,
             reveal,
             rejected: false,
+            since: Instant::now(),
         })
     }
 
@@ -46,7 +49,7 @@ impl Opening {
             return Ok(());
         }
         if !editor.doc.editable {
-            return Err("Read-only. Copy your draft.");
+            return Err("It is read only. Copy what you typed.");
         }
         let field = &self.draft.field;
         let at = editor.field.cursor;

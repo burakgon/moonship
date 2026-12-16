@@ -71,7 +71,7 @@
     <string name="revoke">Revoke access</string>
     <string name="revoke_direct">Revoke Direct access on the Mac?</string>
     <string name="forget_direct">Forget Direct on this device</string>
-    <string name="forget_title">Forget %1$s?</string>
+    <string name="forget_title">Remove %1$s?</string>
     <string name="forget_body">This removes its login and connection details from this device. Work on the computer stays in place.</string>
     <string name="key_mismatch">This computer returned a different host key. Verify it independently before creating a new connection.</string>
     <string name="login_unsupported">Couldn’t start Moonship. Install it on the computer or use an SSH shell.</string>
@@ -97,4 +97,6 @@
     <string name="restored_views">Restored terminal views</string>
     <string name="stalled_input">Missing key confirmations</string>
     <string name="stalled_scroll">Missing scroll confirmations</string>
+    <string name="remove_computer">Remove this computer…</string>
+    <string name="connection">Connection</string>
 </resources>

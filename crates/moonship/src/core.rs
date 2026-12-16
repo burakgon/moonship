@@ -112,6 +112,8 @@ struct Terminal {
     /// The output offset when a line was last written to the Terminal, after
     /// which a shell may work in another folder.
     line_at: Option<u64>,
+    /// When it was opened, until it is known how its program began.
+    opened: Option<Instant>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -1700,6 +1702,17 @@ impl Core {
             let Some(t) = self.terminals.get_mut(&id) else { continue };
             let recent = t.received - t.ticked;
             t.ticked = t.received;
+            if t.opened.is_some() {
+                if recent >= QUIET {
+                    busy = true;
+                } else if t.began() {
+                    t.opened = None;
+                } else if asks_for_trust(&t.screen) {
+                    t.opened = None;
+                    self.attention(id, Some(TRUST_QUESTION.into()));
+                    continue;
+                }
+            }
             let follow_shell = t.line_at.is_some() && SHELLS.contains(&self.layout.program(id));
             if recent < QUIET && follow_shell {
                 self.following.insert(id);
@@ -1867,6 +1880,7 @@ impl Core {
                 ticked: 0,
                 written: None,
                 line_at: None,
+                opened: Some(Instant::now()),
             },
         );
         self.next_id += 1;
@@ -2087,6 +2101,7 @@ impl Core {
                 ticked: t.received,
                 written: None,
                 line_at: None,
+                opened: None,
             };
             core.terminals.insert(t.id, terminal);
         }
@@ -2184,6 +2199,7 @@ fn rebuild(held: Held) -> Terminal {
         ticked: received,
         written: None,
         line_at: None,
+        opened: None,
     }
 }
 
@@ -2255,11 +2271,9 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         let paused = layout.consultations.paused(id).count();
         let queued = layout.consultations.pending_for(id).filter(|t| t.state == crate::consult::State::Queued).count();
         if paused > 0 {
-            let state = message.split(" · Turn ").next().unwrap_or_default();
-            message = format!("{state} · {paused} paused");
+            message += &format!(" · {paused} paused");
         } else if queued > 0 && record.status == vt::Status::Working {
-            let activity = message.split(" · ").next().unwrap_or_default();
-            message = format!("{activity} · Working · {queued} queued");
+            message += &format!(" · {queued} queued");
         }
     }
     Some(wire::Agent {
@@ -2344,6 +2358,27 @@ fn depth_below(pid: Pid, top: Pid) -> u32 {
 /// ends, as the protocol suggests: a reboot ends programs a moment before
 /// it ends the Core, and their records must outlive them.
 const GRACE: Duration = Duration::from_secs(2);
+
+/// What an Agent asks before it starts in a folder that is new to it.
+/// Nothing else tells that it waits there, with its first message unread.
+pub const TRUST_QUESTION: &str = "Asks whether you trust this folder";
+
+impl Terminal {
+    /// Whether its program reports by itself, was written to, or has had
+    /// the time to ask.
+    fn began(&self) -> bool {
+        !self.screen.records().is_empty() || self.written.is_some() || self.opened.is_none_or(|at| at.elapsed() > Duration::from_secs(60))
+    }
+}
+
+/// As Claude Code, Codex, Antigravity and Gemini put it.
+fn asks_for_trust(screen: &vt::Screen) -> bool {
+    const WORDS: [&str; 3] = ["trust this folder", "trust the contents of this ", "trust the files in this "];
+    screen.rows().iter().any(|row| {
+        let row = row.to_lowercase();
+        WORDS.iter().any(|words| row.contains(words))
+    })
+}
 
 /// The timer that asks the Terminals whether they have gone quiet: no
 /// program's pid.

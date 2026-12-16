@@ -37,7 +37,8 @@ internal class PairReviewDeviceTest : EmulatorClient() {
         ui.onNodeWithTag("ssh-password").performTextInput(password)
         waitFor("credential entered") { (fleet.panel as? SignIn)?.canContinue == true }
         ui.onNodeWithTag("login").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("fresh login") { fleet.panel == null && fleet.selected?.online == true }
+        // A computer that signs in shows the list, or stays on screen when it was there.
+        waitFor("fresh login") { fleet.panel == null && fleet.saved.any { it.online } }
     }
 
     private val otherKey get() = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(ByteArray(32))
@@ -160,14 +161,17 @@ internal class PairReviewDeviceTest : EmulatorClient() {
             first
         }
         waitFor("three computers") { fleet.saved.size == 3 }
-        val field = ui.onNodeWithTag("computer-filter")
-        field.performTextReplacement("guest bağlı")
+        ui.onNodeWithTag("computers").performClick()
         ui.onNodeWithTag("computer-${owner.id}").performScrollTo().assertIsDisplayed()
-        field.performImeAction()
         click("options-${owner.id}")
         val live = ui.runOnUiThread { owner.link }
+        // The name is kept when the page is left without Done, and when the field is left with Done.
+        ui.onNodeWithTag("manage-name").performTextReplacement("Işık Laboratuvar")
+        ui.runOnUiThread { fleet.back() }
+        waitFor("name kept on leaving the page") { owner.profile.name == "Işık Laboratuvar" && owner.link === live }
+        click("options-${owner.id}")
         ui.onNodeWithTag("manage-name").performTextReplacement("Işık Çalışma")
-        click("manage-name-save")
+        ui.onNodeWithTag("manage-name").performImeAction()
         click("manage-launch")
         waitFor("renamed without changing live login") {
             !owner.profile.automatic && owner.profile.name == "Işık Çalışma" && owner.link === live
@@ -182,12 +186,12 @@ internal class PairReviewDeviceTest : EmulatorClient() {
         click("manage-login")
         login()
         ui.runOnUiThread {
-            assertSame(owner, host)
-            assertFalse(host.profile.automatic)
-            assertNull(host.profile.login)
+            assertTrue(owner.online && owner in fleet.saved)
+            assertFalse(owner.profile.automatic)
+            assertNull(owner.profile.login)
             fleet.home()
         }
-        field.performTextReplacement("isik calisma connected")
+        ui.onNodeWithTag("computers").performClick()
         click("options-${owner.id}")
         click("manage-forget")
         ui.onNodeWithText(context.getString(R.string.cancel)).performClick()

@@ -153,18 +153,14 @@ class AppModelTest {
         assertEquals(950_000, two.handles.single().millionths(1_000f))
     }
 
-    @Test fun standbyRequiresAnOptedInSimplePinnedSshWorkspace() {
+    @Test fun aSavedStandbyChoiceIsIgnoredSinceItLeftTheComputersPage() {
         val p = Profile("Build", endpoint, installation = device, keeper = keeper)
         assertFalse(p.usesStandby)
-        val active = Profile.restored(p.copy(standby = true).storage())
-        assertTrue(active.usesStandby)
-        assertFalse(active.copy(mode = Mode.Shell).usesStandby)
-        assertFalse(active.copy(jump = "bastion").usesStandby)
-        assertFalse(active.copy(endpoint = endpoint.copy(fingerprints = emptyList())).usesStandby)
-        assertFalse(active.copy(route = Route.Direct).usesStandby)
-        val paired = active.copy(direct = DirectAccess(ticket, endpoint.user, device))
-        assertFalse(paired.usesStandby)
-        assertTrue(paired.copy(route = Route.SSH).usesStandby)
+        // Saved by 0.15.8 with standby on: read back without error, and not used.
+        val saved = Profile.restored(p.copy(standby = true).storage())
+        assertTrue(saved.standby)
+        assertTrue(saved.supportsStandby)
+        assertFalse(saved.usesStandby)
     }
 
     @Test fun idleRouteRetryStopsOnIdentityOrCredentialFailure() {

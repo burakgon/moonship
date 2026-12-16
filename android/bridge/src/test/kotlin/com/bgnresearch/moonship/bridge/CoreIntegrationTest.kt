@@ -230,7 +230,7 @@ class CoreIntegrationTest {
                 assertTrue(error in setOf(Failure.Unsupported, Failure.Ended))
                 assertTrue(bridge.ping() >= 0)
             }
-            for (program in AgentProgram.entries) {
+            for (program in AgentProgram.entries.filter { it.tab }) {
                 val questions = program != AgentProgram.OpenCode
                 val tab = first.copy(program = program, browser = false, questions = questions, gitReview = granted.isSuccess)
                 val attempt = tab.attempt()

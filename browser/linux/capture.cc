@@ -1252,7 +1252,7 @@ void tick(std::weak_ptr<Page> weak, unsigned long generation) {
   long seconds = (long)(monotonic() - c->start);
   if (seconds != c->seconds) {
     c->seconds = seconds;
-    refreshTabs(c->page->anchor);
+    refreshTabs(c->page->shared_from_this());
   }
   if (seconds >= 60) {
     c->stop();
@@ -1286,9 +1286,9 @@ void Capture::reset(const std::string &error) {
   if (reply)
     reply("", error.empty() ? "Recording canceled" : error);
   if (reported)
-    updateBrowserActivity(page->anchor);
+    updateBrowserActivity(page->shared_from_this());
   else
-    refreshTabs(page->anchor);
+    refreshTabs(page->shared_from_this());
 }
 void Capture::revoke() {
   feedback = Json();
@@ -1357,7 +1357,7 @@ void Capture::stop() {
     return;
   recording = false;
   end = monotonic();
-  refreshTabs(page->anchor);
+  refreshTabs(page->shared_from_this());
   finish();
 }
 // The frame on screen is the screenshot. Nothing is rendered again.
@@ -1383,7 +1383,7 @@ void Capture::takeStill() {
   });
 }
 void Capture::requestStill() {
-  if (!page->host || page->forgotten || !page->attached) {
+  if (!page->host || !page->attached) {
     fail("Show this tab before capturing it");
     return;
   }
@@ -1430,7 +1430,7 @@ std::string Capture::begin(bool video, bool agent) {
   seconds = 0;
   start = monotonic();
   page->stopPicking();
-  refreshTabs(page->anchor);
+  refreshTabs(page->shared_from_this());
   if (video) {
     encoder->frame(page->pixels, page->pixelWidth, page->pixelHeight);
     page->host->invalidate(page->host, PET_VIEW);
@@ -1464,10 +1464,10 @@ void Capture::perform(const std::string &op) {
     if (!error.empty() && failure.empty())
       fail(error);
   }
-  refreshTabs(page->anchor);
+  refreshTabs(page->shared_from_this());
 }
 void Capture::publish(const std::string &data, Json details) {
-  if (page->forgotten || !review || data.empty())
+  if (!page->host || !review || data.empty())
     return;
   std::string id = uuid();
   for (auto &c : id)
@@ -1479,7 +1479,7 @@ void Capture::publish(const std::string &data, Json details) {
   details.set("bytes", (unsigned long)data.size());
   attachment = data;
   feedback = details;
-  refreshTabs(page->anchor);
+  refreshTabs(page->shared_from_this());
   review->update();
 }
 void Capture::agent(const std::vector<std::string> &args, unsigned caller, Response reply) {
@@ -1500,7 +1500,7 @@ void Capture::agent(const std::vector<std::string> &args, unsigned caller, Respo
       std::string error = begin(true, true);
       if (error.empty()) {
         recorder = caller;
-        refreshTabs(page->anchor);
+        refreshTabs(page->shared_from_this());
         reply("", "");
       } else
         reply("", error);
@@ -1588,158 +1588,22 @@ bool captureTest(const P &page, const std::string &action) {
          page->capture->review->testClick(action);
 }
 
-// ---- Tabs ---------------------------------------------------------------
+// ---- Pages closed lately ---------------------------------------------------
 
-// Only explicit snapshots of web tabs go to disk. Recently closed URLs
-// live in this App alone and expire with the Terminal.
-static std::map<unsigned, std::vector<std::string>> closedTabs;
+// Only in this App: the ten last addresses, the last first to come back.
+static std::vector<std::string> closedTabs;
 
-bool hasClosedTab(unsigned anchor) {
-  auto found = closedTabs.find(anchor);
-  return found != closedTabs.end() && !found->second.empty();
-}
-void forgetTabs(unsigned anchor) { closedTabs.erase(anchor); }
-static bool eligible(const std::string &address) {
-  return address.size() <= 8192 && webURL(address);
-}
 void rememberTab(const P &page) {
-  if (page->forgotten || !eligible(page->address))
+  if (page->address.size() > 8192 || !webURL(page->address))
     return;
-  auto &stack = closedTabs[page->anchor];
-  if (stack.size() >= 10)
-    stack.erase(stack.begin());
-  stack.push_back(page->address);
+  if (closedTabs.size() >= 10)
+    closedTabs.erase(closedTabs.begin());
+  closedTabs.push_back(page->address);
 }
-static std::string tabsFile() {
-  std::string folder = dataFolder();
-  return folder.empty() ? "" : folder + "/PersonalTabs.json";
-}
-static void saveTabs(const P &page, const Json &snapshot) {
-  std::string folder = dataFolder(), body = snapshot.dump();
-  std::string temporary = folder + "/" + uuid();
-  bool ok = !folder.empty() && !g_mkdir_with_parents(folder.c_str(), 0700);
-  int fd = ok ? open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)
-              : -1;
-  ok = fd >= 0;
-  for (size_t at = 0; ok && at < body.size();) {
-    ssize_t wrote = write(fd, body.data() + at, body.size() - at);
-    if (wrote < 0 && errno == EINTR)
-      continue;
-    ok = wrote > 0;
-    at += ok ? wrote : 0;
-  }
-  if (fd >= 0)
-    ok = !close(fd) && ok;
-  ok = ok && !rename(temporary.c_str(), tabsFile().c_str());
-  if (!ok) {
-    if (fd >= 0)
-      unlink(temporary.c_str());
-    browserNotice(page, "Could not save tabs");
-  }
-}
-void manageTabs(unsigned anchor, const P &page, const std::string &op,
-                const std::vector<P> &tabs) {
-  if (op == "reopen") {
-    auto &stack = closedTabs[anchor];
-    P restored = stack.empty() ? nullptr : openTab(anchor, stack.back());
-    if (restored) {
-      stack.pop_back();
-      restored->activate(true);
-    } else
-      browserNotice(page, "No recently closed tabs in this Terminal");
-    return;
-  }
-  if (op == "forget-tabs") {
-    if (tabsFile().empty() || unlink(tabsFile().c_str()))
-      browserNotice(page, "No saved tabs to remove");
-    return;
-  }
-  if (op == "save-tabs") {
-    Json addresses = Json::array();
-    unsigned long selected = 0;
-    for (auto &tab : tabs)
-      if (eligible(tab->address)) {
-        if (tab == page)
-          selected = addresses.a.size();
-        addresses.push(tab->address);
-      }
-    size_t count = addresses.a.size();
-    if (!count || count > 24) {
-      browserNotice(page, "Open between 1 and 24 web tabs to save a group");
-      return;
-    }
-    Json snapshot = Json::object();
-    snapshot.set("tabs", addresses);
-    snapshot.set("active", selected);
-    if (browserTesting()) {
-      saveTabs(page, snapshot);
-      return;
-    }
-    std::weak_ptr<Page> weak = page;
-    confirmSheet("Save tabs on this computer (" + std::to_string(count) + ")?",
-                 "This replaces the saved group. Full URLs may include private links and tokens. "
-                 "Addresses with embedded passwords are skipped. Restore from Browser Actions "
-                 "after reopening Moonship.",
-                 "Save Tabs", [weak, snapshot](bool yes) {
-                   if (yes)
-                     saveTabs(weak.lock(), snapshot);
-                 });
-    return;
-  }
-  if (op == "restore-tabs") {
-    std::string body;
-    int fd = tabsFile().empty() ? -1 : open(tabsFile().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    struct stat info;
-    if (fd >= 0 && !fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_size <= 2 * 1024 * 1024) {
-      body.resize((size_t)info.st_size);
-      size_t at = 0;
-      while (at < body.size()) {
-        ssize_t got = read(fd, &body[at], body.size() - at);
-        if (got < 0 && errno == EINTR)
-          continue;
-        if (got <= 0)
-          break;
-        at += got;
-      }
-      body.resize(at);
-    }
-    if (fd >= 0)
-      close(fd);
-    Json snapshot;
-    bool parsed = !body.empty() && Json::parse(body.data(), body.size(), snapshot) &&
-                  snapshot.isObject();
-    const Json &entries = parsed ? snapshot["tabs"] : Json::null;
-    if (!entries.isArray() || entries.a.empty() || entries.a.size() > 24) {
-      browserNotice(page, "No saved tabs to restore");
-      return;
-    }
-    size_t selected = snapshot["active"].isNumber() && snapshot["active"].num() >= 0
-                          ? (size_t)snapshot["active"].num()
-                          : 0;
-    P active;
-    std::vector<P> available = tabs;
-    for (size_t i = 0; i < entries.a.size(); i++) {
-      const Json &address = entries.a[i];
-      if (!address.isString() || !eligible(address.str()))
-        continue;
-      P existing;
-      for (auto &tab : available)
-        if (tab->address == address.str()) {
-          existing = tab;
-          break;
-        }
-      P opened = existing ? existing : openTab(anchor, address.str());
-      if (!opened) {
-        browserNotice(page, "Could not restore all tabs");
-        break;
-      }
-      if (existing)
-        available.erase(std::remove(available.begin(), available.end(), existing),
-                        available.end());
-      if (!active || i == selected)
-        active = opened;
-    }
-    if (active)
-      active->activate(true);
-  }
+std::string reopenAddress() {
+  if (closedTabs.empty())
+    return "";
+  std::string address = closedTabs.back();
+  closedTabs.pop_back();
+  return address;
 }

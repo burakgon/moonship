@@ -83,6 +83,7 @@ pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 pub const ESRCH: c_int = 3;
 pub const SIGHUP: c_int = 1;
 pub const SIGKILL: c_int = 9;
+pub const SIGTERM: c_int = 15;
 pub const SIGWINCH: c_int = 28;
 
 const O_RDWR: c_int = 0x2;
@@ -457,7 +458,6 @@ pub fn helper_hangup() {
 /// Unlike a Helper, a launcher has no editor to handle Control-C.
 pub fn launcher_signals() {
     const SIGINT: c_int = 2;
-    const SIGTERM: c_int = 15;
     end_provider_on(&[SIGHUP, SIGINT, SIGTERM]);
 }
 

@@ -18,22 +18,15 @@ pub struct Workspace {
     pub name: String,
     pub branch: String,
     pub git: bool,
-    /// Several workspaces work in this folder.
-    pub shared: bool,
     /// The folder's own workspace: not one that shares it with another.
     pub own: bool,
+    /// It has a folder and a branch that Moonship made for it, or shares
+    /// another's. What the user made only leaves the list.
+    pub deletable: bool,
     pub terminals: Vec<u32>,
 }
 
 impl Workspace {
-    pub fn title(&self) -> String {
-        if self.name == self.project {
-            self.project.clone()
-        } else {
-            format!("{} · {}", self.project, self.name)
-        }
-    }
-
     /// The project's own folder, with the Terminals that were always
     /// there. It goes by the project's name.
     pub fn main(&self) -> bool {
@@ -43,11 +36,6 @@ impl Workspace {
     /// A checkout beside the project's own folder, with its own branch.
     pub fn linked(&self) -> bool {
         self.git && self.folder != self.root
-    }
-
-    pub fn matches(&self, lower: &str) -> bool {
-        [&self.project, &self.name, &self.branch, &self.folder].iter()
-            .any(|s| s.to_lowercase().contains(lower))
     }
 }
 
@@ -78,7 +66,9 @@ pub fn read(body: &str) -> Option<Value> {
 struct Directory {
     workspaces: Vec<Workspace>,
     named_workspaces: bool,
+    tasks: bool,
     agents: Vec<String>,
+    task_agents: Vec<String>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -203,9 +193,8 @@ fn decode(body: &str) -> Option<Directory> {
                 name: text(v, "name")?,
                 branch,
                 git,
-                shared: v.get("shared")
-                    .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 own: true,
+                deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -216,17 +205,21 @@ fn decode(body: &str) -> Option<Directory> {
         ws.own = own;
     }
     distinguish_projects(&mut workspaces);
-    let agents = array(&root, "agents")?
-        .iter()
-        .map(|v| {
+    let names = |key: &str| {
+        let name = |v: &Value| {
             let name = v.as_str()?;
             (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
-        })
-        .collect::<Option<Vec<_>>>()?;
+        };
+        array(&root, key)?.iter().map(name).collect::<Option<Vec<_>>>()
+    };
+    let agents = names("agents")?;
+    let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
-        named_workspaces: root.get("sharedWorkspaces")
-            .is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+        named_workspaces: says("sharedWorkspaces"),
+        tasks: says("workspaceTasks"),
+        // Before 0.17 a computer did not tell which of them take a task.
+        task_agents: names("taskAgents").unwrap_or_else(|| agents.iter().filter(|name| crate::agents::interactive(name)).cloned().collect()),
         agents,
     })
 }
@@ -241,6 +234,9 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
+/// What a computer answers, in its own words. That an earlier Moonship does
+/// not know a command comes as [`crate::projects::UNKNOWN`]: whoever asked may
+/// have another way, as the panel has for its changes.
 pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     if computer.stale() || computer.retired() {
         return Err("Reconnect to this computer.".into());
@@ -249,10 +245,26 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     crate::projects::run(stream, computer.remote(), args)
 }
 
+/// What is said of a command that an earlier Moonship does not know, where
+/// nothing else can be done instead.
+pub fn older(computer: &Connection) -> String {
+    match computer.name() {
+        "local" => "Update Moonship on this computer to do this.".into(),
+        name => format!("Update Moonship on {name} to do this."),
+    }
+}
+
 #[derive(Default)]
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
+    /// The computer keeps names of workspaces, and several in one folder:
+    /// since 0.16.
     pub named_workspaces: bool,
+    /// The computer passes a first message on to an agent it starts, and
+    /// the programs there that take one. Since 0.17, as are other names for
+    /// workspaces and their end.
+    pub tasks: bool,
+    pub task_agents: Vec<String>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -306,8 +318,8 @@ impl Projects {
                     folder,
                     branch: String::new(),
                     git: false,
-                    shared: false,
                     own: true,
+                    deletable: false,
                     terminals: vec![],
                 });
                 rows.len() - 1
@@ -353,6 +365,11 @@ impl Projects {
         ids.iter().filter_map(|&id| Some((*self.last_used.get(&id)?, id))).max().map(|(_, id)| id)
     }
 
+    /// Puts those used last first. Those never used keep their order.
+    pub fn latest_first(&self, ids: &mut [u32]) {
+        ids.sort_by_key(|id| std::cmp::Reverse(self.last_used.get(id)));
+    }
+
     pub fn workspace_index(&self, id: u32) -> Option<usize> {
         self.by_terminal.get(&id).copied()
     }
@@ -372,6 +389,11 @@ impl Projects {
     // and the full listing. Several folders may become one workspace.
     pub fn last_used(&self, ws: &Workspace) -> Option<u32> {
         self.most_recent(&ws.terminals)
+    }
+
+    /// When it was used last, of this window's times: the greater, the later.
+    pub fn used(&self, ws: &Workspace) -> u64 {
+        ws.terminals.iter().filter_map(|id| self.last_used.get(id)).max().map_or(0, |used| used + 1)
     }
 
     pub fn remember(&mut self, id: u32) {
@@ -416,6 +438,8 @@ impl Projects {
                     Ok(rows) => {
                         self.generation = self.generation.wrapping_add(1);
                         self.agents = rows.agents;
+                        self.task_agents = rows.task_agents;
+                        self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;
                         self.error = None;

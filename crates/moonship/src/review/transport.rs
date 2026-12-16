@@ -10,6 +10,7 @@ const OFFLINE: &str = "Connection lost. Refresh to check the current changes.";
 const UPDATE: &str =
     "Could not open changes. Check the connection and update Moonship on the other computer.";
 const CHANGED: &str = "Terminal folder changed. Reopen Changes from the terminal.";
+const GONE: &str = "This workspace or its folder is gone. Refresh Changes.";
 const OVERLOAD: &str = "Another review is loading. Try again in a moment.";
 const UNKNOWN: &str = "Update not confirmed. Refresh before trying again.";
 const ERRORS: &[&str] = &[
@@ -26,10 +27,28 @@ const ERRORS: &[&str] = &[
     APPLY_FAILED,
     CONFLICT,
     CHANGED,
+    GONE,
+    changed::BINARY,
     OVERLOAD,
     UNKNOWN,
     OFFLINE,
 ];
+
+/// What a window says for a reason. A computer's own words are fixed, since
+/// older windows know them by heart, and some name what a window had before
+/// 0.17.
+pub fn in_words(reason: &'static str) -> &'static str {
+    match reason {
+        STALE => "This file changes faster than it can be read.",
+        CONFLICT => "This file has a merge conflict.",
+        UNSUPPORTED | changed::BINARY => "This file has no lines to show.",
+        LARGE => "This diff is too large to show.",
+        history::MISSING => "This commit is no longer on the branch.",
+        CHANGED | GONE => "This workspace is no longer there.",
+        OFFLINE | OVERLOAD | BUSY => "The computer did not answer in time.",
+        _ => reason,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -39,23 +58,41 @@ enum Source {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The folder a Terminal works in, as long as it is still that one.
+    Terminal(u32, [u8; 32]),
+    /// A saved workspace, since 0.17. Its changes come as `ship` tells them:
+    /// each path once, against the last commit.
+    Workspace([u8; 16]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Call {
     source: Source,
-    id: u32,
-    folder: [u8; 32],
+    place: Place,
     selected: Option<[u8; 32]>,
     digest: Option<[u8; 32]>,
 }
 impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
-        Self {
-            id,
-            source: Source::Working,
-            folder: sys::sha256(folder.as_bytes()),
-            selected: None,
-            digest: None,
-        }
+        Self::of(Place::Terminal(id, sys::sha256(folder.as_bytes())))
     }
+    /// None for the id of an older host, which is not its own.
+    pub fn workspace(id: &str) -> Option<Self> {
+        if !crate::projects::valid_id(id) {
+            return None;
+        }
+        let mut bytes = [0; 16];
+        for (byte, digits) in bytes.iter_mut().zip(id.as_bytes().as_chunks::<2>().0) {
+            *byte = u8::from_str_radix(str::from_utf8(digits).ok()?, 16).ok()?;
+        }
+        Some(Self::of(Place::Workspace(bytes)))
+    }
+    fn of(place: Place) -> Self {
+        Self { source: Source::Working, place, selected: None, digest: None }
+    }
+    /// As windows from before 0.17 ask for the commits and the branches.
+    #[cfg(test)]
     pub fn catalog(self) -> Self {
         Self {
             source: Source::Catalog,
@@ -72,9 +109,6 @@ impl Call {
             ..self
         }
     }
-    pub fn historical(self) -> bool {
-        matches!(self.source, Source::Revision(_))
-    }
     pub fn select(self, list: &List, file: &File) -> Self {
         Self {
             selected: Some(key(list, file)),
@@ -82,6 +116,8 @@ impl Call {
             ..self
         }
     }
+    /// As those windows stage a file, or take it out again.
+    #[cfg(test)]
     pub fn confirm(self, digest: [u8; 32]) -> Self {
         Self {
             digest: Some(digest),
@@ -92,7 +128,12 @@ impl Call {
         self.digest.is_some()
     }
     pub fn write(self, w: &mut Writer) {
-        w.u32(self.id).bytes(&self.folder);
+        // No Terminal has the number 0, and no older reader takes a folder
+        // of this length.
+        match self.place {
+            Place::Terminal(id, folder) => w.u32(id).bytes(&folder),
+            Place::Workspace(id) => w.u32(0).bytes(&id),
+        };
         // Invalid selection lengths for pre-history hosts. An older
         // reader must reject these requests, never treat them as Apply.
         match self.source {
@@ -114,7 +155,11 @@ impl Call {
     }
     pub fn read(r: &mut Reader) -> Option<Self> {
         let id = r.u32()?;
-        let folder = r.bytes()?.try_into().ok()?;
+        let folder = r.bytes()?;
+        let place = match id {
+            0 => Place::Workspace(folder.try_into().ok()?),
+            _ => Place::Terminal(id, folder.try_into().ok()?),
+        };
         let mut source = Source::Working;
         let selected = if r.0.is_empty() {
             None
@@ -135,7 +180,9 @@ impl Call {
                 hash => Some(hash.try_into().ok()?),
             }
         };
-        if source != Source::Working && !r.0.is_empty() {
+        // Only the changes of a Terminal's folder can be staged.
+        let saved = matches!(place, Place::Workspace(_));
+        if (saved || source != Source::Working) && !r.0.is_empty() || saved && source == Source::Catalog {
             return None;
         }
         let digest = if r.0.is_empty() {
@@ -145,8 +192,7 @@ impl Call {
         };
         Some(Self {
             source,
-            id,
-            folder,
+            place,
             selected,
             digest,
         })
@@ -331,36 +377,34 @@ pub(super) fn terminal_folder(
     Err(OFFLINE)
 }
 
-fn perform(folder: &Path, call: Call) -> Result<Answer> {
+pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
     if call.source != Source::Working {
         if call.applying() {
             return Err(STALE);
         }
         let root = repository(folder)?;
-        let Source::Revision(rev) = call.source else {
-            return history::catalog(&root).map(Answer::Catalog);
+        let comparison = match (call.source, call.place) {
+            (Source::Revision(rev), Place::Terminal(..)) => history::Comparison::resolve(&root, rev)?,
+            (Source::Revision(rev), Place::Workspace(_)) => history::Comparison::of_workspace(&root, rev)?,
+            _ => return history::catalog(&root).map(Answer::Catalog),
         };
-        let comparison = history::Comparison::resolve(&root, rev)?;
         let Some(hash) = call.selected else {
             return Ok(Answer::Files(comparison.list));
         };
-        let file = comparison
-            .list
-            .files
-            .iter()
-            .find(|f| key(&comparison.list, f) == hash)
-            .ok_or(STALE)?;
-        return comparison.preview(file).map(Answer::Preview);
+        return comparison.preview(chosen(&comparison.list, hash)?).map(Answer::Preview);
+    }
+    if let Place::Workspace(_) = call.place {
+        let files = changed::list(&repository(folder)?)?;
+        let Some(hash) = call.selected else {
+            return Ok(Answer::Files(files));
+        };
+        return changed::patch(&files.root, chosen(&files, hash)?).map(Answer::Preview);
     }
     let files = list(folder)?;
     let Some(hash) = call.selected else {
         return Ok(Answer::Files(files));
     };
-    let file = files
-        .files
-        .iter()
-        .find(|f| key(&files, f) == hash)
-        .ok_or(STALE)?;
+    let file = chosen(&files, hash)?;
     let root = Path::new(&files.root);
     if let Some(digest) = call.digest {
         apply(root, file, digest)?;
@@ -368,6 +412,10 @@ fn perform(folder: &Path, call: Call) -> Result<Answer> {
     } else {
         patch(root, file).map(Answer::Preview)
     }
+}
+
+fn chosen(list: &List, hash: [u8; 32]) -> Result<&File> {
+    list.files.iter().find(|f| key(list, f) == hash).ok_or(STALE)
 }
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -384,7 +432,13 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     if jobs >= 6 {
         return Err(OVERLOAD);
     }
-    let path = terminal_folder(&mut core, call.id, call.folder)?;
+    let path = match call.place {
+        Place::Terminal(id, folder) => terminal_folder(&mut core, id, folder)?,
+        Place::Workspace(id) => {
+            let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+            crate::projects::saved_folder(&mut core, &id).map_err(|_| GONE)?
+        }
+    };
     perform(Path::new(&path), call)
 }
 

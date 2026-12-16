@@ -1,0 +1,174 @@
+//! The folders of a computer this one has no panel for, to choose one that
+//! holds a project. Only the computer itself resolves what it is shown.
+use super::{
+    connection::Connection,
+    icons::Icon,
+    picker::{Face, Item, Pick, Picker},
+    renderer::Mark,
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::review::workspaces::{self, Answer, Browse, Call, Folders as Listing, Issue};
+use desktop::window::{Event, View};
+use std::sync::mpsc;
+
+type Reading = mpsc::Receiver<Result<Listing, Issue>>;
+
+pub struct Folders {
+    pub connection: Connection,
+    list: Picker,
+    listing: Option<Listing>,
+    steps: Vec<String>,
+    /// The folder asked for, and the one it was asked from.
+    pending: Option<(Vec<String>, Reading)>,
+    problem: Option<String>,
+}
+
+pub enum Outcome {
+    Stay,
+    Close,
+    Chosen(String),
+}
+
+const CHOOSE: &str = "Open This Folder";
+
+impl Folders {
+    pub fn open(view: View, connection: Connection) -> Self {
+        let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, problem: None };
+        this.go(view, vec![]);
+        this
+    }
+
+    fn go(&mut self, view: View, steps: Vec<String>) {
+        self.problem = None;
+        let (tx, rx) = mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), view.waker());
+        let browse = Browse { steps: steps.clone(), ..Browse::default() };
+        let asked = std::thread::Builder::new().name("folders".into()).spawn(move || {
+            let listing = || {
+                let stream = connection.stream(false).map_err(|_| Issue::Offline)?;
+                match workspaces::run(stream, connection.remote(), Call::list(0, "").browse(browse))? {
+                    Answer::Folders(listing) => Ok(listing),
+                    _ => Err(Issue::Check),
+                }
+            };
+            if tx.send(listing()).is_ok() {
+                waker.wake();
+            }
+        });
+        if asked.is_ok() {
+            self.pending = Some((steps, rx));
+        } else {
+            self.problem = Some(Issue::Busy.message().into());
+        }
+    }
+
+    pub fn wake(&mut self) -> bool {
+        let Some((_, answer)) = &self.pending else { return false };
+        let answer = match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err(Issue::Offline),
+            Ok(answer) => answer,
+        };
+        let Some((steps, _)) = self.pending.take() else { return false };
+        match answer {
+            Ok(listing) => {
+                // Back up, the folder it came from is the chosen one.
+                let from = self.steps.get(steps.len()).filter(|_| self.steps.starts_with(&steps)).cloned();
+                let at = from.and_then(|name| listing.items.iter().position(|(item, _)| *item == name));
+                (self.steps, self.listing) = (steps, Some(listing));
+                self.list = Picker::on(at.unwrap_or(0));
+            }
+            Err(issue) => self.problem = Some(issue.message().into()),
+        }
+        true
+    }
+
+    /// Why the folder could not be added: it stays, for another one.
+    pub fn failed(&mut self, reason: String) {
+        self.problem = Some(reason);
+    }
+
+    fn found(&self) -> Vec<&(String, bool)> {
+        let query = super::search::fold(self.list.text.value.trim());
+        let items = self.listing.iter().flat_map(|listing| &listing.items);
+        items.filter(|(name, _)| super::search::fold(name).contains(&query)).collect()
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        view.request_frame();
+        let found: Vec<_> = self.found().into_iter().cloned().collect();
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
+        // Left and Right go up and into a folder while nothing is typed.
+        let into = matches!(event, Event::Key(key) if key.code == 0x7c && !key.composing
+            && key.kind == Some(desktop::window::KeyKind::Down)) && self.list.text.value.is_empty();
+        let pick = match self.list.chosen(&layout) {
+            Some(at) if into => Pick::Take(at),
+            _ => self.list.input(view, event, &layout),
+        };
+        match pick {
+            Pick::Close => return Outcome::Close,
+            Pick::Back => match self.steps.split_last() {
+                Some((_, above)) => self.go(view, above.to_vec()),
+                None => return Outcome::Close,
+            },
+            Pick::Done => {
+                if let Some(listing) = &self.listing {
+                    return Outcome::Chosen(listing.path.clone());
+                }
+            }
+            Pick::Take(at) => {
+                if let Some((name, git)) = found.into_iter().nth(at) {
+                    if git && !into {
+                        // A project is what one comes here for.
+                        if let Some(listing) = &self.listing {
+                            return Outcome::Chosen(format!("{}/{name}", listing.path.trim_end_matches('/')));
+                        }
+                    }
+                    let mut steps = self.steps.clone();
+                    steps.push(name);
+                    self.go(view, steps);
+                }
+            }
+            Pick::Stay | Pick::Typed => {}
+        }
+        Outcome::Stay
+    }
+
+    pub fn select_all(&mut self) {
+        self.list.text.select_all();
+    }
+
+    fn note(&self) -> String {
+        match (&self.problem, &self.listing) {
+            (Some(problem), _) => problem.clone(),
+            (None, None) => "Reading the folders…".into(),
+            (None, Some(listing)) => listing.path.clone(),
+        }
+    }
+
+    fn hint(&self) -> String {
+        let place = self.steps.last().map_or("the home folder", String::as_str);
+        match self.connection.name() {
+            "local" => format!("Find a project in {place}"),
+            name => format!("Find a project on {name}, in {place}"),
+        }
+    }
+
+    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
+        super::picker::behind(size, theme, marks);
+        let found = self.found();
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
+        self.list.draw(&layout, theme, &self.hint(), &self.note(), Some(CHOOSE), |at| item(found[at]), marks)
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+        let found = self.found();
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
+        format!("folders {} 0 0 0 0 {}\n{}", self.connection.name(), self.note(), self.list.describe(&layout, |at| item(found[at])))
+    }
+}
+
+fn item((name, git): &(String, bool)) -> Item<'_> {
+    Item { face: Face::Icon(Icon::Folder), name: name.as_str().into(), aside: "".into(), end: if *git { "Git".into() } else { "".into() }, state: None }
+}

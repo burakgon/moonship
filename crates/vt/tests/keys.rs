@@ -1,8 +1,7 @@
 //! Keys written as the bytes a program asked for: the kitty keyboard
 //! protocol's flags, or xterm's legacy encoding without them. The vectors
 //! are kitty's and Ghostty's own test assertions and the specifications'
-//! examples, as gathered in docs/research/keyboard-encoding.md; where those
-//! disagree, the choice is recorded in docs/decided-while-away.md.
+//! examples. Where those disagree, the test says whose way Moonship takes.
 
 use vt::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Screen};
 
@@ -334,23 +333,22 @@ fn cursor_keys_in_application_mode_write_ss3_unless_modified() {
 
 #[test]
 fn where_the_references_disagree() {
-    // docs/research/keyboard-encoding.md, 3.8, by row.
-    check(0, char('2').with(CTRL | SHIFT).shifted('@'), b"\x00"); // 2: kitty
-    check(2, press(Key::Up), b"\x1b[A"); // 4: no ":1" for a press
-    // 7: the keypad's application mode is not honoured.
+    check(0, char('2').with(CTRL | SHIFT).shifted('@'), b"\x00"); // kitty
+    check(2, press(Key::Up), b"\x1b[A"); // no ":1" for a press
+    // The keypad's application mode is not honoured.
     assert_eq!(encode(0, b"\x1b=", press(Key::Keypad(Keypad::Digit(1))).text("1")), b"1");
     assert_eq!(encode(0, b"\x1b=", press(Key::Keypad(Keypad::Enter))), b"\r");
-    check(0, press(Key::F(13)), b"\x1b[57376u"); // 8: kitty
+    check(0, press(Key::F(13)), b"\x1b[57376u"); // kitty
     check(0, press(Key::F(20)).with(CTRL), b"\x1b[57383;5u");
-    check(1, press(Key::Menu), b"\x1b[57363u"); // 9
-    check(1, press(Key::CapsLock).with(CAPS), b""); // 10: lock keys need flag 8
+    check(1, press(Key::Menu), b"\x1b[57363u");
+    check(1, press(Key::CapsLock).with(CAPS), b""); // lock keys need flag 8
     check(8, press(Key::CapsLock).with(CAPS), b"\x1b[57358;65u");
-    check(0, char('/').with(CTRL | SHIFT).shifted('?'), b"\x7f"); // 13: kitty's table
+    check(0, char('/').with(CTRL | SHIFT).shifted('?'), b"\x7f"); // kitty's table
     check(0, char('?').with(CTRL), b"\x7f");
-    check(0, press(Key::Keypad(Keypad::Digit(5))).with(CTRL), b"\x1d"); // 14: every keypad key folds
-    check(5, char('a').with(SHIFT).shifted('A').text("A"), b"A"); // 15: kitty
-    check(0, char('ф').with(ALT).base('a'), b"\x1ba"); // 16: kitty
-    check(2, press(Key::Escape), b"\x1b[27u"); // 17: Ghostty
+    check(0, press(Key::Keypad(Keypad::Digit(5))).with(CTRL), b"\x1d"); // every keypad key folds
+    check(5, char('a').with(SHIFT).shifted('A').text("A"), b"A"); // kitty
+    check(0, char('ф').with(ALT).base('a'), b"\x1ba"); // kitty
+    check(2, press(Key::Escape), b"\x1b[27u"); // Ghostty
     check(2, press(Key::Escape).repeat(), b"\x1b[27;1:2u");
     check(2, press(Key::Escape).release(), b"\x1b[27;1:3u");
     // Command keys reach a program that asked for every key.

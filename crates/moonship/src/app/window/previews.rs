@@ -1,16 +1,47 @@
-//! Preview from the computer that supplied the row. A remote terminal's
-//! numeric ID must never be passed to a local browser.
-use super::super::switcher::{Menu, PortAction};
+//! A development server opens where the user looks at pages. One of another
+//! computer is forwarded to this one first, and only once it is asked for.
+//! A remote Terminal's number must never be passed to a local browser.
 use super::*;
+use crate::app::{forwards::Port, servers::Servers};
+use crate::bridge::preview::Server;
+use std::rc::Rc;
+
+/// A local Terminal a page can open beside.
+#[derive(Clone)]
+struct Local {
+    route: Connection,
+    anchor: u32,
+}
+
+/// A server someone chose, on the computer that listed it.
+#[derive(Clone)]
+pub(super) struct Preview {
+    route: Connection,
+    server: Server,
+    path: Option<String>,
+    port: Option<Port>,
+    local: Option<Local>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Open {
+    Moonship,
+    Browser,
+    Copy,
+    Stop,
+}
+
+/// A link in a Terminal of another computer, until its server is found.
+pub(super) struct Link {
+    servers: Servers,
+    port: u16,
+    path: String,
+}
 
 // Rewrite only an explicit development URL. Never use terminal-provided
 // credentials, host names or protocols as an address for the relay.
 fn development_link(uri: &str) -> Option<(bool, u16, String)> {
-    if uri.len() > 8192
-        || uri
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
+    if uri.len() > 8192 || uri.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
         return None;
     }
     let (scheme, rest) = uri.split_once("://")?;
@@ -21,179 +52,139 @@ fn development_link(uri: &str) -> Option<(bool, u16, String)> {
     };
     let (authority, suffix) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     let (host, digits) = authority.rsplit_once(':')?;
-    if !matches!(
-        host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0" | "[::]"
-    ) || !digits.bytes().all(|b| b.is_ascii_digit())
-    {
+    if !matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0" | "[::]") || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let port = digits.parse::<u16>().ok().filter(|p| *p >= 1024)?;
-    let path = if suffix.starts_with('/') {
-        suffix.into()
-    } else {
-        format!("/{suffix}")
-    };
+    let path = if suffix.starts_with('/') { suffix.into() } else { format!("/{suffix}") };
     Some((secure, port, path))
 }
 
 impl Viewer {
+    /// Reads what listens on the computer in front.
+    pub(super) fn read_servers(&self, view: View) -> Servers {
+        let unavailable = self.connection.stale().then_some("This computer is offline");
+        let waker = view.waker();
+        Servers::new(self.connection.clone(), unavailable, move || waker.wake())
+    }
+
+    /// A press on a link to a server of another computer opens it here.
     pub(super) fn preview_link(&mut self, view: View, uri: &str) -> bool {
         if !self.connection.remote() {
             return false;
         }
-        let Some((secure, port, path)) = development_link(uri) else {
-            return false;
-        };
-        self.show_servers(view);
-        if let Some(picker) = &mut self.switching {
-            picker.set_https(secure);
-            picker.set_text(port.to_string());
-            picker.link = Some((port, path));
-        }
+        let Some((secure, port, path)) = development_link(uri) else { return false };
+        self.secure_previews = secure;
+        self.linked = Some(Link { servers: self.read_servers(view), port, path });
+        self.follow_link(view);
         true
     }
 
-    pub(super) fn refresh_previews(&mut self, view: View) {
+    /// Opens what a link asked for, once it is known what listens there.
+    pub(super) fn follow_link(&mut self, view: View) {
         self.forwards.retain_live();
-        let Some(picker) = &mut self.switching else {
+        let Some(link) = &mut self.linked else { return };
+        link.servers.poll();
+        if link.servers.waits() {
             return;
-        };
-        if picker.refresh_servers() {
-            // A link opens only its exact port, after an explicit browser
-            // choice. Dismissed or edited searches can't launch anything.
-            if picker.link.is_some()
-                && picker.on_route(&self.connection)
-                && let Some(id) = picker.targets().first().copied()
-            {
-                self.switch_to(view, Some(id));
+        }
+        let Some(Link { servers, port, path }) = self.linked.take() else { return };
+        if !servers.route.same(&self.connection) {
+            return;
+        }
+        match servers.on(port) {
+            Some(server) => {
+                let mut preview = self.preview(&servers.route, server);
+                preview.path = Some(path);
+                self.open_server(view, preview);
             }
-            view.request_frame();
+            None => self.opening_failed(view, &format!("Nothing listens on port {port} on {}.", servers.route.name())),
         }
     }
 
-    pub(super) fn choose_preview(&mut self, view: View, mut picker: Switcher, id: Option<u32>) {
-        let keep = self.preview_step(view, &mut picker, id);
-        if keep {
-            self.switching = Some(picker);
+    pub(super) fn preview(&self, route: &Connection, server: Server) -> Preview {
+        Preview { route: route.clone(), server, path: None, port: self.forwards.find(route, &server), local: self.local_preview() }
+    }
+
+    /// The first way to open it that there is here.
+    pub(super) fn open_server(&mut self, view: View, preview: Preview) {
+        let how = if preview.local.is_some() { Open::Moonship } else { Open::Browser };
+        self.open_preview(view, &preview, how);
+    }
+
+    /// What else can be done with a server: the items of its menu.
+    pub(super) fn preview_items(&self, route: &Connection, server: Server) -> (Rc<Preview>, Vec<(Open, &'static str)>) {
+        let preview = self.preview(route, server);
+        let mut items = Vec::new();
+        if preview.local.is_some() {
+            items.push((Open::Moonship, "Open in Moonship"));
+        }
+        items.push((Open::Browser, "Open in Default Browser"));
+        items.push((Open::Copy, "Copy Address"));
+        if preview.port.is_some() {
+            items.push((Open::Stop, "Stop Forwarding"));
+        }
+        (Rc::new(preview), items)
+    }
+
+    fn local_preview(&self) -> Option<Local> {
+        if !self.has_browser() {
+            return None;
+        }
+        let (route, bar) = self.local_bar()?;
+        let anchor = bar.selection().and_then(|id| if bar.browsers.page(id).is_some() { bar.terminal_for(id) } else { Some(id) })?;
+        (!route.stale() && !route.remote()).then(|| Local { route: route.clone(), anchor })
+    }
+
+    pub(super) fn open_preview(&mut self, view: View, preview: &Preview, how: Open) {
+        if let Err(reason) = self.try_preview(view, preview, how) {
+            self.opening_failed(view, reason);
         }
         view.request_frame();
     }
 
-    pub(super) fn preview_step(&mut self, view: View, picker: &mut Switcher, id: Option<u32>) -> bool {
-        let Some(id) = id else {
-            return picker.back();
-        };
-        if let Some(menu) = &mut picker.details {
-            let Some(action) = menu.action(id) else {
-                return true;
-            };
-            match action {
-                PortAction::Stop => {
-                    if let Some(port) = &menu.port {
-                        self.forwards.stop(port);
-                    }
-                    return picker.back();
-                }
-                _ => match self.open_preview(view, menu, action) {
-                    Ok(()) if action == PortAction::Copy => menu.feedback = Some("URL copied"),
-                    Ok(()) => return false,
-                    Err(message) => menu.feedback = Some(message),
-                },
+    fn try_preview(&mut self, view: View, preview: &Preview, how: Open) -> Result<(), &'static str> {
+        const MISSING: &str = "The Terminal to open the page beside is gone. Try again.";
+        if how == Open::Stop {
+            if let Some(port) = &preview.port {
+                self.forwards.stop(port);
             }
-            return true;
+            return Ok(());
         }
-
-        let Some((route, server)) = picker.source(id) else { return true };
-        let (route, server, secure) = (route.clone(), server, picker.https());
-        let port = self.forwards.find(&route, &server);
-        let mut menu = Menu {
-            previous: 0,
-            path: picker
-                .link
-                .as_ref()
-                .filter(|(p, _)| *p == server.port)
-                .map(|(_, path)| path.clone()),
-            route,
-            server,
-            secure,
-            port,
-            local: self.local_preview(),
-            feedback: None,
-        };
-        // Keep the familiar one-click experience on a local Moonship build.
-        if !menu.route.remote() && menu.local.is_some() {
-            match self.open_preview(view, &mut menu, PortAction::Moonship) {
-                Ok(()) => return false,
-                Err(message) => menu.feedback = Some(message),
+        if preview.route.stale() {
+            return Err("This computer is offline.");
+        }
+        let mut url = if preview.route.remote() {
+            if preview.port.as_ref().is_some_and(|port| self.forwards.find(&preview.route, &preview.server).is_none_or(|live| live.local != port.local)) {
+                return Err("This port was closed. Look for the server again.");
             }
-        }
-        picker.enter(menu);
-        true
-    }
-
-    fn open_preview(
-        &mut self,
-        view: View,
-        menu: &mut Menu,
-        action: PortAction,
-    ) -> Result<(), &'static str> {
-        const MISSING: &str = "Choose a local terminal again";
-        if menu.route.stale() {
-            return Err("Computer offline");
-        }
-        if action == PortAction::Moonship {
-            let local = menu.local.as_ref().ok_or(MISSING)?;
-            if !self
-                .local_preview()
-                .is_some_and(|now| now.route.same(&local.route) && now.anchor == local.anchor)
-            {
-                return Err(MISSING);
-            }
-        }
-        let mut url = if menu.route.remote() {
-            if menu.port.as_ref().is_some_and(|p| {
-                self.forwards
-                    .find(&menu.route, &menu.server)
-                    .is_none_or(|live| live.local != p.local)
-            }) {
-                return Err("Port closed. Choose another server.");
-            }
-            let port = self.forwards.start(&menu.route, menu.server, menu.secure)?;
-            let url = port.address();
-            menu.port = Some(port);
-            url
+            self.forwards.start(&preview.route, preview.server, self.secure_previews)?.address()
         } else {
-            menu.server.url(menu.secure)
+            preview.server.url(self.secure_previews)
         };
-        if let Some(path) = &menu.path {
+        if let Some(path) = &preview.path {
             url.pop(); // Local URLs always have a single trailing slash.
             url.push_str(path);
         }
-        match action {
-            PortAction::Moonship => {
-                let local = menu.local.as_ref().ok_or(MISSING)?;
+        match how {
+            Open::Moonship => {
+                let local = preview.local.as_ref().ok_or(MISSING)?;
+                if !self.local_preview().is_some_and(|now| now.route.same(&local.route) && now.anchor == local.anchor) {
+                    return Err(MISSING);
+                }
                 if !self.connection.same(&local.route) {
                     self.visit_terminal(view, &local.route, local.anchor);
                 }
                 if !self.connection.same(&local.route) || self.connection.remote() {
                     return Err(MISSING);
                 }
-                view.browser(&format!("open {} {url}", local.anchor))
-                    .map_err(|_| "Browser unavailable")?;
+                let terminal = local.anchor;
+                self.open_page(view, terminal, Some(&url), crate::app::sidebar::Opening::Link(terminal)).map_err(|_| "The browser is not available.")?;
             }
-            PortAction::Browser => {
-                if self.control {
-                    self.links_opened.push(url);
-                } else {
-                    native::open_url(&url).map_err(|_| "Could not open default browser")?;
-                }
-            }
-            PortAction::Copy => {
-                view.set_pasteboard_text(&url)
-                    .map_err(|_| "Could not copy URL")?;
-            }
-            _ => unreachable!(),
+            Open::Browser if self.control => self.links_opened.push(url),
+            Open::Browser => native::open_url(&url).map_err(|_| "Could not open the default browser.")?,
+            Open::Copy => view.set_pasteboard_text(&url).map_err(|_| "Could not copy the address.")?,
+            Open::Stop => {}
         }
         Ok(())
     }
@@ -204,28 +195,11 @@ mod tests {
     use super::development_link;
     #[test]
     fn remote_preview_keeps_the_path_but_never_copies_authority() {
-        for host in [
-            "localhost",
-            "LOCALHOST",
-            "[::1]",
-            "127.0.0.1",
-            "[::]",
-            "0.0.0.0",
-        ] {
+        for host in ["localhost", "LOCALHOST", "[::1]", "127.0.0.1", "[::]", "0.0.0.0"] {
             let uri = format!("https://{host}:5173/foo/%2Fbar?url=http://localhost:6060/#hello");
-            assert_eq!(
-                development_link(&uri),
-                Some((
-                    true,
-                    5173,
-                    "/foo/%2Fbar?url=http://localhost:6060/#hello".to_string()
-                ))
-            );
+            assert_eq!(development_link(&uri), Some((true, 5173, "/foo/%2Fbar?url=http://localhost:6060/#hello".to_string())));
         }
-        assert_eq!(
-            development_link("http://localhost:8080?x#y"),
-            Some((false, 8080, "/?x#y".into()))
-        );
+        assert_eq!(development_link("http://localhost:8080?x#y"), Some((false, 8080, "/?x#y".into())));
         for uri in [
             "https://localhost:80",
             "https://me@localhost:8080/",

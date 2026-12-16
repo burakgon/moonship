@@ -18,11 +18,33 @@ fn ready(app: &mut App, needle: &str) {
         std::thread::sleep(std::time::Duration::from_millis(32));
     }
 }
+/// The file of the diff in front, from what else there is to do with it.
+#[track_caller]
+fn open_from_diff(app: &mut App) {
+    app.click("change more");
+    app.choose("Open File");
+}
+/// ⇧⌘Z, as the editor has no buttons for what Undo and Redo do.
+fn redo(app: &mut App) {
+    app.ask("key down 6 120000 7a 7a 5a");
+}
+/// Chooses from the menu of "…" in the file's top line.
+fn more(app: &mut App, item: &str) {
+    app.click("file more");
+    app.choose(item);
+}
 fn key(app: &mut App, code: u16, base: u8) {
     app.ask(&format!(
         "key down {code:x} 100000 {base:x} {base:x} {:x}",
         base.to_ascii_uppercase()
     ));
+}
+/// Finds a file by its name in Search and opens it, as a person does who
+/// waits for its row.
+#[track_caller]
+fn open_by_name(app: &mut App, words: &str, row: &str) {
+    app.search(words);
+    app.pick(row);
 }
 fn gutter(app: &mut App, line: usize, extend: bool) {
     let [x, y, _, h] = rect_of(&app.scene(), &format!("file-line {line} "));
@@ -83,6 +105,26 @@ fn fixture(host: &Client) -> (String, PathBuf) {
     assert!(out.status.success());
     (String::from_utf8(out.stdout).unwrap().trim().to_owned(), doc)
 }
+/// Git in the project of the fixture.
+fn git(host: &Client, args: &[&str]) {
+    let out = Command::new("/usr/bin/git")
+        .current_dir(host.0.join("Orbit"))
+        .env_clear()
+        .env("HOME", &host.0)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Commits all there is, so that a review shows what changes from here on.
+fn commit_all(host: &Client) {
+    git(host, &["add", "-A"]);
+    git(host, &["commit", "-qm", "Start"]);
+}
+
 #[test]
 fn open_find_edit_conflict_and_quote_on_the_right_computer() {
     let pair = Pair::new();
@@ -103,17 +145,15 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         );
         app.ask("resize 1120 754");
         until(|| app.scene().contains(&format!("pane {id} ")));
-        app.ask("open-file");
-        ready(&mut app, "file pick 0 ");
-        save(&mut app, "start");
-        app.ask("paste icerik");
-        ready(&mut app, "file pick 0 ");
-        assert!(!app.scene().contains("file pick 1 "));
-        app.click("file clear");
-        app.ask("commit navi:9");
-        ready(&mut app, "file pick 1 ");
+        // A name is found without its marks, and a line after it.
+        app.search("icerik");
+        until(|| app.picks().contains(&"*İçerik.md | Sources".to_owned()));
+        assert!(!app.picks().iter().any(|row| row.contains(".swift")), "{:?}", app.picks());
+        app.ask("select-all");
+        app.ask("commit navigation.swift:9");
+        until(|| app.picks().iter().filter(|row| row.contains("Navigation.swift")).count() == 2);
         save(&mut app, "names");
-        send_key(&mut app, 0x24, 0);
+        app.pick("Navigation.swift | Sources");
         ready(&mut app, "files-lines 9 9 ");
         assert!(app.ask("copy").contains("Sources/Navigation.swift:9"));
         save(&mut app, "editor");
@@ -126,20 +166,8 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         );
         save(&mut app, "selection");
         app.click("file ask");
-        ready(&mut app, "file agent 0 ");
-        save(&mut app, "agents");
-        app.click("file agent 0");
-        app.ask("select-all");
-        let draft = app.ask("copy");
-        assert!(
-            draft.contains("Sources/Navigation.swift:8-9")
-                && draft.contains("func active")
-                && !draft.contains("Find the first"),
-            "{draft}"
-        );
+        assert_eq!(app.menu(), ["New Codex"]);
         assert!(!doc.parent().unwrap().parent().unwrap().join("unexpected").exists());
-        send_key(&mut app, 0x35, 0);
-        ready(&mut app, "files-lines 8 9 ");
         app.ask("find");
         app.ask("select-all");
         app.ask("paste tabs.first");
@@ -151,9 +179,9 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         app.ask("paste tabs.last");
         ready(&mut app, "file save ");
         assert!(!fs::read_to_string(&doc).unwrap().contains("tabs.last"));
-        app.click("file undo");
+        key(&mut app, 0x06, b'z');
         assert!(!app.scene().contains("file save "));
-        app.click("file redo");
+        redo(&mut app);
         key(&mut app, 0x1, b's');
         ready(&mut app, "files-lines 9 9 12 false");
         assert!(fs::read_to_string(&doc).unwrap().contains("?? tabs.last"));
@@ -162,11 +190,13 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         app.ask("select-all");
         app.ask("paste my draft");
         fs::write(&doc, "someone else's work").unwrap();
+        // Saved over what changed on disk: both are there at once, what was
+        // written in front.
         app.click("file save");
-        ready(&mut app, "files-error Conflict");
-        save(&mut app, "conflict");
-        app.click("file check");
         ready(&mut app, "file usedisk ");
+        save(&mut app, "conflict");
+        app.click("file disk");
+        ready(&mut app, "file draft ");
         save(&mut app, "compare");
         app.click("file draft");
         app.ask("select-all");
@@ -181,11 +211,7 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         assert_eq!(fs::read_to_string(&doc).unwrap(), "my draft");
         app.ask("resize 278 215");
         save(&mut app, "tiny");
-        app.ask("open-file");
-        ready(&mut app, "file pick 0 ");
-        save(&mut app, "tiny-picker");
-        app.ask("paste readme");
-        send_key(&mut app, 0x24, 0);
+        open_by_name(&mut app, "readme", "README.md");
         ready(&mut app, "files-lines 1 1 1 false");
         assert!(app.ask("copy").contains("README.md:1"));
         app.ask("commit x");
@@ -206,70 +232,67 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
 }
 
 #[test]
-fn workspace_and_review_open_the_current_document_and_not_a_staged_snapshot() {
+fn a_file_says_in_its_top_line_what_there_is_to_know_and_asks_beside_the_lines_chosen() {
+    let host = Client::new();
+    let (id, doc) = fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1120 754");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
+    ready(&mut app, "file-line 5 ");
+    // Nothing to save, nothing said: the place, Find and "…" alone.
+    let scene = app.scene();
+    assert!(!scene.contains("file save ") && !scene.contains("files-notice ") && !scene.contains("file ask "), "{scene}");
+    let [_, top, _, _] = rect_of(&scene, &format!("files {id} "));
+    let [_, find, _, _] = rect_of(&scene, "file find ");
+    assert!(find < top + 64, "Find is in the top line: {scene}");
+    // "…" offers the path, a read again, the folder, as a menu at once.
+    app.click("file more");
+    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+    assert_eq!(app.menu(), ["Copy Path", "Reload from Disk", reveal]);
+    app.choose("Copy Path");
+    assert!(app.ask("pasteboard").trim_end().ends_with("/Orbit/Sources/Navigation.swift"));
+    // What it did is said in the top line for a few seconds.
+    app.click("file more");
+    app.choose("Reload from Disk");
+    ready(&mut app, "files-notice Up to date");
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        !app.scene().contains("files-notice ")
+    });
+    // Lines chosen: the button to ask is under them, by the edge, never on them.
+    gutter(&mut app, 4, false);
+    gutter(&mut app, 5, true);
+    let scene = app.scene();
+    let [x, y, w, _] = rect_of(&scene, "file ask ");
+    let [_, line, _, h] = rect_of(&scene, "file-line 5 ");
+    let [left, _, width, _] = rect_of(&scene, &format!("files {id} "));
+    assert!(y >= line + h && x + w == left + width - 28, "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("file ask ") && l.ends_with(" Ask an agent")), "{scene}");
+    // Something to save: Edited, and Save beside it.
+    app.ask("commit changed");
+    ready(&mut app, "file save ");
+    key(&mut app, 0x1, b's');
+    until(|| app.scene().lines().any(|line| line.starts_with("files-lines 4 4 ") && line.ends_with(" false")));
+    assert!(!app.scene().contains("file save "));
+    assert!(fs::read_to_string(&doc).unwrap().contains("changed\n"));
+}
+
+#[test]
+fn a_review_opens_the_file_that_is_on_disk_and_not_what_was_staged() {
     let pair = Pair::new();
     let (id, doc) = fixture(&pair.there);
-    let project = doc.parent().unwrap().parent().unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("/usr/bin/git")
-            .current_dir(project)
-            .env_clear()
-            .env("HOME", &pair.there.0)
-            .env("PATH", "/usr/bin:/bin")
-            .args([
-                "-c",
-                "user.name=Tester",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{:?}", out.stderr);
-    };
-    git(&["add", "."]);
-    git(&["commit", "-qm", "Start"]);
+    commit_all(&pair.there);
     let original = fs::read_to_string(&doc).unwrap();
     fs::write(&doc, original.replace("var selected:", "let proposed:")).unwrap();
-    git(&["add", "."]);
+    git(&pair.there, &["add", "."]);
     fs::write(&doc, original.replace("var selected:", "let current:")).unwrap();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1120 754");
-    until(|| app.scene().contains(&format!("pane {id} ")));
-    app.ask("workspaces");
-    ready(&mut app, "workspace files ");
-    maybe_save_frame(&mut app, &pair.here.0, "files-workspaces-dark");
-    app.click("workspace files");
-    ready(&mut app, "file pick 0 ");
-    app.ask("paste src");
-    send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("file pick "));
+    until(|| app.row("studio.Orbit").is_some() && app.scene().contains(&format!("pane {id} ")));
     app.ask("review-changes");
-    ready(&mut app, "change openfile ");
-    // The list and Open File button can precede the remote diff.
-    ready(&mut app, "change-line 0 ");
-    let scene = app.scene();
-    let [sidebar_end, _, _, _] = rect_of(&scene, &format!("header {id} "));
-    let [inspector, _, _, _] = rect_of(&scene, "inspector right ");
-    let [x, _, width, _] = rect_of(&scene, "change-line 0 ");
-    let [files, _, _, _] = rect_of(&scene, "change-file 0 ");
-    assert!(
-        x >= sidebar_end && x + width <= inspector && files >= inspector,
-        "{scene}"
-    );
-    assert!(!scene.contains("explorer-file "), "{scene}");
-    app.click("button nav-files");
-    ready(&mut app, "file pick 0 ");
-    send_key(&mut app, 0x35, 0);
-    app.click("button nav-changes");
-    ready(&mut app, "change openfile ");
-    app.click("change-scope staged");
-    ready(&mut app, "change openfile ");
-    ready(&mut app, "change-line 0 ");
-    maybe_save_frame(&mut app, &pair.here.0, "files-review-dark");
-    app.click("change openfile");
+    ready(&mut app, "change-line 1 ");
+    open_from_diff(&mut app);
     ready(&mut app, "file-line 5 ");
     gutter(&mut app, 5, false);
     let source = app.ask("copy");
@@ -282,8 +305,10 @@ fn workspace_and_review_open_the_current_document_and_not_a_staged_snapshot() {
     key(&mut app, 6, b'z');
     app.ask("select-all");
     assert!(app.ask("copy").contains("let current:"));
+    // Escape leaves the file for the review it was opened from.
     send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("files-lines "));
+    ready(&mut app, "change-line 1 ");
+    assert!(!app.scene().contains("files-lines "), "{}", app.scene());
 }
 #[test]
 fn typing_during_an_in_flight_save_does_not_restore_old_contents() {
@@ -292,9 +317,7 @@ fn typing_during_an_in_flight_save_does_not_restore_old_contents() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 840 630");
     until(|| app.scene().contains(&format!("pane {id} ")));
-    app.ask("open-file");
-    app.ask("paste Sources/Navigation.swift");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
     ready(&mut app, "file-line 5 ");
     app.ask("select-all");
     app.ask("commit first");
@@ -304,10 +327,7 @@ fn typing_during_an_in_flight_save_does_not_restore_old_contents() {
     assert_eq!(fs::read_to_string(&doc).unwrap(), "first");
     app.ask("select-all");
     assert!(app.ask("copy").contains("first and second"));
-    app.ask("open-file");
-    app.ask("paste README");
-    ready(&mut app, "file pick 0 ");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "README", "README.md");
     ready(&mut app, "files-lines 1 1 1 false");
     assert!(app.ask("copy").contains("README.md:1"));
     assert_eq!(fs::read_to_string(&doc).unwrap(), "first");
@@ -332,9 +352,10 @@ fn inspector_expands_a_folder_and_opens_the_file_on_its_original_computer() {
     pair.run(&["bridge", "connect", "studio"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1366 768");
-    until(|| app.scene().contains("machine-row studio.1 "));
-    app.click("machine-row studio.1");
-    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("explorer-folder Sources "));
+    until(|| app.row("studio.Orbit").is_some());
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    app.show_files("folder Sources");
     let scene = app.scene();
     assert!(
         !scene.contains("explorer-file Sources/Navigation.swift ") && !scene.contains("explorer-file trash "),
@@ -356,13 +377,13 @@ fn the_tree_stays_beside_the_editor_and_switching_files_protects_a_draft() {
     let (id, doc) = fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1320 720");
-    until(|| app.scene().contains("explorer-folder Sources "));
+    app.show_files("folder Sources");
     app.click("explorer-folder Sources");
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
     let scene = app.scene();
-    let [left, _, _, _] = rect_of(&scene, &format!("header {id} "));
-    let [right, _, _, _] = rect_of(&scene, "inspector right ");
+    let [left, _, _, _] = rect_of(&scene, "card window ");
+    let [right, _, _, _] = rect_of(&scene, "panel right ");
     let [x, _, w, _] = rect_of(&scene, &format!("files {id} "));
     assert!(x >= left && x + w <= right, "{scene}");
     app.ask("select-all");
@@ -389,8 +410,6 @@ fn the_tree_stays_beside_the_editor_and_switching_files_protects_a_draft() {
     app.click("explorer-file README.md");
     ready(&mut app, "files-lines 1 1 1 false");
     assert!(app.ask("copy").contains("README.md:1"));
-    app.click("button nav-board");
-    until(|| app.scene().contains("board-card main ") && !app.scene().contains("files-lines "));
 }
 
 #[test]
@@ -413,16 +432,17 @@ fn an_expanded_tree_follows_tabs_and_restores_each_project_without_reusing_an_ol
     }
     host.ok(&["focus", &id]);
     let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 760");
-    until(|| app.scene().contains("explorer-folder Sources ") && app.scene().contains("tab 2 "));
+    app.ask("resize 1290 760");
+    see(&mut app, "\ntab 2 ");
+    app.show_files("folder Sources");
     app.click("explorer-folder Sources");
     app.click("tab 2");
     until(|| app.scene().contains("pane 2 ") && app.scene().contains("explorer-folder Sources "));
     assert!(app.scene().contains("explorer-file Sources/Navigation.swift "));
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     until(|| app.scene().contains("explorer-file atlas.md "));
     assert!(!app.scene().contains("explorer-folder Sources "));
-    app.click("project-row Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("explorer-folder Sources "));
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
@@ -438,7 +458,7 @@ fn an_expanded_tree_follows_tabs_and_restores_each_project_without_reusing_an_ol
 }
 
 #[test]
-fn visible_files_and_projects_take_one_click_from_agents_or_the_editor() {
+fn files_and_workspaces_in_sight_take_one_click_from_the_editor_or_a_review() {
     let host = Client::new();
     let (first, _) = fixture(&host);
     let other = host.0.join("Atlas");
@@ -455,28 +475,22 @@ fn visible_files_and_projects_take_one_click_from_agents_or_the_editor() {
     host.ok(&["focus", &first]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1320 720");
-    until(|| app.scene().contains("explorer-file README.md ") && app.scene().contains("project-row Atlas "));
-    app.click("button nav-agents");
-    let agents = app.scene();
-    assert!(
-        agents.contains("agent-inbox ") && agents.contains("explorer-file README.md "),
-        "{agents}"
-    );
+    see(&mut app, "\nworkspace local.Atlas ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "files-lines 1 1 1 false");
-    assert!(!app.scene().contains("agent-inbox "));
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     ready(&mut app, "explorer-file notes.md ");
     assert!(!app.scene().contains("files-lines "));
-    app.click("button nav-agents");
-    app.click("project-row Orbit");
-    ready(&mut app, "explorer-file README.md ");
-    assert!(!app.scene().contains("agent-inbox "));
-    app.click("button nav-changes");
-    assert!(app.scene().contains("changes "));
-    app.click("project-row Atlas");
+    app.click("workspace local.Orbit");
+    ready(&mut app, "files-lines 1 1 1 false");
+    app.ask("review-changes");
+    ready(&mut app, "\nchanges ");
+    app.click("workspace local.Atlas");
     ready(&mut app, "explorer-file notes.md ");
-    assert!(!app.scene().contains("changes 1 "));
+    assert!(!app.scene().contains("\nchanges "));
+    app.click("workspace local.Orbit");
+    ready(&mut app, "\nchanges ");
 }
 
 #[test]
@@ -486,7 +500,7 @@ fn editing_a_file_keeps_terminal_tabs_live_and_preserves_the_draft_and_undo_stac
     let before = fs::read_to_string(&doc).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1360 780");
-    ready(&mut app, "explorer-folder Sources ");
+    app.show_files("folder Sources");
     app.click("explorer-folder Sources");
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
@@ -510,9 +524,9 @@ fn editing_a_file_keeps_terminal_tabs_live_and_preserves_the_draft_and_undo_stac
     ready(&mut app, "files-lines 1 1 1 true");
     app.ask("select-all");
     assert!(app.ask("copy").contains("My draft"));
-    app.click("file undo");
+    key(&mut app, 0x06, b'z');
     assert!(!app.scene().contains("file save "));
-    app.click("file redo");
+    redo(&mut app);
     app.click("file-tab-close Sources/Navigation.swift");
     assert!(app.scene().contains("file savethen "));
     app.click("file discard");
@@ -527,7 +541,7 @@ fn another_file_keeps_the_unsaved_tab_and_quick_open_never_duplicates_it() {
     let before = fs::read_to_string(&doc).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1510 820");
-    ready(&mut app, "explorer-folder Sources ");
+    app.show_files("folder Sources");
     app.click("explorer-folder Sources");
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
@@ -539,9 +553,7 @@ fn another_file_keeps_the_unsaved_tab_and_quick_open_never_duplicates_it() {
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
     app.ask("commit Draft B");
-    app.ask("open-file");
-    app.ask("paste Sources/Navigation.swift");
-    send_key(&mut app, 0x24, 0);
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
     ready(&mut app, "file-tab-close Sources/Navigation.swift ");
     let scene = app.scene();
     assert_eq!(
@@ -571,7 +583,7 @@ fn a_file_can_stay_beside_the_terminal_and_switching_keyboard_focus_keeps_the_dr
     let (id, doc) = fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1460 840");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     let pane = format!("pane {id}");
     let whole = rect_of(&app.scene(), &format!("{pane} "))[2];
     app.click("explorer-file README.md");
@@ -623,7 +635,7 @@ fn keyboard_tab_order_includes_open_files_and_quitting_checks_hidden_edits() {
     let (id, _) = fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1450 780");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
@@ -651,13 +663,13 @@ fn checking_a_parked_draft_on_quit_keeps_the_open_file_and_identifies_the_folder
     fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
     app.ask("commit keep this draft");
     app.click("explorer-folder Sources");
-    ready(&mut app, "explorer-file Sources/Navigation.swift ");
+    app.show_files("file Sources/Navigation.swift");
     app.click("explorer-file Sources/Navigation.swift");
     ready(&mut app, "file-line 5 ");
     app.ask("resize 820 620");
@@ -681,7 +693,7 @@ fn appkit_quit_and_window_close_offer_to_save_another_tabs_draft() {
     let (id, _) = fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
@@ -706,11 +718,11 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     fs::write(&path, source).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1430 835");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
-    ready(&mut app, "file preview ");
+    ready(&mut app, "file more ");
     app.ask("commit Draft ");
-    app.click("file preview");
+    more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     app.ask("commit hidden edit");
     app.click("file-split right");
@@ -721,8 +733,8 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     until(|| host.ok(&["read", &id]).contains("compile"));
     app.click("file-tab README.md");
     assert!(app.scene().contains("markdown-line 5 "));
-    app.click("file source");
-    ready(&mut app, "file preview ");
+    more(&mut app, "Source");
+    ready(&mut app, "file-line 1 ");
     app.ask("select-all");
     let copied = app.ask("copy");
     assert!(
@@ -732,50 +744,10 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     key(&mut app, 0x06, b'z');
     ready(&mut app, "files-lines 1 1 16 false");
     app.click("file-split merge");
-    app.click("file preview");
+    more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     maybe_save_frame(&mut app, &host.0, "markdown-full");
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
-}
-
-#[test]
-fn plus_finds_tabs_agents_and_file_lines_and_escape_keeps_the_current_tab() {
-    let host = Client::new();
-    let (id, _) = fixture(&host);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1270 782");
-    ready(&mut app, "explorer-file README.md ");
-    app.click("button new-terminal");
-    ready(&mut app, "launch terminal ");
-    maybe_save_frame(&mut app, &host.0, "plus-home");
-    app.ask("commit codex");
-    ready(&mut app, "launch agent-codex ");
-    app.click("launch agent-codex");
-    ready(&mut app, "inbox write ");
-    send_key(&mut app, 0x35, 0);
-    if app.scene().contains("agent-inbox ") {
-        send_key(&mut app, 0x35, 0);
-    }
-    app.click("button new-terminal");
-    app.ask("commit Sources/Navigation.swift:8");
-    ready(&mut app, "launch file ");
-    maybe_save_frame(&mut app, &host.0, "plus-file");
-    send_key(&mut app, 0x24, 0);
-    ready(&mut app, "files-lines 8 8 ");
-    app.ask("commit draft");
-    app.click("button new-terminal");
-    ready(&mut app, "launch terminal ");
-    send_key(&mut app, 0x35, 0);
-    ready(&mut app, "files-lines 8 8 ");
-    assert!(!app.scene().contains("launch terminal "));
-    assert!(app.scene().contains(" true\n"));
-    app.click("button new-terminal");
-    app.ask("commit cat");
-    ready(&mut app, &format!("launch tab-{id} "));
-    app.click(&format!("launch tab-{id}"));
-    assert!(!app.scene().contains("files-lines "));
-    assert!(app.scene().contains("file-tab Sources/Navigation.swift "));
-    assert!(!host.ok(&["read", &id]).contains("draft"));
 }
 
 #[test]
@@ -791,69 +763,30 @@ fn workspace_rows_reopen_the_front_document_and_history_walks_back_to_the_termin
     host.ok(&["focus",&first]);
     let mut app=App::start(&host,&["app","--control"]);
     app.ask("resize 1366 758");
-    ready(&mut app,"explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app,"file-tab README.md ");
     app.ask("commit unsaved");
-    app.click("project-row Atlas");
-    ready(&mut app,"explorer-file Info.md ");
+    app.click("workspace local.Atlas");
+    app.show_files("file Info.md");
     assert!(app.scene().contains(&format!("pane {other} ")));
-    app.click("project-row Orbit");
+    app.click("workspace local.Orbit");
     ready(&mut app,"files-lines 1 1 1 true");
     maybe_save_frame(&mut app,&host.0,"front-document");
-    app.click("button nav-back");
-    ready(&mut app,"explorer-file Info.md ");
-    app.click("button nav-back");
+    app.ask("command 45"); // Back
+    app.show_files("file Info.md");
+    app.ask("command 45"); // Back
     ready(&mut app,"files-lines 1 1 1 true");
-    app.click("button nav-back");
+    app.ask("command 45"); // Back
     ready(&mut app,&format!("pane {first} "));
     assert!(!app.scene().contains("files-lines "),"{}",app.scene());
-    app.click("button nav-forward");
+    app.ask("command 46"); // Forward
     ready(&mut app,"files-lines 1 1 1 true");
     app.ask("select-all");
     assert!(app.ask("copy").contains("unsaved"));
-    app.click("button nav-forward");
-    ready(&mut app,"explorer-file Info.md ");
+    app.ask("command 46"); // Forward
+    app.show_files("file Info.md");
     assert!(host.ok(&["read",&first]).trim().is_empty());
-}
-
-#[test]
-fn a_staged_patch_names_its_version_when_the_file_list_is_hidden() {
-    let host = Client::new();
-    let (id, _) = fixture(&host);
-    let folder = host.0.join("Orbit");
-    let path = folder.join("Sources/Navigation.swift");
-    assert!(Command::new("/usr/bin/git").current_dir(&folder).args(["add", "Sources/Navigation.swift"]).status().unwrap().success());
-    fs::write(&path, "On disk only").unwrap();
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1280 800");
-    ready(&mut app, "explorer-folder Sources ");
-    app.click("button nav-changes");
-    ready(&mut app, "change-scope staged ");
-    app.click("change-scope staged");
-    ready(&mut app, "change-line 1 ");
-    app.click("change-file 0");
-    app.ask("resize 820 620");
-    ready(&mut app, "change files ");
-    let scene = app.scene();
-    assert!(scene.contains("change-version staged "), "{scene}");
-    assert!(!scene.contains("change-file 0 "));
-    maybe_save_frame(&mut app, &host.0, "narrow-staged");
-    app.click("change openfile");
-    ready(&mut app, "file-tab Sources/Navigation.swift ");
-    app.ask("select-all");
-    assert!(app.ask("copy").contains("On disk only"));
-    app.click("review-tab changes");
-    ready(&mut app, "change-version staged ");
-    app.click("change files");
-    ready(&mut app, "change-scope unstaged ");
-    app.click("change-scope unstaged");
-    app.click("change search");
-    app.ask("commit Sources/Navigation");
-    ready(&mut app, "change-file 0 ");
-    app.click("change-file 0");
-    ready(&mut app, "change-version unstaged ");
-    assert!(host.ok(&["read", &id]).trim().is_empty());
 }
 
 #[test]
@@ -862,9 +795,9 @@ fn typing_during_a_remote_file_open_belongs_to_the_chosen_file() {
     let (id, doc) = fixture(&pair.there);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-folder Sources ");
+    app.show_files("folder Sources");
     app.click("explorer-folder Sources");
-    ready(&mut app, "explorer-file Sources/Navigation.swift ");
+    app.show_files("file Sources/Navigation.swift");
     let before = fs::read_to_string(&doc).unwrap();
     let slow = pause_bridge(&pair);
     app.click("explorer-file Sources/Navigation.swift");
@@ -893,10 +826,8 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 820 620");
     ready(&mut app, &format!("tab {id} "));
-    app.ask("open-file");
-    ready(&mut app, "file pick 0 ");
-    app.ask("commit Sources/Navigation.swift:4");
-    ready(&mut app, "file pick 0 ");
+    app.search("Sources/Navigation.swift:4");
+    until(|| app.picks().contains(&"*Navigation.swift | Sources".to_owned()));
     let slow = pause_bridge(&pair);
     send_key(&mut app, 0x24, 0);
     app.ask("commit // Draft ");
@@ -905,10 +836,8 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     app.ask("select-all");
     assert!(app.ask("copy").contains("// Draft     var tabs:"));
     app.click(&format!("tab {id}"));
-    app.ask("open-file");
-    ready(&mut app, "file pick 0 ");
-    app.ask("commit Sources/Navigation.swift:4");
-    ready(&mut app, "file pick 0 ");
+    app.search("Sources/Navigation.swift:4");
+    until(|| app.picks().contains(&"*Navigation.swift | Sources".to_owned()));
     let slow = pause_bridge(&pair);
     send_key(&mut app, 0x24, 0);
     app.ask("commit Prefix ");
@@ -924,34 +853,30 @@ fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     let pair = Pair::new();
     let (id, _) = fixture(&pair.there);
     let root = pair.there.0.join("Orbit");
-    assert!(Command::new("/usr/bin/git").current_dir(&root).args(["add", "README.md"]).status().unwrap().success());
+    commit_all(&pair.there);
+    fs::write(root.join("README.md"), "# Orbit, newer").unwrap();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file README.md ");
-    app.click("button nav-changes");
     app.ask("resize 820 620");
-    ready(&mut app, "change-scope staged ");
-    app.click("change-scope staged");
-    ready(&mut app, "change-file 0 ");
-    app.click("change-file 0");
-    ready(&mut app, "change openfile ");
+    until(|| app.row("studio.Orbit").is_some() && app.scene().contains(&format!("pane {id} ")));
+    app.ask("review-changes");
+    ready(&mut app, "change-line 1 ");
     let slow = pause_bridge(&pair);
-    app.click("change openfile");
+    open_from_diff(&mut app);
     assert!(app.scene().contains("file-opening README.md "));
     send_key(&mut app, 0x35, 0);
     let s = app.scene();
-    assert!(s.contains("change openfile ") && !s.contains("file-opening "), "{s}");
-    app.click("change openfile");
+    assert!(s.contains("change-line 1 ") && !s.contains("file-opening "), "{s}");
+    open_from_diff(&mut app);
     app.ask("commit Taslak");
     key(&mut app, 1, b's');
     maybe_save_frame(&mut app, &pair.here.0, "opening-from-review");
     drop(slow);
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
-    assert!(app.ask("copy").contains("Taslak# Orbit"));
+    assert!(app.ask("copy").contains("Taslak# Orbit, newer"));
     app.click("review-tab changes");
-    ready(&mut app, "change openfile ");
-    assert_eq!(fs::read_to_string(root.join("README.md")).unwrap(), "# Orbit");
+    ready(&mut app, "change-line 1 ");
+    assert_eq!(fs::read_to_string(root.join("README.md")).unwrap(), "# Orbit, newer");
     assert!(pair.there.ok(&["read", &id]).trim().is_empty());
 }
 
@@ -963,7 +888,7 @@ fn a_delayed_read_only_file_keeps_early_input_and_the_previous_draft_separate() 
     fs::set_permissions(&doc, fs::Permissions::from_mode(0o444)).unwrap();
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("commit First ");
@@ -998,27 +923,24 @@ fn the_open_file_is_revealed_once_and_its_sibling_and_review_fit_the_narrow_stri
     let host = Client::new();
     fixture(&host);
     let folder = host.0.join("Orbit");
+    commit_all(&host);
     for dir in ["Linux", "Mac"] {
         fs::create_dir(folder.join(dir)).unwrap();
         fs::write(folder.join(dir).join("Guide.md"), dir).unwrap();
     }
-    assert!(Command::new("/usr/bin/git").current_dir(&folder).args(["add", "Linux/Guide.md", "Mac/Guide.md"]).status().unwrap().success());
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-folder Linux ");
-    app.click("button nav-changes");
-    ready(&mut app, "change-scope staged ");
-    app.click("change-scope staged");
-    ready(&mut app, "change-file 1 ");
+    app.show_files("folder Linux");
+    app.ask("review-changes");
     for (i, dir) in ["Linux", "Mac"].iter().enumerate() {
-        app.click(&format!("change-file {i}"));
-        ready(&mut app, "change openfile ");
-        app.click("change openfile");
+        ready(&mut app, &format!(" {dir}/Guide.md +1\n"));
+        open_from_diff(&mut app);
         ready(&mut app, &format!("file-tab {dir}/Guide.md "));
         if i == 0 {
             app.ask("commit remember ");
             app.click("review-tab changes");
-            ready(&mut app, "change-file 1 ");
+            ready(&mut app, "change next ");
+            app.click("change next");
         }
     }
     // Leave room for the extra browser button in an installed build.
@@ -1029,30 +951,28 @@ fn the_open_file_is_revealed_once_and_its_sibling_and_review_fit_the_narrow_stri
     }
     maybe_save_frame(&mut app, &host.0, "narrow-review-documents");
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file Mac/Guide.md ");
+    app.show_files("file Mac/Guide.md");
     app.click("explorer-folder Mac");
     app.ask("commit draft ");
     assert!(!app.scene().contains("explorer-file Mac/Guide.md "));
     app.click("file-tab Linux/Guide.md");
-    ready(&mut app, "explorer-file Linux/Guide.md ");
+    app.show_files("file Linux/Guide.md");
     app.ask("select-all");
     assert!(app.ask("copy").contains("remember Linux"));
     maybe_save_frame(&mut app, &host.0, "review-file-revealed");
 }
 
 #[test]
-fn the_review_stays_in_a_tab_and_reopens_the_staged_file_beside_an_unsaved_source() {
+fn the_review_stays_in_a_tab_with_its_line_and_notes_beside_an_unsaved_file() {
     let host = Client::new();
     let (id, _) = fixture(&host);
     let root = host.0.join("Orbit");
-    assert!(Command::new("/usr/bin/git").current_dir(&root).args(["add", "README.md"]).status().unwrap().success());
+    commit_all(&host);
     fs::write(root.join("README.md"), "Newer on disk").unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1430 820");
-    ready(&mut app, "explorer-file README.md ");
-    app.click("button nav-changes");
-    ready(&mut app, "change-scope staged ");
-    app.click("change-scope staged");
+    app.show_files("file README.md");
+    app.ask("review-changes");
     ready(&mut app, "change-line 1 ");
     let s=app.scene();
     let [_,y,_,h] = rect_of(&s,"review-tab changes ");
@@ -1062,21 +982,20 @@ fn the_review_stays_in_a_tab_and_reopens_the_staged_file_beside_an_unsaved_sourc
     app.click("change comment");
     app.ask("commit Clarify the title");
     app.click("change save");
-    ready(&mut app,"change notes ");
-    app.click("change openfile");
+    ready(&mut app," Send 1 note…\n");
+    open_from_diff(&mut app);
     ready(&mut app, "file-tab README.md ");
     app.ask("select-all");
     app.ask("commit Unsaved draft");
     app.click("review-tab changes");
-    ready(&mut app, "change notes ");
+    ready(&mut app, " Send 1 note…\n");
     ready(&mut app, "change-line 1 ");
-    assert!(!app.scene().contains("change-file 1 "),"{}", app.scene());
     assert!(app.ask("copy").contains("Orbit"));
     maybe_save_frame(&mut app, &host.0, "review-tabs");
     app.click(&format!("tab {id}"));
-    ready(&mut app,"explorer-file README.md ");
+    app.show_files("file README.md");
     assert!(!app.scene().contains("change-line "));
-    app.click("button nav-back");
+    app.ask("command 45"); // Back
     ready(&mut app,"change-line 1 ");
     app.click("file-tab README.md");
     ready(&mut app,"files-lines 1 1 1 true");
@@ -1103,8 +1022,8 @@ fn split_review_keeps_the_original_line_and_note_after_resizing_back_to_unified(
     fs::write(&doc,source.replace("var selected: UUID?", "let selected: UUID?").replace("tabs.first { $0.id == selected } ?? tabs.first","tabs.first { $0.id == selected }\n            ?? tabs.last")).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1680 968");
-    ready(&mut app,"explorer-folder Sources ");
-    app.click("button nav-changes");
+    app.show_files("folder Sources");
+    app.ask("review-changes");
     ready(&mut app,"change-line 6 ");
     let [_,top,_,_]=rect_of(&app.scene(),"change-line 4 ");
     let [_,bottom,_,_]=rect_of(&app.scene(),"change-line 5 ");
@@ -1145,6 +1064,7 @@ fn the_tree_marks_git_files_sorts_numbers_and_filters_without_covering_the_edito
     fs::write(root.join("Package.swift"),"// Newer").unwrap();
     let mut app=App::start(&host,&["app","--control"]);
     app.ask("resize 1400 875");
+    app.show_files("file README.md");
     ready(&mut app,"explorer-status README.md ");
     let scene=app.scene();
     for (path,tag) in [("Package.swift","AM"),("README.md","A"),("Sample3.swift","?")]{
@@ -1163,7 +1083,7 @@ fn the_tree_marks_git_files_sorts_numbers_and_filters_without_covering_the_edito
     maybe_save_frame(&mut app,&host.0,"explorer-results");
     app.click("explorer-result Sources/Navigation.swift");
     ready(&mut app,"files-lines 8 8 ");
-    ready(&mut app,"explorer-file Sources/Navigation.swift ");
+    app.show_files("file Sources/Navigation.swift");
     assert!(!app.scene().contains("explorer-result "));
     app.right_click("explorer-folder Tests");
     assert_eq!(app.ask("context-choose Find in Folder").trim(),"ok");
@@ -1171,7 +1091,7 @@ fn the_tree_marks_git_files_sorts_numbers_and_filters_without_covering_the_edito
     ready(&mut app,"explorer-result Tests/Navigation.swift ");
     assert!(!app.scene().contains("explorer-result Sources/Navigation.swift "));
     send_key(&mut app,0x35,0);
-    ready(&mut app,"explorer-file README.md ");
+    app.show_files("file README.md");
     maybe_save_frame(&mut app,&host.0,"explorer-badges");
     app.right_click("explorer-file README.md");
     assert_eq!(app.ask("context-choose Open to the Side").trim(),"ok");
@@ -1192,10 +1112,10 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     fs::write(&readme,source).unwrap();
     let mut app=App::start(&host,&["app","--control"]);
     app.ask("resize 1370 844");
-    ready(&mut app,"explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
-    ready(&mut app,"file preview ");
-    app.click("file preview");
+    ready(&mut app,"file more ");
+    more(&mut app, "Preview");
     ready(&mut app,"markdown-line 4 ");
     let frame=app.scene();
     let (x,y)=app.center_of("markdown-line 4");
@@ -1209,7 +1129,7 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     key(&mut app,0x07,b'x');
     app.ask("commit Invalid");
     maybe_save_frame(&mut app,&host.0,"markdown-selection");
-    app.click("file source");
+    more(&mut app, "Source");
     app.ask("select-all");
     let result=app.ask("copy");
     assert!(!result.contains("Invalid") && result.contains("multiple tabs"),"{result}");
@@ -1217,124 +1137,7 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
 }
 
 #[test]
-fn commit_and_push_preview_the_exact_staged_files_and_destination() {
-    let host = Client::new();
-    let (id, _) = fixture(&host);
-    let root = host.0.join("Orbit");
-    let git = |args: &[&str]| {
-        let result = Command::new("/usr/bin/git")
-            .current_dir(&root)
-            .env_clear()
-            .env("HOME", &host.0)
-            .env("PATH", "/usr/bin:/bin")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{args:?} {:?}", String::from_utf8_lossy(&result.stderr));
-        String::from_utf8(result.stdout).unwrap().trim().to_owned()
-    };
-    let destination = host.0.join("team.git");
-    let team = destination.to_str().unwrap();
-    git(&["init", "--bare", "-b", "main", team]);
-    git(&["remote", "add", "origin", team]);
-    git(&["config", "user.email", "reviewer@example.invalid"]);
-    git(&["config", "user.name", "Test Reviewer"]);
-    git(&["add", "README.md", "Sources/Navigation.swift"]);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1430 820");
-    ready(&mut app, "explorer-file README.md ");
-    app.click("button nav-changes");
-    ready(&mut app, "change commit ");
-    app.click("change commit");
-    ready(&mut app, "change message ");
-    assert!(!app.scene().contains("change proceed "));
-    app.ask("commit Add the navigation model");
-    ready(&mut app, "change proceed ");
-    app.ask("key down 24 0 0d 0d 0d");
-    assert!(!root.join(".git/refs/heads/main").exists());
-    maybe_save_frame(&mut app, &host.0, "review-commit");
-    git(&["add", "Sources/İçerik.md"]);
-    app.click("change proceed");
-    ready(&mut app, "change recheck ");
-    assert!(!root.join(".git/refs/heads/main").exists());
-    maybe_save_frame(&mut app, &host.0, "review-commit-changed");
-    app.click("change recheck");
-    ready(&mut app, "change proceed ");
-    fs::write(root.join("README.md"), "Draft on disk").unwrap();
-    app.click("change proceed");
-    ready(&mut app, "change push ");
-    assert_eq!(git(&["show", "HEAD:README.md"]), "# Orbit");
-    assert_eq!(git(&["log", "-1", "--format=%s"]), "Add the navigation model");
-    assert_eq!(git(&["rev-list", "--count", "HEAD"]), "1");
-    assert!(!app.scene().contains("change commit "));
-    app.click("change push");
-    ready(&mut app, "change proceed ");
-    assert!(!destination.join("refs/heads/main").exists());
-    maybe_save_frame(&mut app, &host.0, "review-push");
-    app.click("change cancel");
-    assert!(!destination.join("refs/heads/main").exists());
-    app.click("change push");
-    ready(&mut app, "change proceed ");
-    app.click("change proceed");
-    ready(&mut app, "change push ");
-    assert_eq!(git(&["rev-parse", "HEAD"]), git(&["-C", team, "rev-parse", "main"]));
-    assert_eq!(git(&["rev-parse", "--abbrev-ref", "@{u}"]), "origin/main");
-    assert!(host.ok(&["read", &id]).trim().is_empty());
-}
-
-#[test]
-fn remote_save_and_commit_refresh_badges_without_touching_the_local_checkout() {
-    let pair = Pair::new();
-    let (id, _) = fixture(&pair.there);
-    fixture(&pair.here);
-    let folder = pair.there.0.join("Orbit");
-    for args in [
-        &["config", "user.name", "Team Member"][..],
-        &["config", "user.email", "team@example.invalid"],
-        &["add", "README.md"],
-    ] {
-        assert!(Command::new("/usr/bin/git").current_dir(&folder).env_clear()
-            .env("HOME", &pair.there.0).env("PATH", "/usr/bin:/bin")
-            .args(args).status().unwrap().success());
-    }
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("resize 1340 820");
-    let badge = |app: &mut App, code: &str| {
-        until(|| app.scene().lines().any(|line| {
-            line.starts_with("explorer-status README.md ") && line.ends_with(&format!(" {code}"))
-        }))
-    };
-    badge(&mut app, "A");
-    app.click("explorer-file README.md");
-    ready(&mut app, "file-tab README.md ");
-    app.ask("select-all");
-    app.ask("commit # Updated docs");
-    app.click("file save");
-    badge(&mut app, "AM");
-    app.click("button nav-changes");
-    ready(&mut app, "change commit ");
-    assert!(!app.scene().contains("change push "));
-    app.click("change commit");
-    ready(&mut app, "change message ");
-    app.ask("commit Add shared docs");
-    ready(&mut app, "change proceed ");
-    app.ask("resize 810 526");
-    maybe_save_frame(&mut app, &pair.here.0, "review-commit-remote");
-    app.click("change proceed");
-    ready(&mut app, "change refresh ");
-    ready(&mut app, "change-file 0 ");
-    assert!(!app.scene().contains("change commit "));
-    app.ask("resize 1340 820");
-    app.click("file-tab README.md");
-    badge(&mut app, "M");
-    assert_eq!(fs::read_to_string(folder.join("README.md")).unwrap(), "# Updated docs");
-    assert!(folder.join(".git/refs/heads/main").exists());
-    assert!(!pair.here.0.join("Orbit/.git/refs/heads/main").exists());
-    assert!(pair.there.ok(&["read", &id]).trim().is_empty());
-}
-
-#[test]
-fn quick_open_shows_the_project_and_branch_and_cancels_back_to_the_same_draft() {
+fn search_finds_a_project_by_its_branch_and_cancels_back_to_the_same_draft() {
     let host = Client::new();
     let (orbit, _) = fixture(&host);
     let atlas = host.0.join("Atlas");
@@ -1349,34 +1152,34 @@ fn quick_open_shows_the_project_and_branch_and_cancels_back_to_the_same_draft() 
     host.ok(&["focus", &orbit]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app, "explorer-file README.md ");
+    app.show_files("file README.md");
     app.click("explorer-file README.md");
     ready(&mut app, "file-tab README.md ");
     app.ask("commit unfinished");
-    for menu in [true, false] {
-        if menu { app.ask("go-to-terminal"); } else { app.click("button nav-search"); }
-        ready(&mut app, "switcher card ");
+    for keys in [true, false] {
+        if keys { app.ask("command 25"); } else { app.click("button search"); }
+        ready(&mut app, "picker card ");
         app.ask("commit fix/keyboard");
-        let s = app.scene();
-        assert!(s.contains(&format!("choice {other} ")) && !s.contains(&format!("choice {orbit} ")), "{s}");
+        until(|| app.picks().contains(&"*Atlas | fix/keyboard".to_owned()));
+        assert!(!app.picks().iter().any(|row| row.contains("Orbit")), "{:?}", app.picks());
         maybe_save_frame(&mut app, &host.0, "jump-branch");
+        // The first Escape clears what was typed, the next leaves.
+        send_key(&mut app, 0x35, 0);
         send_key(&mut app, 0x35, 0);
         ready(&mut app, "files-lines 1 1 1 true");
         let s = app.scene();
-        assert!(!s.contains("switcher card ") && s.contains(&format!("pane {orbit} ")), "{s}");
+        assert!(!s.contains("picker card ") && s.contains(&format!("pane {orbit} ")), "{s}");
         app.ask("resize 820 620");
     }
-    app.ask("go-to-terminal");
-    let s=app.scene();
-    assert!(s.lines().any(|l| l.starts_with(&format!("jump-context {other} ")) && l.contains("Atlas") && l.contains("fix/keyboard")),"{s}");
-    app.ask("commit fix/keyboard");
+    app.search("fix/keyboard");
+    until(|| app.picks().contains(&"*Atlas | fix/keyboard".to_owned()));
     send_key(&mut app, 0x24, 0);
     ready(&mut app, &format!("pane {other} "));
     app.ask("commit atlas-only");
     send_key(&mut app, 0x24, 0);
     until(|| host.ok(&["read",&other]).contains("atlas-only"));
     assert!(host.ok(&["read",&orbit]).trim().is_empty());
-    app.click("project-row Orbit");
+    app.click("workspace local.Orbit");
     ready(&mut app, "files-lines 1 1 1 true");
     app.ask("select-all");
     assert!(app.ask("copy").contains("unfinished"));
@@ -1394,7 +1197,7 @@ fn short_tabs_leave_room_to_distinguish_documents_from_repeated_subfolders() {
     }
     let mut app=App::start(&host,&["app","--control"]);
     app.ask("resize 1280 800");
-    ready(&mut app,"explorer-folder mac ");
+    app.show_files("folder mac");
     for folder in ["mac","linux"] {
         app.click(&format!("explorer-folder {folder}"));
         app.click(&format!("explorer-folder {folder}/src"));
@@ -1418,4 +1221,30 @@ fn short_tabs_leave_room_to_distinguish_documents_from_repeated_subfolders() {
     assert!(app.ask("copy").contains("linux draft"));
     assert_eq!(fs::read_to_string(root.join("mac/src/main.rs")).unwrap(),"// mac");
     assert_eq!(fs::read_to_string(root.join("linux/src/main.rs")).unwrap(),"// linux");
+}
+
+#[test]
+fn a_save_tells_the_tree_what_git_says_of_the_file_on_its_own_computer() {
+    let pair = Pair::new();
+    let (id, _) = fixture(&pair.there);
+    fixture(&pair.here);
+    git(&pair.there, &["add", "README.md"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1340 820");
+    app.show_files("file README.md");
+    let badge = |app: &mut App, code: &str| {
+        until(|| app.scene().lines().any(|line| {
+            line.starts_with("explorer-status README.md ") && line.ends_with(&format!(" {code}"))
+        }))
+    };
+    badge(&mut app, "A");
+    app.click("explorer-file README.md");
+    ready(&mut app, "file-tab README.md ");
+    app.ask("select-all");
+    app.ask("commit # Updated docs");
+    app.click("file save");
+    badge(&mut app, "AM");
+    assert_eq!(fs::read_to_string(pair.there.0.join("Orbit/README.md")).unwrap(), "# Updated docs");
+    assert_eq!(fs::read_to_string(pair.here.0.join("Orbit/README.md")).unwrap(), "# Orbit");
+    assert!(pair.there.ok(&["read", &id]).trim().is_empty());
 }

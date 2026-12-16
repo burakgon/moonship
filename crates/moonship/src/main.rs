@@ -300,8 +300,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          of its title; an empty name gives the
                                          title back
        moonship pin <id>, unpin <id>     keep the Terminal at the top, or not
-       moonship focus <id>               show the Terminal and look at it: it leaves
-                                         the Attention strip
+       moonship focus <id>               show the Terminal and look at it: it no
+                                         longer counts as unseen
        moonship close <id> [--helpers]   close the Terminal, hanging its program up;
                                          with --helpers, the Terminals it opened too
        moonship attach <id>              show the Terminal here and type into it;

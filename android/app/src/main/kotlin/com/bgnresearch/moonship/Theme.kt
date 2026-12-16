@@ -59,26 +59,28 @@ internal data class Ink(
     val text: Color, val muted: Color, val quiet: Color,
     val tint: Color, val onTint: Color, val end: Color,
     val good: Color, val warning: Color, val danger: Color, val terminal: TerminalTheme,
+    /** Sheets, menus and questions: one surface in each theme. */
+    val card: Color = layer,
 )
 
 private val night = Ink(
-    true, Color(0xFF232429), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
+    true, Color(0xFF1F2024), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
     Color(0xFFF5F5F7), Color(0xFFABAEBA), Color(0xFF999DA9),
     Color(0xFF91B8FF), Color(0xFF122853), Color(0xFFACC9FF),
-    Color(0xFF78DEBA), Color(0xFFFFD187), Color(0xFFFF9F9B),
+    Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A),
     TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff),
 )
 private val black = night.copy(
-    base = Color.Black, layer = Color(0xFF161617), raised = Color(0xFF3A3A3C),
-    text = Color(0xFFE5E5EA), muted = Color(0xFFAAAAAF), quiet = Color(0xFF9C9CA3),
-    hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled,
+    base = Color.Black, layer = Color(0xFF161618), raised = Color(0xFF3A3A3C),
+    text = Color(0xFFE8E8ED), muted = Color(0xFF8E8E93), quiet = Color(0xFF797980),
+    hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled, card = Color(0xFF161618),
 )
 private val day = Ink(
-    false, Color(0xFFF4F5F8), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
-    Color(0xFF1D1D1F), Color(0xFF636776), Color(0xFF666A77),
+    false, Color(0xFFF3F4F7), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
+    Color(0xFF1D1D1F), Color(0xFF646876), Color(0xFF838795),
     Color(0xFF2556AE), Color.White, Color(0xFF345FB6),
-    Color(0xFF117252), Color(0xFF8A560C), Color(0xFFBB332D),
-    TerminalTheme.Light.copy(foreground = 0x1d1d1f, cursor = 0x007aff),
+    Color(0xFF1F9D44), Color(0xFFBD6600), Color(0xFFE0342B),
+    TerminalTheme.Light.copy(foreground = 0x1d1d1f, cursor = 0x007aff), card = Color.White,
 )
 
 internal val LocalInk = staticCompositionLocalOf { night }
@@ -100,9 +102,9 @@ internal fun MoonTheme(settings: Preferences, cinema: Boolean = false, content: 
     }
     val scheme = remember(palette) {
         (if (palette.dark) darkColorScheme() else lightColorScheme()).copy(
-            primary = palette.tint, onPrimary = palette.onTint, surface = palette.base, onSurface = palette.text,
-            background = palette.base, onBackground = palette.text, surfaceContainer = palette.layer,
-            surfaceContainerHigh = palette.raised, secondaryContainer = palette.tint.copy(alpha = 0.18f),
+            primary = palette.text, onPrimary = palette.base, surface = palette.base, onSurface = palette.text,
+            background = palette.base, onBackground = palette.text, surfaceContainer = palette.card,
+            surfaceContainerHigh = palette.card, surfaceContainerHighest = palette.raised, surfaceContainerLow = palette.card, secondaryContainer = palette.tint.copy(alpha = 0.18f),
             onSecondaryContainer = palette.tint, secondary = palette.tint, error = palette.danger,
             surfaceVariant = palette.raised, onSurfaceVariant = palette.muted, outline = palette.quiet,
             outlineVariant = palette.hairline,
@@ -126,7 +128,7 @@ internal fun terminalStyle(): TerminalStyle {
 }
 
 @Composable
-internal fun Glyph(icon: G, modifier: Modifier = Modifier, tint: Color = ink.tint, size: Dp = 22.dp) {
+internal fun Glyph(icon: G, modifier: Modifier = Modifier, tint: Color = ink.text, size: Dp = 22.dp) {
     Spacer(modifier.size(size).drawWithCache {
         val shapes = icon.paths.map { PathParser().parsePathString(it).toPath() }
         val stroke = Stroke(width = 1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -142,7 +144,7 @@ internal fun Glyph(icon: G, modifier: Modifier = Modifier, tint: Color = ink.tin
 @Composable
 internal fun Tool(
     icon: G, label: String, modifier: Modifier = Modifier, active: Boolean = false,
-    enabled: Boolean = true, color: Color = ink.tint, onClick: () -> Unit,
+    enabled: Boolean = true, color: Color = ink.text, onClick: () -> Unit,
 ) {
     IconButton(
         onClick = onClick, enabled = enabled,
@@ -164,13 +166,14 @@ internal fun Action(
     val foreground = when {
         !enabled && !busy -> ink.quiet
         danger -> ink.danger
-        secondary -> ink.tint
-        else -> ink.onTint
+        secondary -> ink.text
+        else -> ink.base
     }
     val fill = when {
         !enabled && !busy -> Brush.horizontalGradient(listOf(ink.raised, ink.raised))
-        secondary || danger -> Brush.horizontalGradient(List(2) { foreground.copy(alpha = 0.12f) })
-        else -> Brush.linearGradient(listOf(ink.tint, ink.end))
+        danger -> Brush.horizontalGradient(List(2) { foreground.copy(alpha = 0.12f) })
+        secondary -> Brush.horizontalGradient(List(2) { ink.text.copy(alpha = 0.08f) })
+        else -> Brush.horizontalGradient(List(2) { ink.text })
     }
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(fill)
@@ -215,7 +218,7 @@ internal fun CopyText(text: String, modifier: Modifier = Modifier, color: Color 
 @Composable
 internal fun Detail(
     title: String, modifier: Modifier = Modifier, subtitle: String? = null, icon: G? = null,
-    tone: Color = ink.tint, enabled: Boolean = true, danger: Boolean = false,
+    tone: Color = ink.text, enabled: Boolean = true, danger: Boolean = false,
     hint: Boolean = true, end: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null,
 ) {
     val clickable = if (onClick == null) Modifier else Modifier.clickable(enabled, role = Role.Button, onClick = onClick)

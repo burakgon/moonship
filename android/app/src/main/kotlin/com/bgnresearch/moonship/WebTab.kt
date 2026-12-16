@@ -52,7 +52,6 @@ internal class WebTab(
     val browser: WebBrowser, private val original: WebAddress, val port: WebPort?, settings: SavedPage,
 ) : Closeable {
     val id: String = UUID.randomUUID().toString()
-    val inspector = WebInspector()
     private var profile: String? = null
     private var wrapper: MutableContextWrapper? = null
     @Volatile private var stopped = false
@@ -159,8 +158,6 @@ internal class WebTab(
         override fun onPageStarted(web: WebView, url: String?, favicon: Bitmap?) {
             if (stopped || view !== web) return
             loaded = false
-            BrowserDebugging.disable(this@WebTab)
-            inspector.reset()
             revision++
             clearMatches()
             title = ""
@@ -234,7 +231,6 @@ internal class WebTab(
             val web = WebView(base)
             val name = UUID.randomUUID().toString().replace("-", "")
             view = web
-            BrowserDebugging.created(this)
             val separate = TabProfiles.bind(web, name)
             if (separate) profile = name
             web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -257,7 +253,6 @@ internal class WebTab(
             }
             defaultAgent = web.settings.userAgentString
             configureAgent(web)
-            inspector.bind(this, web, url)
             web.webViewClient = Navigation()
             web.webChromeClient = Chrome()
             web.setDownloadListener { _, _, _, _, _ -> browser.host.notice = R.string.web_download }
@@ -283,7 +278,6 @@ internal class WebTab(
     }
 
     fun pause() {
-        BrowserDebugging.disable(this)
         view?.onPause()
         wrapper?.let { it.baseContext = it.applicationContext }
     }
@@ -330,8 +324,6 @@ internal class WebTab(
 
     private fun destroy() {
         val web = view ?: return
-        BrowserDebugging.destroyed(this)
-        inspector.reset()
         view = null
         loaded = false
         revision++

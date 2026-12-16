@@ -72,34 +72,27 @@ impl Viewer {
     /// Whether something is in front that goes away again: a card,
     /// a question. A file or a review is a place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
-        self.workspaces.as_ref().is_some_and(|w| w.visible)
+        self.starting.in_front()
+            || self.pull_request.is_some()
             || self.computers.is_some()
             || self.screen.is_some()
-            || self.switching.is_some()
+            || self.finding.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
-            || self.closing.is_some()
             || self.notes.is_some()
             || self.confirmation.is_some()
     }
 
     pub(super) fn has_dialog(&self) -> bool {
-        self.confirmation.is_some()
-            || self.notes.is_some()
-            || self.closing.is_some()
-            || self.hooking.is_some()
-            || self.renaming.is_some()
-            || self.screen.is_some()
-            || self.switching.is_some()
-            || self.computers.is_some()
-            || self.workspaces.as_ref().is_some_and(|w| w.visible)
-            || self.changes.is_some()
-            || self.files.is_some()
+        self.tool_in_front() || self.changes.is_some() || self.files.is_some()
     }
 
+    /// Whether the list and the strip are out of reach: behind a card, or
+    /// while a document has something to be decided first.
     pub(super) fn blocking_dialog(&self) -> bool {
-        self.has_dialog() && self.files.as_ref().is_none_or(|file| !file.can_switch())
-            && self.changes.as_ref().is_none_or(|changes| !changes.can_switch())
+        self.tool_in_front()
+            || self.files.as_ref().is_some_and(|file| !file.can_switch())
+            || self.changes.as_ref().is_some_and(|changes| !changes.can_switch())
     }
 
     /// Whether an event is for the window rather than for what a Terminal
@@ -116,12 +109,13 @@ impl Viewer {
                             || bar.button_at(m.x, m.y).is_some_and(|button| !matches!(button, Button::Close(_)))
                     })
             }
+            // The wheel turns the list, the files or a Terminal.
+            Event::Scroll(s) => !matches!(self.target(s.x, s.y), Some(Pressed::Pane(_))),
             Event::Command(n) => matches!(
                 Command::numbered(*n),
                 Some(
                     Command::WhatsNew
                         | Command::CheckForUpdates
-                        | Command::OpenFile
                         | Command::OpenFolder
                         | Command::Settings
                         | Command::Review
@@ -169,8 +163,14 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
+                if bar.panel_over().is_some() && !bar.panel_covers(m.x) {
+                    bar.peek_panel(false);
+                    self.place();
+                    view.request_frame();
+                    return true;
+                }
                 if !left {
-                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some();
+                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
                 }
                 if let Some(Held::Button(button)) = hit
@@ -216,7 +216,7 @@ impl Viewer {
             Button::Split => Command::NewPaneRight,
             Button::Section(panel) => return self.show_panel(view, panel),
             Button::Close(id) => return self.close(view, id),
-            Button::Add | Button::More => return,
+            Button::Add | Button::More | Button::PageMenu(_) => return,
         };
         self.handle(view, Event::Command(command as isize));
     }
@@ -225,30 +225,46 @@ impl Viewer {
     pub(super) fn show_panel(&mut self, view: View, panel: sidebar::Panel) {
         let Some(bar) = &mut self.bar else { return };
         bar.panel = panel;
-        if bar.panel_hidden {
+        if bar.panel().is_none() {
             self.toggle_panel(view);
         }
         view.request_frame();
     }
 
+    /// Where there is no room for it beside the card, it comes over it and
+    /// goes again. Only the other is a choice to remember.
     pub(super) fn toggle_panel(&mut self, view: View) {
         let Some(bar) = &mut self.bar else { return };
-        bar.panel_hidden = !bar.panel_hidden;
-        if !self.control {
-            native::remember(PANEL_HIDDEN, bar.panel_hidden);
+        if bar.panel_fits() {
+            let open = bar.panel().is_none();
+            self.decide_panel(open);
+        } else {
+            let shown = bar.panel_over().is_some();
+            bar.peek_panel(!shown);
         }
         self.place();
         view.request_frame();
     }
 
-    /// What the line above the list's foot says in full: how a new
-    /// workspace comes along, an update, or what is new.
+    /// The user wants the panel, or not. From then on no rule decides it.
+    pub(super) fn decide_panel(&mut self, open: bool) {
+        if let Some(bar) = &mut self.bar
+            && bar.panel_open.replace(open) != Some(open)
+            && !self.control
+        {
+            native::remember(PANEL_HIDDEN, !open);
+            native::remember(PANEL_OPEN, open);
+        }
+    }
+
+    /// What the line above the list's foot says in full: an update, or what
+    /// is new. A word about the last workspace was read.
     pub(super) fn open_notice(&mut self, view: View) {
         use crate::app::sidebar::Notice;
         match self.bar.as_ref().and_then(Bar::notice).map(|(.., notice)| notice) {
-            Some(Notice::Creation) => {
-                if let Some(form) = &mut self.workspaces {
-                    form.visible = true;
+            Some(Notice::Word) => {
+                if let Some(bar) = &mut self.bar {
+                    bar.word = None;
                 }
             }
             Some(Notice::Update) => self.open_version(view),

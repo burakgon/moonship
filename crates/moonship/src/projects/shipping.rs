@@ -11,8 +11,11 @@ pub(super) mod merged;
 mod remote;
 mod status;
 
-const TEXT: usize = 24 << 10;
-const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
+/// How long a message or a description can be.
+pub(crate) use remote::UNSURE;
+
+pub(crate) const TEXT: usize = 24 << 10;
+pub(crate) const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
 
 pub(super) fn input() -> Result<String, String> {
     use std::io::Read;
@@ -37,26 +40,32 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     match (*action, rest) {
         ("pr", [] | [_, "ready" | "draft", _, _]) => form::run(&mut core, id, &folder, rest),
         ("ship", [] | ["--refresh"]) => status::report(&mut core, id, &folder, !rest.is_empty()),
-        ("commit", [] | [_, _]) => {
-            let p = ship::commit_preview(&folder)?;
-            if p.paths.len() > 10_000 {
-                return Err("Commit a smaller group of staged files.".into());
+        ("commit", []) => {
+            let p = ship::choice(&folder)?;
+            if p.staged.paths.len().max(p.unstaged.len()) > 10_000 {
+                return Err("Commit a smaller group of files.".into());
             }
-            let seen = key(action, id, &p.fingerprint());
-            if let [given, text] = rest {
-                if text.len() > TEXT || text.trim().is_empty() || text.contains('\0') {
-                    return Err("Write a commit message of up to 24 KB.".into());
-                }
-                if *given != seen || super::saved_folder(&mut core, id)? != folder {
-                    return Err(CHANGED.into());
-                }
-                return Ok(message(ship::commit(p, text)?));
-            }
-            let paths = p.paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
+            let name = if p.first { super::exchange(&mut core, false, &["ship-name", id])? } else { String::new() };
+            let list = |paths: &[String]| paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(",");
             Ok(format!(
-                r#"{{"version":1,"key":"{seen}","branch":{},"head":"{}","paths":[{paths}],"hooks":{},"signed":{}}}"#,
-                quoted(&p.branch), p.head, p.hooks, p.signed,
+                r#"{{"version":1,"key":"{}","branch":{},"head":"{}","paths":[{}],"unstaged":[{}],"message":{},"hooks":{},"signed":{}}}"#,
+                key(action, id, &p.staged.fingerprint()), quoted(&p.staged.branch), p.staged.head, list(&p.staged.paths),
+                list(&p.unstaged), quoted(&name), p.staged.hooks, p.staged.signed,
             ))
+        }
+        ("commit", [given, text] | [given, text, "--", _, ..]) => {
+            if text.len() > TEXT || text.trim().is_empty() || text.contains('\0') {
+                return Err("Write a commit message of up to 24 KB.".into());
+            }
+            let files = rest.get(3..);
+            let p = if files.is_some() { ship::staged(&folder)? } else { ship::commit_preview(&folder)? };
+            if *given != key(action, id, &p.fingerprint()) || super::saved_folder(&mut core, id)? != folder {
+                return Err(CHANGED.into());
+            }
+            Ok(message(match files {
+                Some(files) => ship::commit_files(p, text, files)?,
+                None => ship::commit(p, text)?,
+            }))
         }
         ("push", [] | [_]) => {
             let p = ship::push_preview(&folder)?;

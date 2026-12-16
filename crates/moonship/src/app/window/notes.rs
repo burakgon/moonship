@@ -201,11 +201,11 @@ impl Viewer {
     pub(super) fn block_restart(&self) -> bool {
         self.unsaved_files()
             || self.unsent()
-            || self.changes.as_ref().is_some_and(Changes::writing)
+            || self.shipping.busy()
     }
 
     pub(super) fn show_notes(&mut self, view: View, check: bool) {
-        self.switching = None;
+        self.finding = None;
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }

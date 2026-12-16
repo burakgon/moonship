@@ -45,13 +45,6 @@ impl Options {
         .flatten()
     }
 
-    pub fn stdio(self) -> String {
-        std::iter::once("moonship mcp")
-            .chain(self.tools())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     pub fn args(self, agent: Agent) -> Vec<String> {
         let mut args = vec!["agent".into(), agent.name().into()];
         args.extend(self.tools().map(str::to_owned));
@@ -307,8 +300,6 @@ mod tests {
             review: true,
             questions: true,
         };
-        assert_eq!(options.stdio(), "moonship mcp --browser --review");
-        assert_eq!(Options::default().stdio(), "moonship mcp");
         for agent in agents::AGENTS {
             let words = options.args(agent);
             let refs = words[1..].iter().map(String::as_str).collect::<Vec<_>>();

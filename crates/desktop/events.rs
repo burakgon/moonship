@@ -107,7 +107,7 @@ pub enum OptionKey {
 /// What the view tells its handler.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// A change requested by the native browser pane.
+    /// What the native browser tells of a page, by its number.
     Browser {
         id: u32,
         action: u32,
@@ -167,6 +167,9 @@ pub enum Event {
     /// outside its window: dropped on its Dock icon, opened with it from
     /// Finder, or sent by Finder's service.
     Open(String),
+    /// What [`View::choose_folder`] asked for, by its path: none if the user
+    /// thought better of it.
+    Folder(Option<String>),
     /// The window entered or left native full screen, where its title bar
     /// and traffic lights hide.
     FullScreen(bool),
@@ -249,6 +252,10 @@ pub enum MenuItem {
     Command(&'static str, isize, &'static str, usize),
     /// A label discovered while opening a contextual menu.
     Choice(String, isize),
+    /// The one of several choices that holds now, with a tick beside it.
+    Chosen(String, isize),
+    /// What the items under it have in common. It cannot be chosen.
+    Heading(String),
     /// Another key for a command, which the menu does not show.
     Hidden(isize, &'static str, usize),
     /// The Services submenu, which macOS fills.

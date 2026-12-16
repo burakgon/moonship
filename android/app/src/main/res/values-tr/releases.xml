@@ -1,14 +1,9 @@
 <resources>
     <string name="release_title">Yenilikler</string>
-    <string name="release_version">Sürüm</string>
     <string name="release_installed">Yüklü</string>
     <string name="release_previous">Önceki deneme sürümü · %1$s</string>
     <string name="release_offline_hint">Bu sürüm geçmişini çevrimdışı okuyabilirsiniz.</string>
-    <string name="release_since">%1$s sonrası yenilikler</string>
-    <string name="release_projects_hint">Git olmasa da bir klasör ekleyin. Terminaller ve ajan sohbetleri arasında geçiş yapın.</string>
-    <string name="release_tasks_hint">GitHub’daki bir talep veya çekme isteğinden çalışma alanı açın. Kartı Pano’da taşımak GitHub’ı etkilemez.</string>
-    <string name="release_bots_hint">Çalışma alanı için bota kalıcı talimatlar verin. Botu elle çalıştırın veya bilgisayarda bir zamanlama seçin.</string>
-    <string name="release_computer">Bu araçlar yoksa bilgisayarınızdaki Moonship’i güncelleyin. Görevler için o bilgisayarda GitHub CLI ile oturum açın.</string>
+    <string name="release_computer">Görevle başlayan yeni çalışma alanları ve Değişiklikler’deki sonraki adım için bilgisayardaki Moonship’i 0.17’ye güncelleyin.</string>
     <string name="release_github">GitHub sürüm notları</string>
     <string name="release_github_hint">Güncellemeden önce GitHub’daki son sürümle karşılaştırın.</string>
     <string name="release_preview">Sürüm notlarını önizle</string>
@@ -19,8 +14,6 @@
     <string name="release_ahead">GitHub’daki sürüm, yüklü %1$s sürümünden daha yeni.</string>
     <string name="release_equal">Sürüm numarası yüklü %1$s ile aynı.</string>
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
-    <string name="release_return">Kullandığınız terminal seçili kalır</string>
-    <string name="release_return_hint">Proje menüsünden Yeni çalışma alanı’nı açıp geri dönebilirsiniz. Yeni bir çalışma alanı açılana kadar terminaliniz değişmez.</string>
     <string name="release_paste">Yapıştırmadan önce komutları inceleyin</string>
     <string name="release_paste_hint">Bazı programlar her satırı hemen çalıştırır. Moonship bu durumda önce terminali ve metni gösterir. Vazgeçerseniz taslağınız korunur.</string>
     <string name="release_comparison">Sürüm notlarını karşılaştırın</string>
@@ -31,6 +24,10 @@
     <string name="release_input_hint">Terminal açılırken giriş duraklar. Enter’a erken basmak önceki komutu veya ajan yanıtını göndermez.</string>
     <string name="release_focus">Seçtiğiniz sekme açık kalır</string>
     <string name="release_focus_hint">Beklerken bir dosyaya veya sohbete geçebilirsiniz. Yeni terminal arka planda açılır.</string>
-    <string name="release_close">Çalışma alanına geri dönün</string>
-    <string name="release_close_hint">Tüm terminaller listesinden son terminali kapatınca uygulama artık çökmüyor. Aynı klasöre dönmek için Projeler’den çalışma alanını seçin.</string>
+    <string name="release_list">Tek liste</string>
+    <string name="release_list_hint">Bütün bilgisayarların bütün çalışma alanları tek listede. Bir işaret, çalışan, sizi bekleyen ya da hata veren ajanı gösterir.</string>
+    <string name="release_start">Bir iş başlatın</string>
+    <string name="release_start_hint">Bir ajana ne yapacağını söyleyin. Kendi dalında yeni bir çalışma alanında başlar, siz de bu arada devam edersiniz.</string>
+    <string name="release_ship">Değişiklikler ve sonraki adım</string>
+    <string name="release_ship_hint">Neyin değiştiğine bakın, sonra tek düğmeyle commit edin, gönderin ve pull request açın.</string>
 </resources>

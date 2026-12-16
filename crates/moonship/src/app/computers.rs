@@ -1,1241 +1,1535 @@
-//! The Computers overlay: the list of Bridges and incoming SSH
-//! connections, drawn in the existing scene so rendering, pointer hits and the
-//! control channel share exact geometry on macOS and Linux.
-
-mod drawing;
-mod input;
-mod layout;
+//! The card of the other computers: each saved one with how its connection
+//! stands and the one thing to do about it, a face to add one or to change
+//! its address, and, where there is no Moonship Direct, the code a phone
+//! scans. The card only says what is to be done: the window does it beside
+//! the user and tells the card how it went.
 mod phone;
 mod qr;
 
 use super::{
-    card,
+    card::{self, Paint, tint},
     glyphs::Style,
-    icons::{self, Icon},
-    menus::Command,
+    icons::Icon,
+    multiline, picker,
     renderer::{Align, Mark},
     sidebar::Rect,
-    theme::{Rgb, Rgba, Theme},
+    text_field::{TextField, visible},
+    theme::Theme,
 };
-use crate::bridge::{self, Computer};
-use desktop::font::Font;
-use desktop::window::{Event, Key, KeyKind, Mouse, MouseKind, View, modifiers};
-use std::net::Ipv6Addr;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
+use std::{fmt::Write as _, sync::mpsc};
 
-use super::text_field::{TextField, clamp_char_boundary};
-const FEEDBACK_TTL: Duration = Duration::from_secs(5);
-const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
-const BUSY_TICK: Duration = Duration::from_millis(75);
+/// A computer as the card shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub name: String,
+    /// Its account, address and port: never the rest of its route.
+    pub address: String,
+    /// What the user wrote for it, for its address to be changed.
+    pub route: String,
+    pub link: Link,
+}
 
-const KEY_RETURN: u16 = 0x24;
-const KEY_TAB: u16 = 0x30;
-const KEY_SPACE: u16 = 0x31;
-const KEY_BACKSPACE: u16 = 0x33;
-const KEY_ESCAPE: u16 = 0x35;
-const KEY_KP_ENTER: u16 = 0x4c;
-const KEY_HOME: u16 = 0x73;
-const KEY_PAGE_UP: u16 = 0x74;
-const KEY_FORWARD_DELETE: u16 = 0x75;
-const KEY_END: u16 = 0x77;
-const KEY_PAGE_DOWN: u16 = 0x79;
-const KEY_LEFT: u16 = 0x7b;
-const KEY_RIGHT: u16 = 0x7c;
-const KEY_DOWN: u16 = 0x7d;
-const KEY_UP: u16 = 0x7e;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Online,
+    Connecting,
+    /// It was online and is finding its way back.
+    Reconnecting,
+    /// Why it could not connect, and what to do.
+    Failed(String),
+    Offline,
+    /// What is being done to it.
+    Busy(&'static str),
+    /// Another computer's Moonship, working on this one.
+    Incoming,
+}
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Action {
-    Search,
-    Query,
-    ClearSearch,
-    EndSearch,
+impl Link {
+    /// The one thing to do about it, at the row's end.
+    fn choice(&self) -> Option<(Choice, &'static str)> {
+        Some(match self {
+            Link::Online | Link::Reconnecting | Link::Incoming => (Choice::Disconnect, "Disconnect"),
+            Link::Connecting => (Choice::Cancel, "Cancel"),
+            Link::Failed(_) => (Choice::Connect, "Try Again"),
+            Link::Offline => (Choice::Connect, "Connect"),
+            Link::Busy(_) => return None,
+        })
+    }
+
+    pub fn connected(&self) -> bool {
+        matches!(self, Link::Online | Link::Connecting | Link::Reconnecting | Link::Incoming)
+    }
+
+    fn word(&self) -> &'static str {
+        match self {
+            Link::Online => "online",
+            Link::Connecting => "connecting",
+            Link::Reconnecting => "reconnecting",
+            Link::Failed(_) => "failed",
+            Link::Offline => "offline",
+            Link::Busy(_) => "busy",
+            Link::Incoming => "incoming",
+        }
+    }
+}
+
+/// What a press or a menu does to a computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Show,
+    Edit,
+    Connect,
+    Disconnect,
+    /// Stops it connecting.
+    Cancel,
+    Remove,
+}
+
+/// What the window is asked to do.
+pub enum Outcome {
+    Stay,
+    Close,
+    Do(String, Choice),
+    /// The menu of a row, under its button.
+    Menu(String, Rect),
+    /// The networks a phone can reach this computer on.
+    Networks(Rect),
+    /// Save a new computer and connect to it.
+    Add { name: String, route: String },
+    /// Give a saved one another address, and connect to it again.
+    Set { name: String, route: String, connect: bool },
+    /// Pair a phone: by Moonship Direct where there is Direct.
+    Phone,
+}
+
+/// The parts that can be pressed, pointed at and gone to with Tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Spot {
+    Row(String),
+    Button(String),
+    More(String),
     Add,
     Phone,
-    PhoneNetwork(usize),
-    CopyCard,
-    Name,
     Address,
-    Save,
-    Edit(usize),
-    Remove(usize),
-    ConfirmRemove,
-    Select(usize),
-    Toggle(usize),
-    Open(usize),
-    Cancel,
-    Close,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum FieldKind {
     Name,
-    Route,
+    Back,
+    Main,
+    Network,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ButtonStyle {
-    Primary,
-    AccentTint,
-    Secondary,
-    DangerPrimary,
-}
-
+/// The face to add a computer with, or to change a saved one's address.
 #[derive(Clone, Debug)]
-struct Editor {
+pub struct Form {
+    /// The computer whose address it changes: its name stays.
+    editing: Option<String>,
+    address: TextField,
     name: TextField,
-    route: TextField,
-    /// True once the Bridge profile exists on disk (either opened via Edit, or
-    /// created by Add before connecting). When true, Name is locked and saves
-    /// never invoke `"add"` again.
-    saved: bool,
-    /// True for the Add computer flow, which connects immediately after saving
-    /// and offers retry/edit if the connection fails.
-    connect_on_save: bool,
-    /// Route string currently saved on disk (empty before first save).
-    saved_route: String,
-    /// True after a new Bridge was saved but its initial connection failed.
-    connect_failed: bool,
-    focus: FieldKind,
+    /// The user wrote the name: it no longer follows the address.
+    named: bool,
+    /// What went wrong the last time, until something is changed.
+    says: Option<String>,
+    /// The computer it waits for.
+    sent: Option<String>,
+    /// The saved computer was connected: saving connects it again.
+    reconnect: bool,
 }
 
-impl Editor {
+impl Form {
     fn adding() -> Self {
+        let field = || TextField::new(String::new(), false);
+        Self { editing: None, address: field(), name: field(), named: false, says: None, sent: None, reconnect: false }
+    }
+
+    fn editing(machine: &Machine) -> Self {
         Self {
-            name: TextField::new(String::new(), false),
-            route: TextField::new(String::new(), false),
-            saved: false,
-            connect_on_save: true,
-            saved_route: String::new(),
-            connect_failed: false,
-            focus: FieldKind::Name,
+            editing: Some(machine.name.clone()),
+            address: TextField::new(machine.route.clone(), false),
+            name: TextField::new(machine.name.clone(), false),
+            named: true,
+            says: None,
+            sent: None,
+            reconnect: machine.link.connected(),
         }
     }
 
-    fn editing(host: &Computer) -> Self {
-        Self {
-            name: TextField::new(host.name.clone(), false),
-            route: TextField::new(host.route.clone(), true),
-            saved: true,
-            connect_on_save: false,
-            saved_route: host.route.clone(),
-            connect_failed: false,
-            focus: FieldKind::Route,
+    /// Whether there is anything in it worth keeping.
+    pub fn written(&self) -> bool {
+        self.editing.is_none() && !(self.address.value.trim().is_empty() && self.name.value.trim().is_empty())
+    }
+
+    /// The computer it waits for.
+    pub fn sent(&self) -> Option<&str> {
+        self.sent.as_deref()
+    }
+
+    pub fn failed(&mut self, says: String) {
+        (self.says, self.sent) = (Some(says), None);
+    }
+
+    /// Whether it waits for its computer now.
+    fn waiting(&self, machines: &[Machine]) -> bool {
+        self.sent.as_ref().is_some_and(|name| machines.iter().any(|m| &m.name == name && matches!(m.link, Link::Connecting | Link::Busy(_))))
+    }
+
+    fn main_label(&self, machines: &[Machine]) -> &'static str {
+        match () {
+            _ if self.waiting(machines) && self.editing.is_some() && !self.reconnect => "Saving…",
+            _ if self.waiting(machines) => "Connecting…",
+            _ if self.says.is_some() => "Try Again",
+            _ if self.editing.is_some() => "Save",
+            _ => "Connect",
         }
     }
 
-    fn active_field(&self) -> &TextField {
-        match self.focus {
-            FieldKind::Name if !self.saved => &self.name,
-            _ => &self.route,
+    fn hint(&self) -> (String, bool) {
+        if let Some(says) = &self.says {
+            return (says.clone(), true);
         }
-    }
-
-    fn active_field_mut(&mut self) -> &mut TextField {
-        if self.saved {
-            self.focus = FieldKind::Route;
-        }
-        match self.focus {
-            FieldKind::Name => &mut self.name,
-            FieldKind::Route => &mut self.route,
-        }
-    }
-
-    fn clear_composing(&mut self) {
-        self.active_field_mut().clear_composing();
-    }
-
-    fn route_dirty(&self) -> bool {
-        self.route.value.trim() != self.saved_route.trim()
-    }
-
-    fn submit_label(&self) -> &'static str {
-        if !self.saved {
-            "Add & Connect"
-        } else if self.connect_failed {
-            if self.route_dirty() { "Save & Retry" } else { "Retry" }
-        } else {
-            "Save"
-        }
-    }
-
-    fn cancel_label(&self) -> &'static str {
-        if self.connect_failed { "Back to list" } else { "Cancel" }
-    }
-}
-
-#[derive(Clone, Debug)]
-enum Mode {
-    List,
-    Phone(Box<Result<phone::Card, phone::Problem>>),
-    Edit(Editor),
-    ConfirmRemove { name: String, address: String, connected: bool },
-}
-
-#[derive(Clone, Debug)]
-enum Feedback {
-    None,
-    Info { text: String, until: Instant },
-    Error(String),
-}
-
-impl Feedback {
-    fn expire(&mut self) -> bool {
-        if let Self::Info { until, .. } = self
-            && Instant::now() >= *until
-        {
-            *self = Self::None;
-            return true;
-        }
-        false
-    }
-}
-
-enum JobEvent {
-    Saved { name: String, route: String },
-    Finished(JobOutcome),
-}
-
-enum JobOutcome {
-    Card(Box<Result<phone::Card, phone::Problem>>),
-    AddedAndConnected { name: String },
-    AddFailed(String),
-    SavedConnectFailed { name: String, reason: String },
-    UpdatedRoute { name: String },
-    UpdateFailed(String),
-    Connected { name: String },
-    ConnectFailed { name: String, reason: String },
-    Disconnected { name: String },
-    Opened { name: String },
-    Removed { name: String },
-    Failed(String),
-}
-
-struct PendingJob {
-    label: String,
-    host: Option<String>,
-    started: Instant,
-    rx: mpsc::Receiver<JobEvent>,
-}
-
-/// Metrics cache for accurate caret, selection and wrapping geometry on both
-/// macOS (CoreText) and Linux (Pango), with a safe fallback when unavailable.
-struct Metrics {
-    entry: Option<Font>,
-    note: Option<Font>,
-}
-
-impl Metrics {
-    fn new() -> Self {
-        Self {
-            entry: Font::system(Style::Entry.font().0, 0.0).ok(),
-            note: Font::system(Style::Note.font().0, 0.0).ok(),
-        }
-    }
-
-    fn width_pt(&self, text: &str, note: bool) -> f64 {
-        if text.is_empty() {
-            return 0.0;
-        }
-        let font = if note { self.note.as_ref() } else { self.entry.as_ref() };
-        if let Some(font) = font
-            && let Some(line) = font.line(text)
-        {
-            return line.bounds().0;
-        }
-        let avg = if note { 6.3 } else { 7.0 };
-        text.chars().count() as f64 * avg
-    }
-
-    fn width_px(&self, text: &str, scale: f64, note: bool) -> i32 {
-        (self.width_pt(text, note) * scale).round() as i32
-    }
-
-    fn wrap_lines(&self, text: &str, max_width_px: i32, scale: f64, max_lines: usize, note: bool) -> Vec<String> {
-        let cleaned = clean_single_paragraph(text);
-        if cleaned.is_empty() || max_lines == 0 {
-            return Vec::new();
-        }
-        if max_width_px <= 0 {
-            return vec![cleaned];
-        }
-        let mut lines = Vec::new();
-        let mut current = String::new();
-        for word in cleaned.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if !current.is_empty() && self.width_px(&candidate, scale, note) > max_width_px {
-                if lines.len() + 1 == max_lines {
-                    current = candidate;
-                    continue;
-                }
-                lines.push(std::mem::replace(&mut current, word.to_owned()));
-            } else {
-                current = candidate;
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        lines
-    }
-}
-
-fn clean_single_paragraph(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn clean_connect_reason(name: &str, raw: &str) -> String {
-    let cleaned = clean_single_paragraph(raw);
-    let prefix = format!("{name} unavailable.");
-    let rest = cleaned.strip_prefix(&prefix).map_or(cleaned.as_str(), str::trim_start);
-    let rest = rest
-        .strip_prefix("offline ")
-        .or_else(|| rest.strip_prefix("retrying "))
-        .unwrap_or(rest)
-        .trim();
-    if rest.is_empty() { cleaned } else { rest.to_owned() }
-}
-
-fn format_error(raw: &str) -> String {
-    let cleaned = clean_single_paragraph(raw);
-    if cleaned.is_empty() {
-        return "Operation failed.".into();
-    }
-    let mut chars = cleaned.chars();
-    let Some(first) = chars.next() else {
-        return cleaned;
-    };
-    let mut out: String = first.to_uppercase().collect();
-    out.push_str(chars.as_str());
-    out
-}
-
-fn validate_form(name: &str, route: &str, saved: bool) -> Result<(), (FieldKind, String)> {
-    let name = name.trim();
-    let route = route.trim();
-    if !saved && name.is_empty() {
-        return Err((FieldKind::Name, "Enter a name such as studio.".into()));
-    }
-    if route.is_empty() {
-        return Err((FieldKind::Route, "Enter an SSH alias or an address such as alice@studio.local.".into()));
-    }
-    let mut parts = route.split_ascii_whitespace();
-    let first = parts.next().unwrap_or("");
-    if first.eq_ignore_ascii_case("ssh") && parts.next().is_some() {
-        return Err((
-            FieldKind::Route,
-            "Omit \"ssh\" — enter just the host, e.g. alice@studio.local or dev@box --port 2222.".into(),
-        ));
-    }
-    let host_part = first.split_once('@').map_or(first, |(_, h)| h);
-    if host_part.parse::<Ipv6Addr>().is_err()
-        && let Some((host, port)) = host_part.split_once(':')
-        && !host.is_empty()
-        && !port.is_empty()
-        && port.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Err((FieldKind::Route, format!("Use {host} --port {port} to specify the SSH port.")));
-    }
-    Ok(())
-}
-
-// Render only the account, address and port. Local SSH options and
-// identity paths belong in the route editor, outside the search index.
-fn computer_address(host: &Computer) -> String {
-    let Some(port) = host.port else {
-        return host.address.clone();
-    };
-    let split = host.address.rfind('@').map_or(0, |at| at + 1);
-    let (prefix, address) = host.address.split_at(split);
-    if address.contains(':') {
-        format!("{prefix}[{address}]:{port}")
-    } else {
-        format!("{}:{port}", host.address)
-    }
-}
-
-fn matches_computer(host: &Computer, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    let index = super::search::fold(&format!(
-        "{} {} {} ssh",
-        host.name,
-        host.address,
-        computer_address(host)
-    ));
-    let status = match host.state.as_str() {
-        "online" => "online connected",
-        "offline" if !host.detail.is_empty() => "offline disconnected failed",
-        "offline" => "offline disconnected",
-        other => other,
-    };
-    needle
-        .split_whitespace()
-        .all(|part| index.contains(part) || status.split_whitespace().any(|word| word == part))
-}
-
-pub struct Map {
-    // Refresh replaces the snapshot. Typing never reads disk or starts SSH.
-    all_hosts: Vec<Computer>,
-    hosts: Vec<Computer>,
-    query: Option<TextField>,
-    cursor: usize,
-    scroll: usize,
-    scroll_accum: f64,
-    mode: Mode,
-    /// Opened on the form itself, which Cancel then leaves altogether.
-    direct: bool,
-    feedback: Feedback,
-    pending: Option<PendingJob>,
-    refresh: Instant,
-    next_tick: Option<Instant>,
-    pressed: Option<Action>,
-    hover: Option<Action>,
-    metrics: Metrics,
-}
-
-impl Map {
-    pub fn new(view: View) -> Self {
-        let mut map = Self {
-            all_hosts: Vec::new(),
-            hosts: Vec::new(),
-            query: None,
-            cursor: 0,
-            scroll: 0,
-            scroll_accum: 0.0,
-            mode: Mode::List,
-            direct: false,
-            feedback: Feedback::None,
-            pending: None,
-            refresh: Instant::now(),
-            pressed: None,
-            next_tick: None,
-            hover: None,
-            metrics: Metrics::new(),
+        let hint = match (&self.editing, self.reconnect) {
+            (None, _) => "An SSH address or a name from ~/.ssh/config. Your keys stay where they are. Moonship has to be installed there too.",
+            (Some(_), true) => "An SSH address or a name from ~/.ssh/config. Saving connects it again.",
+            (Some(_), false) => "An SSH address or a name from ~/.ssh/config.",
         };
-        map.reload_hosts(None);
-        map.schedule_next_wake(view);
-        view.request_frame();
-        map
+        (hint.into(), false)
     }
 
-    pub fn adding(view: View) -> Self {
-        let mut map = Self::new(view);
-        map.mode = Mode::Edit(Editor::adding());
-        map.direct = true;
-        view.request_frame();
-        map
-    }
-
-    pub fn manage(view: View, name: &str) -> Self {
-        let mut map = Self::new(view);
-        map.select_by_name(name);
-        view.request_frame();
-        map
-    }
-
-    fn select_by_name(&mut self, name: &str) {
-        if let Some(idx) = self.hosts.iter().position(|h| h.name == name) {
-            self.cursor = idx;
-            self.scroll = idx.saturating_sub(1);
+    /// The name and the route to save, or what is wrong with them.
+    fn check(&self, machines: &[Machine]) -> Result<(String, String), String> {
+        let route = self.address.value.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = self.name.value.trim().to_owned();
+        let mut words = route.split(' ');
+        let first = words.next().unwrap_or_default();
+        if route.is_empty() {
+            return Err("Write the SSH address of the computer, such as dev@studio.local.".into());
         }
+        if first.eq_ignore_ascii_case("ssh") {
+            let rest = words.collect::<Vec<_>>().join(" ");
+            return Err(format!("Leave out “ssh”: {} is enough.", if rest.is_empty() { "the address" } else { &rest }));
+        }
+        let host = first.rsplit_once('@').map_or(first, |(_, host)| host);
+        if host.parse::<std::net::Ipv6Addr>().is_err()
+            && let Some((host, port)) = host.split_once(':')
+            && !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!("Write the port apart: {host} --port {port}."));
+        }
+        if name.is_empty() {
+            return Err("Give it a name for the list.".into());
+        }
+        if self.editing.as_deref() != Some(&name) && machines.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!("There is a computer called {name} already. Give this one another name."));
+        }
+        crate::bridge::check(&name, &route).map_err(|why| match why {
+            crate::bridge::Wrong::Name if name.eq_ignore_ascii_case("local") => "“local” is this computer. Give it another name.".into(),
+            crate::bridge::Wrong::Name => "A name has up to 48 letters, digits, dots, dashes or underscores.".into(),
+            crate::bridge::Wrong::Address => "That is not an SSH address. Write one such as dev@studio.local, or a name from ~/.ssh/config.".into(),
+            crate::bridge::Wrong::Option(option) => format!("Check “{option}”: Moonship takes --port, --identity, --host-key-alias and --bin."),
+        })?;
+        Ok((name, route))
+    }
+}
+
+/// The name a computer gets from its address: its host, without the user
+/// and the domain, as a profile's name can be, and not one there is.
+pub fn suggest(address: &str, taken: &[&str]) -> String {
+    let first = address.split_whitespace().next().unwrap_or_default();
+    let host = first.rsplit_once('@').map_or(first, |(_, host)| host);
+    let host = host.trim_matches(['[', ']']);
+    let name = if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        host.to_owned()
+    } else if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        host.replace(':', "-")
+    } else {
+        host.split('.').next().unwrap_or_default().to_owned()
+    };
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
+    let mut name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).to_owned();
+    name.truncate(44);
+    if name.is_empty() || name.eq_ignore_ascii_case("local") {
+        return name;
+    }
+    let free = |name: &str| !taken.iter().any(|taken| taken.eq_ignore_ascii_case(name));
+    let mut n = 1;
+    let mut found = name.clone();
+    while !free(&found) {
+        n += 1;
+        found = format!("{name}-{n}");
+    }
+    found
+}
+
+/// Why a computer could not connect, as a sentence that says what to do.
+/// `address` is what it was asked to connect to.
+pub fn plain(reason: &str, address: &str) -> String {
+    let first = address.split_whitespace().next().unwrap_or(address);
+    let host = first.rsplit_once('@').map_or(first, |(_, host)| host);
+    let has = |words: &[&str]| words.iter().any(|word| reason.contains(word));
+    if has(&["Permission denied", "Too many authentication failures"]) {
+        "The key was refused. Check ~/.ssh/config, then try again.".into()
+    } else if has(&["identity file"]) {
+        "Its key file is gone. Choose Edit… to give another, then try again.".into()
+    } else if has(&["REMOTE HOST IDENTIFICATION HAS CHANGED"]) {
+        "Its host key changed. Check ~/.ssh/known_hosts, then try again.".into()
+    } else if has(&["Host key verification failed", "no matching host key type"]) {
+        format!("Its host key is not known here. Run ssh {first} once in a Terminal, then try again.")
+    } else if has(&["device identity changed"]) {
+        "Another Moonship answers there now. Check that computer before you go on.".into()
+    } else if has(&["Could not resolve", "not known", "nodename nor servname"]) {
+        format!("{host} was not found. Check the address.")
+    } else if has(&["timed out", "No route to host", "Connection refused", "unreachable", "Host is down", "Connection closed", "Connection reset"]) {
+        format!("{host} did not answer. Is it on, and can you reach it with ssh?")
+    } else if reason.contains("moonship") && has(&["not found", "No such file"]) {
+        format!("Moonship is not installed on {host}. Install it there, then try again.")
+    } else if has(&["incompatible bridge"]) {
+        format!("The Moonship on {host} could not answer. Update it, then try again.")
+    } else if has(&["missing or invalid bridge"]) {
+        "It is no longer saved. Add it again.".into()
+    } else {
+        // What SSH said comes last: the rest is the same each time.
+        let said = reason.rsplit(". ").find(|part| !part.trim().is_empty()).unwrap_or(reason).trim().trim_end_matches('.');
+        let said = said.split_once(" unavailable. ").map_or(said, |(_, rest)| rest);
+        let said = said.trim_start_matches("offline ").trim_start_matches("retrying ").trim();
+        if said.is_empty() { "It could not connect. Try again.".into() } else { format!("{}. Try again.", capital(said)) }
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+type Read = mpsc::Receiver<Result<phone::Card, phone::Problem>>;
+
+/// The code a phone scans to reach this computer over SSH.
+struct Phone {
+    reading: Option<Read>,
+    card: Option<Result<phone::Card, phone::Problem>>,
+    /// Come to from the rows, it goes back to them.
+    rows: bool,
+}
+
+enum Face {
+    List,
+    Form(Form),
+    Phone(Phone),
+}
+
+pub struct Computers {
+    face: Face,
+    /// The rows' names as they stand: they keep their places while the
+    /// pointer is over the card.
+    order: Vec<String>,
+    /// The row it was opened for.
+    marked: Option<String>,
+    /// What was written for a new one and not saved.
+    draft: Option<Form>,
+    focus: Option<Spot>,
+    hover: Option<Spot>,
+    held: Option<Spot>,
+    /// What the button held down did when it was pressed.
+    meant: Option<Choice>,
+    /// The row under the pointer: those above it stay, even gone, so that
+    /// no other row moves under it.
+    pointed: Option<usize>,
+    /// How far the rows are scrolled, in points.
+    top: f64,
+}
+
+/// Sizes, in points, as the drawing has them.
+const PAD: f64 = 22.;
+const ROW: f64 = 54.;
+const FIELD: f64 = 40.;
+const LINE: f64 = 17.;
+
+struct Layout {
+    card: Rect,
+    title: Option<Rect>,
+    /// Where the rows are, and what they scroll in.
+    list: Rect,
+    rows: Vec<Rect>,
+    spots: Vec<(Spot, Rect)>,
+    /// What is said: under the title, under the fields, beside the code.
+    lines: Vec<(String, Rect)>,
+    code: Option<(Rect, i32)>,
+    /// How high all rows are, in pixels.
+    full: i32,
+    /// What is said under the fields ends in an ellipsis.
+    cut: bool,
+    scale: f64,
+}
+
+impl Layout {
+    fn at(&self, x: f64, y: f64) -> Option<Spot> {
+        let rows = |spot: &Spot| !matches!(spot, Spot::Row(_) | Spot::Button(_) | Spot::More(_)) || self.list.contains(x, y);
+        // Buttons lie on their rows: they come first.
+        self.spots.iter().rev().find(|(spot, r)| r.contains(x, y) && rows(spot)).map(|(spot, _)| spot.clone())
+    }
+
+    fn rect(&self, spot: &Spot) -> Option<Rect> {
+        self.spots.iter().find(|(s, _)| s == spot).map(|(_, r)| *r)
+    }
+}
+
+fn wide(style: Style, text: &str, scale: f64) -> i32 {
+    (style.wide(text) * scale).ceil() as i32
+}
+
+fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
+    style.face(|font| {
+        multiline::lines_in(text, room, font, |s| font.and_then(|f| f.line(s)).map_or(s.chars().count() as f64 * 7., |l| l.bounds().0))
+    })
+    .into_iter()
+    .map(|range| text[range].trim_end().to_owned())
+    .collect()
+}
+
+impl Computers {
+    pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
+        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0. }
+    }
+
+    /// What was written in it for a new computer, as it goes away.
+    pub fn into_draft(self) -> Option<Form> {
+        match self.face {
+            Face::Form(form) if form.written() => Some(form),
+            _ => self.draft,
+        }
+    }
+
+    /// The form that waits for this computer, open or put away.
+    pub fn form_for(&mut self, name: &str) -> Option<&mut Form> {
+        match &mut self.face {
+            Face::Form(form) if form.sent() == Some(name) => Some(form),
+            _ => self.draft.as_mut().filter(|form| form.sent() == Some(name)),
+        }
+    }
+
+    /// A computer added from what was put away: there is nothing left to
+    /// write for it.
+    pub fn added(&mut self, name: &str) {
+        self.draft = self.draft.take().filter(|form| form.sent() != Some(name));
+    }
+
+    /// Whether a form waits for this computer on the card now.
+    pub fn waits_for(&self, name: &str) -> bool {
+        matches!(&self.face, Face::Form(form) if form.sent() == Some(name))
+    }
+
+    /// Back to the rows, once a change was saved.
+    pub fn listed(&mut self) {
+        self.face = Face::List;
+        self.focus = None;
+    }
+
+    pub fn edit(&mut self, machine: &Machine) {
+        self.face = Face::Form(Form::editing(machine));
+        self.focus = Some(Spot::Address);
+    }
+
+    fn add(&mut self) {
+        self.face = Face::Form(self.draft.take().unwrap_or_else(Form::adding));
+        self.focus = Some(Spot::Address);
+        self.select_field();
     }
 
     /// Whether text of it has the keyboard.
     pub fn typing(&self) -> bool {
-        self.pending.is_none() && self.editing().is_some()
+        matches!(self.face, Face::Form(_)) && matches!(self.focus, Some(Spot::Address | Spot::Name))
     }
 
-    fn editing(&self) -> Option<(Action, &TextField)> {
-        match &self.mode {
-            Mode::List => self.query.as_ref().map(|query| (Action::Query, query)),
-            Mode::Edit(e) => {
-                let action = if e.focus == FieldKind::Name && !e.saved {
-                    Action::Name
-                } else {
-                    Action::Address
-                };
-                Some((action, e.active_field()))
-            }
-            _ => None,
-        }
-    }
-
-    fn editing_mut(&mut self) -> Option<&mut TextField> {
-        match &mut self.mode {
-            Mode::List => self.query.as_mut(),
-            Mode::Edit(e) => Some(e.active_field_mut()),
-            _ => None,
-        }
-    }
-
-    fn filter(&mut self, prefer_name: Option<&str>) {
-        let needle = self
-            .query
-            .as_ref()
-            .map(|q| super::search::fold(&q.value))
-            .unwrap_or_default();
-        let filtered: Vec<_> = self
-            .all_hosts
-            .iter()
-            .filter(|host| matches_computer(host, &needle))
-            .cloned()
-            .collect();
-        let current = prefer_name.or_else(|| self.hosts.get(self.cursor).map(|h| h.name.as_str()));
-        self.cursor = current
-            .and_then(|name| filtered.iter().position(|h| h.name == name))
-            .unwrap_or(0);
-        // A stale button index must never target a new account. A changed
-        // status can also turn a Connect button into Disconnect.
-        // A fresh latency measurement is harmless while a button is down.
-        if self.hosts.len() != filtered.len()
-            || self.hosts.iter().zip(&filtered).any(|(old, new)| {
-                old.name != new.name || old.route != new.route || old.state != new.state
-            })
-        {
-            self.pressed = None;
-            self.hover = None;
-        }
-        self.hosts = filtered;
-        self.scroll = self.scroll.min(self.hosts.len().saturating_sub(1));
-        if let Mode::ConfirmRemove { name, address, .. } = &self.mode
-            && !self
-                .all_hosts
-                .iter()
-                .any(|h| h.name == *name && h.route == *address && h.state != "incoming")
-        {
-            self.mode = Mode::List;
-        }
-    }
-
-    fn reload_hosts(&mut self, prefer_name: Option<&str>) {
-        match bridge::computers() {
-            Ok(hosts) => {
-                self.all_hosts = hosts;
-                self.filter(prefer_name);
-            }
-            Err(reason) => {
-                if !matches!(self.feedback, Feedback::Error(_)) {
-                    self.feedback = Feedback::Error(format_error(&reason));
-                }
-            }
-        }
-    }
-
-    fn schedule_next_wake(&mut self, view: View) {
-        let now = Instant::now();
-        self.refresh = now + REFRESH_INTERVAL;
-        let delay = if self.pending.is_some() || self.hosts.iter().any(|h| matches!(h.state.as_str(), "connecting" | "retrying")) {
-            BUSY_TICK
-        } else {
-            REFRESH_INTERVAL
+    /// Shows the code a phone scans: reading this computer's addresses and
+    /// host keys takes a moment, beside the window. `rows`: it was come to
+    /// from them.
+    pub fn phone(&mut self, view: View, rows: bool) {
+        let rows = match &self.face {
+            Face::Phone(phone) => phone.rows,
+            _ => rows,
         };
-        view.waker().wake_after(delay);
-    }
-
-    fn set_info(&mut self, text: impl Into<String>) {
-        self.feedback = Feedback::Info {
-            text: text.into(),
-            until: Instant::now() + FEEDBACK_TTL,
-        };
-    }
-
-    fn set_error(&mut self, text: impl Into<String>) {
-        self.feedback = Feedback::Error(format_error(&text.into()));
-    }
-
-    fn clear_feedback(&mut self) {
-        self.feedback = Feedback::None;
-    }
-
-    pub fn refresh(&mut self, view: View) {
-        let mut needs_redraw = self.feedback.expire();
-        let mut force_reload = false;
-        let mut prefer_name: Option<String> = None;
-
-        if self.pending.is_some() {
-            let mut events = Vec::new();
-            let mut disconnected = false;
-            if let Some(job) = &self.pending {
-                loop {
-                    match job.rx.try_recv() {
-                        Ok(ev) => events.push(ev),
-                        Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => {
-                            disconnected = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            for ev in events {
-                needs_redraw = true;
-                match ev {
-                    JobEvent::Saved { name, route } => {
-                        if let Mode::Edit(e) = &mut self.mode {
-                            e.saved = true;
-                            e.saved_route = route;
-                            e.focus = FieldKind::Route;
-                        }
-                        if let Some(job) = &mut self.pending {
-                            job.label = format!("Saved “{name}” — connecting over SSH…");
-                        }
-                        prefer_name = Some(name);
-                        force_reload = true;
-                    }
-                    JobEvent::Finished(outcome) => {
-                        self.pending = None;
-                        force_reload = true;
-                        match outcome {
-                            JobOutcome::Card(mut result) => {
-                                if let Mode::Phone(previous) = &self.mode
-                                    && let (Ok(fresh), Ok(old)) =
-                                        (result.as_mut(), previous.as_ref())
-                                {
-                                    fresh.keep_selection(old);
-                                }
-                                self.mode = Mode::Phone(result);
-                                self.hover = None;
-                            }
-                            JobOutcome::AddedAndConnected { name } => {
-                                self.mode = Mode::List;
-                                prefer_name = Some(name.clone());
-                                self.set_info(format!("Added and connected to {name}"));
-                            }
-                            JobOutcome::AddFailed(reason) => {
-                                self.set_error(reason);
-                            }
-                            JobOutcome::SavedConnectFailed { name, reason } => {
-                                prefer_name = Some(name.clone());
-                                if let Mode::Edit(e) = &mut self.mode {
-                                    e.saved = true;
-                                    e.connect_failed = true;
-                                    e.focus = FieldKind::Route;
-                                    e.route.set_cursor(e.route.value.len(), false);
-                                }
-                                let detail = clean_connect_reason(&name, &reason);
-                                self.set_error(format!("Saved “{name}”. Connection failed. {detail}"));
-                            }
-                            JobOutcome::UpdatedRoute { name } => {
-                                // The saved route may no longer match the search.
-                                self.query = None;
-                                self.mode = Mode::List;
-                                prefer_name = Some(name.clone());
-                                self.set_info(format!("Saved SSH route for {name}"));
-                            }
-                            JobOutcome::UpdateFailed(reason) => {
-                                self.set_error(reason);
-                            }
-                            JobOutcome::Connected { name } => {
-                                if matches!(self.mode, Mode::Edit(_)) {
-                                    self.mode = Mode::List;
-                                }
-                                prefer_name = Some(name.clone());
-                                self.set_info(format!("Connected to {name}"));
-                            }
-                            JobOutcome::ConnectFailed { name, reason } => {
-                                prefer_name = Some(name.clone());
-                                if let Mode::Edit(e) = &mut self.mode {
-                                    e.saved = true;
-                                    e.connect_failed = true;
-                                    e.focus = FieldKind::Route;
-                                }
-                                let detail = clean_connect_reason(&name, &reason);
-                                self.set_error(format!("Could not connect to {name}: {detail}"));
-                            }
-                            JobOutcome::Disconnected { name } => {
-                                prefer_name = Some(name.clone());
-                                self.set_info(format!("Disconnected {name}"));
-                            }
-                            JobOutcome::Opened { name } => {
-                                prefer_name = Some(name.clone());
-                                self.set_info(format!("Opened window for {name}"));
-                            }
-                            JobOutcome::Removed { name } => {
-                                self.mode = Mode::List;
-                                self.set_info(format!("Removed {name}"));
-                            }
-                            JobOutcome::Failed(reason) => {
-                                self.set_error(reason);
-                            }
-                        }
-                    }
-                }
-            }
-            if disconnected && self.pending.is_some() {
-                self.pending = None;
-                self.set_error("Operation interrupted");
-                force_reload = true;
-                needs_redraw = true;
-            }
-        }
-
-        let now = Instant::now();
-        let periodic_due = now >= self.refresh;
-        if force_reload || periodic_due {
-            self.reload_hosts(prefer_name.as_deref());
-            self.refresh = now + REFRESH_INTERVAL;
-            needs_redraw = true;
-        }
-
-        let spinning = self.pending.is_some() || self.hosts.iter().any(|h| matches!(h.state.as_str(), "connecting" | "retrying"));
-        if spinning && self.next_tick.is_none_or(|at| now >= at) {
-            self.next_tick = Some(now + BUSY_TICK);
-            needs_redraw = true;
-            view.waker().wake_after(BUSY_TICK + Duration::from_millis(1));
-        } else if periodic_due || force_reload {
-            view.waker().wake_after(REFRESH_INTERVAL);
-        }
-
-        if needs_redraw {
-            view.request_frame();
-        }
-    }
-
-    fn start_job(
-        &mut self,
-        view: View,
-        label: impl Into<String>,
-        host: Option<String>,
-        work: impl FnOnce(mpsc::Sender<JobEvent>, desktop::window::Waker) + Send + 'static,
-    ) {
         let (tx, rx) = mpsc::channel();
-        self.pending = Some(PendingJob {
-            label: label.into(),
-            host,
-            started: Instant::now(),
-            rx,
-        });
-        self.pressed = None;
-        self.clear_feedback();
         let waker = view.waker();
-        std::thread::spawn(move || {
-            work(tx, waker.clone());
-            waker.wake();
-        });
-        view.waker().wake_after(BUSY_TICK);
-        view.request_frame();
-    }
-
-    fn submit_editor(&mut self, view: View) {
-        let Mode::Edit(e) = &mut self.mode else {
-            return;
-        };
-        e.clear_composing();
-        let name = e.name.value.trim().to_owned();
-        let route = e.route.value.trim().to_owned();
-        let saved = e.saved;
-        let connect_on_save = e.connect_on_save;
-        let connect_failed = e.connect_failed;
-        let route_dirty = e.route_dirty();
-
-        if let Err((field, msg)) = validate_form(&name, &route, saved) {
-            if !saved || field == FieldKind::Route {
-                e.focus = field;
-            }
-            self.set_error(msg);
-            return;
-        }
-
-        if !saved {
-            // New host creation: always save ("add") AND connect ("connect").
-            // Once "add" succeeds, send JobEvent::Saved immediately so retries
-            // never attempt "add" again.
-            let label = format!("Saving and connecting to {name}…");
-            let host = name.clone();
-            self.start_job(view, label, Some(host), move |tx, waker| {
-                if let Err(err) = bridge::change("add", &name, &route) {
-                    let _ = tx.send(JobEvent::Finished(JobOutcome::AddFailed(err)));
-                    return;
-                }
-                let _ = tx.send(JobEvent::Saved {
-                    name: name.clone(),
-                    route: route.clone(),
-                });
+        let reading = std::thread::Builder::new().name("phone-code".into()).spawn(move || {
+            if tx.send(phone::Card::local()).is_ok() {
                 waker.wake();
-                match bridge::change("connect", &name, "") {
-                    Ok(()) => {
-                        let _ = tx.send(JobEvent::Finished(JobOutcome::AddedAndConnected { name }));
-                    }
-                    Err(reason) => {
-                        let _ = tx.send(JobEvent::Finished(JobOutcome::SavedConnectFailed { name, reason }));
-                    }
+            }
+        });
+        self.face = Face::Phone(Phone { reading: reading.is_ok().then_some(rx), card: None, rows });
+        self.focus = None;
+    }
+
+    /// Takes what was read for a phone.
+    pub fn wake(&mut self) -> bool {
+        let Face::Phone(phone) = &mut self.face else { return false };
+        let Some(reading) = &phone.reading else { return false };
+        match reading.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => false,
+            Ok(card) => {
+                (phone.card, phone.reading) = (Some(card), None);
+                true
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                (phone.card, phone.reading) = (Some(Err(phone::Problem::NoNetwork)), None);
+                true
+            }
+        }
+    }
+
+    /// The networks a phone can reach this computer on, and the one the
+    /// code is for.
+    pub fn networks(&self) -> Vec<(&'static str, bool)> {
+        match &self.face {
+            Face::Phone(Phone { card: Some(Ok(card)), .. }) => (0..card.count()).map(|at| (card.network(at), at == card.selected)).collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn choose_network(&mut self, at: usize) {
+        if let Face::Phone(Phone { card: Some(Ok(card)), .. }) = &mut self.face {
+            card.choose(at);
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        if let Face::Form(form) = &mut self.face {
+            match self.focus {
+                Some(Spot::Name) if form.editing.is_none() => form.name.select_all(),
+                _ => {
+                    self.focus = Some(Spot::Address);
+                    form.address.select_all();
                 }
-            });
-        } else if connect_on_save || connect_failed {
-            // Already saved: NEVER call "add". If the route changed, update via
-            // "set" then "connect"; otherwise retry "connect" directly.
-            let label = if route_dirty {
-                format!("Updating route and connecting to {name}…")
-            } else {
-                format!("Connecting to {name}…")
-            };
-            let host = name.clone();
-            self.start_job(view, label, Some(host), move |tx, waker| {
-                if route_dirty {
-                    if let Err(err) = bridge::change("set", &name, &route) {
-                        let _ = tx.send(JobEvent::Finished(JobOutcome::UpdateFailed(err)));
-                        return;
-                    }
-                    let _ = tx.send(JobEvent::Saved {
-                        name: name.clone(),
-                        route: route.clone(),
-                    });
-                    waker.wake();
+            }
+        }
+    }
+
+    /// The rows in their places: one that went stays as long as the
+    /// pointer is on it or under it, and new ones come last.
+    fn rows(&self, machines: &[Machine]) -> Vec<Machine> {
+        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed") };
+        let mut rows: Vec<_> = self
+            .order
+            .iter()
+            .enumerate()
+            .filter_map(|(at, name)| match machines.iter().find(|m| &m.name == name) {
+                Some(machine) => Some(machine.clone()),
+                None => self.pointed.filter(|&pointed| at <= pointed).map(|_| gone(name)),
+            })
+            .collect();
+        rows.extend(machines.iter().filter(|m| !self.order.contains(&m.name)).cloned());
+        rows
+    }
+
+    /// Where a row's name and what is said of it are: an incoming one goes
+    /// by its address.
+    fn title(machine: &Machine) -> &str {
+        if machine.link == Link::Incoming { &machine.address } else { &machine.name }
+    }
+
+    fn status(machine: &Machine) -> String {
+        let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        match &machine.link {
+            Link::Online => format!("Online · {}", machine.address),
+            Link::Connecting => "Connecting…".into(),
+            Link::Reconnecting => "Reconnecting…".into(),
+            Link::Failed(why) => why.clone(),
+            Link::Offline => format!("Not connected · {}", machine.address),
+            Link::Busy(what) => (*what).into(),
+            Link::Incoming => format!("Working on {here} over SSH"),
+        }
+    }
+
+    fn lay_out(&self, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
+        match &self.face {
+            Face::List => self.list_layout(rows, size, scale),
+            Face::Form(form) => self.form_layout(form, rows, size, scale),
+            Face::Phone(phone) => self.phone_layout(phone, size, scale),
+        }
+    }
+
+    fn list_layout(&self, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let most = size.1 as i32 - 2 * px(8.);
+        let full = if rows.is_empty() { px(18.) } else { px(ROW) * rows.len() as i32 };
+        let fixed = px(54.) + px(12. + 44. + 4. + 14.);
+        let height = (fixed + full).min(most);
+        let place = picker::place(size, scale, height);
+        // As high in the window as the drawing has it.
+        let card = Rect { y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), ..place };
+        let (x, inner) = (card.x + px(PAD), card.width - 2 * px(PAD));
+        let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
+        let list = Rect { x: card.x + px(12.), y: card.y + px(54.), width: card.width - 2 * px(12.), height: (height - fixed).max(0) };
+        let top = (self.top * scale).round() as i32;
+        let mut spots = vec![];
+        let mut layout_rows = vec![];
+        let mut lines = vec![];
+        if rows.is_empty() {
+            let says = "Work on another computer as if it were this one. All it takes is SSH.";
+            lines.push((says.to_owned(), Rect { x, y: list.y, width: inner, height: px(18.) }));
+        }
+        for (at, machine) in rows.iter().enumerate() {
+            let r = Rect { y: list.y + at as i32 * px(ROW) - top, height: px(ROW), ..list };
+            layout_rows.push(r);
+            let pressable = !matches!(machine.link, Link::Busy(_) | Link::Incoming);
+            if pressable {
+                spots.push((Spot::Row(machine.name.clone()), r));
+            }
+            // The drawing keeps them ten points off the edge, and a button
+            // in the same column on a row without a menu.
+            let end = card.x + card.width - px(PAD + 10. + 28. + 6.);
+            if pressable {
+                let more = Rect { x: end + px(6.), y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) };
+                spots.push((Spot::More(machine.name.clone()), more));
+            }
+            if let Some((_, label)) = machine.link.choice() {
+                let width = wide(Style::Tab, label, scale) + px(24.);
+                let button = Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) };
+                spots.push((Spot::Button(machine.name.clone()), button));
+            }
+        }
+        // The two buttons share the foot: where they do not fit, they take
+        // less room around their words.
+        let foot = card.y + card.height - px(14. + 4. + 44.);
+        let labels = [(Spot::Add, Style::Heading, "Add a Computer…"), (Spot::Phone, Style::Tab, "Connect a Phone…")];
+        let words: i32 = labels.iter().map(|(_, style, label)| wide(*style, label, scale)).sum();
+        let pad = ((inner - words - px(8.)) / 4).clamp(px(6.), px(14.));
+        let mut left = x;
+        for (spot, style, label) in labels {
+            let width = (wide(style, label, scale) + 2 * pad).min(x + inner - left);
+            spots.push((spot, Rect { x: left, y: foot + px(5.), width, height: px(30.) }));
+            left += width + px(8.);
+        }
+        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale }
+    }
+
+    fn form_layout(&self, form: &Form, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let place = picker::place(size, scale, 0);
+        let (x, inner) = (place.x + px(PAD), place.width - 2 * px(PAD));
+        let (hint, _) = form.hint();
+        let mut lines = wrap(&hint, Style::Message, f64::from(inner - px(4.)) / scale);
+        // A low window gives up the words under the fields, then the title,
+        // never a field or the buttons.
+        let most = size.1 as i32 - 2 * px(8.);
+        let all = lines.len();
+        let (mut title, mut gap) = (px(38.), px(16.));
+        let room = |title: i32, gap: i32, lines: usize| px(18. + 40. + 8. + 40. + 44. + 18.) + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
+        if room(title, gap, all) > most {
+            gap = px(10.);
+        }
+        while room(title, gap, lines.len()) > most && lines.len() > usize::from(form.says.is_some()) {
+            lines.pop();
+        }
+        if room(title, gap, lines.len()) > most {
+            title = 0;
+            lines = wrap(&hint, Style::Message, f64::from(inner - px(4.)) / scale);
+            while room(title, gap, lines.len()) > most && !lines.is_empty() {
+                lines.pop();
+            }
+        }
+        // What does not fit goes on the last line, which ends in an ellipsis.
+        let cut = lines.len() < all && !lines.is_empty();
+        if cut {
+            let before: usize = lines[..lines.len() - 1].iter().map(|line| line.split_whitespace().count()).sum();
+            let rest: Vec<_> = hint.split_whitespace().skip(before).collect();
+            *lines.last_mut().unwrap() = rest.join(" ");
+        }
+        let height = room(title, gap, lines.len()).min(most);
+        let card = picker::place(size, scale, height);
+        let mut y = card.y + px(18.);
+        let title = (title > 0).then(|| Rect { x, y, width: inner, height: px(24.) });
+        y += if title.is_some() { px(38.) } else { 0 };
+        let address = Rect { x, y, width: inner, height: px(FIELD) };
+        let name = Rect { y: y + px(FIELD + 8.), ..address };
+        y = name.y + name.height;
+        let mut said = vec![];
+        if !lines.is_empty() {
+            y += px(10.);
+            for line in lines {
+                said.push((line, Rect { x: x + px(2.), y, width: inner - px(4.), height: px(LINE) }));
+                y += px(LINE);
+            }
+        }
+        let buttons = (card.y + card.height - px(18. + 44.)).max(y + gap) + px(5.);
+        let main = form.main_label(rows);
+        let width = |style: Style, label: &str| wide(style, label, scale) + px(28.);
+        let main = Rect { x: x + inner - width(Style::Heading, main).max(px(76.)), y: buttons, width: width(Style::Heading, main).max(px(76.)), height: px(30.) };
+        let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
+        let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
+        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale }
+    }
+
+    fn phone_layout(&self, phone: &Phone, size: (usize, usize), scale: f64) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let most = size.1 as i32 - 2 * px(8.);
+        let place = picker::place(size, scale, 0);
+        let (x, inner) = (place.x + px(PAD), place.width - 2 * px(PAD));
+        let modules = match &phone.card {
+            Some(Ok(card)) => Some(card.code.side as i32 + 8),
+            _ => None,
+        };
+        // The code beside the words where there is room, over them where
+        // the card is narrow, and none where it would be too small to scan.
+        let beside = inner >= px(440.) && modules.is_some();
+        let fixed = px(18. + 38.) + px(16. + 44. + 18.);
+        let networks = self.networks().len() > 1;
+        let column = if beside { inner - px(220.) } else { inner };
+        let text = |words: usize| px(18.) * words as i32 + if networks { px(12. + 30.) } else { 0 };
+        let shown = |code: bool| wrap(&self.phone_words(phone, code).1, Style::Entry, f64::from(column) / scale);
+        let room = most - fixed - if beside { 0 } else { text(shown(true).len()) + px(16.) };
+        let code = modules.and_then(|side| {
+            let unit = (px(200.).min(room).min(inner) / side).min(px(4.));
+            (unit >= 2.max(px(1.5))).then_some((side * unit, unit))
+        });
+        let words = shown(code.is_some() || modules.is_none());
+        let text = text(words.len());
+        let body = match code {
+            Some((side, _)) if beside => side.max(text),
+            Some((side, _)) => side + px(16.) + text,
+            None => text,
+        };
+        let height = (fixed + body).min(most);
+        let card = picker::place(size, scale, height);
+        let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
+        let top = title.y + px(38.);
+        let (code, mut y, left) = match code {
+            Some((side, unit)) if beside => (Some((Rect { x, y: top, width: side, height: side }, unit)), top + (side - text).max(0) / 2, x + side + px(24.)),
+            Some((side, unit)) => (Some((Rect { x: x + (inner - side) / 2, y: top, width: side, height: side }, unit)), top + side + px(16.), x),
+            None => (None, top, x),
+        };
+        let width = x + inner - left;
+        let mut lines = vec![];
+        for line in words {
+            lines.push((line, Rect { x: left, y, width, height: px(18.) }));
+            y += px(18.);
+        }
+        let mut spots = vec![];
+        if networks {
+            let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
+            let room = wide(Style::Tab, label, scale) + px(11. + 6. + 12. + 8.);
+            spots.push((Spot::Network, Rect { x: left, y: y + px(12.), width: room.min(width), height: px(28.) }));
+        }
+        let label = if matches!(phone.card, Some(Err(_))) { "Try Again" } else { "Done" };
+        let main = (wide(Style::Heading, label, scale) + px(28.)).max(px(76.));
+        let main = Rect { x: x + inner - main, y: card.y + card.height - px(18. + 44. - 5.), width: main, height: px(30.) };
+        spots.push((Spot::Main, main));
+        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale }
+    }
+
+    /// The phone face's title and its one sentence, with the code shown or
+    /// not.
+    fn phone_words(&self, phone: &Phone, code: bool) -> (&'static str, String) {
+        match &phone.card {
+            None => ("Connect a phone", "Reading the addresses of this computer…".into()),
+            Some(Err(problem)) => {
+                let (title, what) = problem.instructions();
+                (title, what.into())
+            }
+            Some(Ok(card)) if code => ("Connect a phone", format!("Scan this with Moonship on your phone to work here over SSH as {}.", card.user)),
+            Some(Ok(_)) => ("Connect a phone", "Make the window larger to show the code to scan.".into()),
+        }
+    }
+
+    /// The parts Tab goes through, in order.
+    fn order_of(&self, rows: &[Machine], layout: &Layout) -> Vec<Spot> {
+        match &self.face {
+            Face::List => {
+                let named = |name: &str| [Spot::Row(name.into()), Spot::Button(name.into()), Spot::More(name.into())];
+                let mut spots: Vec<_> = rows.iter().flat_map(|m| named(&m.name)).filter(|spot| layout.rect(spot).is_some()).collect();
+                spots.extend([Spot::Add, Spot::Phone]);
+                spots
+            }
+            Face::Form(form) => {
+                let mut spots = vec![Spot::Address];
+                if form.editing.is_none() {
+                    spots.push(Spot::Name);
                 }
-                match bridge::change("connect", &name, "") {
-                    Ok(()) => {
-                        let _ = tx.send(JobEvent::Finished(JobOutcome::Connected { name }));
-                    }
-                    Err(reason) => {
-                        let _ = tx.send(JobEvent::Finished(JobOutcome::ConnectFailed { name, reason }));
-                    }
+                spots.extend([Spot::Back, Spot::Main]);
+                spots
+            }
+            Face::Phone(_) => layout.spots.iter().map(|(spot, _)| spot.clone()).collect(),
+        }
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, machines: &[Machine], size: (usize, usize), scale: f64) -> Outcome {
+        view.request_frame();
+        let listed = matches!(self.face, Face::List);
+        let rows = self.rows(machines);
+        let layout = self.lay_out(&rows, size, scale);
+        let outcome = match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(view, key, &rows, &layout, machines),
+            Event::Text(text) | Event::Paste(text) => {
+                self.write(text, matches!(event, Event::Paste(_)), machines);
+                Outcome::Stay
+            }
+            Event::Marked { text, selected } => {
+                if let Some(field) = self.field() {
+                    field.composing.clone_from(text);
+                    field.composing_cursor = *selected;
                 }
-            });
-        } else {
-            // Editing an existing saved Bridge's route.
-            let label = format!("Saving route for {name}…");
-            let host = name.clone();
-            self.start_job(view, label, Some(host), move |tx, _| {
-                let outcome = match bridge::change("set", &name, &route) {
-                    Ok(()) => JobOutcome::UpdatedRoute { name },
-                    Err(reason) => JobOutcome::UpdateFailed(reason),
+                Outcome::Stay
+            }
+            Event::Copy => {
+                let text = match &mut self.face {
+                    Face::Phone(Phone { card: Some(Ok(card)), .. }) => Some(card.json.clone()),
+                    _ => self.field().and_then(|field| field.selected_text().map(str::to_owned)),
                 };
-                let _ = tx.send(JobEvent::Finished(outcome));
-            });
-        }
-    }
-
-    fn enabled(&self, action: Action) -> bool {
-        self.pending.is_none()
-            || action == Action::Close
-            || (matches!(self.mode, Mode::Phone(_))
-                && matches!(action, Action::PhoneNetwork(_) | Action::Cancel))
-    }
-
-    fn act(&mut self, view: View, action: Action) -> bool {
-        if action == Action::Close {
-            return false;
-        }
-        if !self.enabled(action) {
-            return true;
-        }
-        match action {
-            Action::Search if matches!(self.mode, Mode::List) && !self.all_hosts.is_empty() => {
-                self.clear_feedback();
-                let field = self
-                    .query
-                    .get_or_insert_with(|| TextField::new(String::new(), false));
-                field.clear_composing();
-                field.select_all();
-                self.hover = None;
-                self.pressed = None;
-            }
-            Action::Search | Action::Query => {}
-            Action::ClearSearch | Action::EndSearch => {
-                self.query =
-                    (action == Action::ClearSearch).then(|| TextField::new(String::new(), false));
-                self.hover = None;
-                self.pressed = None;
-                self.filter(None);
-            }
-            Action::Phone => {
-                #[cfg(target_os = "macos")]
-                if matches!(self.mode, Mode::List) && desktop::direct::pair() {
-                    return false;
+                if let Some(text) = text {
+                    let _ = view.set_pasteboard_text(&text);
                 }
-                self.start_job(view, "Preparing this computer…", None, |tx, _| {
-                    let _ = tx.send(JobEvent::Finished(JobOutcome::Card(Box::new(
-                        phone::Card::local(),
-                    ))));
+                Outcome::Stay
+            }
+            Event::Scroll(scroll) if matches!(self.face, Face::List) => {
+                let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                let most = f64::from((layout.full - layout.list.height).max(0)) / scale;
+                self.top = (self.top - by).clamp(0., most);
+                self.hover = None;
+                Outcome::Stay
+            }
+            Event::Left => {
+                (self.hover, self.held, self.pointed) = (None, None, None);
+                Outcome::Stay
+            }
+            Event::Mouse(mouse) => {
+                let outcome = self.mouse(mouse, &rows, &layout, scale, machines);
+                let over = layout.list.contains(mouse.x, mouse.y).then(|| layout.rows.iter().position(|r| r.contains(mouse.x, mouse.y))).flatten();
+                self.pointed = over.filter(|_| listed && matches!(self.face, Face::List));
+                outcome
+            }
+            _ => Outcome::Stay,
+        };
+        // Rows keep their places only under the pointer.
+        self.order = match self.pointed {
+            Some(_) => self.rows(machines).into_iter().map(|m| m.name).collect(),
+            None => machines.iter().map(|m| m.name.clone()).collect(),
+        };
+        outcome
+    }
+
+    fn field(&mut self) -> Option<&mut TextField> {
+        let Face::Form(form) = &mut self.face else { return None };
+        match self.focus {
+            Some(Spot::Address) => Some(&mut form.address),
+            Some(Spot::Name) if form.editing.is_none() => Some(&mut form.name),
+            _ => None,
+        }
+    }
+
+    /// Text goes to the field in use, or to the address.
+    fn write(&mut self, text: &str, pasted: bool, machines: &[Machine]) {
+        if !matches!(self.face, Face::Form(_)) {
+            return;
+        }
+        if !matches!(self.focus, Some(Spot::Address | Spot::Name)) {
+            self.focus = Some(Spot::Address);
+        }
+        let Some(field) = self.field() else { return };
+        field.clear_composing();
+        if field.insert(text, pasted) {
+            self.changed(machines);
+        }
+    }
+
+    /// After a field changed: the name follows the address until it is
+    /// written, and what went wrong is said no more.
+    fn changed(&mut self, machines: &[Machine]) {
+        let focus = self.focus.clone();
+        let Face::Form(form) = &mut self.face else { return };
+        form.says = None;
+        if form.editing.is_some() {
+            return;
+        }
+        if focus == Some(Spot::Name) {
+            form.named = !form.name.value.trim().is_empty();
+        }
+        if !form.named {
+            let taken: Vec<&str> = machines.iter().map(|m| m.name.as_str()).collect();
+            form.name = TextField::new(suggest(&form.address.value, &taken), false);
+        }
+    }
+
+    fn key(&mut self, view: View, key: &Key, rows: &[Machine], layout: &Layout, machines: &[Machine]) -> Outcome {
+        let shift = key.modifiers & modifiers::SHIFT != 0;
+        let plain = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0;
+        if !key.composing {
+            match key.code {
+                0x35 if key.repeat => return Outcome::Stay,
+                0x35 => return self.back(machines),
+                0x24 | 0x4c if key.repeat => return Outcome::Stay,
+                0x24 | 0x4c if plain => {
+                    let spot = match &self.focus {
+                        Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Add | Spot::Phone | Spot::Back | Spot::Network)) => spot.clone(),
+                        _ if matches!(self.face, Face::List) => Spot::Add,
+                        _ => Spot::Main,
+                    };
+                    return self.press(&spot, layout, rows, machines);
+                }
+                0x30 => {
+                    let order = self.order_of(rows, layout);
+                    let at = self.focus.as_ref().and_then(|focus| order.iter().position(|spot| spot == focus));
+                    let start = self.marked.as_ref().and_then(|name| order.iter().position(|spot| *spot == Spot::Row(name.clone())));
+                    let next = match at {
+                        Some(at) if shift => (at + order.len() - 1) % order.len(),
+                        Some(at) => (at + 1) % order.len(),
+                        None if shift => order.len() - 1,
+                        None => start.unwrap_or(0),
+                    };
+                    self.focus = order.get(next).cloned();
+                    self.select_field();
+                    self.reveal(layout);
+                    return Outcome::Stay;
+                }
+                // Up and down go from row to row, in the same column.
+                0x7d | 0x7e if matches!(self.face, Face::List) && !rows.is_empty() => {
+                    let names: Vec<_> = rows.iter().filter(|m| layout.rect(&Spot::Row(m.name.clone())).is_some()).map(|m| m.name.clone()).collect();
+                    let now = match &self.focus {
+                        Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) => Some(name.clone()),
+                        _ => self.marked.clone(),
+                    };
+                    let at = now.and_then(|name| names.iter().position(|n| *n == name));
+                    let to = match (at, key.code == 0x7d) {
+                        (Some(at), true) => (at + 1).min(names.len().saturating_sub(1)),
+                        (Some(at), false) => at.saturating_sub(1),
+                        (None, _) => 0,
+                    };
+                    if let Some(name) = names.get(to).cloned() {
+                        let spot = match &self.focus {
+                            Some(Spot::Button(_)) if layout.rect(&Spot::Button(name.clone())).is_some() => Spot::Button(name),
+                            Some(Spot::More(_)) => Spot::More(name),
+                            _ => Spot::Row(name),
+                        };
+                        self.focus = Some(spot);
+                        self.reveal(layout);
+                    }
+                    return Outcome::Stay;
+                }
+                0x31 if !self.typing() => {
+                    let Some(spot) = self.focus.clone() else { return Outcome::Stay };
+                    return if key.repeat { Outcome::Stay } else { self.press(&spot, layout, rows, machines) };
+                }
+                _ => {}
+            }
+        }
+        if !matches!(self.face, Face::Form(_)) {
+            return Outcome::Stay;
+        }
+        if !matches!(self.focus, Some(Spot::Address | Spot::Name)) {
+            self.focus = Some(Spot::Address);
+        }
+        if self.field().is_some_and(|field| field.edit_key(view, key)) {
+            self.changed(machines);
+        }
+        Outcome::Stay
+    }
+
+    /// A field gone to with Tab has all of it selected, to be written over.
+    fn select_field(&mut self) {
+        if let Some(field) = self.field() {
+            field.select_all();
+        }
+    }
+
+    /// Scrolls the row in use into sight.
+    fn reveal(&mut self, layout: &Layout) {
+        let Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) = &self.focus else { return };
+        let Some(r) = layout.rect(&Spot::Row(name.clone())) else { return };
+        let (list, scale) = (layout.list, layout.scale);
+        let (above, below) = (list.y - r.y, r.y + r.height - (list.y + list.height));
+        if above > 0 {
+            self.top = (self.top - f64::from(above) / scale).max(0.);
+        } else if below > 0 {
+            self.top += f64::from(below) / scale;
+        }
+    }
+
+    /// One step back: from a form or the code to the rows, from the rows
+    /// out of the card. A computer being added stops connecting.
+    fn back(&mut self, machines: &[Machine]) -> Outcome {
+        self.held = None;
+        match &mut self.face {
+            Face::List | Face::Phone(Phone { rows: false, .. }) => Outcome::Close,
+            Face::Phone(_) => {
+                self.listed();
+                Outcome::Stay
+            }
+            Face::Form(form) => {
+                let waiting = if form.waiting(machines) { form.sent.take() } else { None };
+                form.sent = None;
+                // What was written for a new one is there again next time.
+                if form.editing.is_none() {
+                    self.draft = Some(form.clone()).filter(Form::written);
+                }
+                self.listed();
+                match waiting {
+                    Some(name) => Outcome::Do(name, Choice::Cancel),
+                    None => Outcome::Stay,
+                }
+            }
+        }
+    }
+
+    fn press(&mut self, spot: &Spot, layout: &Layout, rows: &[Machine], machines: &[Machine]) -> Outcome {
+        self.held = None;
+        let row = |name: &str| rows.iter().find(|m| m.name == name);
+        match spot {
+            Spot::Row(name) => Outcome::Do(name.clone(), Choice::Show),
+            Spot::Button(name) => match row(name).and_then(|m| m.link.choice()) {
+                Some((choice, _)) => Outcome::Do(name.clone(), choice),
+                None => Outcome::Stay,
+            },
+            Spot::More(name) => match layout.rect(spot) {
+                Some(r) => Outcome::Menu(name.clone(), r),
+                None => Outcome::Stay,
+            },
+            Spot::Add => {
+                self.add();
+                Outcome::Stay
+            }
+            Spot::Phone => Outcome::Phone,
+            Spot::Network => layout.rect(spot).map_or(Outcome::Stay, Outcome::Networks),
+            Spot::Back => self.back(machines),
+            Spot::Main => self.main(machines),
+            Spot::Address | Spot::Name => Outcome::Stay,
+        }
+    }
+
+    /// What the main button does.
+    fn main(&mut self, machines: &[Machine]) -> Outcome {
+        match &mut self.face {
+            Face::List => Outcome::Stay,
+            Face::Phone(phone) if matches!(phone.card, Some(Err(_))) => Outcome::Phone,
+            Face::Phone(_) => Outcome::Close,
+            Face::Form(form) => {
+                if form.waiting(machines) {
+                    return Outcome::Stay;
+                }
+                let others: Vec<Machine> = machines.iter().filter(|m| m.link != Link::Incoming).cloned().collect();
+                let (name, route) = match form.check(&others) {
+                    Ok(checked) => checked,
+                    Err(says) => {
+                        form.says = Some(says);
+                        return Outcome::Stay;
+                    }
+                };
+                let failed = form.says.take().is_some();
+                match form.editing.clone() {
+                    None => {
+                        form.sent = Some(name.clone());
+                        Outcome::Add { name, route }
+                    }
+                    Some(_) if !failed && machines.iter().any(|m| m.name == name && m.route == route) => {
+                        self.listed();
+                        Outcome::Stay
+                    }
+                    Some(_) => {
+                        form.sent = Some(name.clone());
+                        Outcome::Set { name, route, connect: form.reconnect || failed }
+                    }
+                }
+            }
+        }
+    }
+
+    fn mouse(&mut self, mouse: &Mouse, rows: &[Machine], layout: &Layout, scale: f64, machines: &[Machine]) -> Outcome {
+        let spot = layout.at(mouse.x, mouse.y);
+        match mouse.kind {
+            MouseKind::Moved => {
+                let fixed = matches!(&self.face, Face::Form(form) if form.editing.is_some());
+                window::set_pointer(match &spot {
+                    Some(Spot::Address) => Pointer::Text,
+                    Some(Spot::Name) if !fixed => Pointer::Text,
+                    Some(Spot::Name) | None => Pointer::Arrow,
+                    Some(_) => Pointer::Link,
                 });
+                self.hover = spot;
             }
-            Action::PhoneNetwork(index) => {
-                if let Mode::Phone(result) = &mut self.mode
-                    && let Ok(card) = result.as_mut()
+            MouseKind::Down if mouse.button == 0 => {
+                if !layout.card.contains(mouse.x, mouse.y) {
+                    return Outcome::Close;
+                }
+                match spot {
+                    Some(field @ (Spot::Address | Spot::Name)) => {
+                        let editing = matches!(&self.face, Face::Form(form) if form.editing.is_some());
+                        if field == Spot::Name && editing {
+                            return Outcome::Stay;
+                        }
+                        let r = layout.rect(&field).unwrap_or_default();
+                        self.focus = Some(field.clone());
+                        let room = self.text_room(&field, r, scale);
+                        let shift = mouse.modifiers & modifiers::SHIFT != 0;
+                        if let Some(text) = self.field() {
+                            text.locate_in(Style::Body, mouse.x, room, scale, shift, mouse.clicks);
+                            text.dragging = true;
+                        }
+                    }
+                    // A menu opens on the press, as everywhere.
+                    Some(spot @ (Spot::More(_) | Spot::Network)) => {
+                        self.focus = None;
+                        return self.press(&spot, layout, rows, machines);
+                    }
+                    spot => {
+                        self.meant = Self::choice(spot.as_ref(), rows);
+                        self.held = spot;
+                        if !matches!(self.face, Face::Form(_)) {
+                            self.focus = None;
+                        }
+                    }
+                }
+            }
+            MouseKind::Dragged => {
+                if let Some(field @ (Spot::Address | Spot::Name)) = self.focus.clone()
+                    && let Some(r) = layout.rect(&field)
                 {
-                    card.choose(index);
-                    self.clear_feedback();
-                }
-            }
-            Action::CopyCard => {
-                if let Mode::Phone(result) = &self.mode
-                    && let Ok(card) = result.as_ref()
-                {
-                    if view.set_pasteboard_text(&card.json).is_ok() {
-                        self.set_info("Copied. Tap Paste on your phone.");
-                    } else {
-                        self.set_error("Couldn’t copy the code. Scan it from your phone instead.");
+                    let room = self.text_room(&field, r, scale);
+                    if let Some(text) = self.field().filter(|text| text.dragging) {
+                        text.locate_in(Style::Body, mouse.x, room, scale, true, 1);
                     }
                 }
             }
-            Action::Add => {
-                self.clear_feedback();
-                self.direct = false;
-                self.mode = Mode::Edit(Editor::adding());
-            }
-            Action::Cancel => {
-                // The card job only reads local addresses and public keys. Drop
-                // its receiver so a late refresh cannot reopen a closed card.
-                if matches!(self.mode, Mode::Phone(_)) {
-                    self.pending = None;
+            MouseKind::Up => {
+                if let Some(text) = self.field() {
+                    text.dragging = false;
                 }
-                if let Mode::Edit(e) = &self.mode {
-                    if self.direct && !e.saved {
-                        return false;
-                    }
-                    let saved_name = e.saved.then(|| e.name.value.trim().to_owned());
-                    self.mode = Mode::List;
-                    self.clear_feedback();
-                    if let Some(name) = saved_name {
-                        self.reload_hosts(Some(&name));
-                    }
-                } else {
-                    self.mode = Mode::List;
-                    self.clear_feedback();
+                // Only what is still under the pointer, and would do the same:
+                // a refresh can turn Disconnect into Connect while it is held.
+                let held = self.held.take().filter(|held| Some(held) == spot.as_ref() && Self::choice(Some(held), rows) == self.meant);
+                if let Some(held) = held {
+                    return self.press(&held, layout, rows, machines);
                 }
             }
-            Action::Name => {
-                if let Mode::Edit(e) = &mut self.mode
-                    && !e.saved
-                {
-                    e.clear_composing();
-                    e.focus = FieldKind::Name;
-                }
-            }
-            Action::Address => {
-                if let Mode::Edit(e) = &mut self.mode {
-                    e.clear_composing();
-                    e.focus = FieldKind::Route;
-                }
-            }
-            Action::Save => self.submit_editor(view),
-            Action::ConfirmRemove => {
-                if let Mode::ConfirmRemove { name, .. } = &self.mode {
-                    let name = name.clone();
-                    let label = format!("Removing {name}…");
-                    let host = name.clone();
-                    self.start_job(view, label, Some(host), move |tx, _| {
-                        let outcome = match bridge::change("remove", &name, "") {
-                            Ok(()) => JobOutcome::Removed { name },
-                            Err(reason) => JobOutcome::Failed(reason),
-                        };
-                        let _ = tx.send(JobEvent::Finished(outcome));
-                    });
-                }
-            }
-            Action::Edit(i) | Action::Remove(i) | Action::Select(i) | Action::Open(i) | Action::Toggle(i) => {
-                let Some(h) = self.hosts.get(i).cloned() else {
-                    return true;
-                };
-                self.cursor = i;
-                if h.state == "incoming" && !matches!(action, Action::Toggle(_) | Action::Select(_)) {
-                    return true;
-                }
-                match action {
-                    Action::Select(_) => {}
-                    Action::Edit(_) => {
-                        self.clear_feedback();
-                        self.mode = Mode::Edit(Editor::editing(&h));
-                    }
-                    Action::Remove(_) => {
-                        self.clear_feedback();
-                        self.mode = Mode::ConfirmRemove {
-                            name: h.name,
-                            address: h.route,
-                            connected: h.state != "offline",
-                        };
-                    }
-                    Action::Open(_) => {
-                        let name = h.name;
-                        let label = format!("Opening window for {name}…");
-                        let host = name.clone();
-                        self.start_job(view, label, Some(host), move |tx, _| {
-                            let outcome = match bridge::change("open", &name, "") {
-                                Ok(()) => JobOutcome::Opened { name },
-                                Err(reason) => JobOutcome::Failed(reason),
-                            };
-                            let _ = tx.send(JobEvent::Finished(outcome));
-                        });
-                    }
-                    Action::Toggle(_) => {
-                        let name = h.name;
-                        let disconnect = h.state != "offline";
-                        let op = if disconnect { "disconnect" } else { "connect" };
-                        let label = if disconnect {
-                            format!("Disconnecting {name}…")
-                        } else {
-                            format!("Connecting to {name}…")
-                        };
-                        let host = name.clone();
-                        self.start_job(view, label, Some(host), move |tx, _| {
-                            let outcome = match bridge::change(op, &name, "") {
-                                Ok(()) if disconnect => JobOutcome::Disconnected { name },
-                                Ok(()) => JobOutcome::Connected { name },
-                                Err(reason) if !disconnect => JobOutcome::ConnectFailed { name, reason },
-                                Err(reason) => JobOutcome::Failed(reason),
-                            };
-                            let _ = tx.send(JobEvent::Finished(outcome));
-                        });
-                    }
-                    _ => unreachable!(),
-                }
-            }
-            Action::Close => unreachable!(),
+            _ => {}
         }
-        true
+        Outcome::Stay
     }
-}
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum BannerTone {
-    Busy,
-    Info,
-    Error,
-}
-
-#[derive(Debug)]
-struct BannerLayout {
-    tone: BannerTone,
-    lines: Vec<String>,
-    rect: Rect,
-}
-
-#[derive(Debug)]
-pub struct Scene {
-    frame: Rect,
-    scale: f64,
-    pad_x: i32,
-    header_h: i32,
-    footer_h: i32,
-    hits: Vec<(Action, Rect, String)>,
-    extra_describe: Vec<String>,
-    rows: Vec<Rect>,
-    stacked_rows: bool,
-    banner: Option<BannerLayout>,
-    examples_box: Option<Rect>,
-    confirm_box: Option<Rect>,
-    empty_box: Option<Rect>,
-    phone_box: Option<Rect>,
-    scrollbar: Option<(Rect, Rect)>,
-}
-
-// Share the exact text area with pointer hit testing and the IME anchor.
-fn field_bounds(action: Action, rect: Rect, field: &TextField, scale: f64) -> Rect {
-    if action != Action::Query {
-        return rect;
+    /// Where a field's text goes: the name leaves room for what it is.
+    fn text_room(&self, field: &Spot, r: Rect, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let label = if *field == Spot::Name { wide(Style::Message, "Name in the list", scale) + px(10.) } else { 0 };
+        Rect { x: r.x + px(13.), width: (r.width - px(26.) - label).max(0), ..r }
     }
-    let leading = rect.height - (10. * scale).round() as i32;
-    let trailing = if field.value.is_empty() && field.composing.is_empty() {
-        0
-    } else {
-        leading
-    };
-    Rect {
-        x: rect.x + leading,
-        width: (rect.width - leading - trailing).max(0),
-        ..rect
-    }
-}
 
-struct FieldViewport {
-    start: usize,
-    end: usize,
-}
-
-fn display_with_composing(value: &str, cursor: usize, composing: &str, composing_cursor: usize) -> (String, usize) {
-    let cursor = clamp_char_boundary(value, cursor);
-    if composing.is_empty() {
-        return (value.to_owned(), cursor);
-    }
-    let mut out = String::with_capacity(value.len() + composing.len());
-    out.push_str(&value[..cursor]);
-    out.push_str(composing);
-    out.push_str(&value[cursor..]);
-    let comp_bytes: usize = composing.chars().take(composing_cursor).map(char::len_utf8).sum();
-    (out, cursor + comp_bytes)
-}
-
-fn field_viewport(metrics: &Metrics, text: &str, cursor: usize, room_px: i32, scale: f64) -> FieldViewport {
-    let cursor = clamp_char_boundary(text, cursor);
-    let room = room_px.max(1);
-    if metrics.width_px(text, scale, false) <= room {
-        return FieldViewport { start: 0, end: text.len() };
-    }
-    let margin = (14.0 * scale).round() as i32;
-    let caret_room = (room - margin).max(1);
-    let mut start = 0;
-    if metrics.width_px(&text[..cursor], scale, false) > caret_room {
-        // Advance start on char boundaries until the prefix up to cursor fits.
-        for (i, _) in text[..cursor].char_indices() {
-            if metrics.width_px(&text[i..cursor], scale, false) <= caret_room {
-                start = i;
-                break;
+    /// Draws it over the window, and tells where the caret is.
+    pub fn draw(&self, machines: &[Machine], size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let rows = self.rows(machines);
+        let layout = self.lay_out(&rows, size, scale);
+        picker::behind(size, theme, marks);
+        card::frame(layout.card, scale, theme, marks);
+        let c = &theme.chrome;
+        let mut p = Paint { marks, scale };
+        let title = match &self.face {
+            Face::List => "Computers".to_owned(),
+            Face::Form(Form { editing: Some(name), .. }) => format!("Edit “{name}”"),
+            Face::Form(_) => "Add a computer".to_owned(),
+            Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
+        };
+        if let Some(r) = layout.title {
+            p.text(r, &title, Style::Dialog, Align::Start, c.label);
+            if matches!(self.face, Face::List) {
+                p.text(r, "Esc", Style::Message, Align::End, c.tertiary);
             }
-            start = cursor;
+        }
+        let mut caret = None;
+        match &self.face {
+            Face::List => self.draw_rows(&rows, &layout, theme, &mut p),
+            Face::Form(form) => caret = self.draw_form(form, machines, &layout, theme, &mut p),
+            Face::Phone(phone) => self.draw_phone(phone, &layout, theme, &mut p),
+        }
+        caret
+    }
+
+    /// What a row's button does now.
+    fn choice(spot: Option<&Spot>, rows: &[Machine]) -> Option<Choice> {
+        let Some(Spot::Button(name)) = spot else { return None };
+        rows.iter().find(|m| &m.name == name).and_then(|m| m.link.choice()).map(|(choice, _)| choice)
+    }
+
+    fn lit(&self, spot: &Spot) -> bool {
+        self.hover.as_ref() == Some(spot) || self.held.as_ref() == Some(spot)
+    }
+
+    fn draw_rows(&self, rows: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let c = &theme.chrome;
+        let scale = p.scale;
+        for (said, r) in &layout.lines {
+            p.text(*r, said, Style::Entry, Align::Start, c.secondary);
+        }
+        // The ring of a row lies just outside it.
+        let edge = p.px(2.);
+        let list = layout.list;
+        p.marks.push(Mark::Clip(Some(Rect { x: list.x - edge, y: list.y - edge, width: list.width + 2 * edge, height: list.height + 2 * edge })));
+        for (machine, &r) in rows.iter().zip(&layout.rows) {
+            if r.y + r.height < layout.list.y || r.y > layout.list.y + layout.list.height {
+                continue;
+            }
+            let name = &machine.name;
+            let row = Spot::Row(name.clone());
+            if self.focus.as_ref() == Some(&row) {
+                ring(p, r, 11., theme);
+            }
+            if self.lit(&row) || self.marked.as_ref() == Some(name) || self.focus.as_ref() == Some(&row) {
+                // On a white card the light theme's hover would hardly show.
+                p.fill(r, 11., if theme.is_dark() { c.hover } else { c.focus_on_card() });
+            }
+            let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
+            p.fill(tile, 8.5, tint(c.label, 0x14));
+            p.sized(tile, Icon::Monitor, 16., c.secondary);
+            let x = tile.x + tile.width + p.px(11.);
+            let end = layout.rect(&Spot::Button(name.clone())).or(layout.rect(&Spot::More(name.clone()))).map_or(r.x + r.width - p.px(10.), |b| b.x) - p.px(12.);
+            let gone = machine.link == Link::Busy("Removed");
+            let ink = if gone { c.tertiary } else { c.label };
+            p.text(Rect { x, y: r.y + p.px(10.5), width: end - x, height: p.px(18.) }, &visible(Self::title(machine)), Style::Name, Align::Start, ink);
+            let line = Rect { x, y: r.y + p.px(28.5), width: end - x, height: p.px(15.) };
+            let dot = match machine.link {
+                Link::Online | Link::Incoming => Some(c.status[3]),
+                Link::Connecting | Link::Reconnecting => Some(c.status[2]),
+                Link::Busy(_) if !gone => Some(c.status[2]),
+                Link::Offline => Some(c.tertiary),
+                _ => None,
+            };
+            let mut text = line;
+            if let Some(ink) = dot {
+                let side = p.px(6.);
+                p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
+                text = Rect { x: x + p.px(11.), width: line.width - p.px(11.), ..line };
+            }
+            let ink = if matches!(machine.link, Link::Failed(_)) { theme.status_label("error") } else { c.secondary };
+            p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
+            if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.link.choice()) {
+                let spot = Spot::Button(name.clone());
+                if self.focus.as_ref() == Some(&spot) {
+                    ring(p, b, 8., theme);
+                }
+                p.fill(b, 8., tint(c.label, if self.lit(&spot) { 0x20 } else { 0x12 }));
+                p.text(b, label, Style::Tab, Align::Center, c.label);
+            }
+            if let Some(m) = layout.rect(&Spot::More(name.clone())) {
+                let spot = Spot::More(name.clone());
+                if self.focus.as_ref() == Some(&spot) {
+                    ring(p, m, 8., theme);
+                }
+                if self.lit(&spot) {
+                    p.fill(m, 8., tint(c.label, 0x12));
+                }
+                p.sized(m, Icon::More, 16., c.secondary);
+            }
+        }
+        p.marks.push(Mark::Clip(None));
+        if layout.full > layout.list.height && layout.list.height > 0 {
+            let track = layout.list;
+            let height = (track.height * track.height / layout.full).max(p.px(24.));
+            let most = f64::from(layout.full - track.height);
+            let y = track.y + (f64::from(track.height - height) * (self.top * scale / most).clamp(0., 1.)) as i32;
+            p.fill(Rect { x: track.x + track.width - p.px(2.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+        }
+        for (spot, label, main) in [(Spot::Add, "Add a Computer…", true), (Spot::Phone, "Connect a Phone…", false)] {
+            if let Some(r) = layout.rect(&spot) {
+                self.button(p, r, &spot, label, main, false, theme);
+            }
         }
     }
-    let mut end = cursor;
-    for (i, ch) in text[cursor..].char_indices() {
-        let next = cursor + i + ch.len_utf8();
-        if metrics.width_px(&text[start..next], scale, false) <= room {
-            end = next;
+
+    /// A button of the card's foot: the main one in the label's color.
+    #[allow(clippy::too_many_arguments)]
+    fn button(&self, p: &mut Paint<'_, '_>, r: Rect, spot: &Spot, label: &str, main: bool, off: bool, theme: &Theme) {
+        let c = &theme.chrome;
+        if self.focus.as_ref() == Some(spot) {
+            ring(p, r, 9., theme);
+        }
+        let lit = self.lit(spot) && !off;
+        if main {
+            p.fill(r, 9., tint(c.label, if off { 0x50 } else if lit { 0xdd } else { 0xff }));
+            p.text(r, label, Style::Heading, Align::Center, c.card);
         } else {
-            break;
+            p.fill(r, 9., tint(c.label, if lit { 0x20 } else { 0x12 }));
+            p.text(r, label, Style::Tab, Align::Center, c.label);
         }
     }
-    FieldViewport { start, end }
+
+    fn draw_form(&self, form: &Form, machines: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
+        let c = &theme.chrome;
+        let scale = p.scale;
+        let mut caret = None;
+        for field in [Spot::Address, Spot::Name] {
+            let Some(r) = layout.rect(&field) else { continue };
+            let fixed = field == Spot::Name && form.editing.is_some();
+            p.fill(r, 10., tint(c.label, if fixed { 0x0a } else { 0x12 }));
+            let room = self.text_room(&field, r, scale);
+            let text = if field == Spot::Address { &form.address } else { &form.name };
+            if field == Spot::Name {
+                let label = Rect { x: r.x, width: r.width - p.px(13.), ..r };
+                p.text(label, "Name in the list", Style::Message, Align::End, c.tertiary);
+            }
+            if fixed {
+                p.text(room, &visible(&text.value), Style::Body, Align::Start, c.secondary);
+                continue;
+            }
+            let focused = self.focus.as_ref() == Some(&field);
+            let hint = if field == Spot::Address { "SSH address" } else { "" };
+            if let Some(at) = text.paint_in(Style::Body, p, theme, room, focused, hint) {
+                caret = Some(at);
+            }
+        }
+        let (_, wrong) = form.hint();
+        for (line, r) in &layout.lines {
+            p.text(*r, line, Style::Message, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
+        }
+        let waiting = form.waiting(machines);
+        for (spot, label, main) in [(Spot::Back, "Cancel", false), (Spot::Main, form.main_label(machines), true)] {
+            if let Some(r) = layout.rect(&spot) {
+                self.button(p, r, &spot, label, main, main && waiting, theme);
+            }
+        }
+        caret
+    }
+
+    fn draw_phone(&self, phone: &Phone, layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let c = &theme.chrome;
+        if let (Some((square, unit)), Some(Ok(card))) = (layout.code, &phone.card) {
+            draw_code(p, &card.code, square, unit);
+        }
+        for (line, r) in &layout.lines {
+            p.text(*r, line, Style::Entry, Align::Start, c.secondary);
+        }
+        if let Some(r) = layout.rect(&Spot::Network) {
+            if self.focus.as_ref() == Some(&Spot::Network) {
+                ring(p, r, 8., theme);
+            }
+            p.fill(r, 8., tint(c.label, if self.lit(&Spot::Network) { 0x20 } else { 0x12 }));
+            let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
+            p.text(Rect { x: r.x + p.px(11.), width: r.width - p.px(30.), ..r }, label, Style::Tab, Align::Start, c.label);
+            p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+        }
+        if let Some(r) = layout.rect(&Spot::Main) {
+            let label = if matches!(phone.card, Some(Err(_))) { "Try Again" } else { "Done" };
+            self.button(p, r, &Spot::Main, label, true, false, theme);
+        }
+    }
+
+    pub fn describe(&self, machines: &[Machine], size: (usize, usize), scale: f64) -> String {
+        let rows = self.rows(machines);
+        let layout = self.lay_out(&rows, size, scale);
+        let mut out = String::new();
+        let face = match &self.face {
+            Face::List => "list",
+            Face::Form(Form { editing: Some(_), .. }) => "edit",
+            Face::Form(_) => "add",
+            Face::Phone(Phone { card: Some(Err(_)), .. }) => "phone-help",
+            Face::Phone(_) => "phone",
+        };
+        let _ = writeln!(out, "computers card {} {face}", layout.card);
+        let focus = |spot: &Spot| if self.focus.as_ref() == Some(spot) { " focus" } else { "" };
+        match &self.face {
+            Face::List => {
+                for (said, r) in &layout.lines {
+                    let _ = writeln!(out, "computers-says {r} {said}");
+                }
+                for (machine, r) in rows.iter().zip(&layout.rows) {
+                    let name = &machine.name;
+                    let shown = r.y + r.height > layout.list.y && r.y < layout.list.y + layout.list.height;
+                    if !shown {
+                        continue;
+                    }
+                    let marked = if self.marked.as_ref() == Some(name) { " marked" } else { "" };
+                    let row = Spot::Row(name.clone());
+                    let _ = writeln!(out, "computers-row {name} {r} {}{marked}{} | {} | {}", machine.link.word(), focus(&row), visible(Self::title(machine)), Self::status(machine));
+                    if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.link.choice()) {
+                        let _ = writeln!(out, "computers-button {name} {b}{} {label}", focus(&Spot::Button(name.clone())));
+                    }
+                    if let Some(m) = layout.rect(&Spot::More(name.clone())) {
+                        let _ = writeln!(out, "computers-more {name} {m}{}", focus(&Spot::More(name.clone())));
+                    }
+                }
+                for (spot, word) in [(Spot::Add, "computers-add"), (Spot::Phone, "computers-phone")] {
+                    if let Some(r) = layout.rect(&spot) {
+                        let _ = writeln!(out, "{word} {r}{}", focus(&spot));
+                    }
+                }
+            }
+            Face::Form(form) => {
+                for (spot, word, field) in [(Spot::Address, "address", &form.address), (Spot::Name, "name", &form.name)] {
+                    let Some(r) = layout.rect(&spot) else { continue };
+                    let how = match spot {
+                        Spot::Name if form.editing.is_some() => " fixed",
+                        Spot::Name if form.named => " written",
+                        Spot::Name => " follows",
+                        _ => "",
+                    };
+                    let _ = writeln!(out, "computers-field {word} {r}{how}{}{} text {}", focus(&spot), field.describe(), visible(&field.value));
+                }
+                // Where its lines are drawn, if any, and all it says.
+                let (said, wrong) = form.hint();
+                let shown = match (layout.lines.first(), layout.lines.last()) {
+                    (Some((_, first)), Some((_, last))) => Rect { height: last.y + last.height - first.y, ..*first },
+                    _ => Rect::default(),
+                };
+                let cut = if layout.cut { " cut" } else { "" };
+                let _ = writeln!(out, "computers-hint {} {shown}{cut} {said}", if wrong { "wrong" } else { "plain" });
+                for (spot, word, label) in [(Spot::Back, "computers-cancel", "Cancel"), (Spot::Main, "computers-main", form.main_label(machines))] {
+                    if let Some(r) = layout.rect(&spot) {
+                        let off = if spot == Spot::Main && form.waiting(machines) { " off" } else { "" };
+                        let _ = writeln!(out, "{word} {r}{off}{} {label}", focus(&spot));
+                    }
+                }
+            }
+            Face::Phone(_) => {
+                let said: Vec<_> = layout.lines.iter().map(|(line, _)| line.as_str()).collect();
+                let _ = writeln!(out, "computers-says {} {}", layout.card, said.join(" "));
+                if let Some((r, _)) = layout.code {
+                    let _ = writeln!(out, "computers-code {r}");
+                }
+                if let Some(r) = layout.rect(&Spot::Network) {
+                    let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
+                    let _ = writeln!(out, "computers-network {r}{} {label}", focus(&Spot::Network));
+                }
+                if let Some(r) = layout.rect(&Spot::Main) {
+                    let _ = writeln!(out, "computers-main {r}{}", focus(&Spot::Main));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The ring of the part the keyboard is on: a larger shape behind it, and
+/// the card's face over its middle.
+fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
+    let edge = p.px(2.);
+    let around = Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge };
+    p.fill(around, radius + 2., tint(theme.accent(), 0xc0));
+    p.fill(r, radius, tint(theme.chrome.card, 0xff));
+}
+
+/// Dark runs of modules on white, whatever the theme: as a phone's camera
+/// reads them best.
+fn draw_code(p: &mut Paint<'_, '_>, code: &qr::Code, square: Rect, unit: i32) {
+    p.fill(square, 6., [255; 4]);
+    for (y, row) in code.modules.chunks_exact(code.side).enumerate() {
+        let mut x = 0;
+        while x < row.len() {
+            if !row[x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < row.len() && row[x] {
+                x += 1;
+            }
+            let run = Rect { x: square.x + (start as i32 + 4) * unit, y: square.y + (y as i32 + 4) * unit, width: (x - start) as i32 * unit, height: unit };
+            p.fill(run, 0., [0, 0, 0, 255]);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn machine(name: &str, link: Link) -> Machine {
+        Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link }
+    }
+
     #[test]
-    fn computers_search_only_public_labels_and_the_explicit_port() {
-        let mut host = Computer {
-            name: "İş".into(),
-            port: Some(2244),
-            address: "dev@2001:db8::9".into(),
-            route: "dev@2001:db8::9 --port 2244 --identity /secret/9922 --host-key-alias private --bin /bin/work".into(),
-            state: "online".into(),
-            detail: "noise".into(),
-        };
-        assert_eq!(computer_address(&host), "dev@[2001:db8::9]:2244");
-        for word in [
-            "is dev 2244",
-            "dev@2001:db8",
-            "ssh online",
-            "[2001:db8::9]:2244",
-            "",
+    fn a_name_follows_the_address_as_a_profile_can_have_it() {
+        for (address, name) in [
+            ("dev@studio.local", "studio"),
+            ("studio", "studio"),
+            ("ops@build-box.example.com --port 2222", "build-box"),
+            ("192.168.1.20", "192.168.1.20"),
+            ("dev@2001:db8::7", "2001-db8--7"),
+            ("dev@[fe80::1]", "fe80--1"),
+            ("dev@_x.example", "x"),
+            ("", ""),
         ] {
-            assert!(matches_computer(&host, word), "{word}");
+            assert_eq!(suggest(address, &[]), name, "{address}");
         }
-        for word in [
-            "private", "secret", "9922", "work", "noise", "offline", "is 2233",
-        ] {
-            assert!(!matches_computer(&host, word), "{word}");
+        // Not one the list has already.
+        assert_eq!(suggest("dev@studio", &["Studio"]), "studio-2");
+        assert_eq!(suggest("dev@studio", &["studio", "studio-2"]), "studio-3");
+        assert_eq!(suggest(&format!("{}.local", "a".repeat(60)), &[]).len(), 44);
+    }
+
+    #[test]
+    fn a_failure_says_what_is_wrong_and_what_to_do() {
+        let refused = "studio unavailable. offline SSH ended before the remote Moonship answered. Permission denied (publickey).";
+        assert_eq!(plain(refused, "dev@studio.local"), "The key was refused. Check ~/.ssh/config, then try again.");
+        let silent = "SSH handshake timed out";
+        assert_eq!(plain(silent, "dev@studio.local --port 22"), "studio.local did not answer. Is it on, and can you reach it with ssh?");
+        let missing = "SSH ended before the remote Moonship answered. sh: 1: exec: moonship: not found";
+        assert_eq!(plain(missing, "dev@box"), "Moonship is not installed on box. Install it there, then try again.");
+        let odd = "studio unavailable. offline something new happened.";
+        assert_eq!(plain(odd, "dev@studio"), "Something new happened. Try again.");
+        for raw in [refused, silent, missing, odd] {
+            assert!(!plain(raw, "dev@studio").contains("unavailable"), "{raw}");
         }
-        host.route = "dev@2001:db8::9 --identity /my/key".into();
-        host.port = None;
-        host.state = "offline".into();
-        assert!(matches_computer(&host, "disconnected failed"));
-        assert!(!matches_computer(&host, "connected"));
-        assert_eq!(computer_address(&host), "dev@2001:db8::9");
-        assert!(!matches_computer(&host, "22"));
     }
 
     #[test]
-    fn text_field_supports_caret_selection_word_delete_and_utf8() {
-        let mut f = TextField::new("alice@stüdio.local".into(), false);
-        assert_eq!(f.cursor, f.value.len());
-        assert_eq!(f.selection(), None);
-
-        // Move left across multi-byte character and insert in middle.
-        f.move_left(false, true, false); // before "local"
-        f.move_left(false, false, false); // before "."
-        f.insert("-01", false);
-        assert_eq!(f.value, "alice@stüdio-01.local");
-
-        // Shift-select backwards by word and replace via paste.
-        f.move_left(true, true, false); // selects "01"
-        assert_eq!(f.selected_text(), Some("01"));
-        f.insert("  02\nignored line", true);
-        assert_eq!(f.value, "alice@stüdio-02.local");
-
-        // Select all, backspace clears everything.
-        f.select_all();
-        assert_eq!(f.selected_text(), Some("alice@stüdio-02.local"));
-        f.backspace(false, false);
-        assert_eq!(f.value, "");
-        assert_eq!(f.cursor, 0);
-
-        // Word backspace, forward delete, and line delete.
-        f.insert("dev@box --port 2222", false);
-        f.backspace(true, false);
-        assert_eq!(f.value, "dev@box --port ");
-        f.move_left(false, false, true);
-        f.delete_forward(true, false);
-        assert_eq!(f.value, "@box --port ");
-        f.delete_forward(false, true);
-        assert_eq!(f.value, "");
+    fn a_form_says_what_is_wrong_before_anything_is_saved() {
+        let mut form = Form::adding();
+        let check = |form: &Form| form.check(&[machine("studio", Link::Online)]);
+        form.address = TextField::new("ssh dev@lab.local".into(), false);
+        assert!(check(&form).unwrap_err().contains("dev@lab.local is enough"));
+        form.address = TextField::new("dev@lab.local:2222".into(), false);
+        assert!(check(&form).unwrap_err().contains("lab.local --port 2222"));
+        form.address = TextField::new("dev@lab.local   --port 2222".into(), false);
+        assert!(check(&form).unwrap_err().contains("name"));
+        form.name = TextField::new("studio".into(), false);
+        assert!(check(&form).unwrap_err().contains("already"));
+        form.name = TextField::new("lab".into(), false);
+        assert_eq!(check(&form), Ok(("lab".into(), "dev@lab.local --port 2222".into())));
+        // An IPv6 address is not a port.
+        form.address = TextField::new("dev@2001:db8::7".into(), false);
+        assert!(check(&form).is_ok());
     }
 
     #[test]
-    fn text_field_double_click_word_selection_and_collapse() {
-        let mut f = TextField::new("dev@studio --port 2222".into(), false);
-        let at_port = f.value.find("2222").unwrap() + 1;
-        f.select_word_at(at_port);
-        assert_eq!(f.selected_text(), Some("2222"));
-
-        // Plain left arrow collapses to start of selection without deleting.
-        f.move_left(false, false, false);
-        assert_eq!(f.selection(), None);
-        assert_eq!(f.cursor, f.value.find("2222").unwrap());
+    fn rows_keep_their_places_under_the_pointer_and_settle_when_it_leaves() {
+        let mut card = Computers::open(None, None);
+        let three = [machine("a", Link::Online), machine("b", Link::Offline), machine("c", Link::Offline)];
+        card.order = three.iter().map(|m| m.name.clone()).collect();
+        let names = |card: &Computers, machines: &[Machine]| card.rows(machines).into_iter().map(|m| m.name).collect::<Vec<_>>();
+        // On b, a goes and d comes: b stays where it was.
+        card.pointed = Some(1);
+        let two = [three[1].clone(), three[2].clone(), machine("d", Link::Offline)];
+        assert_eq!(card.rows(&two)[0].link, Link::Busy("Removed"));
+        assert_eq!(names(&card, &two), ["a", "b", "c", "d"]);
+        // On a, one under it may go.
+        card.pointed = Some(0);
+        let first = [three[0].clone(), three[2].clone()];
+        assert_eq!(names(&card, &first), ["a", "c"]);
+        // Away from the rows, they settle.
+        card.pointed = None;
+        assert_eq!(names(&card, &two), ["b", "c", "d"]);
     }
 
     #[test]
-    fn paste_sanitizes_leading_newlines_and_tabs() {
-        let mut f = TextField::new(String::new(), false);
-        assert!(f.insert("\n\r  dev@studio\t--port 2222 \nsecond line", true));
-        assert_eq!(f.value, "dev@studio --port 2222");
-    }
-
-    #[test]
-    fn validation_gives_helpful_ssh_examples() {
-        assert_eq!(validate_form("", "dev@studio", false).unwrap_err().0, FieldKind::Name);
-        assert_eq!(validate_form("studio", "", false).unwrap_err().0, FieldKind::Route);
-        let err = validate_form("studio", "ssh dev@studio", false).unwrap_err();
-        assert_eq!(err.0, FieldKind::Route);
-        assert!(err.1.contains("Omit \"ssh\""), "{}", err.1);
-        let err = validate_form("studio", "dev@studio:2222", false).unwrap_err();
-        assert_eq!(err.0, FieldKind::Route);
-        assert!(err.1.contains("--port 2222"), "{}", err.1);
-        // Valid IPv6 must not trigger the :port hint.
-        assert!(validate_form("studio", "dev@2001:db8::7 --port 2222", false).is_ok());
-        // Locked name in Edit mode skips name-empty error.
-        assert!(validate_form("", "dev@studio", true).is_ok());
-    }
-
-    #[test]
-    fn editor_tracks_saved_state_so_retry_never_readds() {
-        let mut e = Editor::adding();
-        assert_eq!(e.submit_label(), "Add & Connect");
-        assert!(!e.saved);
-
-        // Simulate successful "add" followed by connect failure.
-        e.name = TextField::new("lab".into(), false);
-        e.route = TextField::new("alice@lab.local".into(), false);
-        e.saved = true;
-        e.saved_route = "alice@lab.local".into();
-        e.connect_failed = true;
-        assert_eq!(e.submit_label(), "Retry");
-        assert_eq!(e.cancel_label(), "Back to list");
-        assert!(!e.route_dirty());
-
-        // Editing the route switches label to "Save & Retry".
-        e.route.insert(" --port 2222", false);
-        assert!(e.route_dirty());
-        assert_eq!(e.submit_label(), "Save & Retry");
-    }
-
-    #[test]
-    fn field_viewport_tracks_caret_within_narrow_room_on_utf8_boundaries() {
-        let metrics = Metrics::new();
-        let long = "deploy@prod-eu-west-01.example.com --port 2222 --identity /home/alïce/.ssh/id_ed25519";
-        let room = 180;
-        for pos in [0, 10, long.find("alïce").unwrap() + 3, long.len()] {
-            let pos = clamp_char_boundary(long, pos);
-            let vp = field_viewport(&metrics, long, pos, room, 2.0);
-            assert!(long.is_char_boundary(vp.start) && long.is_char_boundary(vp.end));
-            assert!(vp.start <= pos && pos <= vp.end, "{pos} not in {}..{}", vp.start, vp.end);
-            assert!(metrics.width_px(&long[vp.start..vp.end], 2.0, false) <= room);
+    fn the_buttons_and_the_field_in_use_stay_in_a_small_window() {
+        let machines: Vec<_> = ["studio", "build-box", "a-computer-with-a-very-long-name-indeed"].iter().map(|n| machine(n, Link::Failed("The key was refused. Check ~/.ssh/config, then try again.".into()))).collect();
+        for scale in [1., 2.] {
+            for (w, h) in [(320., 240.), (480., 320.), (1280., 800.)] {
+                let size = ((w * scale) as usize, (h * scale) as usize);
+                let inside = |card: Rect, r: Rect| r.x >= card.x && r.y >= card.y && r.x + r.width <= card.x + card.width && r.y + r.height <= card.y + card.height;
+                let mut card = Computers::open(None, None);
+                let layout = card.lay_out(&machines, size, scale);
+                assert!(layout.card.y >= 0 && layout.card.y + layout.card.height <= size.1 as i32, "{w}x{h}");
+                for spot in [Spot::Add, Spot::Phone] {
+                    assert!(inside(layout.card, layout.rect(&spot).unwrap()), "{spot:?} {w}x{h}");
+                }
+                let (add, phone) = (layout.rect(&Spot::Add).unwrap(), layout.rect(&Spot::Phone).unwrap());
+                assert!(add.x + add.width <= phone.x);
+                assert!(layout.list.y + layout.list.height <= add.y);
+                card.add();
+                if let Face::Form(form) = &mut card.face {
+                    form.says = Some("studio.local did not answer. Is it on, and can you reach it with ssh? ".repeat(3));
+                }
+                let layout = card.lay_out(&machines, size, scale);
+                for spot in [Spot::Address, Spot::Name, Spot::Back, Spot::Main] {
+                    assert!(inside(layout.card, layout.rect(&spot).unwrap()), "{spot:?} {w}x{h}");
+                }
+                assert!(!layout.lines.is_empty(), "what went wrong is said at {w}x{h}");
+                let (name, main) = (layout.rect(&Spot::Name).unwrap(), layout.rect(&Spot::Main).unwrap());
+                assert!(name.y + name.height <= main.y && layout.lines.iter().all(|(_, r)| r.y + r.height <= main.y), "{w}x{h}");
+            }
         }
     }
 }

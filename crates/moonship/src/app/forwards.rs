@@ -238,9 +238,6 @@ impl Forwards {
     pub fn stop_route(&mut self, route: &Connection) {
         self.0.retain(|t| !t.port.route.same(route));
     }
-    pub fn list(&self) -> Vec<Port> {
-        self.0.iter().map(|t| t.port.clone()).collect()
-    }
     pub fn stop(&mut self, port: &Port) -> bool {
         let count = self.0.len();
         self.0

@@ -1,0 +1,26 @@
+# One list, one way to start, one search and one next step
+
+Up to 0.16 the window had a rail of icons, a sidebar that could show two different lists, a strip of waiting agents, a status bar, an inspector with five tabs and a page or a card for nearly everything else. The same thing could be started in four places and found in three. Each part had a reason. Together they asked the user to learn Moonship before working in it.
+
+From 0.17 the window follows what a developer does all day: start something, watch it, answer it, look at what changed, ship it and put it away. Each of these has one place.
+
+- **One list.** At the left, every computer has a heading and its workspaces under it. A row says what the workspace is and, in its second line, what its agent last said or asks. There are no counts, no second list and no strip: an agent that waits is amber where it stands, and ⌘J goes to the next one.
+- **One way to start.** New workspace asks what should be done, not how to set it up. The project, the agent and the starting point are chosen already and can be changed on the card. The name and the branch come from the words. The card closes at once, and a row says “Starting…” until the workspace is there.
+- **One search.** Workspaces, tabs, files, commands and development servers are found in the same field.
+- **One next step.** Beside the Terminals, Changes shows what is different and one button that names what comes next: commit, push, open a pull request, view it, delete the workspace. Everything else that can be done stands behind it.
+- **Questions look alike.** Whatever can lose work asks on the same card, says what would be lost, and Return alone never loses it.
+
+Phones and tablets have the same list, the same card and the same next step.
+
+## Considered options
+
+- **Keep the parts and tidy each**: every release since 0.12 did that, and each added a button.
+- **A dashboard of cards**, as the Board was: good for an overview, but the work happens in Terminals, and the list already is the overview.
+- **Rows that unfold into tabs**: two places for the same tabs, and the rows jump while agents open Helpers.
+- **This one** (chosen).
+
+## Consequences
+
+- A new feature has to find its place in one of these five, or make the case for a sixth. A button for something done once a week belongs in the menu bar, where Search finds it.
+- The list says what an agent says. An integration that reports only a Status gives a poorer row than one that reports a message too.
+- A window or phone of before 0.17 goes on working with a new Core. It shows its old parts with what is left for them (ADR-0017).

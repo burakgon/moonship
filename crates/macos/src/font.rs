@@ -84,14 +84,29 @@ impl Font {
     /// The system's font, SF Pro, of a weight from -1 to 1: 0 is regular,
     /// 0.23 medium, 0.3 semibold.
     pub fn system(size: f64, weight: f64) -> Result<Font, String> {
+        // SAFETY: NSFont answers this class method.
+        Self::of_system(size, |class| unsafe { cf::system_font(class, size, weight) })
+    }
+
+    /// The same with figures as wide as each other, for numbers that change.
+    pub fn figures(size: f64, weight: f64) -> Result<Font, String> {
+        // SAFETY: as above.
+        Self::of_system(size, |class| unsafe { cf::digit_font(class, size, weight) })
+    }
+
+    /// SF Mono for a letter that stands alone: bold.
+    pub fn letter(size: f64) -> Result<Font, String> {
+        // SAFETY: as above.
+        Self::of_system(size, |class| unsafe { cf::monospaced_system_font(class, size, 0.4) })
+    }
+
+    fn of_system(size: f64, font: impl FnOnce(crate::objc::Id) -> crate::objc::Id) -> Result<Font, String> {
         os()?;
         let class = crate::objc::class(c"NSFont").ok_or("no NSFont")?;
         autoreleasepool(|| {
-            // SAFETY: NSFont answers this class method.
-            let font = unsafe { cf::system_font(class, size, weight) };
             // SAFETY: an autoreleased font, retained before the pool drains;
             // an NSFont is a CTFont.
-            let font = unsafe { Cf::retain(font.cast_const().cast()) }.ok_or("no system font")?;
+            let font = unsafe { Cf::retain(font(class).cast_const().cast()) }.ok_or("no system font")?;
             Ok(Font { font, size })
         })
     }

@@ -12,15 +12,16 @@ ATK, libdrm, GBM and the X11 libraries) and permission to create
 unprivileged user namespaces. The browser checks this before startup.
 Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
 and GTK's media backend for preview. The extension manager opens a
-separate Chromium window in the same profile. Only web tabs in a
-Moonship pane can receive agent input. Ctrl+L focuses the address bar,
-Ctrl+T opens a browser tab and Ctrl+Alt+B returns to the terminal.
+separate Chromium window in the same profile: its menu is at the end of
+a page's address row. Only web pages can receive agent input. Ctrl+L
+focuses the address, Ctrl+T in a page opens another and **View ▸
+Browser** goes back to the terminal. See [the browser](browser.md).
 
 Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
 and type `localhost`. Install `lsof` to list supported tools running
 under your account on the selected computer. Filter by name or port
 and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
-refresh. For a [remote preview](bridges.md#preview-a-remote-server),
+refresh. For a [remote preview](bridges.md#open-its-development-servers),
 choose a browser or copy the local URL. **Browser → Forwarded Ports…**
 lists the previews in this window. Both commands work in the Linux
 client without Chromium using the default browser or clipboard.
@@ -73,19 +74,11 @@ PATH if needed. Start Moonship from the app menu or run the command below.
 ~/.local/bin/moonship app
 ```
 
-The title bar has a Sidebar button on the left and Find and the main menu
-on the right. Press F10 for the menu, including in full screen. Open
-**Computers…** there to manage saved connections or use **Add computer**
-at the bottom of the Sidebar. The **+** beside a computer opens a
-Terminal on that computer.
-
-Open a folder from **Projects**. One row holds the tabs for a workspace,
-even when the program changes directory. **Terminal List** shows individual
-Terminals. Use **Quick open** to find either a live Terminal or a saved
-workspace. The right panel shows files while you work. Drag its left edge
-to resize it. In a narrow window use the top controls or F10 to reach the
-tools. The [Projects guide](projects.md) covers workspaces on local and
-connected computers.
+The window is the same as on a Mac: the list of your computers and workspaces
+at the left, the tabs and the terminal in the middle, **Changes** and
+**Files** at the right. Press **F10** for the menu, including in full screen.
+**Computers** stands at the foot of the list. The [workspace guide](projects.md)
+covers starting, reviewing and shipping work.
 
 On Wayland, moving a window between displays updates the terminal grid
 and text at the scale reported by the compositor. Fractional scales such
@@ -93,24 +86,26 @@ as 145% and 175% work without changing the terminal font setting.
 
 | Action | Shortcut |
 | --- | --- |
-| New Terminal, close Terminal | Ctrl+Shift+T, Ctrl+Shift+W |
+| New workspace | Ctrl+Shift+N |
+| New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
+| Search, search commands | Ctrl+Shift+O, Ctrl+Shift+P |
+| Next waiting agent | Ctrl+Shift+J |
+| Open a folder | Ctrl+Shift+L |
+| Changes | Ctrl+Alt+Shift+G |
 | Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
-| Find, search commands, Quick open | Ctrl+Shift+F, Ctrl+Shift+P, Ctrl+Shift+O |
-| New task, open Agents | Ctrl+Shift+N, Ctrl+Alt+Shift+I |
-| Open file, open folder | Ctrl+Shift+L, Ctrl+Alt+Shift+O |
-| Workspaces, review changes | Ctrl+Alt+Shift+J, Ctrl+Alt+Shift+G |
-| Go to the next waiting agent | Ctrl+Shift+J |
-| Split right, split below | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
-| Focus a Pane, resize a split | Ctrl+Shift+arrow, Alt+Shift+arrow |
-| Toggle Browser Pane | Ctrl+Shift+B |
-| Toggle full screen | F11 |
+| Find in the terminal | Ctrl+Shift+F |
+| Split right, split down | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
+| Go to a pane, move a divider | Ctrl+Shift+arrow, Alt+Shift+arrow |
+| Browser | Ctrl+Shift+B |
+| Show or hide the list | Ctrl+Alt+Shift+B |
+| Full screen | F11 |
 
-While you type in a file, a message or a field, Ctrl+Shift with an arrow,
-Home or End selects text instead. In Quick open and the command search,
+The menu shows the others. While you type in a file, a message or a field,
+Ctrl+Shift with an arrow, Home or End selects text instead. In Search,
 Ctrl+Home and Ctrl+End choose the first and last result.
 
 Ctrl+C still reaches the program. Ctrl+click opens a web link in the
-Browser Pane on this computer. Ctrl+Shift+click opens it in the default
+browser on this computer. Ctrl+Shift+click opens it in the default
 browser. Right-click shows the context menu. The settings file is
 `~/.config/moonship/settings` or `$XDG_CONFIG_HOME/moonship/settings`.
 Use [Computers](bridges.md) to connect a second installation.
@@ -142,7 +137,6 @@ python3 -I tools/test-linux-install.py "$archive"
 test_dir=$(mktemp -d)
 tar -xf "$archive" -C "$test_dir"
 client=$test_dir/moonship/bin/moonship
-python3 -I tools/test-linux-window.py "$client"
 python3 -I tools/test-linux-desktop.py "$client"
 python3 -I tools/test-linux-wayland.py "$client"
 python3 -I tools/test-linux-web-input.py "$client"

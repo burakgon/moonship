@@ -49,15 +49,6 @@ pub fn effort_label(level: &str) -> String {
 }
 
 impl Model {
-    pub fn selection(&self, provider: &str, level: &str) -> String {
-        if level.is_empty() || !self.efforts.iter().any(|s| s == level) {
-            self.id.clone()
-        } else if provider == directory::ANTIGRAVITY {
-            format!("{}-{level}@{level}", self.id)
-        } else {
-            format!("{}@{level}", self.id)
-        }
-    }
     fn valid(&self) -> bool {
         !self.id.is_empty()
             && !self.id.starts_with('-')
@@ -84,23 +75,6 @@ pub fn encode(catalog: &Catalog) -> String {
         .take(LIMIT)
         .map(|m| format!("{}\t{}\t{}\t{}\n", m.id, m.label, m.default, m.efforts.join(",")))
         .collect()
-}
-pub fn decode(rows: &str) -> Catalog {
-    let models = rows
-        .lines()
-        .take(LIMIT)
-        .filter_map(|line| {
-            let mut row = line.split('\t');
-            let m = Model {
-                id: row.next()?.into(),
-                label: row.next()?.into(),
-                default: row.next()?.into(),
-                efforts: row.next()?.split_terminator(',').map(str::to_owned).collect(),
-            };
-            (row.next().is_none() && m.valid()).then_some(m)
-        })
-        .collect();
-    Catalog { models, sign_in: rows == "sign-in" }
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> Option<&'a [Value]> {
@@ -328,15 +302,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn variants_round_trip_only_the_efforts_listed_for_a_model() {
+    fn variants_of_a_model_are_one_row_with_only_the_efforts_listed_for_it() {
         let mut list = Vec::new();
         listed("agy", "gemini-neon-xhigh\tGemini Neon (XHigh)", &mut list);
         listed("agy", "gemini-neon-low\tGemini Neon (Low)", &mut list);
         listed("agy", "gemini-carbon-medium\tGemini Carbon (Medium)", &mut list);
-        assert_eq!(decode(&encode(&Catalog { models: list.clone(), sign_in: false })).models, list);
-        assert_eq!(list[0].selection("agy", "low"), "gemini-neon-low@low");
-        assert_eq!(list[1].efforts, ["medium"]);
-        assert!(decode("-bad\tsecret\t\t\nvalid\tTest\t\tinjected\n").models.is_empty());
+        assert_eq!((list[0].efforts.len(), &list[1].efforts[..]), (2, &["medium".to_owned()][..]));
+        // A row each, as phones read them, and none of a name that is not one.
+        let rows = encode(&Catalog { models: list.clone(), sign_in: false });
+        assert_eq!(rows.lines().count(), 2);
+        for (row, model) in rows.lines().zip(&list) {
+            assert_eq!(row, format!("{}\t{}\t{}\t{}", model.id, model.label, model.default, model.efforts.join(",")));
+        }
+        list[0].id = "-bad".into();
+        assert_eq!(encode(&Catalog { models: list, sign_in: false }).lines().count(), 1);
     }
 
     #[test]
@@ -344,7 +323,7 @@ mod tests {
         let line = r#"{"response":{"response":{"models":[{"value":"default","resolvedModel":"f-2"},{"value":"other"},{"value":"fable","resolvedModel":"f-2","displayName":"Fable 2","supportedEffortLevels":["high","max"]}]}}}"#;
         let list = metadata(line, "claude").unwrap();
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].selection("claude", "max"), "f-2@max");
+        assert_eq!((list[0].id.as_str(), &list[0].efforts[..]), ("f-2", &["high".to_owned(), "max".to_owned()][..]));
         assert!(list[1].efforts.is_empty());
     }
 }

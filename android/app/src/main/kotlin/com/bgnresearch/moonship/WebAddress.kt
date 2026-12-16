@@ -140,38 +140,3 @@ data class SavedPage(
         .put("width", viewport).put("desktop", desktop)
     override fun toString() = "SavedPage"
 }
-
-data class SavedTabs(
-    val owner: String, val title: String, val pages: List<SavedPage>, val selected: Int,
-    val bookmark: Boolean = false, val id: String = UUID.randomUUID().toString(),
-) {
-    internal fun checked(): List<WebAddress> {
-        require(owner.isNotBlank() && title.isNotBlank() && title.length <= 64 && title.none(Char::isISOControl))
-        require(pages.size in 1..24 && selected in pages.indices && (!bookmark || pages.size == 1))
-        return pages.map { it.checked() }
-    }
-
-    internal fun storage() = JSONObject().put("owner", owner).put("title", title).put("pages", JSONArray(pages.map { it.storage() }))
-        .put("active", selected).put("bookmark", bookmark).put("id", id)
-    override fun toString() = "SavedTabs(count=${pages.size})"
-
-    companion object {
-        internal fun restored(list: JSONArray?): List<SavedTabs> {
-            if (list == null) return emptyList()
-            return (0 until minOf(124, list.length())).mapNotNull { index ->
-                try {
-                    val item = list.getJSONObject(index)
-                    val entries = item.getJSONArray("pages")
-                    require(entries.length() in 1..24)
-                    val pages = List(entries.length()) { i ->
-                        val page = entries.getJSONObject(i)
-                        SavedPage(page.getString("url"), page.getDouble("zoom").toFloat(), page.getInt("width"), page.getBoolean("desktop"))
-                    }
-                    val id = UUID.fromString(item.getString("id")).toString()
-                    SavedTabs(item.getString("owner"), item.getString("title"), pages, item.getInt("active"),
-                        item.getBoolean("bookmark"), id).also { it.checked() }
-                } catch (_: Exception) { null }
-            }.distinctBy { it.id }
-        }
-    }
-}

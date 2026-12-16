@@ -165,9 +165,11 @@ impl Editor {
     pub fn dirty(&self) -> bool {
         self.doc.text != self.field.value
     }
+    #[cfg(test)]
     pub fn undoable(&self) -> bool {
         !self.undo.is_empty()
     }
+    #[cfg(test)]
     pub fn redoable(&self) -> bool {
         !self.redo.is_empty()
     }

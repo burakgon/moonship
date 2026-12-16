@@ -25,12 +25,15 @@ internal class CommitHostTest : ProjectClient() {
                 "git config --local commit.gpgsign true && printf 'Ready %s\\n' locally")
             waitFor("disposable repository configured") { "Ready locally" in session.screen!!.text }
         }
-        projectTools()
-        click("quick-changes")
+        // The staged commit stays for computers before 0.17, which have no ship: a 0.17 one acts as older here.
+        ui.waitUntil(5_000) { ui.runOnUiThread { host.ships.supported != null } }
+        if (ui.runOnUiThread { host.ships.supported == true }) ui.runOnUiThread { host.ships.older() }
+        press("workspace-tools")
+        click("workspace-review")
         waitFor("working repository") { (fleet.panel as? ReviewPage)?.repo?.root == project }
         val review = ui.runOnUiThread { fleet.panel as ReviewPage }
         ui.onNodeWithTag("review-commit").assertDoesNotExist()
-        press("change-false-orbit.kt")
+        press("change-orbit.kt")
         waitFor("patch loaded") { review.detail?.file?.path == "orbit.kt" && review.ready }
         press("review-apply")
         press("confirm-action")
@@ -91,27 +94,27 @@ internal class CommitHostTest : ProjectClient() {
         assertTrue(ui.runOnUiThread { page.canCommit })
     }
 
-    @Test fun aLostCommitReplyLeadsToHistoryWithoutSendingAgain() {
-        assumeTrue(options.getString("views") == "yes")
-        val page = stage(lose = true)
-        val message = "One commit only"
-        review(message)
-        press("commit-confirm")
-        ui.waitUntil(6_000) { ui.onAllNodesWithTag("commit-error").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("commit-error").assert(hasText(context.getString(R.string.commit_unknown)))
-        ui.onNodeWithTag("commit-confirm").assertDoesNotExist()
-        capture("commit-unknown")
-        press("commit-check-history")
-        waitFor("new commit is in History") { page.history?.commits?.size == 3 }
-        ui.onNodeWithText(message).assertIsDisplayed()
-        val trace = remoteFiles {
-            it.revision("${it.list().path}/trace-${page.terminal.id}").bytes().decodeToString().lines()
-        }
-        assertEquals(1, trace.count { it == "commit" })
-        assertEquals(3, history(page).size)
-        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        waitFor("fresh working tree after checking history") { page.ready && page.repo?.changes?.singleOrNull()?.path == "README.md" }
-        ui.onNodeWithTag("review-commit").assertDoesNotExist()
+
+    /** With a computer before 0.17 (`-e older yes`): Changes from the menu without the button, and a new workspace takes a name. */
+    @Test fun anOlderComputerKeepsChangesWithoutTheButtonAndNamesNewWorkspaces() {
+        assumeTrue(options.getString("older") == "yes")
+        loginDirect()
+        assumeTrue(project.isNotEmpty())
+        terminal(project, "Release")
+        ui.waitUntil(8_000) { ui.runOnUiThread { host.ships.supported != true } }
+        Thread.sleep(2_000)
+        assertTrue(ui.runOnUiThread { host.ships.supported != true })
+        ui.onNodeWithTag("workspace-changes").assertDoesNotExist()
+        press("workspace-tools")
+        click("workspace-review")
+        waitFor("the review as it is") { (fleet.panel as? ReviewPage)?.repo?.root == project }
+        ui.onNodeWithTag("next-step").assertDoesNotExist()
+        capture("older-changes")
+        ui.runOnUiThread { fleet.back(); fleet.newWorkspace(host, host.projects.active) }
+        waitFor("new workspace sheet") { fleet.panel is StartForm }
+        assertFalse(ui.runOnUiThread { (fleet.panel as StartForm).takesTask })
+        ui.onNodeWithText(context.getString(R.string.start_name)).assertExists()
+        capture("older-new")
     }
 
     @Test fun anOlderHostLeavesTheReviewedFileStagedAndTheTerminalUsable() {
@@ -129,41 +132,4 @@ internal class CommitHostTest : ProjectClient() {
         waitFor("same connection") { "Still connected" in session.screen!!.text }
     }
 
-    @Test fun commitRequiresTheFinalMessageAndASecondLookAtTheStagedFiles() {
-        val review = stage()
-        ui.waitUntil(6_000) { ui.onAllNodesWithTag("commit-message").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("commit-review").assertIsNotEnabled()
-        val title = "Keep the orbit stable"
-        val input = ui.onNodeWithTag("commit-message")
-        input.performClick().performTextReplacement(title)
-        capture("commit-compose")
-        press("commit-review")
-        ui.onNodeWithTag("commit-branch").assert(hasText("main", substring = true))
-        ui.onNodeWithTag("commit-file-orbit.kt").assertIsDisplayed()
-        ui.onNodeWithTag("commit-file-README.md").assertDoesNotExist()
-        ui.onNodeWithText(title).assertIsDisplayed()
-        assertEquals(2, history(review).size)
-        capture("commit-review")
-        press("commit-back")
-        input.assertTextContains(title)
-        input.performTextReplacement("$title in tests")
-        press("commit-review")
-        ui.onNodeWithText("$title in tests").assertIsDisplayed()
-        press("commit-confirm")
-        waitFor("commit confirmed and refreshed") {
-            fleet.panel === review && review.ready && review.repo?.changes?.singleOrNull()?.path == "README.md"
-        }
-        ui.onNodeWithTag("review-commit").assertDoesNotExist()
-        press("review-history")
-        waitFor("one new commit") { review.history?.commits?.size == 3 }
-        ui.onNodeWithText("$title in tests").assertIsDisplayed()
-        capture("commit-history")
-        val revision = ui.runOnUiThread { review.history!!.commits.first().short }
-        press("revision-$revision")
-        waitFor("read-only history") { review.repo?.readOnly == true && review.ready }
-        ui.onNodeWithTag("review-commit").assertDoesNotExist()
-        ui.runOnUiThread { fleet.back() }
-        waitFor("back at the original terminal") { session.view?.inputEnabled == true }
-        assertFalse(ui.runOnUiThread { session.screen?.text?.contains(title) == true })
-    }
 }

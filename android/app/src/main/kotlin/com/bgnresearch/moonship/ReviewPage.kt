@@ -10,11 +10,11 @@ import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectException
 import com.bgnresearch.moonship.bridge.ProjectIssue
 import com.bgnresearch.moonship.bridge.Repository
-import com.bgnresearch.moonship.bridge.ReviewHistory
 import com.bgnresearch.moonship.bridge.ReviewRevision
 import com.bgnresearch.moonship.bridge.ReviewedChange
 import com.bgnresearch.moonship.bridge.ShellReview
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
@@ -23,7 +23,9 @@ internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPat
     val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
 }
 
-internal class ReviewPage(val terminal: Session) : TaskPanel() {
+internal class ReviewPage(
+    val terminal: Session, private val focus: String? = null, private val start: ReviewRevision? = null,
+) : TaskPanel() {
     val host = terminal.host
     private val projectFolder = terminal.facts.folder
     private var rawFolder by mutableStateOf(projectFolder.ifEmpty { "." })
@@ -37,8 +39,6 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         private set
     var source by mutableStateOf<ReviewRevision?>(null)
         private set
-    var history by mutableStateOf<ReviewHistory?>(null)
-        private set
     var detail by mutableStateOf<PatchView?>(null)
         private set
     var comment by mutableStateOf<ReviewComment?>(null)
@@ -47,9 +47,11 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     var composing by mutableStateOf(false)
     var choosingFolder by mutableStateOf(false)
     var query by mutableStateOf("")
+    /** Older computers: the staged commit and staging of a file, as before shipping. */
     var confirming by mutableStateOf(false)
     var commitMessage by mutableStateOf("")
-    val canCommit get() = !terminal.raw && host.profile.greeting != null && source == null &&
+    val older get() = !desk.supported && !terminal.raw
+    val canCommit get() = older && host.profile.greeting != null && source == null &&
         repo?.let { !it.readOnly && it.changes.any(Change::staged) } == true
 
     fun openCommit(fleet: Fleet) {
@@ -68,8 +70,16 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     }
 
     private var client: GitReview? = null
+    /** The next step: commit, push, pull request, delete. */
+    val desk = ShipDesk(this)
+    /** The last write's answer, said once under the button. */
+    var done by mutableStateOf<String?>(null)
+    var lastPull by mutableStateOf<com.bgnresearch.moonship.bridge.PullRequest?>(null)
 
-    init { refresh() }
+    init {
+        refresh(start)
+        desk.read()
+    }
 
     fun folder() = rawFolder
 
@@ -81,7 +91,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         refresh()
     }
 
-    private fun api(): GitReview {
+    internal fun api(): GitReview {
         val origin = anchor
         origin.check()
         if (!terminal.raw && terminal.facts.folder != projectFolder) throw ProjectException(ProjectIssue.FolderChanged)
@@ -100,6 +110,26 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         return fresh
     }
 
+    /** Reads the list again without a spinner, when the computer says the files changed. */
+    fun reread() {
+        val before = repo ?: return
+        if (busy || source != null || detail != null || !anchor.valid) return
+        scope.launch {
+            try {
+                val list = api().list(null)
+                anchor.check()
+                if (repo === before && source == null && detail == null && !busy) {
+                    repo = list
+                    desk.details(files(list.changes))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The list on screen stays; a pull or the next change reads again.
+            }
+        }
+    }
+
     fun refresh(revision: ReviewRevision? = source) {
         if (busy) return
         var selection = revision
@@ -111,30 +141,17 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
         if (source !== selection) query = ""
         detail = null
         source = selection
-        history = null
         repo = null
         uncertain = false
         run(onError = { problem = it.projectMessage() }) {
             val list = api().list(selection)
             anchor.check()
             repo = list
+            if (selection == null) desk.details(files(list.changes))
+            // Opened at a file from the panel of a wide screen.
+            list.changes.firstOrNull { it.path == focus && !it.staged }?.let { preview(it) }
+                ?: list.changes.firstOrNull { it.path == focus }?.let { preview(it) }
         }
-    }
-
-    fun showHistory() {
-        if (!ready) return
-        run(onError = { problem = it.projectMessage() }) {
-            val lists = api().history()
-            anchor.check()
-            history = lists
-        }
-    }
-
-    fun checkCommit() {
-        if (!ready) return
-        repo = null
-        detail = null
-        showHistory()
     }
 
     fun preview(file: Change) {
@@ -151,7 +168,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
 
     fun apply(value: PatchView) {
         confirming = false
-        if (!ready || detail !== value || !value.reviewed.editable) return
+        if (!ready || !older || detail !== value || !value.reviewed.editable) return
         run(onError = {
             uncertain = true
             problem = it.projectMessage()
@@ -170,12 +187,12 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     fun back(fleet: Fleet) {
         when {
             notesVisible -> { notesVisible = false; problem = null }
-            history != null -> if (repo == null) refresh() else history = null
             detail != null -> if (!busy) {
                 detail = null
                 problem = null
                 if (uncertain) refresh()
             }
+            source != null && start == null -> if (!busy) refresh(null)
             else -> fleet.back()
         }
     }

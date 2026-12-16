@@ -31,9 +31,9 @@ struct Inner {
     synced: AtomicBool,
     retired: AtomicBool,
     programs: OnceLock<Vec<String>>,
-    // Preferences live only as long as this host connection. Never carry
-    // model names or edit permission from one computer to another.
-    selections: Mutex<std::collections::HashMap<String, String>>,
+    /// What a new workspace was last opened with on this computer: no agent
+    /// is the shell.
+    program: Mutex<Option<String>>,
     reader: Mutex<Option<UnixStream>>,
 }
 
@@ -164,46 +164,11 @@ impl Connection {
                 .collect(),
         )
     }
-    pub fn programs(&self) -> Vec<String> {
-        if self.remote() {
-            self.0.programs.get().cloned().unwrap_or_default()
-        } else {
-            directory::available()
-        }
-    }
-    pub fn remember_model(&self, agent: &str, selection: String) {
-        let mut selections = self.0.selections.lock().unwrap();
-        if selection.is_empty() {
-            selections.remove(agent);
-        } else {
-            selections.insert(agent.into(), selection);
-        }
-    }
-    pub fn last_model(&self, agent: &str) -> Option<String> {
-        self.0.selections.lock().unwrap().get(agent).cloned()
-    }
-    /// What a new workspace was last opened with: no agent is the shell.
-    /// It is kept beside the models, where no agent has its name.
     pub fn remember_program(&self, agent: &str) {
-        self.remember_model("", agent.to_owned());
+        *self.0.program.lock().unwrap() = Some(agent.to_owned());
     }
     pub fn last_program(&self) -> Option<String> {
-        self.last_model("")
-    }
-    /// Called only by a background worker for the provider the user chose.
-    /// Older bridges close an unknown channel. Never substitute a local list.
-    pub fn models(&self, agent: &str) -> crate::models::Catalog {
-        if !self.remote() {
-            return crate::models::discover(agent);
-        }
-        let fetch = || {
-            let mut stream = self.stream(false).ok()?;
-            stream.set_read_timeout(Some(Duration::from_secs(14))).ok()?;
-            wire::send(&mut stream, &Request::Models { agent: agent.into() }.encode()).ok()?;
-            let Reply::Text { text } = Reply::decode(&wire::receive(&mut stream, 512 << 10).ok()?)? else { return None };
-            Some(crate::models::decode(&text))
-        };
-        fetch().unwrap_or_default()
+        self.0.program.lock().unwrap().clone()
     }
     pub fn available(&self, agent: Agent) -> bool {
         if self.remote() {

@@ -12,20 +12,26 @@ impl Viewer {
                 .is_some_and(super::super::files::Files::unsaved)
     }
 
-    pub(super) fn unsent(&self) -> bool {
-        self.chats.drafts().next().is_some() || self.message_unsent()
+    /// How many open files of a folder have changes that are not saved.
+    pub(super) fn unsaved_in(&self, folder: &str) -> usize {
+        let front = self.files.as_deref().into_iter();
+        front.chain(self.editors.files()).filter(|file| file.connection.same(&self.connection) && file.folder == folder && file.unsaved()).count()
     }
 
-    fn message_unsent(&self) -> bool {
-        self.renaming.as_ref().is_some_and(|p| p.message.is_some() && !p.draft.field.value.is_empty())
+    /// What was open of a folder that is gone.
+    pub(super) fn forget_documents(&mut self, route: &Connection, folder: &str) {
+        self.files.take_if(|file| file.connection.same(route) && file.folder == folder);
+        self.changes.take_if(|changes| changes.connection.same(route) && changes.home.folder == folder);
+        self.editors.forget(route, folder);
+    }
+
+    pub(super) fn unsent(&self) -> bool {
+        self.chats.drafts().next().is_some()
     }
 
     // Show the address the user can type into Search. Never put draft text
     // in a confirmation or a control description.
     pub(super) fn draft_location(&self) -> Option<String> {
-        if self.message_unsent() {
-            return None;
-        }
         let mut entries = self.chats.drafts();
         let (computer, id) = entries.next()?;
         entries

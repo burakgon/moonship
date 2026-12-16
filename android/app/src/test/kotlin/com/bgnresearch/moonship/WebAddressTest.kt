@@ -60,15 +60,4 @@ class WebAddressTest {
         assertEquals(listOf(one, two), WebAddress.links(text).map { it.url })
     }
 
-    @Test fun savedGroupContainsOnlyReviewedAddressesAndDisplaySettings() {
-        val sample = SavedTabs("device", "Design",
-            listOf(SavedPage("https://atlas.example", 2f, 390, true), SavedPage("http://localhost:4173")), 1)
-        assertEquals(sample, SavedTabs.restored(JSONArray().put(sample.storage())).single())
-        val broken = listOf(sample.copy(selected = 2), sample.copy(pages = emptyList()),
-            sample.copy(pages = listOf(SavedPage("file://invalid")), selected = 0),
-            sample.copy(pages = listOf(SavedPage("https://a", Float.MAX_VALUE)), selected = 0),
-            sample.copy(pages = listOf(SavedPage("https://a", viewport = 1)), selected = 0))
-        assertEquals(listOf(sample), SavedTabs.restored(JSONArray((broken + sample).map { it.storage() })))
-        assertFalse(sample.toString().contains("localhost"))
-    }
 }

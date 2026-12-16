@@ -98,14 +98,26 @@ pub(super) fn preview(version: Version, bytes: Option<Vec<u8>>) -> Preview {
     }
 }
 
+/// Whether this version came since the user was last told what is new. To
+/// whoever opens Moonship for the first time everything is.
 pub(super) fn unread() -> bool {
-    let Some(path) = restore::path() else {
-        return false;
-    };
-    std::fs::read_to_string(path.with_file_name("release-read"))
-        .ok()
-        .as_deref()
-        != Some(env!("CARGO_PKG_VERSION"))
+    last_read().is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
+}
+
+fn last_read() -> Option<String> {
+    std::fs::read_to_string(restore::path()?.with_file_name("release-read")).ok()
+}
+
+/// Remembers the version someone begins with. Up to 0.16 that was kept only
+/// once the notes had been read: whoever has Terminals or projects of such a
+/// version, but no word of it, has something to catch up on.
+pub(super) fn begin() {
+    let Some(path) = restore::path().filter(|_| last_read().is_none()) else { return };
+    if path.exists() || path.with_file_name("restore.projects").exists() {
+        let _ = restore::write(&path.with_file_name("release-read"), b"before 0.17");
+    } else {
+        mark_read();
+    }
 }
 
 pub(super) fn mark_read() {

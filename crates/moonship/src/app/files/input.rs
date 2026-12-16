@@ -1,5 +1,5 @@
-use super::{Action, Dialog, Files, Job, Outcome, editor::By, layout::Bounds};
-use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
+use super::{Action, Dialog, Files, Outcome, editor::By, layout::Bounds};
+use crate::app::{menus::Command, question::Part, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
 impl Files {
@@ -42,39 +42,23 @@ impl Files {
         self.opening.is_none() && self.previewing()
     }
     fn field(&mut self) -> Option<&mut TextField> {
-        if self.picking {
-            Some(&mut self.query)
-        } else {
-            self.current_mut()?
-                .find
-                .as_mut()
-                .filter(|f| f.focus)
-                .map(|f| &mut f.query)
-        }
+        self.current_mut()?
+            .find
+            .as_mut()
+            .filter(|f| f.focus)
+            .map(|f| &mut f.query)
     }
     fn field_changed(&mut self) {
-        if self.picking {
-            self.filter()
-        } else if let Some(e) = self.current_mut() {
+        if let Some(e) = self.current_mut() {
             e.reindex(true)
         }
-    }
-    fn go(&mut self, delta: isize, b: Bounds) {
-        self.chosen = self
-            .chosen
-            .saturating_add_signed(delta)
-            .min(self.results.len().saturating_sub(1));
-        let row = self.chosen as f64;
-        self.scroll = self
-            .scroll
-            .clamp((row + 1. - b.page().floor()).max(0.), row)
     }
     fn modify(&mut self, t: &str) {
         if self.on_disk {
             return;
         }
         if let Some(e) = &mut self.editor {
-            self.notice = e.replace(t).err();
+            self.notice = e.replace(t).err().map(|said| (said, std::time::Instant::now()));
         }
     }
     fn text(&mut self, t: &str, paste: bool) {
@@ -120,37 +104,18 @@ impl Files {
             e.reveal = true
         }
     }
-    fn modal_key(&mut self, k: &Key) -> Option<Action> {
-        use Action::*;
-        match (self.dialog, k.code) {
-            (_, 0x35) => Some(Cancel),
-            (Dialog::Confirm(_), 0x24 | 0x4c)
-                if self.attached
-                    && self.outside.is_none()
-                    && self.editor.as_ref().is_some_and(|e| e.doc.editable) =>
-            {
-                Some(SaveThen)
-            }
-            (Dialog::Agent, 0x24 | 0x4c) => Some(Agent(self.provider)),
-            (Dialog::Agent, 0x7e | 0x7d | 0x30) => {
-                let n = self.agents.len().max(1);
-                self.provider = (self.provider
-                    + if k.code == 0x7e || k.code == 0x30 && k.modifiers & SHIFT != 0 {
-                        n - 1
-                    } else {
-                        1
-                    })
-                    % n;
-                None
-            }
-            _ => None,
-        }
+    /// The answer to the question about what was written.
+    fn answer(&mut self, event: &Event, scale: f64) -> Option<Action> {
+        let (question, saves) = self.question.as_mut()?;
+        Some(match question.input(event, self.window, scale)? {
+            Part::Cancel => Action::Cancel,
+            Part::Accept if *saves => Action::SaveThen,
+            Part::Accept | Part::Other => Action::Discard,
+            Part::Check => return None,
+        })
     }
     fn key(&mut self, view: View, k: &Key, b: Bounds) -> Option<Action> {
         use Action::*;
-        if self.dialog != Dialog::None {
-            return self.modal_key(k);
-        }
         if k.composing {
             if !self.previewing(){self.text(&k.text, false);}
             return None;
@@ -183,13 +148,12 @@ impl Files {
                     return None;
                 }
                 "w" => return Some(Close),
-                "o" => return Some(if self.picking { Filter } else { Back }),
-                "f" => return Some(if self.picking { Filter } else { Find }),
-                "s" if !self.picking => return Some(Save),
-                "z" | "y" if !self.picking && self.field().is_none() => {
+                "f" => return Some(Find),
+                "s" => return Some(Save),
+                "z" | "y" if self.field().is_none() => {
                     return Some(if shift || base == "y" { Redo } else { Undo });
                 }
-                "g" if !self.picking => return Some(if shift { Prev } else { Next }),
+                "g" => return Some(if shift { Prev } else { Next }),
                 _ => {}
             }
         }
@@ -205,22 +169,7 @@ impl Files {
         }
         let page = b.page().floor() as isize;
         let enter = matches!(k.code, 0x24 | 0x4c);
-        if self.picking {
-            if enter {
-                return Some(Pick(self.chosen));
-            }
-            let step = match k.code {
-                0x7e => Some(-1),
-                0x7d => Some(1),
-                0x74 => Some(-page),
-                0x79 => Some(page),
-                _ => None,
-            };
-            if let Some(delta) = step {
-                self.go(delta, b);
-                return None;
-            }
-        } else if self.field().is_some() {
+        if self.field().is_some() {
             if enter {
                 return Some(if shift { Prev } else { Next });
             }
@@ -270,7 +219,7 @@ impl Files {
                 } else {
                     By::Character
                 };
-                self.notice = e.sideways(left, by, shift, deleting).err();
+                self.notice = e.sideways(left, by, shift, deleting).err().map(|said| (said, std::time::Instant::now()));
             }
             0x24 | 0x4c if !locked => {
                 let pos = e.field.selection().map_or(e.field.cursor, |(a, _)| a);
@@ -295,7 +244,7 @@ impl Files {
         match m.kind {
             MouseKind::Moved => {
                 window::set_pointer(match at {
-                    Some(Filter | Find) if scene.field.is_some() => Pointer::Text,
+                    Some(Find) if scene.field.is_some() => Pointer::Text,
                     Some(Code) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
@@ -307,8 +256,10 @@ impl Files {
                 if !b.panel.contains(m.x, m.y) {
                     return Some(Cancel);
                 }
-                if self.dialog != Dialog::None {
-                    return None;
+                // A menu opens on the press.
+                if at == Some(More) {
+                    self.pressed = None;
+                    return Some(More);
                 }
                 if at == Some(Code) && let Some(preview) = &mut self.preview {
                     let line=preview.at_y(m.y,b);
@@ -323,12 +274,10 @@ impl Files {
                     if let Some(e) = self.current_mut() {
                         e.locate(b, m.x, m.y, false, shift, m.clicks)
                     }
-                } else if matches!(at, Some(Filter | Find))
+                } else if at == Some(Find)
                     && let Some(r) = scene.field
                 {
-                    if !self.picking
-                        && let Some(f) = self.current_mut()?.find.as_mut()
-                    {
+                    if let Some(f) = self.current_mut()?.find.as_mut() {
                         f.focus = true
                     }
                     if let Some(f) = self.field() {
@@ -385,6 +334,15 @@ impl Files {
             return self.opening_input(view, event, b, theme);
         }
         self.fit(b);
+        if self.dialog != Dialog::None {
+            let a = match event {
+                Event::Key(_) | Event::Mouse(_) | Event::Left => self.answer(event, scale),
+                Event::Command(n) if Command::numbered(*n) == Some(Command::CloseTerminal) => Some(Cancel),
+                _ => None,
+            };
+            view.request_frame();
+            return a.map_or(Outcome::Stay, |a| self.activate(view, a));
+        }
         let mut a = None;
         match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) => a = self.key(view, k, b),
@@ -412,16 +370,8 @@ impl Files {
                 };
                 self.hover = None;
                 self.pressed = None;
-                if self.dialog == Dialog::Agent {
-                    self.provider = self
-                        .provider
-                        .saturating_add_signed(d.signum() as isize)
-                        .min(self.agents.len().saturating_sub(1))
-                } else if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
-                    if self.picking {
-                        self.scroll = (self.scroll + d)
-                            .clamp(0., (self.results.len() as f64 - b.page()).max(0.))
-                    } else if let Some(preview)=&mut self.preview{
+                if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
+                    if let Some(preview)=&mut self.preview{
                         preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale},b);
                     } else if let Some(e) = self.current_mut() {
                         e.scroll(d, b.page())
@@ -429,19 +379,10 @@ impl Files {
                 }
             }
             Event::Command(n) => {
-                if self.dialog != Dialog::None {
-                    if Command::numbered(*n) == Some(Command::CloseTerminal) {
-                        a = Some(Cancel)
-                    }
-                } else {
+                {
                     match Command::numbered(*n) {
-                        Some(Command::OpenFile) => {
-                            a = Some(if self.picking { Filter } else { Back })
-                        }
                         Some(Command::CloseTerminal) => a = Some(Close),
-                        Some(Command::Find | Command::UseSelectionForFind) => {
-                            a = Some(if self.picking { Filter } else { Find })
-                        }
+                        Some(Command::Find | Command::UseSelectionForFind) => a = Some(Find),
                         Some(Command::FindPrevious) => a = Some(Prev),
                         Some(Command::FindNext) => a = Some(Next),
                         Some(Command::SelectAll) => self.select_all(),
@@ -454,7 +395,7 @@ impl Files {
                             | Command::PageUp
                             | Command::PageDown
                             | Command::ScrollToBottom),
-                        ) if !self.picking => {
+                        ) => {
                             if let Some(e) = self.current_mut() {
                                 let rows = match command {
                                     Command::ScrollToTop => f64::NEG_INFINITY,
@@ -475,21 +416,48 @@ impl Files {
             }
             _ => {}
         }
-        let result = if let Some(a) = a {
-            if self.picking
-                && matches!(a, Pick(_))
-                && (self.waiting()
-                    || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Catalog)))
-            {
-                self.queued = true;
-                Outcome::Stay
-            } else {
-                self.activate(view, a)
-            }
-        } else {
-            Outcome::Stay
-        };
+        if a == Some(More)
+            && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == More)
+        {
+            return Outcome::Menu(under);
+        }
+        let result = a.map_or(Outcome::Stay, |a| self.activate(view, a));
+        self.wake_for_notice(view);
         view.request_frame();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Goal, editor::Editor};
+    use super::*;
+    use crate::{app::connection::Connection, review::files::Document};
+
+    fn key(code: u16) -> Event {
+        Event::Key(Key { kind: Some(KeyKind::Down), code, ..Default::default() })
+    }
+
+    #[test]
+    fn save_changes_means_save_though_the_file_can_no_longer_be_saved_by_the_time_it_is_answered() {
+        let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+        let doc = Document { path: "src/render.rs".into(), text: "one\n".into(), revision: [5; 32], crlf: false, editable: true };
+        let mut editor = Editor::new(doc, 1);
+        editor.field.value = "one, changed\n".into();
+        file.editor = Some(editor);
+        file.window = (1280, 800);
+        assert!(matches!(file.leave(Goal::Close), Outcome::Stay));
+        // Its Terminal goes while the question shows: Return still saves,
+        // which keeps what was written when it cannot.
+        file.attached = false;
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::SaveThen));
+        assert_eq!(file.answer(&key(0x35), 1.), Some(Action::Cancel));
+        // Asked when it could not be saved, the question offers to discard,
+        // and Return gives no answer that loses it.
+        file.question = None;
+        assert!(matches!(file.leave(Goal::Close), Outcome::Stay));
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::Cancel));
+        file.answer(&key(0x30), 1.);
+        assert_eq!(file.answer(&key(0x24), 1.), Some(Action::Discard));
     }
 }

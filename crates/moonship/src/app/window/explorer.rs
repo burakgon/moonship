@@ -65,6 +65,8 @@ pub(super) struct Explorer {
     offset: f64,
     hover: Option<Action>,
     pressed: Option<Action>,
+    /// How often the workspace was looked at when the letters were read.
+    looks: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,6 +224,13 @@ impl Explorer {
         {
             self.pending = None;
             self.error = Some(Issue::Busy);
+        }
+    }
+
+    /// The panel looked at the workspace again, `looks` times by now.
+    pub(super) fn follow(&mut self, view: View, computer: &Connection, folder: &str, looks: u64) {
+        if std::mem::replace(&mut self.looks, looks) != looks && self.pending.is_none() {
+            self.refresh_changes(view, computer, folder);
         }
     }
 
@@ -548,9 +557,9 @@ impl Explorer {
                         p.fill(r, 5., c.group);
                     }
                     let key = if cfg!(target_os = "linux") {
-                        "Ctrl+Shift+L"
+                        "Ctrl+Shift+O"
                     } else {
-                        "⌘O"
+                        "⌘P"
                     };
                     p.find(r, "Find file", key, ink);
                 }
@@ -636,18 +645,16 @@ impl Explorer {
 
 impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
-        let (behind, reviewing) = (self.behind(), self.reviewing());
+        let behind = self.behind();
         if let Some(bar) = &self.bar {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
-                if !reviewing {
-                    self.explorer.sync(bar, &self.connection, view);
-                    if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
-                        if self.explorer.follow_document(file, panel, self.glyphs.scale) {
-                            view.request_frame();
-                        }
-                    } else {
-                        self.explorer.revealed = None;
+                self.explorer.sync(bar, &self.connection, view);
+                if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
+                    if self.explorer.follow_document(file, panel, self.glyphs.scale) {
+                        view.request_frame();
                     }
+                } else {
+                    self.explorer.revealed = None;
                 }
             } else {
                 self.explorer.leave();
@@ -655,9 +662,6 @@ impl Viewer {
         }
     }
     pub(super) fn explorer_input(&mut self, view: View, event: &Event) -> bool {
-        if self.reviewing() {
-            return false;
-        }
         if matches!(
             event,
             Event::Left | Event::Resized { .. } | Event::Focus(false) | Event::Command(_)
@@ -665,7 +669,9 @@ impl Viewer {
             self.explorer.hover = None;
             self.explorer.pressed = None;
         }
-        if (self.has_dialog() && !self.files.as_ref().is_some_and(|f| f.alongside_tree()))
+        if self.tool_in_front()
+            || self.files.as_ref().is_some_and(|file| !file.alongside_tree())
+            || self.changes.as_ref().is_some_and(|changes| !changes.can_switch())
             || self.pressed.is_some()
             || self.held.is_some()
         {
@@ -748,7 +754,7 @@ impl Viewer {
                             tree.rebuild();
                             tree.offset = layout.offset(tree) as f64;
                         } else {
-                            self.open_file(view, id, Some((path, 1)));
+                            self.open_file(view, id, path, 1);
                         }
                     }
                 }

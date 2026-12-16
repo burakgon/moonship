@@ -118,7 +118,6 @@ internal class Address(
             selected = original.selected.takeIf { keep },
             direct = original.direct.takeIf { keep && proxy == null && via == null },
             receipts = original.receipts.takeIf { keep }.orEmpty(),
-            web = original.web.takeIf { keep }.orEmpty(),
         )
         return changed.takeIf { it.valid && it.endpoint.valid }
     }

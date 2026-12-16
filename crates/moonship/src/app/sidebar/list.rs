@@ -19,6 +19,17 @@ pub enum State {
 }
 
 impl State {
+    /// What it is looked for by, in the languages of those who do.
+    pub fn words(self) -> &'static str {
+        match self {
+            State::Quiet => "idle boşta",
+            State::Done => "done finished completed bitti tamamlandı",
+            State::Working => "working running çalışıyor",
+            State::Waiting => "waiting blocked attention question approval bekliyor soru onay",
+            State::Failed => "failed error hata başarısız",
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             State::Quiet => "quiet",
@@ -31,7 +42,7 @@ impl State {
 
     /// Its icon and ink: none for one that asks nothing. A state that was
     /// only guessed is drawn as quietly as the text beside it.
-    pub(super) fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
+    pub fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
         let status = &theme.chrome.status;
         let (icon, ink) = match self {
             State::Quiet => return None,
@@ -74,6 +85,22 @@ pub struct Entry {
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
+    /// It was asked for here and is not made yet.
+    pub start: Option<u64>,
+}
+
+impl Entry {
+    pub fn aside(&self) -> &str {
+        &self.aside
+    }
+
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn guessed(&self) -> bool {
+        self.inferred
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +153,8 @@ pub enum Action {
     Start(String),
     Open { computer: String, workspace: String, terminal: Option<u32> },
     Helper { computer: String, terminal: u32 },
+    /// One that is being made, or could not be.
+    Starting(u64),
     Folder(String),
     Notice,
     Computers,
@@ -177,14 +206,6 @@ impl Default for List {
 }
 
 impl List {
-    pub(super) fn computer(&self) -> &str {
-        &self.active
-    }
-
-    pub(super) fn is_local(&self) -> bool {
-        self.active == "local"
-    }
-
     fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
         let (Kind::Entry(group, row) | Kind::Helper(group, row, _)) = kind else { return None };
         let group = self.groups.get(group)?;
@@ -199,6 +220,9 @@ impl List {
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
+                if let Some(id) = row.start {
+                    return Some(Action::Starting(id));
+                }
                 Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal: row.terminal }
             }
             Kind::Helper(_, _, at) => {
@@ -206,11 +230,6 @@ impl List {
                 Action::Helper { computer: group.name.clone(), terminal: row.helpers.get(at)?.terminal }
             }
         })
-    }
-
-    /// How many agents on every computer wait for the user.
-    pub fn waiting(&self) -> usize {
-        self.groups.iter().flat_map(|group| &group.rows).map(|row| row.waiting).sum()
     }
 }
 
@@ -253,7 +272,7 @@ fn first_line(text: &str) -> &str {
 }
 
 impl Bar {
-    pub(super) fn state(&self, id: u32) -> State {
+    pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
         match facts.attention_status() {
             "working" => State::Working,
@@ -270,17 +289,24 @@ impl Bar {
         let Some(facts) = self.facts.get(&id) else { return String::new() };
         let folder = || self.abbreviate(&facts.folder);
         if self.agent(id).is_none() && !facts.conversation {
-            let shell = facts.title.is_empty() || facts.title == facts.program;
+            let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program);
             return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
         }
         if facts.exited.is_some() {
             return "Ended".into();
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
-        if !message.is_empty() && !facts.inferred {
-            return message.to_owned();
+        if !message.is_empty() {
+            // What an agent asks is a sentence, however it writes it.
+            let mut rest = message.chars();
+            return match rest.next() {
+                Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
+                _ => message.to_owned(),
+            };
         }
         match (facts.attention_status(), facts.attention_kind()) {
+            // A bell says no more than that.
+            ("blocked", _) if facts.inferred => "Wants your attention".into(),
             ("blocked", "auth") => "Sign in to continue".into(),
             ("blocked", "permission") => "Needs your approval".into(),
             ("blocked", _) => "Needs your answer".into(),
@@ -319,18 +345,58 @@ impl Bar {
         if !pins.is_empty() {
             rows.sort_by_key(|ws| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX));
         }
-        rows.into_iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect()
+        let mut entries: Vec<_> = rows.iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect();
+        // One on its way stands where it will be: last of its project.
+        for start in &self.starting {
+            let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
+            let after = rows.iter().rposition(|ws| ws.root == start.root);
+            let at = after.map_or(entries.len(), |at| {
+                let last = &rows[at].id;
+                let at = entries.iter().position(|entry| &entry.workspace == last).unwrap_or(at);
+                at + 1 + entries[at + 1..].iter().take_while(|entry| entry.start.is_some()).count()
+            });
+            entries.insert(at, entry);
+        }
+        entries
+    }
+
+    fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
+        Entry {
+            workspace: String::new(),
+            terminal: None,
+            letters: letters(&start.project),
+            hue,
+            name: start.name.clone(),
+            shared: 0,
+            aside: start.project.clone(),
+            folder: String::new(),
+            line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
+            state: if start.failed.is_some() { State::Failed } else { State::Working },
+            inferred: false,
+            helpers: vec![],
+            waiting: 0,
+            start: Some(start.id),
+        }
+    }
+
+    /// The letters and the color a project goes by here.
+    pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
+        let mut seen = HashSet::new();
+        let roots = self.projects.workspaces.iter().filter(|ws| seen.insert(ws.root.as_str()));
+        (letters(project), hues(roots).get(root).copied().unwrap_or(0))
     }
 
     fn entry(&self, ws: &Workspace, hue: usize) -> Entry {
         let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
         let last = self.projects.last_used(ws).filter(|id| open.contains(id)).or_else(|| open.first().copied());
-        // The one that asks most of the user speaks for the workspace, and
-        // a press goes there. Of two that ask the same, the last used does.
+        // The one that asks most of the user speaks for the workspace. Of
+        // two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        // Those a Helper opened are among its opener's already.
         let helpers = open
             .iter()
+            .filter(|&&id| self.parent(id).is_none_or(|parent| !open.contains(&parent)))
             .flat_map(|&id| self.helpers_of(id))
             .filter(|&id| self.helper_shows(id))
             .map(|id| {
@@ -343,20 +409,29 @@ impl Bar {
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = ws.main() || ws.name == ws.project;
+        let leaving = self.leaving.contains(&ws.id);
+        // The folder a shell starts in is no project of that name.
+        let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
-            terminal: if state == State::Quiet { last } else { speaks },
-            letters: letters(&ws.project),
+            // A press goes back to where the user was, unless one wants them.
+            terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
+            letters: if home { "~".into() } else { letters(&ws.project) },
             hue,
-            name: if main { ws.project.clone() } else { ws.name.clone() },
+            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
             shared: if main { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),
-            line: speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder)),
-            state,
+            line: if leaving {
+                "Deleting…".into()
+            } else {
+                speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder))
+            },
+            state: if leaving { State::Working } else { state },
             inferred: speaks.is_some_and(|id| self.guessed(id)),
             helpers,
             waiting,
+            start: None,
         }
     }
 
@@ -371,7 +446,14 @@ impl Bar {
         }
     }
 
-    pub fn groups_changed(&mut self, active: &str, groups: Vec<Group>) -> bool {
+    /// Takes in what every computer's heading and rows are now. Whether any
+    /// of it is new: this is asked once a second, and a window that draws
+    /// for nothing keeps the memory of its frames.
+    pub fn groups_changed(&mut self, active: &str, mut groups: Vec<Group>) -> bool {
+        // The one in front fills in its own rows.
+        if let Some(group) = groups.iter_mut().find(|group| group.name == active) {
+            *group = self.group(&group.name, &group.status, &group.detail);
+        }
         if self.list.active == active && self.list.groups == groups {
             return false;
         }
@@ -407,13 +489,11 @@ impl Bar {
         (self.size.1 as i32 - self.px(44. + notice)).max(self.list_top())
     }
 
-    /// What a line above the foot says: what became of a new workspace, an
-    /// update, or that there is something to read about the last one.
+    /// What a line above the foot says: an update, or that there is
+    /// something to read about the last one.
     pub fn notice(&self) -> Option<(Icon, Cow<'_, str>, Notice)> {
-        match self.making {
-            Some(Making::Failed) => return Some((Icon::Problem, "Workspace not created".into(), Notice::Creation)),
-            Some(Making::Underway) => return Some((Icon::Spinner(self.spin), "Creating workspace…".into(), Notice::Creation)),
-            None => {}
+        if let Some(word) = &self.word {
+            return Some((Icon::Problem, word.as_str().into(), Notice::Word));
         }
         if let Some((stage, text, _)) = &self.update {
             let icon = match *stage {
@@ -445,10 +525,11 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
+    /// computer gives no other row its number.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
-        self.list.action(rows.into_iter().nth(number)?)
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.nth(number)?)
     }
 
     pub(super) fn lay_out_list(&mut self) {
@@ -527,13 +608,13 @@ impl Bar {
         if group.name != self.list.active {
             return false;
         }
-        let Some(focus) = self.focus() else { return false };
+        // A page of the workspace stands for it too.
+        let Some(focus) = self.selection() else { return false };
         match kind {
             Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| helper.terminal == focus),
             _ => {
                 // A Helper that has a row of its own stands for itself.
-                !entry.helpers.iter().any(|helper| helper.terminal == focus)
-                    && self.projects.workspace(self.sidebar.helpers.root(focus)).is_some_and(|ws| ws.id == entry.workspace)
+                !entry.helpers.iter().any(|helper| helper.terminal == focus) && self.workspace_id(focus) == Some(entry.workspace.as_str())
             }
         }
     }
@@ -569,6 +650,9 @@ impl Bar {
                 }
                 Kind::Entry(..) => {
                     let (_, entry) = self.list.entry(place.kind)?;
+                    if entry.start.is_some() {
+                        return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
+                    }
                     [&entry.name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
                 }
                 Kind::Helper(_, _, at) => {
@@ -584,7 +668,7 @@ impl Bar {
             Action::Computers => "Connect computers and phones",
             Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
             Action::Notice => match self.notice()?.2 {
-                Notice::Creation => "See how the new workspace stands",
+                Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
                 Notice::News => "See what changed in this version",
             },
@@ -706,7 +790,7 @@ impl Bar {
         let (ink, under) = theme.hue(entry.hue);
         let side = p.px(30.);
         let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - side) / 2, width: side, height: side };
-        let closed = entry.terminal.is_none();
+        let closed = entry.terminal.is_none() && entry.start.is_none();
         p.fill(tile, 8.5, if closed { c.hover } else { under });
         p.text(tile, &entry.letters, Style::Tile, Align::Center, if closed { c.secondary } else { ink });
         let x = tile.x + side + p.px(11.);
@@ -731,6 +815,30 @@ impl Bar {
             _ => c.secondary,
         };
         p.text(Rect { y: r.y + p.px(27.), height: p.px(15.), ..upper }, &entry.line, Style::Note, Align::Start, ink);
+    }
+
+    /// The agents at work in a workspace, by name.
+    pub fn working_in(&self, workspace: &str) -> Vec<String> {
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return vec![] };
+        let all = ws.terminals.iter().flat_map(|&id| std::iter::once(id).chain(self.helpers_of(id)));
+        all.filter(|&id| matches!(self.state(id), State::Working | State::Waiting)).map(|id| self.worker(id)).collect()
+    }
+
+    /// The agent in a Terminal by its own name, not by its tab's.
+    fn worker(&self, id: u32) -> String {
+        match self.facts.get(&id) {
+            Some(facts) if crate::agents::interactive(&facts.program) => crate::app::new_workspace::title(&facts.program).to_owned(),
+            _ => self.name(id).into_owned(),
+        }
+    }
+
+    /// Where the name of a workspace of the computer in front stands.
+    pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
+        let place = self.list.places.iter().find(|place| {
+            matches!(place.kind, Kind::Entry(..)) && self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && entry.workspace == id)
+        })?;
+        let x = place.rect.x + self.px(46.);
+        Some(Rect { x, y: place.rect.y + self.px(7.), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
     }
 
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -785,12 +893,20 @@ impl Bar {
         })
     }
 
-    /// Whether something in the list turns.
+    /// Whether an arc turns in the list. One that nobody sees, scrolled away
+    /// or on a computer that is folded, is not worth a frame.
     pub(super) fn list_turns(&self) -> bool {
-        let rows = self.list.groups.iter().flat_map(|group| &group.rows);
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
+        let mut works = seen.filter_map(|place| {
+            let (_, entry) = self.list.entry(place.kind)?;
+            match place.kind {
+                Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
+                _ => Some(entry.state),
+            }
+        });
         self.listed()
-            && (rows.into_iter().any(|row| row.state == State::Working || row.helpers.iter().any(|h| h.state == State::Working))
-                || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
+            && (works.any(|state| state == State::Working) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
     }
 
     pub(super) fn describe_list(&self, out: &mut String) {
@@ -826,6 +942,10 @@ impl Bar {
                 }
                 Kind::Entry(..) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    if let Some(id) = entry.start {
+                        let _ = writeln!(out, "starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line);
+                        continue;
+                    }
                     let front = if self.in_front(place.kind) { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
@@ -843,7 +963,7 @@ impl Bar {
 /// What the line above the foot is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    Creation,
+    Word,
     Update,
     News,
 }
@@ -865,8 +985,8 @@ mod tests {
                 name: name.into(),
                 branch: branch.into(),
                 git: !branch.is_empty(),
-                shared: false,
                 own: true,
+                deletable: false,
                 terminals: terminals.to_vec(),
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
@@ -923,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_that_asks_most_speaks_for_its_workspace_and_a_press_goes_there() {
+    fn the_terminal_that_asks_most_speaks_for_its_workspace_and_a_press_goes_to_it_if_it_wants_one() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
         bar.projects.remember(1);
         for (id, status, message) in [(1, "idle", "Ready"), (2, "working", "Building"), (3, "blocked", "Which port?"), (4, "done", "Pushed")] {
@@ -936,8 +1056,9 @@ mod tests {
         assert_eq!(row(&bar), (Some(3), "Which port?".into(), State::Waiting));
         agent(&mut bar, 3, "error", "Out of credit");
         assert_eq!(row(&bar), (Some(3), "Out of credit".into(), State::Failed));
+        // One at work is told of, and a press goes back to the last used.
         agent(&mut bar, 3, "idle", "");
-        assert_eq!(row(&bar), (Some(2), "Building".into(), State::Working));
+        assert_eq!(row(&bar), (Some(1), "Building".into(), State::Working));
         // An answer counts until it was looked at, then the one used last does.
         agent(&mut bar, 2, "idle", "Built");
         bar.sidebar.unseen.push(4);
@@ -1001,7 +1122,7 @@ mod tests {
         bar.lay_out((1280, 800), 1.);
         bar.fold_computer("local");
         assert!(!bar.describe().contains("workspace local.orbit"));
-        let marks = bar.marks(&DARK);
+        let marks = bar.marks(&Theme::named("dark").unwrap());
         assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
         bar.fold_computer("local");
         assert!(bar.describe().contains("workspace local.orbit"));
@@ -1011,7 +1132,10 @@ mod tests {
     fn a_helper_is_listed_while_it_works_or_is_in_front() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         agent(&mut bar, 1, "working", "Asking codex");
-        bar.sidebar.helpers = crate::helpers::Helpers::from_pairs(&[(2, 1)]);
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add_helper(2, 1);
+        bar.sidebar.helpers = layout.sidebar().helpers;
         agent(&mut bar, 2, "working", "Reading render.rs");
         let helpers = |bar: &Bar| bar.entries()[0].helpers.iter().map(|h| (h.terminal, h.line.clone())).collect::<Vec<_>>();
         assert_eq!(helpers(&bar), [(2, "Reading render.rs".into())]);
@@ -1019,6 +1143,55 @@ mod tests {
         assert!(helpers(&bar).is_empty());
         bar.look_at(2);
         assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+        // One that a Helper asks is listed once, though both are in the
+        // workspace.
+        layout.add_helper(3, 2);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.projects.workspaces[0].terminals = vec![1, 2, 3];
+        bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
+        agent(&mut bar, 3, "working", "Running the tests");
+        assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
+    }
+
+    #[test]
+    fn a_workspace_whose_terminals_close_before_the_next_listing_stays_without_one() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        bar.projects.remember(2);
+        assert_eq!(bar.entries()[0].terminal, Some(2));
+        // The layout and the listing travel apart: a closed tab can be told
+        // before the workspaces are.
+        bar.sidebar.rows.pop();
+        assert_eq!(bar.entries()[0].terminal, Some(1));
+        bar.sidebar.rows.clear();
+        let rows = bar.entries();
+        assert_eq!((rows.len(), rows[0].terminal, rows[0].workspace.as_str()), (1, None, "id-orbit"));
+    }
+
+    #[test]
+    fn a_row_keeps_the_tab_used_last_when_the_listing_replaces_the_folders() {
+        let mut bar = Bar::new(Default::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
+        bar.projects.preview([(1, "/Atlas"), (2, "/Orbit"), (3, "/Orbit")].into_iter().map(|(id, folder)| (id, id, folder.into())));
+        bar.projects.remember(3);
+        bar.projects.remember(1);
+        assert_eq!(bar.entries()[1].terminal, Some(3));
+        // A computer uses lasting ids in place of the provisional ones.
+        bar.projects.workspaces[1].id = "host-orbit".into();
+        bar.projects.ready = true;
+        assert_eq!(bar.entries()[1].terminal, Some(3));
+    }
+
+    #[test]
+    fn a_list_that_is_as_it_was_asks_for_no_frame() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "working", "Reading render.rs");
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", vec![Group::local()]);
+        assert!(!bar.groups_changed("local", vec![Group::local()]));
+        agent(&mut bar, 1, "blocked", "Allow edit?");
+        assert!(bar.groups_changed("local", vec![Group::local()]));
+        assert!(!bar.groups_changed("local", vec![Group::local()]));
+        assert_eq!(bar.list.groups[0].rows[0].line, "Allow edit?");
     }
 
     #[test]

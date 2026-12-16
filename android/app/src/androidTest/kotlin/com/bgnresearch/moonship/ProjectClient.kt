@@ -37,7 +37,7 @@ internal abstract class ProjectClient : EmulatorClient() {
 
     protected fun terminal(folder: String, name: String): Int {
         val before = ui.runOnUiThread { host.selected }
-        ui.runOnUiThread { host.newTerminal(folder) }
+        ui.runOnUiThread { fleet.show(host); host.newTerminal(folder) }
         waitFor("live terminal in requested folder") {
             host.selected != before && host.selectedSession?.view?.inputEnabled == true &&
                 session.facts.folder.isNotEmpty() && (folder.isEmpty() || session.facts.folder == folder)

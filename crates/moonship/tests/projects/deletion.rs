@@ -385,8 +385,11 @@ fn the_shell_that_asks_is_not_swept_away() {
 #[test]
 fn what_a_program_writes_on_its_way_out_is_kept_or_shown() {
     let task = Task::new();
+    // Not a shell at its prompt: some leave without a word once their
+    // terminal is gone.
     let on_leaving = |id: &str, file: &str| {
-        task.host.ok(&["write", id, &format!("trap 'sleep 0.2; echo last >{file}; exit' HUP; echo re''ady\r")]);
+        let program = format!("exec sh -c 'trap \"sleep 0.2; echo last >{file}; exit\" HUP; echo re\\ady; while :; do sleep 0.05; done'\r");
+        task.host.ok(&["write", id, &program]);
         until(|| task.host.ok(&["read", id]).contains("ready"));
     };
     on_leaving("1", ".env.last");
@@ -408,15 +411,20 @@ fn what_a_program_writes_on_its_way_out_is_kept_or_shown() {
 #[test]
 fn a_folder_that_a_program_still_writes_to_stays() {
     let task = Task::new();
-    let line = "nohup sh -c 'while [ ! -e \"$HOME/stop\" ]; do date >clock; sleep 0.01; done' >/dev/null 2>&1 &\r";
-    task.host.ok(&["write", "1", line]);
-    until(|| task.folder.join("clock").exists());
+    // Git itself runs this program, while it puts the draft into its stash:
+    // always after the first look at the folder, and before the last.
+    git(&task.repo, &["config", "filter.late.clean", "echo late >.env; cat"]);
+    std::fs::write(task.repo.join(".git/info/attributes"), "draft filter=late\n").unwrap();
+    std::fs::write(task.folder.join("draft"), "draft\n").unwrap();
     let seen = task.look();
+    assert!(!task.folder.join(".env").exists());
     let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
-    assert!(reason.contains("Stop what writes"), "{reason}");
+    // Git itself can trip over a file that changes while it reads it.
+    assert!(reason.contains("Stop what writes") || reason.contains("Nothing was deleted"), "{reason}");
     task.stands();
-    std::fs::write(task.host.0.join("stop"), "").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    for (name, text) in [("draft", "draft\n"), (".env", "late\n")] {
+        assert_eq!(std::fs::read_to_string(task.folder.join(name)).unwrap(), text);
+    }
     task.delete(&task.look());
     task.gone();
 }

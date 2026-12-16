@@ -20,8 +20,12 @@ library!(c"libgtk-4.so.1",
     gtk_window_set_transient_for(win:Ptr,parent:Ptr);
     gtk_window_set_modal(win:Ptr,modal:i32);
     gtk_window_set_destroy_with_parent(win:Ptr,setting:i32);
-    gtk_actionable_set_action_name(widget:Ptr,name:*const c_char);
-    gtk_widget_set_visible(widget:Ptr,visible:i32);
+    gtk_file_dialog_new() -> Ptr;
+    gtk_file_dialog_set_title(dialog:Ptr,title:*const c_char);
+    gtk_file_dialog_set_accept_label(dialog:Ptr,label:*const c_char);
+    gtk_file_dialog_select_folder(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
+    gtk_file_dialog_select_folder_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
+    g_file_get_path(file:Ptr) -> *mut c_char;
 );
 
 const ACT_COPY: usize = 1;
@@ -35,13 +39,10 @@ const ACT_ABOUT: usize = 7;
 /// The key of F11 as AppKit names it, beside the arrows the App's menus use.
 pub(super) const F11: &str = "\u{f70e}";
 
-const SIDEBAR: &str = "Hide Sidebar";
-const FIND: &str = "Find…";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] =
-    &[&["New Terminal", "New Workspace…", "New Helper", "New Pane to the Right", "New Pane Below"]];
+const HEAD: &[&[&str]] = &[&["New Workspace…", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -49,52 +50,40 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &[FIND, "Find Next", "Find Previous", "Use Selection for Find"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find"],
             &["Clear Scrollback"],
         ],
     ),
     (
         "View",
         &[
-            &["Command Palette…", SIDEBAR],
+            &["Hide Sidebar", "Toggle Right Panel", "Changes"],
             &["Bigger", "Smaller", "Actual Size"],
             &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
             &[FULL_SCREEN],
         ],
     ),
     (
-        "Terminal",
+        "Go",
         &[
-            &["Show Next Terminal", "Show Previous Terminal", "Go to Terminal…"],
-            &["Navigate Back", "Navigate Forward"],
-            &["Rename Terminal…", "Close Terminal"],
+            &["Next Waiting Agent", "Back", "Forward"],
+            &["Next Tab", "Previous Tab"],
+            &["Rename Tab…", "Close Tab"],
         ],
     ),
-    ("Agents", &[&["New Task…", "New Agent Tab…"], &["Agent Inbox…", "Show Waiting Agent"]]),
-    ("Project", &[&["Open File…", "Open Folder…"], &["Workspaces…", "Review Changes…"]]),
     (
         "Panes",
         &[
             &["Next Pane", "Previous Pane"],
-            &["Focus Pane Left", "Focus Pane Right", "Focus Pane Up", "Focus Pane Down", "Zoom Pane"],
+            &["Pane on the Left", "Pane on the Right", "Pane Above", "Pane Below", "Zoom Pane"],
             &["Move Divider Left", "Move Divider Right", "Move Divider Up", "Move Divider Down", "Balance Split"],
         ],
     ),
     (
         "Browser",
         &[
-            &[
-                "Toggle Browser Pane",
-                "Switch Between Browser and Terminal",
-                "Mark Up Browser Screenshot…",
-            ],
-            &[
-                "New Browser Tab",
-                "Open Development Server…",
-                "Forwarded Ports…",
-                "Reopen Closed Browser Tab",
-                "Restore Saved Browser Tabs",
-            ],
+            &["Browser", "Mark Up Browser Screenshot…"],
+            &["New Browser Page", "Reopen Closed Browser Page", "Open Development Server…"],
         ],
     ),
 ];
@@ -288,6 +277,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // Ghostty zooms a split with Ctrl+Shift+Enter.
         ("p" | "\r", COMMAND_SHIFT) => (key, CS),
         ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
+        // The browser has Ctrl+Shift+B, so the Sidebar takes the next one.
+        ("b", COMMAND) => ("b", CS | OPTION),
+        ("b", COMMAND_OPTION) => return None,
         ("f", CONTROL_COMMAND) => (F11, 0),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),
@@ -455,7 +447,7 @@ fn plan(menus: &[(&'static str, &'static [MenuItem])], shown: &Shown) -> Vec<Vec
                 foot[1].push(entry);
                 continue;
             }
-            "File" | "Window" => "Terminal",
+            "File" | "Window" => "Go",
             menu => menu,
         };
         let at = pages.iter().position(|(title, _)| title == page).unwrap_or_else(|| {
@@ -625,25 +617,6 @@ fn rebuild_gtk_menu(s: &State) {
         if !old_model.is_null() {
             g_object_unref(old_model);
         }
-
-        // The header bar's buttons give the App's own commands, and say
-        // what the App calls them now.
-        for (button, title) in [(s.side_button, SIDEBAR), (s.find_button, FIND)] {
-            let command = command_tag(s, title);
-            gtk_widget_set_visible(button, command.is_some() as i32);
-            let Some((tag, key, flags)) = command else { continue };
-            let action = name(&format!("win.{}", command_action_name(tag)));
-            gtk_actionable_set_action_name(button, action.as_ptr());
-            let said = s.titles.borrow().get(&tag).cloned().unwrap_or_else(|| title.to_owned());
-            let said = said.trim_end_matches('…');
-            let keys = key_label(key, flags, browser);
-            let tip = if keys.is_empty() {
-                said.to_owned()
-            } else {
-                format!("{said} ({keys})")
-            };
-            gtk_widget_set_tooltip_text(button, name(&tip).as_ptr());
-        }
     }
 }
 
@@ -802,7 +775,7 @@ impl View {
                         text.push_str("separator\n");
                         continue;
                     }
-                    MenuItem::Services | MenuItem::Choice(..) => continue,
+                    MenuItem::Services | MenuItem::Choice(..) | MenuItem::Chosen(..) | MenuItem::Heading(_) => continue,
                 };
                 let mut label = String::new();
                 for c in key.chars() {
@@ -859,18 +832,26 @@ impl View {
         state().checked.borrow().contains(&tag)
     }
     pub fn pop_up_menu(self, items: Vec<MenuItem>) {
+        let (x, y) = state().pointer.get();
+        self.pop_up_menu_at(items, x, y);
+    }
+    pub fn pop_up_menu_at(self, items: Vec<MenuItem>, x: f64, y: f64) {
         let s = state();
-        let (x, y) = s.pointer.get();
         let scale = self.size().2;
-        let mut sections: Vec<Vec<Entry>> = vec![Vec::new()];
+        let mut sections: Vec<(Option<String>, Vec<Entry>)> = vec![(None, Vec::new())];
         for item in items {
+            let checked = matches!(item, MenuItem::Chosen(..));
             let (title, target) = match item {
                 MenuItem::Separator => {
-                    sections.push(Vec::new());
+                    sections.push((None, Vec::new()));
+                    continue;
+                }
+                MenuItem::Heading(title) => {
+                    sections.push((Some(title), Vec::new()));
                     continue;
                 }
                 MenuItem::Command(title, tag, ..) => (title, Target::Command(tag)),
-                MenuItem::Choice(ref title, tag) => (title.as_str(), Target::Command(tag)),
+                MenuItem::Choice(ref title, tag) | MenuItem::Chosen(ref title, tag) => (title.as_str(), Target::Command(tag)),
                 MenuItem::Action(title, action, ..) => match action_spec(action.to_bytes()) {
                     Some((id, _)) => (title, Target::Action(id)),
                     None => continue,
@@ -893,11 +874,11 @@ impl View {
                 label,
                 target,
                 accel,
-                checked: false,
+                checked,
             };
-            sections.last_mut().unwrap().push(entry);
+            sections.last_mut().unwrap().1.push(entry);
         }
-        sections.retain(|section| !section.is_empty());
+        sections.retain(|(_, section)| !section.is_empty());
         // SAFETY: GTK owns the popover through its parent (`s.overlay`), and
         // the popover owns its "ctx" action group.
         unsafe {
@@ -911,12 +892,13 @@ impl View {
             let group = g_simple_action_group_new();
             let menu = g_menu_new();
             let mut added = HashSet::new();
-            for entries in &sections {
+            for (title, entries) in &sections {
                 let section = g_menu_new();
                 for entry in entries {
                     append(section, group, &mut added, "ctx", entry);
                 }
-                g_menu_append_section(menu, ptr::null(), section);
+                let title = title.as_deref().map(|title| name(&escape_label(title)));
+                g_menu_append_section(menu, title.as_ref().map_or(ptr::null(), |title| title.as_ptr()), section);
                 g_object_unref(section);
             }
             let popup = gtk_popover_menu_new_from_model_full(menu, GTK_POPOVER_MENU_NESTED);
@@ -931,6 +913,43 @@ impl View {
             gtk_popover_set_pointing_to(popup, &[(x / scale) as i32, (y / scale) as i32, 1, 1]);
             gtk_popover_popup(popup);
         }
+    }
+}
+
+/// Where the folder chosen in the desktop's own dialog is told.
+extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
+    // SAFETY: GTK calls this once with the dialog and the result of the
+    // request it was passed to. The file and its path are owned here.
+    let path = unsafe {
+        let file = gtk_file_dialog_select_folder_finish(dialog, result, ptr::null_mut());
+        if file.is_null() {
+            None
+        } else {
+            let path = g_file_get_path(file);
+            g_object_unref(file);
+            (!path.is_null()).then(|| {
+                let text = CStr::from_ptr(path).to_string_lossy().into_owned();
+                g_free(path.cast());
+                text
+            })
+        }
+    };
+    emit(Event::Folder(path));
+}
+
+impl View {
+    /// Asks for a folder of this computer in the desktop's own dialog.
+    /// [`Event::Folder`] tells the answer.
+    pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {
+        // SAFETY: the dialog lives as long as its request, which holds it.
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            gtk_file_dialog_set_title(dialog, name(says).as_ptr());
+            gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
+            gtk_file_dialog_select_folder(dialog, state().native, ptr::null_mut(), folder_chosen as *const (), ptr::null_mut());
+            g_object_unref(dialog);
+        }
+        Ok(())
     }
 }
 
@@ -975,6 +994,7 @@ pub(super) mod sample {
                 Do("Settings…", 1, ",", COMMAND),
                 Do("Set Up Agents…", 52, "", 0),
                 Separator,
+                Separator,
                 Services,
                 Separator,
                 Action("Hide Moonship", c"hide:", "h", COMMAND),
@@ -987,23 +1007,15 @@ pub(super) mod sample {
         (
             "File",
             &[
-                Do("New Terminal", 2, "t", COMMAND),
-                Do("New Workspace…", 81, "", 0),
-                Do("New Helper", 54, "t", COMMAND | OPTION),
-                Do("New Pane to the Right", 19, "d", COMMAND),
-                Do("New Pane Below", 20, "d", COMMAND | SHIFT),
-                Do("Open File…", 72, "o", COMMAND),
-                Do("Open Folder…", 69, "o", COMMAND | OPTION),
+                Do("New Workspace…", 81, "n", COMMAND),
+                Do("New Tab", 2, "t", COMMAND),
+                Do("Split Right", 19, "d", COMMAND),
+                Do("Split Down", 20, "d", COMMAND | SHIFT),
                 Separator,
-                Do("New Browser Tab", 58, "", 0),
-                Do("Open Development Server…", 63, "", 0),
-                Do("Forwarded Ports…", 64, "", 0),
-                Do("Reopen Closed Browser Tab", 60, "t", COMMAND | SHIFT),
-                Do("Restore Saved Browser Tabs", 59, "", 0),
+                Do("Open Folder…", 69, "o", COMMAND),
                 Separator,
-                Do("Rename Terminal…", 44, "", 0),
-                Separator,
-                Do("Close Terminal", 7, "w", COMMAND),
+                Do("Rename Tab…", 44, "", 0),
+                Do("Close Tab", 7, "w", COMMAND),
             ],
         ),
         (
@@ -1029,12 +1041,16 @@ pub(super) mod sample {
         (
             "View",
             &[
-                Do("Computers…", 62, "", 0),
-                Do("Command Palette…", 57, "p", COMMAND | SHIFT),
-                Do("Hide Sidebar", 26, "/", COMMAND),
-                Do("Toggle Browser Pane", 55, "b", COMMAND | SHIFT),
-                Do("Switch Between Browser and Terminal", 56, "b", COMMAND | OPTION),
+                Do("Hide Sidebar", 26, "b", COMMAND),
+                Hidden(26, "/", COMMAND),
+                Do("Toggle Right Panel", 79, "", 0),
+                Do("Changes", 67, "g", COMMAND | OPTION),
+                Separator,
+                Do("Browser", 55, "b", COMMAND | SHIFT),
+                Do("New Browser Page", 58, "", 0),
+                Do("Reopen Closed Browser Page", 60, "t", COMMAND | SHIFT),
                 Do("Mark Up Browser Screenshot…", 61, "m", COMMAND | SHIFT),
+                Do("Open Development Server…", 63, "", 0),
                 Separator,
                 Do("Bigger", 11, "+", COMMAND),
                 Hidden(11, "=", COMMAND),
@@ -1050,34 +1066,19 @@ pub(super) mod sample {
             ],
         ),
         (
-            "Agents",
+            "Go",
             &[
-                Do("New Task…", 73, "n", COMMAND | SHIFT),
-                Do("New Agent Tab…", 71, "", 0),
-                Do("Agent Inbox…", 70, "i", COMMAND | OPTION),
-                Do("Show Waiting Agent", 24, "j", COMMAND),
-            ],
-        ),
-        (
-            "Project",
-            &[
-                Do("Workspaces…", 68, "j", COMMAND | OPTION),
-                Do("Review Changes…", 67, "g", COMMAND | OPTION),
-            ],
-        ),
-        (
-            "Window",
-            &[
-                Action("Minimize", c"performMiniaturize:", "m", COMMAND),
-                Action("Zoom", c"performZoom:", "", 0),
+                Do("Search…", 25, "p", COMMAND),
+                Do("Command Palette…", 57, "p", COMMAND | SHIFT),
+                Do("Next Waiting Agent", 24, "j", COMMAND),
                 Separator,
-                Do("Show Next Terminal", 3, "\t", CONTROL),
+                Do("Back", 45, "[", COMMAND | OPTION),
+                Do("Forward", 46, "]", COMMAND | OPTION),
+                Separator,
+                Do("Next Tab", 3, "\t", CONTROL),
                 Hidden(3, "]", COMMAND | SHIFT),
-                Do("Show Previous Terminal", 4, "\u{19}", CONTROL | SHIFT),
+                Do("Previous Tab", 4, "\u{19}", CONTROL | SHIFT),
                 Hidden(4, "[", COMMAND | SHIFT),
-                Do("Go to Terminal…", 25, "p", COMMAND),
-                Do("Navigate Back", 45, "[", COMMAND | OPTION),
-                Do("Navigate Forward", 46, "]", COMMAND | OPTION),
                 Hidden(27, "1", COMMAND),
                 Hidden(28, "2", COMMAND),
                 Hidden(29, "3", COMMAND),
@@ -1090,12 +1091,21 @@ pub(super) mod sample {
                 Separator,
                 Do("Next Pane", 5, "]", COMMAND),
                 Do("Previous Pane", 6, "[", COMMAND),
-                Do("Focus Pane Left", 36, "\u{f702}", COMMAND | OPTION),
-                Do("Focus Pane Right", 37, "\u{f703}", COMMAND | OPTION),
-                Do("Focus Pane Up", 38, "\u{f700}", COMMAND | OPTION),
-                Do("Focus Pane Down", 39, "\u{f701}", COMMAND | OPTION),
-                Do("Zoom Pane", 40, "\r", COMMAND | SHIFT),
+                Do("Pane on the Left", 36, "\u{f702}", COMMAND | OPTION),
+                Do("Pane on the Right", 37, "\u{f703}", COMMAND | OPTION),
+                Do("Pane Above", 38, "\u{f700}", COMMAND | OPTION),
+                Do("Pane Below", 39, "\u{f701}", COMMAND | OPTION),
                 Separator,
+                Do("Computers…", 62, "", 0),
+            ],
+        ),
+        (
+            "Window",
+            &[
+                Action("Minimize", c"performMiniaturize:", "m", COMMAND),
+                Action("Zoom", c"performZoom:", "", 0),
+                Separator,
+                Do("Zoom Pane", 40, "\r", COMMAND | SHIFT),
                 Do("Move Divider Left", 47, "\u{f702}", CONTROL | COMMAND),
                 Do("Move Divider Right", 48, "\u{f703}", CONTROL | COMMAND),
                 Do("Move Divider Up", 49, "\u{f700}", CONTROL | COMMAND),
@@ -1105,7 +1115,12 @@ pub(super) mod sample {
                 Action("Bring All to Front", c"arrangeInFront:", "", 0),
             ],
         ),
-        ("Help", &[Do("Moonship Help", 41, "", 0)]),
+        (
+            "Help",
+            &[
+                Do("Moonship Help", 41, "", 0),
+            ],
+        ),
     ];
 }
 
@@ -1154,19 +1169,20 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Terminal", "New Workspace…", "New Helper", "New Pane to the Right", "New Pane Below"],
-                vec!["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"],
+                vec!["New Workspace…", "New Tab", "Split Right", "Split Down"],
+                vec!["Search…", "Command Palette…", "Open Folder…"],
+                vec!["Edit >", "View >", "Go >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
                 vec!["Help", "What’s New…", "About Moonship"],
                 vec!["Quit"],
             ]
         );
-        let Node::Page(_, view) = &menu[1][1] else { panic!("View is a page") };
+        let Node::Page(_, view) = &menu[2][1] else { panic!("View is a page") };
         let view: Vec<Vec<&str>> = view.iter().map(|group| group.iter().map(|e| e.label.as_str()).collect()).collect();
         assert_eq!(
             view,
             [
-                vec!["Command Palette…", "Hide Sidebar"],
+                vec!["Hide Sidebar", "Toggle Right Panel", "Changes"],
                 vec!["Zoom In", "Zoom Out", "Reset Zoom"],
                 vec!["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
                 vec!["Fullscreen"],
@@ -1174,7 +1190,7 @@ mod tests {
         );
         // With Chromium installed its commands have a page of their own.
         let with_browser = planned(true, true);
-        assert_eq!(labels(&with_browser[1]), ["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"]);
+        assert_eq!(labels(&with_browser[2]), ["Edit >", "View >", "Go >", "Panes >", "Browser >"]);
         assert!(entries(&with_browser).iter().any(|e| e.label == "Leave Fullscreen"));
     }
 
@@ -1216,7 +1232,7 @@ mod tests {
             browser: false,
         };
         let menu = plan(NEWER, &shown);
-        assert_eq!(labels(&menu[0]), ["View >", "Terminal >", "Agents >"]);
+        assert_eq!(labels(&menu[0]), ["View >", "Go >", "Agents >"]);
         assert_eq!(labels(&menu[1]), ["Send Feedback…"]);
         let Node::Page(_, view) = &menu[0][0] else { panic!("View is a page") };
         // The App's own title for a command wins, and its check mark shows.
@@ -1308,11 +1324,10 @@ mod tests {
         assert!(!is_linux_command("Secure Keyboard Entry", false));
         assert!(is_linux_command("Check for Updates…", false));
         assert!(is_linux_command("Settings…", false));
-        assert!(is_linux_command("New Terminal", false));
-        assert!(!is_linux_command("New Browser Tab", false));
-        assert!(is_linux_command("New Browser Tab", true));
+        assert!(is_linux_command("New Tab", false));
+        assert!(!is_linux_command("New Browser Page", false));
+        assert!(is_linux_command("New Browser Page", true));
         assert!(is_linux_command("Open Development Server…", false));
-        assert!(is_linux_command("Forwarded Ports…", false));
         assert!(is_linux_command("Open Development Server…", true));
         assert!(is_linux_action(b"copy:"));
         assert!(is_linux_action(b"paste:"));

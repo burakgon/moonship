@@ -91,26 +91,28 @@ pub enum Command {
     SetUpAgents = 52,
     /// Go through the focused Terminal and select text from the keyboard.
     CopyMode = 53,
+    /// Go to the page used last in the workspace, or open one; from a page,
+    /// back to its Terminal. 56 switched between them before 0.17: never
+    /// used again.
     Browser = 55,
-    FocusBrowser = 56,
     Commands = 57,
     BrowserTab = 58,
     ReopenBrowser = 60,
     MarkupBrowser = 61,
     Computers = 62,
     DevelopmentServers = 63,
-    Direct = 65,
+    // 65 was Moonship Direct…: Connect Phone… opens the same window, with
+    // all it sets. Never used again.
     PairPhone = 66,
     Review = 67,
     OpenFolder = 69,
-    OpenFile = 72,
     ToggleInspector = 79,
     WhatsNew = 80,
     NewWorkspace = 81,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 66] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -165,37 +167,40 @@ impl Command {
         Command::SetUpAgents,
         Command::CopyMode,
         Command::Browser,
-        Command::FocusBrowser,
         Command::Commands,
         Command::BrowserTab,
         Command::ReopenBrowser,
         Command::MarkupBrowser,
         Command::Computers,
         Command::DevelopmentServers,
-        Command::Direct,
         Command::PairPhone,
         Command::Review,
         Command::OpenFolder,
-        Command::OpenFile,
         Command::ToggleInspector,
         Command::WhatsNew,
         Command::NewWorkspace,
     ];
 
-    pub fn browser_action(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Browser => "toggle",
-            Self::FocusBrowser => "focus",
-            Self::BrowserTab => "new",
-            Self::ReopenBrowser => "reopen",
-            Self::MarkupBrowser => "annotate",
-            _ => return None,
-        })
+    /// Whether it is the browser's: there is none for a computer elsewhere.
+    pub fn browser(self) -> bool {
+        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser)
     }
 
     /// The command a menu item gives by its number.
     pub fn numbered(number: isize) -> Option<Command> {
         Command::ALL.into_iter().find(|&command| command as isize == number)
+    }
+
+    /// Whether it does its work while the computer in front cannot be
+    /// reached: it is about the window, or leads to another computer.
+    pub fn without_computer(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
+                | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | Terminal7 | Terminal8 | LastTerminal
+        )
     }
 
     /// What it does while a file or a review is in front. Each command is
@@ -206,17 +211,17 @@ impl Command {
         match self {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
-            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | SecureKeyboardEntry | Help
+            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
-            CopyMode | Browser | FocusBrowser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            CopyMode | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | Direct | PairPhone | Review | OpenFolder | OpenFile | NewWorkspace => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace => Reach::Front,
         }
     }
 }
@@ -322,7 +327,6 @@ const APP_VIEW: Menu = view!(
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
-    Do("Switch Between Browser and Terminal", Command::FocusBrowser as isize, "b", COMMAND | OPTION),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
@@ -342,8 +346,7 @@ pub const APP: [Menu; 7] = [
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
-            Do("Open File…", Command::OpenFile as isize, "o", COMMAND),
-            Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND | OPTION),
+            Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
@@ -386,8 +389,6 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
-            #[cfg(target_os = "macos")]
-            Do("Moonship Direct…", Command::Direct as isize, "", 0),
         ],
     },
     Menu {

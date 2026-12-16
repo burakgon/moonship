@@ -1,0 +1,656 @@
+//! Search: one field for where to go, which file to open and what to do.
+//! What can be found is read once as it opens, so that no row moves under a
+//! hand. Nothing typed here is sent anywhere.
+use super::{
+    connection::Connection,
+    files::{Recent, Search, parse},
+    icons::Icon,
+    menus::{self, Command},
+    picker::{Face, Item, Pick, Picker},
+    renderer::Mark,
+    search::{fold, score},
+    sidebar::{Action, Bar, Rect},
+    theme::Theme,
+};
+use super::servers::Servers;
+use crate::bridge::preview::Server;
+use crate::review::files::{self, Answer, Call, Catalog, Issue};
+use desktop::window::{Event, KeyKind, MouseKind, View};
+use std::sync::{Arc, mpsc};
+
+/// Where a row leads.
+#[derive(Clone)]
+pub enum Goal {
+    /// What a press on its row in the list does.
+    Row(Action),
+    /// A tab, by its computer and Terminal.
+    Tab(String, u32),
+    File(String, Option<usize>),
+    Command(Command),
+    /// One that listens on the computer it was found on.
+    Server(Connection, Server),
+}
+
+/// What is looked through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Everything,
+    Commands,
+    Servers,
+}
+
+/// A workspace, a tab or a command, with the words it is found by.
+struct Entry {
+    goal: Goal,
+    face: Face,
+    name: String,
+    aside: String,
+    end: String,
+    state: super::sidebar::State,
+    inferred: bool,
+    /// The name, what it belongs to, and the rest.
+    words: [String; 3],
+    /// Found by its name alone: its workspace is found by the rest.
+    tab: bool,
+}
+
+impl Entry {
+    /// How well it answers all of the words: the less, the better.
+    fn grade(&self, words: &[String]) -> Option<usize> {
+        let [name, place, more] = &self.words;
+        let found = words.iter().map(|word| {
+            let near = score(word, name, place, "");
+            if self.tab {
+                // Its number finds it whole: #1 is not #12.
+                return if word.starts_with('#') { (place == word).then_some(0) } else { near.filter(|grade| *grade <= 2) };
+            }
+            let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_)) || *grade <= 3);
+            near.or_else(|| more.contains(word.as_str()).then_some(4))
+        });
+        found.sum()
+    }
+}
+
+/// The files of the workspace in front.
+struct Names {
+    connection: Connection,
+    terminal: u32,
+    folder: String,
+    catalog: Option<Arc<Catalog>>,
+    reading: Option<mpsc::Receiver<files::Result<Catalog>>>,
+    search: Option<Search>,
+    recents: Vec<usize>,
+    found: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Head(&'static str),
+    Place(usize),
+    File(usize),
+    Command(usize),
+    Server(usize),
+}
+
+pub enum Outcome {
+    Stay,
+    Close,
+    Go(Goal),
+    /// What else can be done with it, under its row.
+    Menu(Goal, Rect),
+}
+
+pub struct Finder {
+    list: Picker,
+    places: Vec<Entry>,
+    commands: Vec<Entry>,
+    names: Option<Names>,
+    servers: Option<Servers>,
+    rows: Vec<Row>,
+    pub scope: Scope,
+}
+
+/// As many of each kind as leave the others in sight.
+const FEW: usize = 6;
+const MANY: usize = 100;
+
+impl Finder {
+    /// `bars` are the computers that answer, the one in front first.
+    pub fn open<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, scope: Scope, remote: bool) -> Self {
+        let mut places = Vec::new();
+        if scope == Scope::Everything {
+            let bars: Vec<_> = bars.collect();
+            let several = bars.len() > 1;
+            for (at, (computer, bar)) in bars.into_iter().enumerate() {
+                places.extend(found_on(computer, bar, several, at == 0));
+            }
+        }
+        let commands = if scope == Scope::Servers { vec![] } else { commands(remote) };
+        let mut this = Self { list: Picker::default(), places, commands, names: None, servers: None, rows: vec![], scope };
+        this.find();
+        this
+    }
+
+    /// The files of a folder are found too: those that are known already, or
+    /// once its computer told them.
+    pub fn with_files(mut self, view: View, connection: &Connection, terminal: u32, folder: &str, known: Option<Arc<Catalog>>, recent: &Recent) -> Self {
+        if self.scope != Scope::Everything || folder.is_empty() {
+            return self;
+        }
+        let mut names = Names {
+            connection: connection.clone(),
+            terminal,
+            folder: folder.to_owned(),
+            catalog: None,
+            reading: None,
+            search: None,
+            recents: vec![],
+            found: vec![],
+        };
+        match known {
+            Some(catalog) => names.take(view, catalog, recent),
+            None => names.read(view),
+        }
+        self.names = Some(names);
+        self
+    }
+
+    pub fn with_servers(mut self, servers: Servers) -> Self {
+        self.servers = Some(servers);
+        self.find();
+        self
+    }
+
+    /// Whether what is typed asks for a server, and none were read yet:
+    /// looking for them is work for the computer.
+    pub fn wants_servers(&self) -> bool {
+        let typed = self.typed();
+        let port = typed.trim_start_matches("localhost").trim_start_matches(':');
+        self.scope == Scope::Everything
+            && self.servers.is_none()
+            && (typed.len() >= 5 && "localhost".starts_with(typed) || typed != port && !typed.is_empty() || port.len() >= 4 && port.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    /// Takes what came in. Whether other rows are found by it.
+    pub fn wake(&mut self, view: View, recent: &Recent) -> bool {
+        if self.servers.as_mut().is_some_and(Servers::poll) {
+            self.find_again();
+            return true;
+        }
+        let Some(names) = &mut self.names else { return false };
+        if let Some(reading) = &names.reading {
+            match reading.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                Ok(Ok(catalog)) => {
+                    names.reading = None;
+                    names.take(view, Arc::new(catalog), recent);
+                    names.ask(&self.list.text.value);
+                }
+                _ => names.reading = None,
+            }
+        }
+        let Some(found) = names.search.as_mut().and_then(Search::ready) else { return false };
+        names.found = found;
+        self.find_again();
+        true
+    }
+
+    /// With what came in late. The row the user went to stays chosen,
+    /// wherever it is now: Return must lead where it led a moment ago.
+    fn find_again(&mut self) {
+        let chosen = self.list.went_to().and_then(|at| self.rows.get(at).copied());
+        self.find();
+        if let Some(at) = chosen.and_then(|row| self.rows.iter().position(|other| *other == row)) {
+            self.list.follow(at);
+        }
+    }
+
+    pub fn terminal(&self) -> Option<u32> {
+        self.names.as_ref().map(|names| names.terminal)
+    }
+
+    fn typed(&self) -> &str {
+        self.list.text.value.trim()
+    }
+
+    fn find(&mut self) {
+        let typed = self.typed().to_owned();
+        let words: Vec<String> = fold(&typed).split_whitespace().map(str::to_owned).collect();
+        self.rows.clear();
+        if words.is_empty() {
+            self.rows = match self.scope {
+                Scope::Commands => (0..self.commands.len()).map(Row::Command).collect(),
+                Scope::Servers => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
+                Scope::Everything => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
+            };
+            return;
+        }
+        let servers: Vec<_> = self.servers.iter().flat_map(|servers| servers.matches(&typed)).map(Row::Server).collect();
+        let ranked = |entries: &[Entry]| {
+            let mut found: Vec<_> = entries.iter().enumerate().filter_map(|(at, entry)| Some((entry.grade(&words)?, at))).collect();
+            found.sort_by_key(|&(grade, _)| grade);
+            found
+        };
+        let (places, commands) = (ranked(&self.places), ranked(&self.commands));
+        // The file search has its own order: how good its first is, is
+        // judged by the same rule.
+        let files: Vec<usize> = self.names.as_ref().map(|names| names.found.clone()).unwrap_or_default();
+        let best = self.names.as_ref().and_then(|names| {
+            let path = fold(names.catalog.as_ref()?.paths.get(*files.first()?)?);
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+            let query = fold(parse(&typed).0);
+            Some(score(&query, name, folder, "").unwrap_or(5))
+        });
+        let mut kinds = vec![
+            (places.first().map(|found| found.0), "Workspaces", places.iter().map(|&(_, at)| Row::Place(at)).collect::<Vec<_>>()),
+            (best, "Files", files.into_iter().map(Row::File).collect()),
+            (commands.first().map(|found| found.0), "Commands", commands.iter().map(|&(_, at)| Row::Command(at)).collect()),
+            ((!servers.is_empty()).then_some(0), "Servers", servers),
+        ];
+        kinds.retain(|(grade, ..)| grade.is_some());
+        // What answers best comes first.
+        kinds.sort_by_key(|(grade, ..)| grade.map(|grade| grade / words.len().max(1)));
+        let most = if kinds.len() > 1 { FEW } else { MANY };
+        for (_, name, rows) in kinds {
+            if self.scope == Scope::Everything {
+                self.rows.push(Row::Head(name));
+            }
+            self.rows.extend(rows.into_iter().take(most));
+        }
+    }
+
+    fn lay_out(&self, size: (usize, usize), scale: f64) -> super::picker::Layout {
+        let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
+        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), None).with_heads(heads)
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        view.request_frame();
+        let layout = self.lay_out(size, scale);
+        // A server can be opened in more than one way.
+        let asked = match event {
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 1 => layout.row_at(mouse.x, mouse.y),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x7c && self.list.text.value.len() == self.list.text.cursor => self.list.chosen(&layout),
+            _ => None,
+        };
+        if let Some(at) = asked
+            && let Some(Row::Server(server)) = self.rows.get(at)
+            && let (Some(goal), Some(rect)) = (self.server(*server), layout.rect(at))
+        {
+            return Outcome::Menu(goal, rect);
+        }
+        match self.list.input(view, event, &layout) {
+            Pick::Stay | Pick::Done => Outcome::Stay,
+            Pick::Typed => {
+                if let Some(names) = &mut self.names {
+                    names.ask(&self.list.text.value);
+                }
+                self.find();
+                Outcome::Stay
+            }
+            // Only Escape leaves from here. One Backspace too many would
+            // delete in the prompt behind it.
+            Pick::Back if !matches!(event, Event::Key(key) if key.code == 0x35) => Outcome::Stay,
+            Pick::Close | Pick::Back => Outcome::Close,
+            Pick::Take(at) => match self.rows.get(at) {
+                Some(Row::Place(at)) => Outcome::Go(self.places[*at].goal.clone()),
+                Some(Row::Command(at)) => Outcome::Go(self.commands[*at].goal.clone()),
+                Some(Row::Server(at)) => self.server(*at).map_or(Outcome::Stay, Outcome::Go),
+                Some(Row::File(at)) => {
+                    let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(*at).cloned());
+                    path.map_or(Outcome::Stay, |path| Outcome::Go(Goal::File(path, parse(self.typed()).1)))
+                }
+                _ => Outcome::Stay,
+            },
+        }
+    }
+
+    fn server(&self, at: usize) -> Option<Goal> {
+        let servers = self.servers.as_ref()?;
+        Some(Goal::Server(servers.route.clone(), *servers.row(at)?))
+    }
+
+    pub fn select_all(&mut self) {
+        self.list.text.select_all();
+    }
+
+    fn item<'a>(&'a self, at: usize, theme: Option<(&Theme, u8)>) -> Item<'a> {
+        let entry = |entry: &'a Entry| Item {
+            face: match &entry.face {
+                Face::Icon(icon) => Face::Icon(*icon),
+                Face::Tile(letters, hue) => Face::Tile(letters.clone(), *hue),
+                Face::None => Face::None,
+            },
+            name: entry.name.as_str().into(),
+            aside: entry.aside.as_str().into(),
+            end: entry.end.as_str().into(),
+            state: theme.and_then(|(theme, step)| entry.state.icon(entry.inferred, step, theme)),
+        };
+        match self.rows[at] {
+            Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), state: None },
+            Row::Place(at) => entry(&self.places[at]),
+            Row::Command(at) => entry(&self.commands[at]),
+            Row::Server(at) => {
+                let servers = self.servers.as_ref().and_then(|servers| Some((servers.row(at)?, servers.route.name())));
+                let (name, aside, end) = servers.map_or_else(Default::default, |(server, computer)| {
+                    let end = if computer == "local" { String::new() } else { computer.to_owned() };
+                    (format!("localhost:{}", server.port), server.runtime, end)
+                });
+                Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), state: None }
+            }
+            Row::File(at) => {
+                let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);
+                let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), state: None }
+            }
+        }
+    }
+
+    fn hint(&self) -> &'static str {
+        match self.scope {
+            Scope::Everything => "Search workspaces, files and commands",
+            Scope::Commands => "Run a command",
+            Scope::Servers => "Find a development server by name or port",
+        }
+    }
+
+    fn note(&self) -> &'static str {
+        if let (Scope::Servers, Some(servers)) = (self.scope, &self.servers) {
+            servers.empty()
+        } else if self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
+            "Looking…"
+        } else {
+            "Nothing found"
+        }
+    }
+
+    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8, marks: &mut Vec<Mark<'_>>) -> Rect {
+        super::picker::behind(size, theme, marks);
+        self.list.draw(&self.lay_out(size, scale), theme, self.hint(), self.note(), None, |at| self.item(at, Some((theme, step))), marks)
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+        let layout = self.lay_out(size, scale);
+        let mode = match self.scope {
+            Scope::Everything => "everything",
+            Scope::Commands => "commands",
+            Scope::Servers => "servers",
+        };
+        let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
+        format!("search {mode} {}\n{note}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
+    }
+}
+
+impl Names {
+    fn read(&mut self, view: View) {
+        let (tx, rx) = mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), view.waker());
+        let call = Call::list(self.terminal, &self.folder);
+        let reading = std::thread::Builder::new().name("file-names".into()).spawn(move || {
+            let names = connection.stream(false).map_err(|_| Issue::Offline).and_then(|stream| files::run(stream, connection.remote(), call));
+            let names = names.and_then(|answer| if let Answer::List(catalog) = answer { Ok(catalog) } else { Err(Issue::Changed) });
+            if tx.send(names).is_ok() {
+                waker.wake();
+            }
+        });
+        self.reading = reading.is_ok().then_some(rx);
+    }
+
+    fn take(&mut self, view: View, catalog: Arc<Catalog>, recent: &Recent) {
+        self.recents = recent.in_project(&catalog);
+        self.search = Search::new(view, catalog.clone());
+        self.catalog = Some(catalog);
+    }
+
+    fn ask(&mut self, typed: &str) {
+        if typed.trim().is_empty() {
+            self.found.clear();
+        } else if let Some(search) = &mut self.search {
+            search.filter(typed, &self.recents);
+        }
+    }
+}
+
+/// The workspaces of a computer and their tabs. Of the one in front those
+/// used last come first and the one the user is in comes last: there is no
+/// need to go there.
+fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry> {
+    let place = match computer {
+        "local" if cfg!(target_os = "macos") => "This Mac",
+        "local" => "This computer",
+        name => name,
+    };
+    let end = if several { place.to_owned() } else { String::new() };
+    let here = bar.focus().and_then(|id| bar.projects.workspace(bar.root(id))).map(|ws| ws.id.clone());
+    let mut rows: Vec<_> = bar.entries().into_iter().filter(|row| row.start.is_none()).collect();
+    if front {
+        let used = |id: &str| bar.projects.workspaces.iter().find(|ws| ws.id == id).map_or(0, |ws| bar.projects.used(ws));
+        rows.sort_by_key(|row| (here.as_ref() == Some(&row.workspace), std::cmp::Reverse(used(&row.workspace))));
+    }
+    let mut found = Vec::new();
+    for row in rows {
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == row.workspace) else { continue };
+        let tabs: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
+        // A page is found as a tab of its workspace.
+        let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
+        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder];
+        let (letters, hue) = bar.tile(&ws.root, &ws.project);
+        found.push(Entry {
+            goal: Goal::Row(Action::Open { computer: computer.to_owned(), workspace: ws.id.clone(), terminal: row.terminal }),
+            face: Face::Tile(letters, hue),
+            words: [fold(&row.name), fold(row.aside()), fold(&more.map(String::as_str).join(" "))],
+            name: row.name.clone(),
+            aside: row.aside().to_owned(),
+            end: end.clone(),
+            state: row.state,
+            inferred: row.guessed(),
+            tab: false,
+        });
+        for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
+            let name = bar.name(id).into_owned();
+            if fold(&name) == fold(&row.name) {
+                continue;
+            }
+            found.push(Entry {
+                goal: Goal::Tab(computer.to_owned(), id),
+                face: Face::Icon(bar.kind(id)),
+                words: [fold(&name), format!("#{id}"), String::new()],
+                name,
+                aside: row.name.clone(),
+                end: end.clone(),
+                state: bar.state(id),
+                inferred: bar.guessed(id),
+                tab: true,
+            });
+        }
+    }
+    found
+}
+
+/// What the menus can do, with their keys. A computer elsewhere has no
+/// browser here.
+fn commands(remote: bool) -> Vec<Entry> {
+    let mut all: Vec<_> = menus::APP.into_iter().flat_map(|menu| menu.items.iter().map(move |item| (menu.title, item))).filter_map(|(menu, item)| {
+        let &desktop::window::MenuItem::Command(mut title, tag, key, held) = item else { return None };
+        let command = Command::numbered(tag)?;
+        match command {
+            Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
+            command if command.browser() && (remote || !desktop::browser::available()) => return None,
+            Command::ToggleSidebar => title = "Toggle Sidebar",
+            _ => {}
+        }
+        let words = [fold(title), fold(menu), fold(aliases(command))];
+        Some(Entry {
+            goal: Goal::Command(command),
+            face: Face::Icon(Icon::Right),
+            name: title.trim_end_matches('…').to_owned(),
+            aside: menu.to_owned(),
+            end: shortcut(key, held),
+            state: Default::default(),
+            inferred: false,
+            words,
+            tab: false,
+        })
+    }).collect();
+    all.sort_by_key(|entry| if let Goal::Command(command) = entry.goal { priority(command) } else { FIRST.len() });
+    all
+}
+
+/// What is offered before anything is typed, and the order of commands that
+/// match as well as each other.
+const FIRST: [Command; 8] = [
+    Command::NewWorkspace,
+    Command::NewTerminal,
+    Command::Browser,
+    Command::NewPaneRight,
+    Command::NewPaneBelow,
+    Command::Review,
+    Command::ShowWaitingAgent,
+    Command::Settings,
+];
+
+fn priority(command: Command) -> usize {
+    FIRST.iter().position(|&first| first == command).unwrap_or(FIRST.len())
+}
+
+/// Other words a command is looked for by.
+fn aliases(command: Command) -> &'static str {
+    match command {
+        Command::Browser => "chromium chrome web page tab",
+        Command::BrowserTab => "chromium web open link url",
+        Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
+        Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
+        Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
+        Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
+        Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
+        Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
+        Command::Computers => "bridge remote ssh connect network machines",
+        Command::MarkupBrowser => "annotate feedback capture draw",
+        Command::NewPaneBelow => "split bottom horizontal",
+        Command::NewPaneRight => "split side vertical",
+        Command::SetUpAgents => "skill install codex claude",
+        Command::Settings => "preferences theme font",
+        _ => "",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn shortcut(key: &str, held: usize) -> String {
+    desktop::window::shortcut_label(key, held)
+}
+
+#[cfg(target_os = "macos")]
+fn shortcut(key: &str, held: usize) -> String {
+    use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+    if key.is_empty() {
+        return String::new();
+    }
+    let mut text: String = [(CONTROL, "⌃"), (OPTION, "⌥"), (SHIFT, "⇧"), (COMMAND, "⌘")].into_iter().filter(|(mask, _)| held & mask != 0).map(|(_, name)| name).collect();
+    text.push_str(match key {
+        "\t" | "\u{19}" => "⇥",
+        "\r" => "↩",
+        "\u{f702}" => "←",
+        "\u{f703}" => "→",
+        "\u{f700}" => "↑",
+        "\u{f701}" => "↓",
+        "\u{f729}" => "↖",
+        "\u{f72b}" => "↘",
+        "\u{f72c}" => "⇞",
+        "\u{f72d}" => "⇟",
+        key => key,
+    });
+    text.to_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(name: &str, project: &str, more: &str) -> Entry {
+        Entry {
+            goal: Goal::Tab("local".into(), 1),
+            face: Face::None,
+            name: name.into(),
+            aside: project.into(),
+            end: String::new(),
+            state: Default::default(),
+            inferred: false,
+            words: [fold(name), fold(project), fold(more)],
+            tab: false,
+        }
+    }
+
+    fn finder(typed: &str) -> Finder {
+        let mut this = Finder {
+            list: Picker::default(),
+            places: vec![
+                place("orbit", "main", "waiting for you"),
+                place("Skip idle frames", "orbit", "working claude"),
+                place("Settings page", "atlas", ""),
+            ],
+            commands: commands(false),
+            names: None,
+            servers: None,
+            rows: vec![],
+            scope: Scope::Everything,
+        };
+        this.list.text = super::super::text_field::TextField::new(typed.into(), false);
+        this.find();
+        this
+    }
+
+    fn names(finder: &Finder) -> Vec<String> {
+        (0..finder.rows.len()).map(|at| finder.item(at, None).name.into_owned()).collect()
+    }
+
+    #[test]
+    fn nothing_typed_lists_the_workspaces_alone() {
+        assert_eq!(names(&finder("")), ["orbit", "Skip idle frames", "Settings page"]);
+    }
+
+    #[test]
+    fn what_answers_best_comes_first_whatever_it_is() {
+        let found = names(&finder("settings"));
+        assert_eq!(found[..2], ["Workspaces", "Settings page"]);
+        assert_eq!(found[2..4], ["Commands", "Settings"]);
+        let found = names(&finder("split right"));
+        assert_eq!(found[..2], ["Commands", "Split Right"]);
+        // A name in another language, and a state.
+        assert!(names(&finder("çalışma alanı")).contains(&"New Workspace".to_owned()));
+        assert!(names(&finder("waiting")).contains(&"orbit".to_owned()));
+    }
+
+    #[test]
+    fn a_tab_is_found_by_its_whole_number() {
+        let mut finder = finder("");
+        for (name, number) in [("zsh", "#1"), ("zsh", "#12")] {
+            finder.places.push(Entry { tab: true, ..place(name, number, "") });
+        }
+        let found = |finder: &mut Finder, typed: &str| {
+            finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+            finder.find();
+            finder.rows.iter().filter_map(|row| if let Row::Place(at) = row { Some(finder.places[*at].words[1].clone()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(found(&mut finder, "#1"), ["#1"]);
+        assert_eq!(found(&mut finder, "zsh #12"), ["#12"]);
+        assert_eq!(found(&mut finder, "zsh"), ["#1", "#12"]);
+    }
+
+    #[test]
+    fn every_word_has_to_be_found() {
+        assert_eq!(names(&finder("idle orbit")), ["Workspaces", "Skip idle frames"]);
+        assert!(names(&finder("idle atlas")).is_empty());
+    }
+
+    #[test]
+    fn a_command_shows_the_keys_the_menu_has() {
+        let found = finder("split down");
+        let item = found.item(1, None);
+        assert_eq!(item.name, "Split Down");
+        assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
+        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Set Up Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
+            assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
+        }
+        assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));
+    }
+}

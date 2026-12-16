@@ -4,25 +4,26 @@ use crate::app::menus::Reach;
 
 impl Viewer {
     pub(super) fn file_area(&self) -> Rect {
-        if self.files.as_ref().is_some_and(|f| f.picking()) {
-            Rect {
-                x: 0,
-                y: 0,
-                width: self.size.0 as i32,
-                height: self.size.1 as i32,
-            }
-        } else {
-            self.bar
-                .as_ref()
-                .map(Bar::file_area)
-                .unwrap_or_else(|| self.main_workspace())
+        self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace())
+    }
+
+    /// What the button that gives chosen lines to an agent says: the one
+    /// agent of the workspace by its name, or a choice still to make.
+    pub(super) fn ask_label(&self, id: u32) -> String {
+        let agents = self.agents_beside(id);
+        let app = match agents.as_slice() {
+            [(agent, _)] => self.bar.as_ref().and_then(|bar| bar.terminal_facts(*agent)).map(|facts| facts.app.clone()),
+            _ => None,
+        };
+        match app.filter(|app| !app.is_empty()) {
+            Some(app) => format!("Ask {}", crate::app::new_workspace::title(&app)),
+            None => "Ask an agent".into(),
         }
     }
 
-    pub(super) fn open_file(&mut self, view: View, id: u32, initial: Option<(String, usize)>) {
-        if let Some((path, line)) = &initial
-            && self.return_to_file(view, id, path, *line)
-        {
+    pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
+        self.unveil();
+        if self.return_to_file(view, id, &path, line) {
             return;
         }
         let Some(bar) = &self.bar else { return };
@@ -34,12 +35,7 @@ impl Viewer {
                 && f.connection.same(&self.connection)
                 && let Some(catalog) = tree
             {
-                f.select(
-                    view,
-                    catalog,
-                    &self.recent_files,
-                    initial.as_ref().map(|(path, line)| (path.as_str(),*line)),
-                );
+                f.select(view, catalog, &path, line);
                 view.request_frame();
             }
             return;
@@ -49,8 +45,8 @@ impl Viewer {
             id,
             folder,
             self.connection.clone(),
-            initial,
-            tree.map(|c| (c, &self.recent_files)),
+            (path, line),
+            tree,
         )));
         self.pressed = None;
         view.request_frame();
@@ -73,35 +69,12 @@ impl Viewer {
                 .bar
                 .as_ref()
                 .is_some_and(|bar| bar.has_terminal(f.id) && bar.works_in(f.id).unwrap_or_default() == f.folder);
-        if f.suspended {
-            if self.renaming.is_none() {
-                f.suspended = false;
-                view.request_frame();
-            } else {
-                match event {
-                    Event::Close => {
-                        f.suspended = false;
-                        self.renaming = None
-                    }
-                    Event::Command(n) if Command::numbered(*n) == Some(Command::Quit) => {
-                        f.suspended = false;
-                        self.renaming = None
-                    }
-                    Event::Command(n)
-                        if !matches!(Command::numbered(*n), Some(Command::SelectAll | Command::CloseTerminal)) =>
-                    {
-                        return true;
-                    }
-                    _ => return false,
-                }
-            }
-        }
         let (result, handled) = match event {
             Event::Wake => (f.wake(view, &mut self.recent_files), false),
             Event::Close => (f.command(Command::Quit as isize), true),
             Event::Command(n)
                 if Command::numbered(*n)
-                    .is_none_or(|c| c == Command::Quit || c != Command::OpenFile && c.reach() != Reach::Document) =>
+                    .is_none_or(|c| c == Command::Quit || c.reach() != Reach::Document) =>
             {
                 (f.command(*n), true)
             }
@@ -135,12 +108,6 @@ impl Viewer {
                 self.files = None;
                 self.document_closed(closed);
             }
-            Outcome::Selected(path, line) => {
-                let id = f.id;
-                if !self.return_to_file(view, id, &path, line) && let Some(f) = &mut self.files {
-                    f.open_path(view, path, line);
-                }
-            }
             Outcome::Opened(previous, line) => self.document_opened(view, previous, line),
             Outcome::Command(n) => {
                 // Quit has asked about this draft. Anything else leaves the
@@ -152,21 +119,13 @@ impl Viewer {
                 }
                 self.handle(view, Event::Command(n));
             }
-            Outcome::Draft(provider, text) => {
-                let mut prompt = Prompt::provider(f.id, provider, &f.folder);
-                prompt.source = Some(crate::app::changes::Origin {
-                    id: f.id,
-                    folder: f.folder.clone(),
-                    connection: f.connection.clone(),
-                });
-                prompt.type_in(&text, false);
-                let waker = view.waker();
-                prompt
-                    .message
-                    .as_mut()
-                    .unwrap()
-                    .load(self.connection.clone(), move || waker.wake());
-                self.renaming = Some(prompt);
+            Outcome::Ask(text) => {
+                let id = f.id;
+                self.ask_agent(view, id, super::handing::Words { text, notes: None });
+            }
+            Outcome::Menu(under) => {
+                self.more_menu(view, under);
+                return handled;
             }
         }
         native::set_pointer(Pointer::Arrow);

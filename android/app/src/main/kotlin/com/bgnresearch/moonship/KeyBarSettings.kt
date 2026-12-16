@@ -87,26 +87,11 @@ internal fun KeyBarSettings(fleet: Fleet) {
         KeyChoices(first, family)
         CopyText(t(R.string.bar_choose_hint))
         Group {
-            Toggle(t(R.string.bar_symbols), layout.symbols, icon = G.Command) { settings.keys(layout.copy(symbols = it)) }
-            Rule()
             Toggle(t(R.string.keep_keyboard), settings.keepKeyboard, icon = G.Keyboard) { settings.toggle("keepKeyboard", it) }
-            Rule()
-            Toggle(t(R.string.bar_manual), layout.manual, subtitle = t(R.string.bar_manual_hint), icon = G.KeyboardOff) {
-                settings.keys(layout.copy(manual = it))
-            }
             Rule()
             Toggle(t(R.string.haptics), settings.haptics, icon = G.Smartphone) { settings.toggle("haptics", it) }
         }
         CopyText(t(R.string.bar_lock_hint))
-        Section(t(R.string.bar_repeat))
-        Group {
-            KeyTiming("delay", t(R.string.bar_delay), layout.delay, 150..800) { settings.keys(layout.copy(delay = it)) }
-            Rule(14.dp)
-            KeyTiming("horizontal", t(R.string.bar_horizontal), layout.horizontal, 30..220) { settings.keys(layout.copy(horizontal = it)) }
-            Rule(14.dp)
-            KeyTiming("vertical", t(R.string.bar_vertical), layout.vertical, 30..220) { settings.keys(layout.copy(vertical = it)) }
-        }
-        CopyText(t(R.string.bar_repeat_hint))
     }
     if (reset) Confirm(t(R.string.bar_reset), t(R.string.bar_reset_body), t(R.string.reset),
         { reset = false }, danger = true) {
@@ -172,29 +157,6 @@ private fun KeyChoices(first: Boolean, family: KeyFamily) {
                     }
                     repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeyTiming(id: String, title: String, value: Int, bounds: IntRange, change: (Int) -> Unit) {
-    Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-        Row(Modifier.padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp)
-            Text(t(R.string.time_ms, value), color = ink.tint, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Tool(G.Minus, "$title −", Modifier.testTag("bar-$id-less"), enabled = value > bounds.first) {
-                change((value - 10).coerceIn(bounds))
-            }
-            RangeControl(value.toFloat(), { next ->
-                val adjusted = ((next / 10f).roundToInt() * 10).coerceIn(bounds)
-                if (adjusted != value) change(adjusted)
-            }, Modifier.weight(1f).semantics { contentDescription = title },
-                bounds.first.toFloat()..bounds.last.toFloat())
-            Tool(G.Plus, "$title +", Modifier.testTag("bar-$id-more"), enabled = value < bounds.last) {
-                change((value + 10).coerceIn(bounds))
             }
         }
     }

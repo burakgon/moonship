@@ -3,7 +3,5 @@
     <string name="standby_preparing">Hazırlanıyor</string>
     <string name="standby_ready">Hazır</string>
     <string name="standby_unavailable">Kullanılamıyor</string>
-    <string name="standby_enable">Yedek bağlantıyı hazır tut</string>
     <string name="standby_status">Yedek bağlantı · %1$s</string>
-    <string name="standby_explanation">Bu çalışma alanı görünürken ikinci bir SSH bağlantısı açık kalır. İlk bağlantı yanıt vermezse daha hızlı geçiş sağlar. Daha fazla pil ve veri kullanır.</string>
 </resources>

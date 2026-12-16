@@ -1,0 +1,248 @@
+//! The list of workspaces on one computer, and the room it and the panel
+//! leave for the work between them.
+use super::*;
+
+/// The workspaces of the list, from its top.
+fn rows(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    scene.lines().filter_map(|line| line.strip_prefix("workspace local.")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+}
+
+fn window(host: &Client, size: &str) -> App {
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask(&format!("resize {size}"));
+    app
+}
+
+#[test]
+fn a_row_opens_a_new_shell_in_its_folder_once_its_last_tab_was_closed() {
+    let host = Client::new();
+    let editor = terminal_in(&host, "Orbit", "Editor");
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = window(&host, "1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == editor));
+    host.ok(&["close", &editor]);
+    // The row stays, with nothing to show yet.
+    until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "0" && row.says.ends_with("Orbit")));
+    app.click("workspace local.Orbit");
+    see(&mut app, "\npane 3 ");
+    assert_terminal_folder(&host, "3", "Orbit");
+    assert!(app.row("local.Orbit").is_some_and(|row| row.front && row.terminal == "3"), "{}", app.scene());
+}
+
+#[test]
+fn projects_of_one_name_show_only_the_parents_that_tell_them_apart() {
+    let host = Client::new();
+    for (folder, title) in [("Client/src/api", "Editor"), ("Server/src/api", "Server"), ("Tools/api", "Docs"), ("Examples/Notes", "Notes")] {
+        terminal_in(&host, folder, title);
+    }
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app) == ["Client/src/api", "Server/src/api", "Tools/api", "Notes"]);
+    app.click("workspace local.Client/src/api");
+    see(&mut app, "\npane 1 ");
+}
+
+#[test]
+fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    github_fixture(&host);
+    let other = terminal_in(&host, "Orbit", "Server");
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
+    let items = app.menu_of("workspace local.Orbit");
+    for item in ["New Tab", "New Workspace from Here…", "Pin to Top", FOLDER_WINDOW] {
+        assert!(items.contains(&item.to_owned()), "no {item} in {items:?}");
+    }
+    // Without going there first.
+    app.choose("New Tab");
+    see(&mut app, "\npane 4 ");
+    assert!(app.scene().contains(&format!("\ntab {other} ")) && !app.scene().contains("\ntab 1 "), "{}", app.scene());
+    assert_terminal_folder(&host, "4", "Orbit");
+    app.menu_of("workspace local.Orbit");
+    app.choose(FOLDER_WINDOW);
+    assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("Orbit").canonicalize().unwrap().display()));
+    app.menu_of("workspace local.Orbit");
+    app.choose("Pin to Top");
+    until(|| rows(&mut app) == ["Orbit", "Atlas"]);
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Pin to Top".to_owned()));
+    app.choose("Unpin");
+    until(|| rows(&mut app) == ["Atlas", "Orbit"]);
+}
+
+#[test]
+fn a_terminal_pinned_elsewhere_lifts_its_workspace_and_leaves_the_last_tab_in_front() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Other");
+    let runner = terminal_in(&host, "Orbit", "Build");
+    let editor = terminal_in(&host, "Orbit", "Editor");
+    host.ok(&["pin", &runner]);
+    host.ok(&["focus", &editor]);
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app) == ["Orbit", "Atlas"]);
+    app.click("workspace local.Atlas");
+    see(&mut app, "\npane 1 ");
+    app.click("workspace local.Orbit");
+    see(&mut app, &format!("\npane {editor} "));
+    host.ok(&["unpin", &runner]);
+    until(|| rows(&mut app) == ["Atlas", "Orbit"]);
+}
+
+#[test]
+fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
+    let host = Client::new();
+    let shell = terminal_in(&host, "Orbit", "Server");
+    for (folder, script) in [
+        ("Orbit", r"printf '\033]0;Review navigation\007\033]7501;state=blocked:kind=question:app=codex:msg=V2hpY2ggYnJhbmNoPw\007'; exec cat"),
+        ("Atlas", r"printf '\033]9;Ready\033\\'; exec cat"),
+        ("Comet", r"sleep 1; printf '\a'; exec cat"),
+    ] {
+        std::fs::create_dir_all(host.0.join(folder)).unwrap();
+        assert!(host.command(&["open", "--", "sh", "-c", script]).current_dir(host.0.join(folder)).output().unwrap().status.success());
+    }
+    host.ok(&["focus", &shell]);
+    let mut app = window(&host, "1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.state == "waiting" && row.says == "Which branch?" && row.terminal == "2"));
+    // A notification or a bell is no question, and none is made of it.
+    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting" && row.says == "Ready"));
+    until(|| app.row("local.Comet").is_some_and(|row| row.state == "waiting" && row.says == "Wants your attention"));
+    app.click("workspace local.Orbit");
+    see(&mut app, "\npane 2 ");
+    app.ask("commit my-answer");
+    until(|| host.ok(&["read", "2"]).contains("my-answer"));
+    assert!(!host.ok(&["read", &shell]).contains("my-answer"));
+}
+
+#[test]
+fn a_row_follows_its_branch_and_the_panel_its_files_with_no_word_from_the_terminal() {
+    let pair = Pair::new();
+    let project = pair.there.0.join("Orbit");
+    std::fs::create_dir_all(&project).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("/usr/bin/git").current_dir(&project).env_clear().env("HOME", &pair.there.0).env("PATH", "/usr/bin:/bin").args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(project.join("original.txt"), "main").unwrap();
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1320 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.aside == "main"));
+    app.show_files("file original.txt");
+    std::fs::rename(project.join("original.txt"), project.join("updated.txt")).unwrap();
+    git(&["switch", "-c", "feature/review"]);
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.aside == "feature/review"));
+    see(&mut app, "explorer-file updated.txt ");
+    let scene = app.scene();
+    assert!(!scene.contains("explorer-file original.txt ") && scene.contains("\npane 1 "), "{scene}");
+}
+
+#[test]
+fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    let mut app = window(&host, "1290 720");
+    see(&mut app, "\npane 1 ");
+    until(|| app.row("local.Orbit").is_some());
+    let scene = app.scene();
+    let [edge, ..] = rect_of(&scene, "edge sidebar ");
+    let [panel, ..] = rect_of(&scene, "panel right ");
+    let [x, _, width, _] = rect_of(&scene, "pane 1 ");
+    assert!(x > edge && x + width <= panel, "{scene}");
+    // Its button puts the panel away and shows it again.
+    app.click("button panel");
+    assert!(!app.scene().contains("\npanel right "), "{}", app.scene());
+    assert!(rect_of(&app.scene(), "pane 1 ")[2] > width);
+    app.ask("command 79");
+    assert_eq!(rect_of(&app.scene(), "pane 1 ")[2], width);
+    // With less room it goes first, the list after it, and both come back.
+    app.ask("resize 730 500");
+    let small = app.scene();
+    assert!(!small.contains("\npanel right ") && small.contains("\nworkspace local.Orbit "), "{small}");
+    app.ask("resize 460 500");
+    let least = app.scene();
+    assert!(!least.contains("\nworkspace ") && least.contains("\nbutton sidebar "), "{least}");
+    app.ask("resize 1290 720");
+    assert_eq!(rect_of(&app.scene(), "pane 1 ")[2], width);
+    app.ask("commit still-typing");
+    until(|| host.ok(&["read", "1"]).contains("still-typing"));
+}
+
+#[test]
+fn the_panels_edge_is_dragged_and_a_double_click_puts_it_back() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    let mut app = window(&host, "1300 700");
+    until(|| app.row("local.Orbit").is_some() && app.scene().contains("\npane 1 "));
+    let scene = app.scene();
+    let [panel, top, _, height] = rect_of(&scene, "panel right ");
+    let card = rect_of(&scene, "card window ");
+    let (x, y) = ((card[0] + card[2] + panel) / 2, top + height / 2);
+    let before = rect_of(&scene, "pane 1 ");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    assert_eq!(app.ask("pointer").trim(), "ok resize-across");
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse drag 0 {} {y}", x - 100));
+    app.ask(&format!("mouse up 0 {} {y}", x - 100));
+    assert_eq!(rect_of(&app.scene(), "pane 1 ")[2], before[2] - 100);
+    assert!(app.ask("defaults").contains("InspectorWidth "));
+    // It is as wide again once there is room for it.
+    app.ask("resize 805 520");
+    assert!(!app.scene().contains("\npanel right "));
+    app.ask("resize 1300 700");
+    assert_eq!(rect_of(&app.scene(), "panel right ")[0], panel - 100);
+    for kind in ["down", "up"] {
+        app.ask(&format!("mouse {kind} 0 {} {y} 2", x - 100));
+    }
+    assert_eq!(rect_of(&app.scene(), "pane 1 "), before);
+    assert!(app.ask("defaults").contains("InspectorWidth -"));
+    app.ask("commit before-and-after");
+    until(|| host.ok(&["read", "1"]).contains("before-and-after"));
+}
+
+#[test]
+fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
+    let host = Client::new();
+    for n in 1..=12 {
+        terminal_in(&host, &format!("Project-{n:02}"), "Shell");
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 480");
+    until(|| rows(&mut app).len() == 12 && app.scene().contains("\npane 1 "));
+    // Where rows can be seen: under what stays above them, and above the foot.
+    let seen = |app: &mut App, name: &str| {
+        let scene = app.scene();
+        let [_, y, _, h] = rect_of(&scene, &format!("workspace local.{name} "));
+        let above = ["button search ", "button sidebar "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
+        let below = ["button notice ", "button computers "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
+        let [_, top, _, over] = rect_of(&scene, above);
+        y >= top + over && y + h <= rect_of(&scene, below)[1]
+    };
+    assert!(seen(&mut app, "Project-01") && !seen(&mut app, "Project-09"));
+    app.ask("command 35"); // ⌘9
+    see(&mut app, "\npane 9 ");
+    assert!(seen(&mut app, "Project-09"), "{}", app.scene());
+    // A window made lower keeps it in sight.
+    app.ask("resize 1280 300");
+    assert!(seen(&mut app, "Project-09"), "{}", app.scene());
+    app.ask("resize 1280 480");
+    let [x, y, w, h] = rect_of(&app.scene(), "button search ");
+    app.ask(&format!("wheel {} {} 40", x + w / 2, y + h + 40));
+    until(|| seen(&mut app, "Project-01"));
+    app.click("workspace local.Project-01");
+    see(&mut app, "\npane 1 ");
+}
+
+#[test]
+fn a_row_says_what_a_shell_was_named_and_else_where_it_is() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(host.command(&["open", "--", "sh"]).current_dir(&folder).output().unwrap().status.success());
+    let mut app = window(&host, "1280 800");
+    for (name, says) in [("", "~/Orbit"), ("Deploy", "Deploy"), ("", "~/Orbit")] {
+        host.ok(&["rename", "1", name]);
+        until(|| app.row("local.Orbit").is_some_and(|row| row.says == says));
+    }
+}

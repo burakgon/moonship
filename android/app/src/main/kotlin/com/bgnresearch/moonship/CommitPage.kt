@@ -8,7 +8,8 @@ import com.bgnresearch.moonship.bridge.CommitIssue
 import com.bgnresearch.moonship.bridge.CommitPreview
 import com.bgnresearch.moonship.bridge.ProjectCommits
 
-/** The review, terminal, checkout, connection and staged index are one decision.
+/** Computers before shipping (0.16 and older) commit what is staged here, as before.
+ * The review, terminal, checkout, connection and staged index are one decision.
  * Returning to Changes can retain the text but never the approval. */
 internal class CommitPage(val review: ReviewPage) : TaskPanel() {
     private val origin = review.anchor
@@ -59,7 +60,7 @@ internal class CommitPage(val review: ReviewPage) : TaskPanel() {
         else {
             fleet.back()
             if (fleet.panel === review && issue != null && origin.selected) {
-                if (checkHistory) review.checkCommit() else review.refresh()
+                review.refresh()
             }
         }
     }

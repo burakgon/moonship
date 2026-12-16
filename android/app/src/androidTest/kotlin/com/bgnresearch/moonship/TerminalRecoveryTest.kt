@@ -27,6 +27,13 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    /** The arrows and Enter are keys of the bar under the terminal. */
+    private fun key(direction: String) {
+        val id = mapOf("up" to "key-9", "down" to "key-10", "left" to "key-7", "right" to "key-8", "enter" to "key-2").getValue(direction)
+        ui.onNodeWithTag("strip-all").performScrollToKey(id)
+        press("strip-$id")
+    }
+
     private fun open(direct: Boolean): Session {
         assumeTrue(options.getString("views") == "yes")
         if (direct) loginDirect() else loginSSH()
@@ -34,8 +41,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         val owner = ui.runOnUiThread { session }
         submit("nav-client ${owner.id}")
         waitFor("raw interactive chooser") { owner.screen?.alternate == true && "Choose a profile" in owner.screen!!.text }
-        press("show-arrows")
-        waitFor("dedicated navigation") { owner.arrows && owner.view?.inputEnabled == true }
+        waitFor("program ready for keys") { owner.view?.inputEnabled == true }
         return owner
     }
 
@@ -49,7 +55,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
 
     private fun assertPromptKeys(owner: Session) {
         for (direction in listOf("down", "up", "right", "left", "enter")) {
-            press("arrow-$direction")
+            key(direction)
             waitFor("application cursor $direction") { owner.screen?.text?.contains("Last $direction") == true }
         }
         assertEquals(listOf("down", "up", "right", "left", "enter"), events("prompt-events-${owner.id}").takeLast(5))
@@ -57,7 +63,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             swipe(center + Offset(0f, height * .14f), center - Offset(0f, height * .14f), 380L)
         }
         waitFor("wheel reached program") {
-            owner.screen?.text?.contains("Last wheel") == true && owner.history == null && owner.arrows
+            owner.screen?.text?.contains("Last wheel") == true && owner.history == null
         }
     }
 
@@ -66,25 +72,22 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         assertPromptKeys(owner)
         capture("prompt-arrows")
         ui.activityRule.scenario.recreate()
-        waitFor("same navigation controls after recreation") {
-            owner.arrows && owner.view?.inputEnabled == true && !owner.view!!.readingHistory
+        waitFor("same keys after recreation") {
+            owner.view?.inputEnabled == true && !owner.view!!.readingHistory
         }
-        press("arrow-up")
+        key("up")
         waitFor("arrow after recreation") { "Last up" in owner.screen!!.text }
-        press("arrow-close")
-        waitFor("regular key bar") { !owner.arrows }
         ui.runOnUiThread { owner.keyboard = true; owner.view?.requestKeyboard() }
         waitFor("keyboard") { owner.keyboard && owner.view?.hasFocus() == true }
-        press("show-arrows")
-        press("arrow-down")
+        key("down")
         waitFor("arrow with keyboard") { "Last down" in owner.screen!!.text }
         val old = ui.runOnUiThread { owner.screen }
         marker("end", owner)
         waitFor("only the viewer restarted") {
-            owner.screen !== old && owner.ready && owner.view?.inputEnabled == true && owner.arrows && owner.keyboard
+            owner.screen !== old && owner.ready && owner.view?.inputEnabled == true && owner.keyboard
         }
         assertTrue(ui.runOnUiThread { owner.issue == null && owner === session })
-        press("arrow-enter")
+        key("enter")
         waitFor("second accepted entry") { "Enter 2" in owner.screen!!.text }
         capture("prompt-ime")
     }
@@ -102,7 +105,6 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         val owner = ui.runOnUiThread { session }
         submit("nav-client ${owner.id}")
         waitFor("ready prompt") { owner.screen?.alternate == true && "Choose a profile" in owner.screen!!.text }
-        press("show-arrows")
         assertPromptKeys(owner)
         val stable = ui.runOnUiThread { host.bridge!! }
         val siblingTrace = events("trace-${sibling.id}")
@@ -129,7 +131,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             owner.screen !== recovered && owner.ready && owner.view?.inputEnabled == true && !owner.recovering
         }
         assertTrue(ui.runOnUiThread {
-            owner === session && host.bridge === stable && sibling.ready && owner.issue == null && owner.arrows &&
+            owner === session && host.bridge === stable && sibling.ready && owner.issue == null &&
                 "BAD" !in owner.screen!!.text && "Mark 1" in owner.screen!!.text
         })
         val after = events("trace-${owner.id}")
@@ -137,7 +139,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         assertEquals(listOf("attach", "attach"), after.drop(before.size))
         assertEquals(2, ui.runOnUiThread { host.health.restoredViews })
         assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
-        press("arrow-enter")
+        key("enter")
         waitFor("still interactive") { owner.screen?.text?.contains("Enter 2") == true }
         capture("prompt-recovered")
         // The transport and the other pane stay live even when only the
@@ -259,7 +261,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         waitFor("manual refresh") {
             owner.screen !== stopped && owner.ready && owner.view?.inputEnabled == true && owner.error == null
         }
-        press("arrow-enter")
+        key("enter")
         waitFor("prompt still usable") { owner.screen?.text?.contains("Enter 1") == true }
         val incident = ui.runOnUiThread { host.health.events.map { it.kind } }
         assertTrue(incident.contains(LinkEvent.ViewerClosed))
@@ -307,10 +309,9 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         waitFor("partial output after a complete grid is replaced") {
             host.health.restoredViews == 1 && owner.screen !== first && owner.ready && owner.view?.inputEnabled == true
         }
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
         assertTrue(ui.runOnUiThread {
             host.bridge === stable && host.health.interruptions == 1 && owner === session &&
-                owner.issue == null && owner.arrows && owner.screen!!.text.contains("Mark 1")
+                owner.issue == null && owner.screen!!.text.contains("Mark 1")
         })
         assertEquals(listOf("attach"), events("trace-${owner.id}").drop(before.size))
         assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
@@ -357,7 +358,6 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         val trace = events("trace-${owner.id}")
         assertEquals(2, trace.count { it == "attach" })
         assertEquals(1, trace.count { it == "quiet" })
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
         assertPromptKeys(owner)
         ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
         ui.onNodeWithText(ui.activity.getString(R.string.path_handovers)).performScrollTo().assertIsDisplayed()
@@ -444,114 +444,8 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             host.health.handovers == 1 && host.interactive && session === owner && owner.ready &&
                 owner.view?.inputEnabled == true && owner.issue == null && host.bridge !== original
         }
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
         assertPromptKeys(owner)
         assertFalse("mark" in events("prompt-events-${owner.id}"))
-    }
-
-    private fun enableStandby(owner: Session) {
-        val trace = events("trace-${owner.id}")
-        ui.runOnUiThread {
-            assertFalse(host.profile.usesStandby)
-            fleet.open(Panel.Manage(host))
-        }
-        ui.onNodeWithTag("manage-standby").performScrollTo().assertIsOff().performClick()
-        waitFor("idle SSH proved") {
-            host.profile.usesStandby && host.standby.state == StandbyState.Ready &&
-                host.bridge!!.fastRecovery && host.link?.login?.ssh?.hasSingleChannel == true
-        }
-        ui.onNodeWithTag("manage-standby").assertIsOn()
-        capture("ssh-standby")
-        ui.runOnUiThread { fleet.back() }
-        waitFor("interactive terminal retained") { session === owner && owner.view?.inputEnabled == true }
-        // A dormant SSH bridge has no sidebar, viewer, focus or size offer.
-        assertEquals(trace, events("trace-${owner.id}"))
-    }
-
-    @Test fun sshStandbyIsVisibleOnlyAndRequiresAFreshResponseToTakeOver() {
-        val owner = open(false)
-        enableStandby(owner)
-        val primary = ui.runOnUiThread { host.bridge!! }
-        ui.runOnUiThread {
-            host.foreground(false)
-            assertEquals(StandbyState.Idle, host.standby.state)
-            assertFalse(primary.fastRecovery)
-            host.foreground(true)
-        }
-        waitFor("visible again with a fresh spare") {
-            host.interactive && host.standby.state == StandbyState.Ready && owner.view?.inputEnabled == true
-        }
-        ui.runOnUiThread {
-            val original = host
-            fleet.home()
-            assertEquals(StandbyState.Idle, original.standby.state)
-            fleet.show(original)
-        }
-        waitFor("reopened original workspace") {
-            host.interactive && host.standby.state == StandbyState.Ready && owner.view?.inputEnabled == true &&
-                host.link?.login?.ssh?.hasSingleChannel == true
-        }
-        val trace = events("trace-${owner.id}")
-        marker("quiet", owner)
-        waitFor("verified idle route took over") {
-            host.interactive && host.bridge !== primary && host.health.handovers == 1 &&
-                host.standby.state == StandbyState.Ready && owner === session &&
-                owner.ready && owner.view?.inputEnabled == true && owner.issue == null
-        }
-        assertEquals(1, events("trace-${owner.id}").drop(trace.size).count { it == "attach" })
-        ui.runOnUiThread {
-            assertFalse(primary.active)
-            assertEquals(0, host.health.interruptions)
-            assertNull(host.profile.login)
-        }
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
-        assertPromptKeys(owner)
-        ui.runOnUiThread { fleet.open(Panel.Manage(host)) }
-        click("manage-standby")
-        waitFor("standby retired immediately") {
-            !host.profile.usesStandby && host.standby.state == StandbyState.Idle && !host.bridge!!.fastRecovery
-        }
-        ui.runOnUiThread { fleet.open(Panel.Diagnostics(host)) }
-        ui.onNodeWithText(ui.activity.getString(R.string.path_handovers)).performScrollTo().assertIsDisplayed()
-        capture("ssh-standby-switch")
-    }
-
-    @Test fun sshPrimaryRespondingDuringFreshProofKeepsTheSameInputChannel() {
-        val owner = open(false)
-        enableStandby(owner)
-        val primary = ui.runOnUiThread { host.bridge!! }
-        marker("bounce", owner)
-        waitFor("spare consumed, waiting for a fresh pong") { host.standby.state != StandbyState.Ready }
-        waitFor("same SSH with a newly proven standby") {
-            host.standby.state == StandbyState.Ready && host.bridge === primary && owner.view?.inputEnabled == true
-        }
-        assertEquals(0, ui.runOnUiThread { host.health.handovers })
-        assertEquals(listOf("attach", "resumed"), events("trace-${owner.id}").dropWhile { it != "quiet" }.drop(1))
-        assertPromptKeys(owner)
-    }
-
-    @Test fun sshFileChannelPreventsSpeculativeReplacement() {
-        val owner = open(false)
-        enableStandby(owner)
-        val primary = ui.runOnUiThread { host.bridge!! }
-        val ssh = runBlocking(Dispatchers.Main) { host.service() }
-        runBlocking { ssh.files() }.use {
-            assertFalse(ssh.hasSingleChannel)
-            marker("quiet", owner)
-            waitEvent(owner, "quiet")
-            ui.runOnUiThread { primary.probe(fresh = true) }
-            val start = android.os.SystemClock.elapsedRealtime()
-            ui.waitUntil(2_000) { android.os.SystemClock.elapsedRealtime() - start > 1_150 }
-            marker("answer", owner)
-            waitEvent(owner, "resumed")
-            assertFalse(ssh.hasSingleChannel)
-            assertTrue(ssh.active && primary.active)
-        }
-        assertTrue(ssh.hasSingleChannel)
-        val trace = events("trace-${owner.id}")
-        assertEquals(1, trace.count { it == "attach" })
-        assertSame(primary, ui.runOnUiThread { host.bridge })
-        assertPromptKeys(owner)
     }
 
     @Test fun sshWithoutIdleConnectionReconnectsOnlyOnDemand() {
@@ -568,22 +462,6 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         }
         assertEquals(StandbyState.Idle, ui.runOnUiThread { host.standby.state })
         assertEquals(0, ui.runOnUiThread { host.health.interruptions })
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
-        assertPromptKeys(owner)
-    }
-
-    @Test fun sshClosedPrimaryConsumesAndRechecksTheDormantLogin() {
-        val owner = open(false)
-        enableStandby(owner)
-        val before = ui.runOnUiThread { host.connectionId }
-        val prior = events("trace-${owner.id}")
-        ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
-        waitFor("ordinary disconnect invalidated old actions and rechecked standby") {
-            host.interactive && host.connectionId != before && host.health.interruptions == 1 &&
-                host.health.handovers == 1 && owner === session && owner.ready && owner.view?.inputEnabled == true
-        }
-        assertEquals(1, events("trace-${owner.id}").drop(prior.size).count { it == "attach" })
-        if (!ui.runOnUiThread { owner.arrows }) press("show-arrows")
         assertPromptKeys(owner)
     }
 

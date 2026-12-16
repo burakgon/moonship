@@ -64,18 +64,3 @@ internal data class ServerChoice(val source: ServerInventory, val service: Devel
     val valid get() = source.valid && service in source.values
     val url get() = (if (tls) "https://" else "http://") + service.address
 }
-
-internal class ServicesPage(val host: Computer? = null) : TaskPanel(), PrivatePanel {
-    var tls by mutableStateOf(false)
-    var query by mutableStateOf("")
-    var refresh by mutableIntStateOf(0)
-    val reports = mutableStateMapOf<String, ServerInventory>()
-    val issues = mutableStateMapOf<String, Int>()
-    var choice by mutableStateOf<ServerChoice?>(null)
-
-    override fun hide() {
-        choice = null
-        reports.clear()
-        issues.clear()
-    }
-}

@@ -48,10 +48,6 @@ impl<T: Eq + Copy> Trail<T> {
         self.at = cursor;
     }
 
-    pub fn directions(&self) -> [bool; 2] {
-        [self.at > 0, self.at + 1 < self.visited.len()]
-    }
-
     pub fn recent(&self, mut matches: impl FnMut(T) -> bool) -> Option<T> {
         let seen = self.visited.get(..=self.at)?;
         seen.iter().rev().copied().find(|&t| matches(t))

@@ -1,26 +1,60 @@
-//! A review is a set of snapshots. Its contents stay in the window
-//! until the user sends the draft or removes the notes.
-use super::{Changes, Connection, File, Modal, diff::Kind};
-use crate::consult::QUESTION;
+//! Notes on lines of a diff. They stay in the window, each with the lines it
+//! is about as they were when it was written, until an Agent has them or the
+//! user takes them away.
+use super::{
+    Changes, Connection, From, Source,
+    diff::{Diff, Trace, visible},
+};
+use crate::{app::multiline, consult::QUESTION};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Which diff lines are of, and the file. An older computer tells apart what
+/// is staged of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Place {
+    pub from: From,
+    pub path: String,
+    pub staged: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Note {
-    pub file: File,
+    pub place: Place,
     pub digest: [u8; 32],
-    pub source: super::Call,
     pub start: usize,
     pub end: usize,
+    pub lines: Vec<Trace>,
+    /// Its lines are no longer in the file as it is now.
+    pub lost: bool,
+    /// Where they are, and in which commits.
     pub title: String,
+    pub within: String,
     pub quote: String,
     pub body: String,
+}
+
+impl Note {
+    /// Goes along with its lines to where they are in another version.
+    fn settle(&mut self, diff: &Diff) {
+        if std::mem::replace(&mut self.digest, diff.patch.digest) == diff.patch.digest {
+            return;
+        }
+        let Some(start) = diff.find(&self.lines, self.start) else {
+            self.lost = true;
+            return;
+        };
+        (self.start, self.end, self.lost) = (start, start + self.lines.len() - 1, false);
+        if let Ok((title, _)) = diff.selection(self.start, self.end) {
+            self.title = title;
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(super) struct Editor {
     pub note: Note,
-    pub body: crate::app::multiline::Editor,
+    pub body: multiline::Editor,
+    /// The note that is changed, if it is not a new one.
     pub index: Option<usize>,
-    pub from_notes: bool,
     pub problem: Option<&'static str>,
 }
 
@@ -28,70 +62,133 @@ pub(super) struct Editor {
 pub(super) struct Review {
     pub notes: Vec<Note>,
     pub editor: Option<Editor>,
-    pub at: usize,
-    pub removed: Option<(usize, Note)>,
+    /// What was typed and left. It is there again for the same lines.
+    drafts: Vec<Note>,
+    /// Notes to bring back: those removed last, or all an Agent was given.
+    pub removed: Vec<(usize, Note)>,
+    /// It only rises: every time there is something else to show.
+    pub edition: u64,
 }
 
+impl Review {
+    fn empty(&self) -> bool {
+        self.notes.is_empty() && self.removed.is_empty() && self.editor.is_none() && self.drafts.is_empty()
+    }
+
+    /// An Agent has them in its prompt now, or the user wants none of them.
+    /// They can still be brought back.
+    pub fn clear(&mut self) {
+        if !self.notes.is_empty() {
+            self.removed = self.notes.drain(..).enumerate().collect();
+            self.edition += 1;
+        }
+    }
+
+    pub fn remove(&mut self, at: usize) {
+        if at < self.notes.len() {
+            self.removed = vec![(at, self.notes.remove(at))];
+            self.edition += 1;
+        }
+    }
+
+    pub fn bring_back(&mut self) {
+        for (at, note) in std::mem::take(&mut self.removed) {
+            self.notes.insert(at.min(self.notes.len()), note);
+        }
+        self.edition += 1;
+    }
+
+    /// Another version of a file is in view: what is about it goes along.
+    pub fn settle(&mut self, place: &Place, diff: &Diff) {
+        let editor = self.editor.as_mut().map(|editor| &mut editor.note);
+        for note in self.notes.iter_mut().chain(editor).chain(&mut self.drafts).filter(|note| note.place == *place) {
+            note.settle(diff);
+        }
+        self.edition += 1;
+    }
+
+    /// Keeps the note that is written, if anything is: whether it could.
+    fn finish(&mut self) -> bool {
+        let Some(editor) = &mut self.editor else { return true };
+        let body = editor.body.field.value.trim();
+        if body.is_empty() {
+            self.editor = None;
+            return true;
+        }
+        let note = Note { body: body.into(), ..editor.note.clone() };
+        let mut notes = self.notes.clone();
+        match editor.index.and_then(|at| notes.get_mut(at)) {
+            Some(old) => *old = note,
+            None => notes.push(note),
+        }
+        if let Err(reason) = batch(&notes) {
+            editor.problem = Some(reason);
+            return false;
+        }
+        (self.notes, self.editor) = (notes, None);
+        self.removed.clear();
+        self.edition += 1;
+        true
+    }
+}
+
+/// Whose notes they are: those of a workspace on a computer.
 #[derive(Clone)]
 pub struct Origin {
-    pub id: u32,
-    pub folder: String,
-    pub connection: Connection,
+    workspace: String,
+    connection: Connection,
 }
+
 impl std::fmt::Debug for Origin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Origin")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-impl Origin {
-    pub fn matches(&self, connection: &Connection, id: u32, folder: &str) -> bool {
-        self.connection.same(connection) && self.id == id && self.folder == folder
+        f.debug_struct("Origin").field("workspace", &self.workspace).finish_non_exhaustive()
     }
 }
 
+impl Origin {
+    pub fn is(&self, changes: &Changes) -> bool {
+        self.connection.same(&changes.connection) && self.workspace == changes.home.workspace
+    }
+}
+
+/// The notes of reviews that are closed.
 #[derive(Default)]
 pub struct Notebooks(Vec<(Origin, Review)>);
 
 impl Notebooks {
     pub fn restore(&mut self, changes: &mut Changes) {
-        if let Some(i) = self
-            .0
-            .iter()
-            .position(|(key, _)| key.matches(&changes.connection, changes.id, &changes.folder))
-        {
+        if let Some(i) = self.0.iter().position(|(origin, _)| origin.is(changes)) {
             changes.review = self.0.remove(i).1;
-            if changes.review.editor.is_some() {
-                changes.modal = Modal::Edit;
-            }
         }
     }
+
     pub fn store(&mut self, changes: Changes) {
-        if !changes.connection.retired()
-            && (!changes.review.notes.is_empty() || changes.review.editor.is_some())
-        {
+        if !changes.connection.retired() && !changes.review.empty() {
             self.0.push((changes.origin(), changes.review));
         }
     }
-    pub fn sent(&mut self, target: &Origin) {
-        self.0
-            .retain(|(key, _)| !key.matches(&target.connection, target.id, &target.folder));
+
+    pub fn given(&mut self, target: &Origin) {
+        for (origin, review) in &mut self.0 {
+            if origin.connection.same(&target.connection) && origin.workspace == target.workspace {
+                review.clear();
+            }
+        }
     }
-    pub fn prune(&mut self, connection: &Connection, live: impl Fn(u32) -> bool) {
-        self.0.retain(|(key, _)| {
-            !key.connection.retired() && (!key.connection.same(connection) || live(key.id))
-        });
+
+    /// Those of workspaces that are gone go too.
+    pub fn prune(&mut self, connection: &Connection, there: impl Fn(&str) -> bool) {
+        self.0.retain(|(origin, _)| !origin.connection.retired() && (!origin.connection.same(connection) || there(&origin.workspace)));
     }
 }
 
-const INTRO: &str = "Please review these notes against the current files. The quoted lines are snapshots of the changes I saw.\n";
-const TOO_LONG: &str = "The draft is full. Shorten a note or select fewer lines.";
+const INTRO: &str = "Please review these notes against the current files. The quoted lines are the changes as I saw them.\n";
+const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
+
 fn batch(notes: &[Note]) -> Result<String, &'static str> {
-    use std::fmt::Write;
     let mut out = INTRO.to_owned();
-    for (index, note) in notes.iter().enumerate() {
-        let _ = writeln!(out, "\n{}. {}{}\n", index + 1, note.quote, note.body);
+    for (i, note) in notes.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}{}\n{}\n{}\n", i + 1, note.title, note.within, note.quote, note.body));
         if out.len() > QUESTION - 512 {
             return Err(TOO_LONG);
         }
@@ -101,187 +198,109 @@ fn batch(notes: &[Note]) -> Result<String, &'static str> {
 
 impl Changes {
     pub fn origin(&self) -> Origin {
-        Origin {
-            id: self.id,
-            folder: self.folder.clone(),
-            connection: self.connection.clone(),
-        }
+        Origin { workspace: self.home.workspace.clone(), connection: self.connection.clone() }
     }
+
+    /// What is in view.
+    pub(super) fn place(&self) -> Option<Place> {
+        let file = &self.diff.as_ref()?.patch.file;
+        Some(Place { from: From::of(self.seen.as_ref()), path: file.path.clone(), staged: file.staged })
+    }
+
+    /// The lines that are chosen.
     pub(super) fn span(&self) -> Option<(usize, usize)> {
         let focus = self.selected?;
         let start = self.anchor.unwrap_or(focus);
         Some((start.min(focus), start.max(focus)))
     }
+
     pub(super) fn select(&mut self, line: usize, extend: bool) {
-        let Some(d) = self.diff.as_ref() else { return };
-        if line >= d.lines.len() {
+        let Some(diff) = self.diff.as_ref().filter(|diff| line < diff.lines.len()) else { return };
+        let anchor = if extend { self.anchor.or(self.selected).unwrap_or(line) } else { line };
+        (self.anchor, self.selected) = (Some(anchor), Some(diff.extend(anchor, line)));
+    }
+
+    /// The chosen lines as they are now, with nothing said about them.
+    fn snapshot(&self) -> Result<Note, &'static str> {
+        let nothing = "Choose the lines first.";
+        let (Some(diff), Some((start, end)), Some(place)) = (&self.diff, self.span(), self.place()) else { return Err(nothing) };
+        let (title, quote) = diff.selection(start, end)?;
+        let within = match &self.seen {
+            Some(Source { name, branch: true, .. }) => format!(", in {}", visible(name)),
+            Some(Source { name, .. }) => format!(", in the commit “{}”", visible(name)),
+            None => String::new(),
+        };
+        let lines = diff.lines[start..=end].iter().map(|line| line.trace()).collect();
+        Ok(Note { place, digest: diff.patch.digest, start, end, lines, title, within, quote, ..Note::default() })
+    }
+
+    /// The chosen lines for an Agent.
+    pub(super) fn quoted(&self) -> Result<String, &'static str> {
+        self.snapshot().map(|note| format!("{}{}\n{}", note.title, note.within, note.quote))
+    }
+
+    /// All notes for an Agent.
+    pub(super) fn noted(&self) -> Result<String, &'static str> {
+        batch(&self.review.notes)
+    }
+
+    pub fn give_notes(&mut self) {
+        self.review.clear();
+    }
+
+    pub(super) fn notes_here(&self) -> impl Iterator<Item = (usize, &super::notes::Note)> {
+        let place = self.place();
+        self.review.notes.iter().enumerate().filter(move |(_, note)| Some(&note.place) == place.as_ref())
+    }
+
+    /// The note that is written, if its file is in view.
+    pub(super) fn writing(&self) -> Option<&Editor> {
+        let place = self.place()?;
+        self.review.editor.as_ref().filter(|editor| editor.note.place == place)
+    }
+
+    pub(super) fn writing_mut(&mut self) -> Option<&mut Editor> {
+        let place = self.place()?;
+        self.review.editor.as_mut().filter(|editor| editor.note.place == place)
+    }
+
+    /// Opens a note, or a new one on the chosen lines. One that was open
+    /// elsewhere is kept as it is.
+    pub(super) fn write(&mut self, index: Option<usize>) {
+        if !self.review.finish() {
             return;
         }
-        let anchor = if extend {
-            self.anchor.or(self.selected).unwrap_or(line)
-        } else {
-            line
-        };
-        self.anchor = Some(anchor);
-        self.selected = Some(d.extend(anchor, line));
-        self.detail = true;
-        self.searching = false;
-        self.filter.clear_composing();
-    }
-    pub(super) fn snapshot(&self) -> Result<Note, &'static str> {
-        let d = self.diff.as_ref().ok_or("Open a patch first.")?;
-        let (start, end) = self.span().unwrap_or_else(|| {
-            let line = self
-                .rows
-                .get(self.scroll.floor() as usize)
-                .map_or(0, |r| r.line);
-            let h = d
-                .hunks
-                .iter()
-                .copied()
-                .rev()
-                .find(|&at| at <= line)
-                .or_else(|| d.hunks.first().copied())
-                .unwrap_or(0);
-            (h, h)
-        });
-        let whole = self.selected.is_none() || d.lines[start].kind == Kind::Hunk;
-        let (mut title, mut quote) = d.selection(start, end, whole)?;
-        if let Some(rev) = &self.history.current {
-            let scope = if self.history.comparing {
-                format!(
-                    "{} since {}",
-                    self.list.as_ref().map_or("HEAD", |l| l
-                        .branch
-                        .rsplit(" → ")
-                        .next()
-                        .unwrap_or("HEAD")),
-                    super::diff::visible(&rev.name)
-                )
-            } else {
-                format!("Commit {}", rev.short)
-            };
-            title = title.trim_end_matches("  ·  Unstaged").to_string() + "  ·  " + &scope;
-            quote = scope + quote.trim_start_matches("Unstaged");
-        }
-        Ok(Note {
-            file: d.patch.file.clone(),
-            digest: d.patch.digest,
-            source: self.call,
-            start,
-            end,
-            title,
-            quote,
-            body: String::new(),
-        })
-    }
-    pub(super) fn draft(&self) -> Result<String, &'static str> {
-        if self.review.notes.is_empty() {
-            self.quote()
-        } else {
-            batch(&self.review.notes)
-        }
-    }
-    pub(super) fn edit(&mut self, index: Option<usize>) {
-        let from_notes = self.modal == Modal::Notes;
-        let (note, index) = if let Some(i) = index {
-            let Some(n) = self.review.notes.get(i) else {
-                return;
-            };
-            (n.clone(), index)
-        } else {
-            let mut n = match self.snapshot() {
-                Ok(n) => n,
-                Err(e) => {
-                    self.notice = Some(e.into());
-                    return;
+        let (note, index) = match index.and_then(|at| self.review.notes.get(at)) {
+            Some(note) => (note.clone(), index),
+            None => match self.snapshot() {
+                Ok(note) => {
+                    let same = |other: &Note| other.place == note.place && !other.lost && (other.start, other.end) == (note.start, note.end);
+                    let index = self.review.notes.iter().position(same);
+                    let draft = self.review.drafts.iter().position(same).map(|at| self.review.drafts.remove(at));
+                    (index.map(|at| self.review.notes[at].clone()).or(draft).unwrap_or(note), index)
                 }
-            };
-            let index = self.review.notes.iter().position(|saved| {
-                saved.source == n.source
-                    && saved.digest == n.digest
-                    && saved.file == n.file
-                    && saved.start == n.start
-                    && saved.end == n.end
-            });
-            if let Some(i) = index {
-                n.body = self.review.notes[i].body.clone();
-            }
-            (n, index)
+                Err(reason) => return self.say(reason),
+            },
         };
-        let body = crate::app::multiline::Editor::new(note.body.clone());
-        self.review.editor = Some(Editor {
-            note,
-            body,
-            index,
-            from_notes,
-            problem: None,
-        });
-        self.modal = Modal::Edit;
-        self.searching = false;
+        if !note.lost {
+            (self.anchor, self.selected) = (Some(note.start), Some(note.end));
+        }
+        self.find.close();
+        self.review.editor = Some(Editor { body: multiline::Editor::new(note.body.clone()), note, index, problem: None });
     }
+
     pub(super) fn save_note(&mut self) {
-        let Some(editor) = self.review.editor.as_mut() else {
-            return;
-        };
-        let value = editor.body.field.value.trim();
-        if value.is_empty() {
-            editor.problem = Some("Write a note before saving.");
-            return;
-        }
-        let mut note = editor.note.clone();
-        note.body = value.into();
-        let mut notes = self.review.notes.clone();
-        let i = editor.index.unwrap_or(notes.len());
-        if i == notes.len() {
-            notes.push(note)
-        } else {
-            notes[i] = note
-        }
-        if let Err(e) = batch(&notes) {
-            editor.problem = Some(e);
-            return;
-        }
-        self.review.at = i;
-        self.review.notes = notes;
-        self.review.removed = None;
-        self.notice = Some(
-            if editor.index.is_some() {
-                "Note updated"
-            } else {
-                "Note added"
-            }
-            .into(),
-        );
-        self.end_edit();
-    }
-    pub(super) fn end_edit(&mut self) {
-        self.modal = if self.review.editor.take().is_some_and(|e| e.from_notes) {
-            Modal::Notes
-        } else {
-            Modal::None
-        };
-    }
-    pub(super) fn remove_note(&mut self, i: usize) {
-        if i < self.review.notes.len() {
-            self.review.removed = Some((i, self.review.notes.remove(i)));
-            self.review.at = i.min(self.review.notes.len().saturating_sub(1));
+        if self.review.finish() {
+            (self.selected, self.anchor) = (None, None);
         }
     }
-    pub(super) fn undo_remove(&mut self) {
-        if let Some((i, note)) = self.review.removed.take() {
-            self.review.notes.insert(i, note);
-            self.review.at = i;
+
+    /// Leaves the note as it was. What was typed stays for these lines.
+    pub(super) fn leave_note(&mut self) {
+        let Some(editor) = self.review.editor.take() else { return };
+        let body = editor.body.field.value;
+        if editor.index.is_none() && !body.trim().is_empty() {
+            self.review.drafts.push(Note { body, ..editor.note });
         }
-    }
-    pub(super) fn note_at(&self, line: usize) -> Option<usize> {
-        let d = self.diff.as_ref()?;
-        self.review.notes.iter().position(|n| {
-            n.start <= line
-                && line <= n.end
-                && n.source == self.call
-                && n.digest == d.patch.digest
-                && n.file == d.patch.file
-        })
     }
 }

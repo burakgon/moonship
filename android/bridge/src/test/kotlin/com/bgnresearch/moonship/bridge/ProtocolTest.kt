@@ -227,18 +227,18 @@ class ProtocolTest {
             dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
         bridge.start()
         try {
-            val response = async { runCatching { ProjectDirectory(bridge::request).github("workspace") } }
+            val response = async { runCatching { ProjectDirectory(bridge::request).call("ship", "workspace", "--refresh") { text("repo") } } }
             withTimeout(1_500) { while (pipe.outgoing.isEmpty()) delay(1) }
             now = 30_000L
             pipe.feed(Packet.make(6, 1))
             delay(650) // pass the clock check with the connection alive
             assertTrue(bridge.canReplace)
-            val tasks = Writer().apply {
+            val branch = Writer().apply {
                 tag(18)
-                string("""{"version":1,"repo":"team/Orbit","items":[]}""")
+                string("""{"version":1,"repo":"team/Orbit","pr":null}""")
             }.frame()
-            pipe.feed(Packet.make(2, 1, tasks))
-            assertEquals("team/Orbit", withTimeout(1_500) { response.await().getOrThrow() }.repository)
+            pipe.feed(Packet.make(2, 1, branch))
+            assertEquals("team/Orbit", withTimeout(1_500) { response.await().getOrThrow() })
         } finally { bridge.close() }
     }
 

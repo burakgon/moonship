@@ -131,7 +131,6 @@ impl Preview {
 impl Files {
     pub(super) fn markdown(&self) -> bool {
         self.outside.is_none()
-            && !self.picking
             && self.path().is_some_and(|s| {
                 s.rsplit_once('.').is_some_and(|(_, ext)| {
                     matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx" | "mdown")
@@ -160,7 +159,7 @@ impl Files {
         }
     }
     pub(super) fn previewing(&self) -> bool {
-        self.preview.is_some() && !self.picking && self.outside.is_none() && self.dialog == Dialog::None
+        self.preview.is_some() && self.outside.is_none() && self.dialog == Dialog::None
     }
     pub(super) fn preview_action(&self) -> Action {
         if self.preview.is_some() {

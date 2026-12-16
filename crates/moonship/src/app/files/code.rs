@@ -118,7 +118,7 @@ impl Editor {
                     &(row.line + 1).to_string(),
                     Style::Diff,
                     Align::End,
-                    if current { c.ink } else { ch.secondary },
+                    if current { c.ink } else { ch.tertiary },
                 )
             }
             let highlight = |c: &mut Canvas, span: Range<usize>, color| {
@@ -139,8 +139,10 @@ impl Editor {
                     highlight(c, h.clone(), tint([230, 164, 35], 81))
                 }
             }
+            // Whole lines chosen are chosen across the card.
             if let Some((a, z)) = sel {
-                highlight(c, a..z, tint(c.ink, 74))
+                let accent = tint(c.theme.accent(), 0x42);
+                if a <= row.start && z >= row.end && z > row.start { c.p.fill(r, 0., accent) } else { highlight(c, a..z, accent) }
             }
             let at = self.field.cursor.saturating_sub(row.start).min(line.len());
             let composing = focused && current && !self.field.composing.is_empty();

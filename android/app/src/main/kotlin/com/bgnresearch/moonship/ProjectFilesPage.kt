@@ -447,8 +447,7 @@ internal class ProjectFilesPage(
             }
             agent.task = false
             agent.change(question.updated)
-            fleet.open(AgentPage(host, terminal, forceNew = true, openTab = tab != null,
-                launch = if (tab != null) AgentFolder(terminal) else null))
+            fleet.composeFor(terminal)
         }
     }
 

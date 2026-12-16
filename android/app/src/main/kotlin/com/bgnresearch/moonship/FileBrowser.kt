@@ -145,7 +145,7 @@ internal class FileBrowser private constructor(
         draft.change(updated)
         draft.references.add(reference)
         uploaded = null
-        fleet.open(AgentPage(host, terminal, forceNew = true))
+        fleet.composeFor(terminal)
     }
 
     fun resume() {

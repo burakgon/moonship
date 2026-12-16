@@ -19,12 +19,33 @@ use super::glyphs::{Glyphs, Style};
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
-use super::workspaces::Making;
+use super::naming::Named;
+use super::starts;
+use super::browser_pane::{Dock, Place};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 pub use list::{Action, Group, Notice, State};
 pub use panel::Panel;
 pub use tabs::Tab;
+
+/// The least a page and the Terminal it stands beside keep, in points, as
+/// it opens beside it.
+const PAGE_LEAST: f64 = 480.0;
+
+/// How a page came to open, which says where it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// Asked for as a tab: in front.
+    Tab,
+    /// A link of this Terminal, or a server found for it: beside it where
+    /// there is room, else a tab; in front.
+    Link(u32),
+    /// An agent's: beside its own Terminal where there is room and no page
+    /// stands, else a tab; never in front.
+    Agent { background: bool },
+    /// A page this page opened: a tab right after it.
+    After(u32),
+}
 
 /// Where a dragged tab or Pane goes if it is let go of now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +72,8 @@ pub enum Button {
     /// Closes a tab, or a Pane of a Split, as ⌘W does: asking first if that
     /// would end a program's work.
     Close(u32),
+    /// What else can be done with a page, by its row key.
+    PageMenu(u32),
     NewWorkspace,
     OpenFolder,
 }
@@ -60,7 +83,10 @@ impl Button {
         match self {
             Button::Sidebar => Icon::Sidebar,
             Button::Add | Button::NewWorkspace => Icon::Plus,
-            Button::More => Icon::More,
+            // The tabs there is no room for open downwards, apart from the
+            // "…" of a page beside them.
+            Button::More => Icon::Down,
+            Button::PageMenu(_) => Icon::More,
             Button::Split => Icon::PaneRight,
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
@@ -78,6 +104,7 @@ impl Button {
             Button::Panel => "panel".into(),
             Button::Section(panel) => panel.name().into(),
             Button::Close(id) => format!("{id}.close"),
+            Button::PageMenu(id) => format!("{id}.page-menu"),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
         }
@@ -97,6 +124,7 @@ impl Button {
             Button::Section(panel) => panel.tip(),
             Button::Close(_) if linux => "Close (Ctrl+Shift+W)",
             Button::Close(_) => "Close (⌘W)",
+            Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
         }
@@ -216,7 +244,7 @@ mod size {
     pub const WORK: f64 = 268.0;
     /// Where the window's own buttons end, and the line through their
     /// middle: the tabs and the panel's sections are on it too.
-    pub const LIGHTS: f64 = 80.0;
+    pub const LIGHTS: f64 = 84.0;
     pub const LINE: f64 = 26.0;
     /// The margin round the card everything is worked on in, its corners,
     /// and the strip along its top.
@@ -344,10 +372,21 @@ struct Widths(HashMap<Style, HashMap<String, i32>>);
 /// Terminal keys go to, and where everything is drawn.
 pub struct Bar {
     list: list::List,
-    pub making: Option<Making>,
+    /// What a computer said about the last one it made.
+    pub word: Option<String>,
+    /// Workspaces asked for on this computer that are not made yet, and
+    /// those that are being deleted.
+    pub starting: Vec<starts::Row>,
+    pub leaving: HashSet<String>,
     pub panel: Panel,
-    pub panel_hidden: bool,
+    /// Whether the user opened the panel or closed it. Until they do, it
+    /// comes by itself where there is room for it.
+    pub panel_open: Option<bool>,
+    /// In a window too narrow for the panel it lies over the card.
+    panel_peeking: bool,
     pub panel_width: f64,
+    /// What is told of the changes while the panel is closed.
+    pub pill: Option<super::shipping::Pill>,
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
@@ -387,6 +426,9 @@ pub struct Bar {
     /// What the Main area shows, and the dividers between them.
     pub browsers: super::browser_pane::Browsers,
     browser_agents: String,
+    /// The page that was in front of each workspace as another came in
+    /// front: it comes back with its workspace.
+    left_on: HashMap<String, u32>,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
@@ -405,6 +447,8 @@ pub struct Bar {
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
+    /// Whether it lists another computer, which does not tell its home.
+    pub away: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -417,10 +461,14 @@ impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
             list: list::List::default(),
-            making: None,
+            word: None,
+            starting: Vec::new(),
+            leaving: HashSet::new(),
             panel: Panel::default(),
-            panel_hidden: false,
+            panel_open: None,
+            panel_peeking: false,
             panel_width: panel::WIDTH,
+            pill: None,
             projects: Default::default(),
             tabs: Default::default(),
             documents: Vec::new(),
@@ -443,6 +491,7 @@ impl Bar {
             looked: None,
             browsers: Default::default(),
             browser_agents: String::new(),
+            left_on: HashMap::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -452,6 +501,7 @@ impl Bar {
             pointer: None,
             spin: 0,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
+            away: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -470,7 +520,7 @@ impl Bar {
         self.full_screen = old.full_screen;
         self.hidden = old.hidden;
         self.panel = old.panel;
-        self.panel_hidden = old.panel_hidden;
+        self.panel_open = old.panel_open;
         self.panel_width = old.panel_width;
         self.list = std::mem::take(&mut old.list);
         self.list.reveal = true;
@@ -656,7 +706,7 @@ impl Bar {
     pub(super) fn card(&self) -> Rect {
         let edge = self.px(size::EDGE);
         let x = if self.beside() { self.side() } else { edge };
-        let end = self.panel().map_or(self.size.0 as i32, |panel| panel.x) - edge;
+        let end = self.panel_beside().map_or(self.size.0 as i32, |panel| panel.x) - edge;
         Rect { x, y: edge, width: (end - x).max(1), height: (self.size.1 as i32 - 2 * edge).max(1) }
     }
 
@@ -673,11 +723,43 @@ impl Bar {
             return None;
         }
         let found = |buttons: &[(Button, Rect)]| buttons.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(button, _)| button);
+        if self.panel_covers(x) {
+            return found(&self.sections());
+        }
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
+            .or_else(|| {
+                self.browsers.slots.iter().find_map(|slot| {
+                    let (more, close) = self.page_buttons(slot.header()?);
+                    if more.contains(x, y) {
+                        Some(Button::PageMenu(slot.key))
+                    } else {
+                        close.contains(x, y).then_some(Button::Close(slot.key))
+                    }
+                })
+            })
+    }
+
+    /// Where a button is, of those beside a page or in the strip.
+    pub fn button_rect(&self, button: Button) -> Option<Rect> {
+        self.place_of(button).or_else(|| {
+            self.browsers.slots.iter().find_map(|slot| {
+                let (more, close) = self.page_buttons(slot.header()?);
+                match button {
+                    Button::PageMenu(key) if key == slot.key => Some(more),
+                    Button::Close(key) if key == slot.key => Some(close),
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    /// Where a button of the strip is.
+    pub fn place_of(&self, button: Button) -> Option<Rect> {
+        self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
     }
 
     /// Where a Pane of a Split is closed, at the end of the line over it.
@@ -729,7 +811,7 @@ impl Bar {
             self.pointer.and_then(|(x, y)| self.document_at(x, y)),
             at(&|x, y| self.tab_at(x, y)),
             at(&|x, y| self.header_at(x, y)),
-            at(&|x, y| self.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.scale)).map(|slot| slot.id)),
+            at(&|x, y| self.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.scale)).map(|slot| slot.page)),
             self.pointer.and_then(|(x, y)| self.divider_at(x, y)).map(|divider| (divider.id, divider.across())),
             self.pointer.is_some_and(|(x, y)| self.panel_grip(x, y) || self.file_divider().is_some_and(|r| r.contains(x, y))),
         )
@@ -777,10 +859,11 @@ impl Bar {
     /// The Pane whose line is at a pixel of the window: by it, it is
     /// dragged out of its Split.
     pub fn header_at(&self, x: f64, y: f64) -> Option<u32> {
-        if self.owns(x) {
+        if self.owns(x) || self.panel_covers(x) {
             return None;
         }
-        self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id)
+        let page = || self.browsers.slots.iter().find(|slot| slot.header().is_some_and(|line| line.contains(x, y))).map(|slot| slot.key);
+        self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id).or_else(page)
     }
 
     /// Starts dragging a tab, with all its Panes, or one Pane by the line
@@ -806,35 +889,28 @@ impl Bar {
         self.drag.take().is_some()
     }
 
-    /// Only Terminal moves go to the Core. The optional selection redraws
-    /// a local move immediately, even when the Terminal was already focused.
+    /// Only Terminal moves go to the Core: a page goes where it is let go of
+    /// at once. The selection redraws a move even of what was in front.
     pub fn end_drag(&mut self) -> (Vec<Request>, Option<u32>) {
         let Some(drag) = self.drag.take() else { return (Vec::new(), None) };
         let id = drag.id;
-        let anchor = self.browsers.anchor(id);
         let mut requests = Vec::new();
         let mut select = None;
         match drag.drop {
-            Some(Drop::Tab { at }) if let Some(anchor) = anchor => {
-                self.browsers.detach(anchor, at as usize - 1);
+            Some(Drop::Tab { at }) if let Some(page) = self.browsers.page(id) => {
+                let place = self.place_for(at, id);
+                self.browsers.dock(page, Dock::Tab(place));
                 select = Some(id);
             }
-            Some(Drop::Pane { target, side, .. }) if let Some(anchor) = anchor => {
-                self.browsers.beside(anchor, target, side);
+            Some(Drop::Pane { target, side, .. }) if let Some(page) = self.browsers.page(id) => {
+                self.browsers.dock(page, Dock::Beside(target));
+                self.browsers.set_side(page, Some(side));
                 select = Some(id);
             }
             Some(Drop::Tab { at }) => {
-                // A standalone browser occupies a visual slot but no Core row.
+                // A page is no row of the Core: count those that hold a
+                // Terminal.
                 let mut groups = self.groups();
-                if !drag.whole
-                    && let Some((from, (_, members))) = groups.iter().enumerate().find(|(_, (_, ids))| ids.contains(&id))
-                {
-                    let other = members.iter().copied().find(|&m| m != id && self.browsers.anchor(m).is_none());
-                    let position = from + usize::from(at as usize <= from + 1);
-                    if self.browsers.leave_behind(id, other, position) {
-                        select = Some(id);
-                    }
-                }
                 match drag.whole {
                     true => groups.retain(|(_, members)| !members.contains(&id)),
                     false => groups.iter_mut().for_each(|(_, members)| members.retain(|&key| key != id)),
@@ -843,7 +919,7 @@ impl Bar {
                 let at = 1 + groups
                     .iter()
                     .take(at as usize - 1)
-                    .filter(|(_, members)| members.iter().any(|&m| self.browsers.anchor(m).is_none()))
+                    .filter(|(_, members)| members.iter().any(|&m| self.browsers.page(m).is_none()))
                     .count() as u32;
                 if drag.whole || self.sidebar.rows.contains(&Node::Terminal(id)) {
                     requests.push(Request::Move { id, at });
@@ -852,21 +928,24 @@ impl Bar {
                 }
             }
             Some(Drop::Pane { target, side, .. }) => {
-                if let Some(browser) = self.browsers.anchor(target) {
-                    let host = self.browsers.host(browser);
-                    if self.browsers.tab(browser) {
-                        let mut at = 1;
-                        for (_, members) in self.groups() {
-                            if members.contains(&target) {
-                                break;
+                if let Some(page) = self.browsers.page(target) {
+                    // The page stands beside the Terminal let go of on it,
+                    // which takes its place.
+                    match self.browsers.host(target) {
+                        Some(host) if host != id => requests.push(Request::Join { id, target: host, side: side_code(side) }),
+                        Some(_) => {}
+                        None => {
+                            let mut at = 1;
+                            for (_, members) in self.groups() {
+                                if members.contains(&target) {
+                                    break;
+                                }
+                                if members.iter().any(|&m| m != id && self.browsers.page(m).is_none()) {
+                                    at += 1;
+                                }
                             }
-                            if members.iter().any(|&m| m != id && self.browsers.anchor(m).is_none()) {
-                                at += 1;
-                            }
+                            requests.push(Request::Tab { id, at });
                         }
-                        requests.push(Request::Tab { id, at });
-                    } else if host != id {
-                        requests.push(Request::Join { id, target: host, side: side_code(side) });
                     }
                     let opposite = match side {
                         Side::Left => Side::Right,
@@ -874,7 +953,9 @@ impl Bar {
                         Side::Up => Side::Down,
                         Side::Down => Side::Up,
                     };
-                    self.browsers.beside(browser, id, opposite);
+                    self.browsers.dock(page, Dock::Beside(id));
+                    self.browsers.set_side(page, Some(opposite));
+                    self.browsers.active = None;
                     select = Some(id);
                 } else {
                     requests.push(Request::Join { id, target, side: side_code(side) });
@@ -887,10 +968,22 @@ impl Bar {
         (requests, select)
     }
 
+    /// Where a page's tab goes, let go of before the `at`th tab of all,
+    /// counted from 1: right after the one before it.
+    fn place_for(&self, at: u32, key: u32) -> Place {
+        let mut groups = self.groups();
+        groups.iter_mut().for_each(|(_, members)| members.retain(|&id| id != key));
+        groups.retain(|(_, members)| !members.is_empty());
+        match (at as usize).checked_sub(2).and_then(|before| groups.get(before)) {
+            Some((_, members)) => Place::After(members[0]),
+            None => Place::First,
+        }
+    }
+
     /// Preview the same four drop zones on both kinds of pane.
     fn drop_on_pane(&self, id: u32, (x, y): (f64, f64)) -> Option<Drop> {
         let (target, part) = if let Some(slot) = self.browsers.slots.iter().rev().find(|s| s.frame.contains(x, y)) {
-            (self.browsers.key(slot.id)?, slot.frame)
+            (slot.key, slot.frame)
         } else {
             let shown = self.shown.iter().find(|shown| shown.part.contains(x, y) && self.parent(shown.id).is_none())?;
             (shown.id, shown.part)
@@ -932,7 +1025,11 @@ impl Bar {
         if drag.whole && self.split_of(drag.id).len() > 1 {
             return None;
         }
-        self.drop_on_pane(drag.id, (x, y)).filter(|drop| matches!(*drop, Drop::Pane { target, .. } if self.same_workspace(drag.id, target)))
+        // A page stands beside a Terminal, never beside another page.
+        let page = self.browsers.page(drag.id).is_some();
+        self.drop_on_pane(drag.id, (x, y)).filter(|drop| {
+            matches!(*drop, Drop::Pane { target, .. } if self.same_workspace(drag.id, target) && !(page && self.browsers.page(target).is_some()))
+        })
     }
 
     /// Reports a selection made elsewhere only when switching between
@@ -949,6 +1046,7 @@ impl Bar {
         }
         let snapshot = std::mem::take(&mut told.snapshot);
         let before = self.focus();
+        let front = self.selection().and_then(|id| self.workspace_id(id)).map(str::to_owned);
         let following = told.sidebar.focus != before
             && before.is_some_and(|id| told.sidebar.contains(id))
             && told
@@ -976,6 +1074,7 @@ impl Bar {
             self.asked.retain(|&id| self.sidebar.contains(id));
             self.focus = self.sidebar.focus;
         }
+        let mut moved = false;
         if self.sidebar.focus != self.told_focus {
             self.told_focus = self.sidebar.focus;
             if let Some(id) = self.told_focus {
@@ -986,14 +1085,31 @@ impl Bar {
                             self.focus = Some(id);
                         }
                     }
-                    None => self.focus = Some(id),
+                    None => {
+                        self.focus = Some(id);
+                        moved = true;
+                    }
                 }
             }
         }
-        if self.browsers.active.is_some_and(|id| Some(self.browsers.host(id)) != self.focus()) {
+        // A Terminal brought in front from elsewhere comes in front of a
+        // page, unless the page stands beside it.
+        if moved && self.browsers.selection().is_some_and(|key| self.browsers.host(key) != self.focus()) {
             self.browsers.active = None;
         }
-        if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.anchor(d.id).is_none()) {
+        // The last Terminal of the workspace in front went: its pages are
+        // its tabs now, and the one used last comes in front.
+        if let Some(ws) = front
+            && self.browsers.active.is_none()
+            // One whose workspace is not known yet may be its new Terminal.
+            && self.focus().is_none_or(|id| self.workspace_id(id).is_some_and(|other| other != ws))
+            && !self.terminal_in(&ws)
+            && let Some(key) = self.browsers.last_used(|key| self.workspace_id(key) == Some(ws.as_str()))
+            && let Some(page) = self.browsers.page(key)
+        {
+            self.browsers.show(page);
+        }
+        if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.page(d.id).is_none()) {
             self.drag = None;
         }
         self.list.reveal |= self.focus() != before;
@@ -1031,19 +1147,12 @@ impl Bar {
     }
 
     pub fn abbreviate(&self, path: &str) -> String {
-        std::path::Path::new(path).strip_prefix(&self.home).ok().filter(|_| !self.home.is_empty()).map_or_else(
+        let home = if self.away { home_of(path) } else { &self.home };
+        std::path::Path::new(path).strip_prefix(home).ok().filter(|_| !home.is_empty()).map_or_else(
             || path.to_owned(),
             |tail| if tail.as_os_str().is_empty() { "~".into() } else { format!("~/{}", tail.display()) },
         )
     }
-
-    pub fn folder_label(&self, id: u32) -> String {
-        self.works_in(id)
-            .map(|path| folder_name(path, &self.home))
-            .unwrap_or_default()
-    }
-
-    pub fn activity_revision(&self) -> u64 { self.activity_revision }
 
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
 
@@ -1052,19 +1161,88 @@ impl Bar {
     }
 
     pub fn has_terminal(&self, id: u32) -> bool {
-        self.sidebar.contains(id) || self.browsers.anchor(id).is_some()
+        self.sidebar.contains(id) || self.browsers.page(id).is_some()
     }
 
+    /// What is in front: the page keys go to, else the Terminal.
     pub fn selection(&self) -> Option<u32> {
         self.browsers.selection().or_else(|| self.focus())
     }
 
-    pub fn browser_target(&self) -> Option<u32> {
-        self.browsers.active.or_else(|| self.focus())
+    /// The workspace a Terminal, a Helper or a page belongs to.
+    pub fn workspace_id(&self, id: u32) -> Option<&str> {
+        let ws = |terminal: u32| self.projects.workspace(self.sidebar.helpers.root(terminal)).map(|ws| ws.id.as_str());
+        if self.browsers.page(id).is_some() {
+            return self.browsers.workspace(id).or_else(|| self.browsers.opener(id).and_then(ws));
+        }
+        ws(id)
     }
 
-    pub fn register_browser(&mut self, id: u32) {
-        self.browsers.register(id, |key| self.sidebar.contains(key));
+    /// Takes in a page the browser opened from Terminal `opener`, and puts
+    /// it where it goes: its row key, and whether it comes in front.
+    pub fn open_page(&mut self, number: u32, opener: u32, opening: Opening) -> (u32, bool) {
+        // Opened from a page, it is the Terminal that opened that one's.
+        let from = self.browsers.opener(opener).unwrap_or(opener);
+        let workspace = self.workspace_id(opener).map(str::to_owned);
+        let room = |bar: &Self, terminal: u32| bar.sidebar.contains(terminal) && bar.room_beside(terminal);
+        let (dock, front) = match opening {
+            Opening::Tab => (Dock::Tab(Place::Last), true),
+            Opening::Link(terminal) if room(self, terminal) => (Dock::Beside(terminal), true),
+            Opening::Link(terminal) => (Dock::Tab(Place::After(terminal)), true),
+            Opening::Agent { background: false } if room(self, opener) && self.browsers.beside(opener).is_none() => (Dock::Beside(opener), false),
+            Opening::Agent { .. } => (Dock::Tab(Place::After(opener)), false),
+            Opening::After(key) => (Dock::Tab(Place::After(key)), self.browsers.selection() == Some(key)),
+        };
+        let sidebar = &self.sidebar;
+        let key = self.browsers.open(number, from, workspace, dock, |id| sidebar.contains(id));
+        self.lay_out(self.size, self.scale);
+        (key, front)
+    }
+
+    /// Whether a page fits beside a Terminal with both keeping 480 points.
+    fn room_beside(&self, terminal: u32) -> bool {
+        let area = self.main_area();
+        let gap = self.px(1.).max(1);
+        let part = if self.parent(terminal).is_some() {
+            Some(area)
+        } else {
+            self.sidebar.rows.iter().find(|row| row.contains(terminal)).and_then(|row| {
+                let (mut parts, mut dividers) = (Vec::new(), Vec::new());
+                divide(row, area, gap, self.px(size::LEAST), &mut parts, &mut dividers);
+                parts.into_iter().find(|&(id, _)| id == terminal).map(|(_, rect)| rect)
+            })
+        };
+        part.is_some_and(|rect| rect.width >= 2 * self.px(PAGE_LEAST) + gap)
+    }
+
+    /// The page in front, or the one beside the Terminal in front.
+    pub fn page_in_front(&self) -> Option<u32> {
+        self.browsers.active.or_else(|| self.focus().and_then(|id| self.browsers.beside(id)).and_then(|key| self.browsers.page(key)))
+    }
+
+    /// The page a workspace comes back to: the one in front as another
+    /// workspace came, or the one used last where no Terminal is left.
+    pub fn page_to_resume(&self, ws: &str) -> Option<u32> {
+        let left = self.left_on.get(ws).and_then(|&page| self.browsers.key(page));
+        left.or_else(|| {
+            if self.terminal_in(ws) { None } else { self.browsers.last_used(|key| self.workspace_id(key) == Some(ws)) }
+        })
+    }
+
+    /// Whether a Terminal of the workspace is open.
+    fn terminal_in(&self, ws: &str) -> bool {
+        let mut ids = Vec::new();
+        for row in &self.sidebar.rows {
+            row.terminals(&mut ids);
+        }
+        ids.into_iter().any(|id| self.workspace_id(id) == Some(ws))
+    }
+
+    /// The page used last in the workspace in front.
+    pub fn last_page(&self) -> Option<u32> {
+        let front = self.selection()?;
+        let key = self.browsers.last_used(|key| self.same_workspace(front, key))?;
+        self.browsers.page(key)
     }
 
     // Use reported agent names, never web titles or arbitrary terminal output.
@@ -1106,8 +1284,8 @@ impl Bar {
         }
     }
 
-    /// Browser rows participate in the same grouping, row order, hit tests
-    /// and drag previews as Terminals, including pinned splits.
+    /// The tabs of the computer, pinned ones first: the Core's rows, each
+    /// with the pages beside its Terminals, and the pages that are tabs.
     fn groups(&self) -> Vec<(bool, Vec<u32>)> {
         let roots: Vec<_> = self.sidebar.pinned.iter().map(|&pin| self.sidebar.helpers.root(pin)).collect();
         let mut groups: Vec<_> = self
@@ -1122,19 +1300,55 @@ impl Bar {
             })
             .collect();
         let pinned = groups.iter().take_while(|(pin, _)| *pin).count();
-        for (at, key) in self.browsers.tabs() {
-            let mut ids = vec![key];
-            self.browsers.in_order(&mut ids);
-            groups.insert(at.clamp(pinned, groups.len()), (false, ids));
+        let mut waiting: Vec<_> = self.browsers.tabs().collect();
+        loop {
+            // A page right after another one waits for it.
+            let ready = waiting.iter().position(|&(place, _)| !matches!(place, Place::After(id) if waiting.iter().any(|&(_, key)| key == id)));
+            let Some(i) = ready else {
+                match waiting.first_mut() {
+                    Some(first) => first.0 = Place::Last,
+                    None => break,
+                }
+                continue;
+            };
+            let (place, key) = waiting.remove(i);
+            let at = match place {
+                Place::First => pinned,
+                Place::After(id) => groups.iter().position(|(_, ids)| ids.contains(&id)).map_or(groups.len(), |at| (at + 1).max(pinned)),
+                Place::Last => groups.len(),
+            };
+            groups.insert(at, (false, vec![key]));
         }
         groups
     }
 
-    pub fn detach_browser(&mut self, id: u32) {
-        let key = self.browsers.key(id);
-        let groups = self.groups();
-        let at = groups.iter().position(|(_, ids)| key.is_some_and(|k| ids.contains(&k))).map_or(groups.len(), |i| i + 1);
-        self.browsers.detach(id, at);
+    /// A page beside a Terminal becomes a tab right after the Terminal's.
+    pub fn page_to_tab(&mut self, key: u32) {
+        if let (Some(page), Some(host)) = (self.browsers.page(key), self.browsers.host(key)) {
+            self.browsers.dock(page, Dock::Tab(Place::After(host)));
+            self.lay_out(self.size, self.scale);
+        }
+    }
+
+    /// A page that is a tab goes beside the Terminal of its workspace used
+    /// last: the one in front, or the one that opened it. Whether it went.
+    pub fn page_beside(&mut self, key: u32) -> Option<u32> {
+        let page = self.browsers.page(key)?;
+        let terminal = self.terminal_for(key)?;
+        self.browsers.dock(page, Dock::Beside(terminal));
+        self.browsers.set_side(page, None);
+        self.lay_out(self.size, self.scale);
+        Some(terminal)
+    }
+
+    /// The Terminal a page of the workspace would stand beside.
+    pub fn terminal_for(&self, key: u32) -> Option<u32> {
+        let focus = self.focus().filter(|&id| self.same_workspace(id, key));
+        let opener = self.browsers.opener(key).filter(|&id| self.sidebar.contains(id) && self.same_workspace(id, key));
+        focus.or(opener).or_else(|| {
+            let ws = self.workspace_id(key)?;
+            self.projects.workspaces.iter().find(|w| w.id == ws).and_then(|w| self.workspace_terminal(w))
+        })
     }
 
     pub(super) fn park_reading(&mut self, id: u32, top: Option<u64>) {
@@ -1194,25 +1408,6 @@ impl Bar {
         self.sidebar.unseen.contains(&id) && self.looked != Some(id)
     }
 
-    /// The Terminals whose title, folder or Agent `query` names, best
-    /// first, as the switcher lists them.
-    pub fn matching(&self, query: &str) -> Vec<u32> {
-        let named: Vec<(u32, Cow<'_, str>, String, &str)> = self
-            .ids()
-            .into_iter()
-            .map(|id| {
-                let folder = self.folder_label(id);
-                let agent = if self.browsers.anchor(id).is_some() {
-                    "Browser Chromium"
-                } else {
-                    self.facts.get(&id).map_or("", |facts| facts.app.as_str())
-                };
-                (id, self.name(id), folder, agent)
-            })
-            .collect();
-        super::switcher::rank(query, named.iter().map(|(id, title, folder, agent)| (*id, title.as_ref(), folder.as_str(), *agent)))
-    }
-
     /// Whether Terminal `id`'s row is pinned.
     pub fn pinned(&self, id: u32) -> bool {
         self.sidebar.pinned.contains(&id)
@@ -1242,11 +1437,29 @@ impl Bar {
     /// Looks at a Terminal: the Main area shows its row, at once, and the
     /// Core is to be asked to look at it too.
     pub fn look_at(&mut self, key: u32) {
-        let id = if let Some(anchor) = self.browsers.anchor(key) {
-            self.browsers.active = Some(anchor);
-            self.browsers.host(anchor)
+        if let Some(old) = self.selection()
+            && !self.same_workspace(old, key)
+            && let Some(ws) = self.workspace_id(old).map(str::to_owned)
+        {
+            match self.browsers.page(old) {
+                Some(page) => self.left_on.insert(ws, page),
+                None => self.left_on.remove(&ws),
+            };
+        }
+        let id = if let Some(page) = self.browsers.page(key) {
+            self.browsers.show(page);
+            // A page of another workspace brings that workspace in front: its
+            // Terminal keys went to last, if it has one.
+            let elsewhere = self.focus().is_none_or(|id| !self.same_workspace(id, key));
+            let terminal = self.browsers.host(key).or_else(|| if elsewhere { self.terminal_for(key) } else { self.focus() });
+            let Some(id) = terminal else {
+                self.list.reveal = true;
+                self.lay_out(self.size, self.scale);
+                return;
+            };
+            id
         } else {
-            self.browsers.select_terminal(key);
+            self.browsers.active = None;
             key
         };
         self.focus = Some(id);
@@ -1325,7 +1538,7 @@ impl Bar {
             divide(row, self.main_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
         } else {
             parts.extend(self.shown.iter().map(|s| (s.id, s.part)));
-            parts.extend(self.browsers.slots.iter().filter_map(|s| Some((self.browsers.key(s.id)?, s.frame))));
+            parts.extend(self.browsers.slots.iter().map(|s| (s.key, s.frame)));
         }
         let &(_, current) = parts.iter().find(|&&(id, _)| id == focus)?;
         parts
@@ -1365,31 +1578,32 @@ impl Bar {
         let selected = self.focus();
         let root = selected.map(|id| self.sidebar.helpers.root(id));
         let row = self.sidebar.rows.iter().find(|row| root.is_some_and(|id| row.contains(id)));
+        // A page that is a tab, in front, takes all of the area.
+        let alone = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none()).and_then(|key| self.browsers.page(key));
         if let Some((id, members)) = &self.zoomed {
             let mut now = Vec::new();
             if let Some(row) = row {
                 row.terminals(&mut now);
             }
             self.browsers.in_order(&mut now);
-            if self.browsers.active.is_some() || selected != Some(*id) || now != *members || now.len() < 2 {
+            if alone.is_some() || selected != Some(*id) || now != *members || now.len() < 2 {
                 self.zoomed = None;
             }
         }
-        if let Some(id) = selected.filter(|&id| self.parent(id).is_some() || self.zoomed.is_some()) {
+        self.browsers.slots.clear();
+        if let Some(page) = alone {
+            self.browsers.alone(page, area);
+        } else if let Some(id) = selected.filter(|&id| self.parent(id).is_some() || self.zoomed.is_some()) {
             parts.push((id, area));
         } else if let Some(row) = row {
             divide(row, area, line, px(size::LEAST), &mut parts, &mut dividers);
         }
-        self.browsers.slots.clear();
-        if self.browsers.standalone(area, scale, line) {
-            parts.clear();
-            dividers.clear();
-        }
         if self.zoomed.is_none() {
             for (id, rect) in &mut parts {
-                self.browsers.split(*id, rect, scale, line);
+                self.browsers.split(*id, rect, scale, line, px(size::HEADER));
             }
         }
+        self.browsers.round(area);
         let several = parts.len() + self.browsers.slots.len() > 1;
         self.shown = parts
             .into_iter()
@@ -1427,11 +1641,21 @@ impl Bar {
         (self.size, self.scale) = (size, scale);
         self.measured = false;
         self.peeking &= self.narrow();
+        self.panel_peeking &= !self.panel_fits();
         if let Some(id) = self.focus() {
             self.projects.remember(id);
         }
+        if !self.browsers.is_empty() {
+            let (projects, helpers) = (&self.projects, &self.sidebar.helpers);
+            self.browsers.settle(|opener| projects.workspace(helpers.root(opener)).map(|ws| ws.id.clone()));
+        }
         self.lay_out_list();
         self.lay_out_main();
+    }
+
+    /// How far what turns has turned.
+    pub fn step(&self) -> u8 {
+        self.spin
     }
 
     /// The project a new workspace is offered for first: the one in front,
@@ -1458,7 +1682,7 @@ impl Bar {
 
     pub fn sync_projects(&mut self, route: &super::connection::Connection, view: desktop::window::View) -> bool {
         let preview = if self.projects.needs_preview() {
-            let rows = self.ids().into_iter().filter(|&id| self.browsers.anchor(id).is_none()).map(|id| {
+            let rows = self.ids().into_iter().filter(|&id| self.browsers.page(id).is_none()).map(|id| {
                 let root = self.sidebar.helpers.root(id);
                 let folder = self.facts.get(&root).map(|f| f.folder.clone()).unwrap_or_default();
                 (id, root, folder)
@@ -1531,17 +1755,24 @@ impl Bar {
         if let Some(icon) = self.state(id).icon(self.guessed(id), self.spin, theme) {
             return icon;
         }
-        if self.browsers.anchor(id).is_some() {
-            (Icon::Browser, c.secondary)
+        let kind = self.kind(id);
+        (kind, if kind == Icon::Browser { c.secondary } else { c.tertiary })
+    }
+
+    /// What it is, whatever goes on in it.
+    pub fn kind(&self, id: u32) -> Icon {
+        if self.browsers.page(id).is_some() {
+            Icon::Browser
         } else if self.agent(id).is_some() || self.conversation(id) {
-            (Icon::Agent, c.tertiary)
+            Icon::Agent
         } else {
-            (Icon::Prompt, c.tertiary)
+            Icon::Prompt
         }
     }
 
-    pub(super) fn native_chat(&self, id: u32) -> bool {
-        self.conversation(id) && !self.console_chats.contains(&id)
+    /// The Terminal a Helper was opened from, or itself.
+    pub fn root(&self, id: u32) -> u32 {
+        self.sidebar.helpers.root(id)
     }
 
     pub fn conversation(&self, id: u32) -> bool {
@@ -1619,9 +1850,10 @@ impl Bar {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())
     }
 
-    /// Whether an Agent's Status was guessed, not reported.
-    fn guessed(&self, id: u32) -> bool {
-        self.agent(id).is_some_and(|facts| facts.inferred)
+    /// Whether an Agent's Status was guessed, not reported. A question seen
+    /// on its screen is as good as its word.
+    pub fn guessed(&self, id: u32) -> bool {
+        self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION)
     }
 
     /// What an Agent last said.
@@ -1648,9 +1880,16 @@ impl Bar {
         }
         card_face(self.card(), self.scale, theme, &mut marks);
         self.tab_marks(theme, &mut marks);
-        self.panel_marks(theme, &mut marks);
+        if self.panel_over().is_none() {
+            self.panel_marks(theme, &mut marks);
+        }
         for shown in &self.shown {
             self.header_marks(shown, theme, &mut marks);
+        }
+        for slot in &self.browsers.slots {
+            if let Some(line) = slot.header() {
+                self.page_line_marks(slot.key, line, theme, &mut marks);
+            }
         }
         let line = |rect: Rect, across: bool, over: bool, marks: &mut Vec<Mark<'_>>| {
             // Wider under the pointer: that it can be dragged.
@@ -1688,6 +1927,98 @@ impl Bar {
         let end = header.x + header.width - p.px(30.);
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         p.text(Rect { x, width: end - x, ..header }, &self.pane_title(shown.id), Style::Helper, Align::Start, ink);
+    }
+
+    /// What a page shows before its title: a red dot while it is recorded,
+    /// the star of an agent working with it, or the globe.
+    pub(super) fn page_icon(&self, key: u32, r: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let mut p = Paint { marks, scale: self.scale };
+        if self.browsers.recording(key) {
+            let side = p.px(8.);
+            let dot = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+            p.fill(dot, 4., tint(theme.chrome.status[4], 255));
+        } else if !self.browsers.agents(key).is_empty() {
+            p.sized(r, Icon::Agent, points - 1., theme.accent());
+        } else {
+            p.sized(r, Icon::Browser, points, theme.chrome.secondary);
+        }
+    }
+
+    /// The agents working with a page, by the names their programs have.
+    pub(super) fn page_agents(&self, key: u32) -> String {
+        let name = |id: u32| {
+            let mut at = id;
+            loop {
+                match self.facts.get(&at).map(|f| f.app.as_str()).filter(|app| !app.is_empty()) {
+                    Some(app) => return app.to_owned(),
+                    None => match self.sidebar.helpers.parent(at) {
+                        Some(parent) => at = parent,
+                        None => return self.name(id).into_owned(),
+                    },
+                }
+            }
+        };
+        let mut names: Vec<String> = Vec::new();
+        for &id in self.browsers.agents(key) {
+            let name = name(id);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.join(", ")
+    }
+
+    /// Where the line over a page beside a Terminal has its menu and its
+    /// cross.
+    fn page_buttons(&self, line: Rect) -> (Rect, Rect) {
+        let side = self.px(20.);
+        let close = Rect { x: line.x + line.width - side - self.px(6.), y: line.y + (line.height - side) / 2, width: side, height: side };
+        (Rect { x: close.x - side - self.px(2.), ..close }, close)
+    }
+
+    /// The line over a page beside a Terminal: what it is, who works with
+    /// it, its menu and its cross.
+    fn page_line_marks<'a>(&'a self, key: u32, line: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
+        let (more, close) = self.page_buttons(line);
+        self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
+        let front = self.selection() == Some(key);
+        let x = line.x + self.px(32.);
+        let end = more.x - self.px(6.);
+        let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
+        let mut p = Paint { marks, scale: self.scale };
+        let title = self.name(key);
+        let who = self.page_agents(key);
+        let wide = self.wide(Style::Helper, &title);
+        p.text(Rect { x, width: (end - x).min(wide + 1), ..line }, &title, Style::Helper, Align::Start, ink);
+        if !who.is_empty() && x + wide + self.px(6.) < end {
+            let at = x + wide + self.px(6.);
+            p.text(Rect { x: at, width: end - at, ..line }, &who, Style::Helper, Align::Start, theme.chrome.tertiary);
+        }
+        self.button_mark(Button::PageMenu(key), more, 14., theme, marks);
+        self.button_mark(Button::Close(key), close, 13., theme, marks);
+    }
+
+    /// Where a name is written while it is changed: in its row, on its tab or
+    /// on the line over its Pane, with room for a longer one.
+    pub fn name_place(&self, what: &Named) -> Option<(Rect, Style)> {
+        let least = self.px(150.);
+        match what {
+            Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
+            Named::Tab(id) => {
+                let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
+                if let Some(shown) = line {
+                    let r = shown.header;
+                    let x = r.x + self.px(26.);
+                    let width = (r.width - self.px(34.)).min(self.px(260.));
+                    return Some((Rect { x, y: r.y + self.px(2.), width, height: r.height - self.px(4.) }, Style::Helper));
+                }
+                let tab = self.tab_rect(*id)?;
+                let x = tab.x + self.px(26.);
+                let most = self.main_area().x + self.main_area().width - self.px(8.) - x;
+                let width = (tab.width - self.px(30.)).max(least).min(most);
+                Some((Rect { x, y: tab.y + self.px(2.), width, height: tab.height - self.px(4.) }, Style::Tab))
+            }
+        }
     }
 
     /// A window with nothing open says what can be started.
@@ -1728,6 +2059,8 @@ impl Bar {
         if self.narrow() && self.peeking {
             let rect = Rect { x: 0, y: 0, width: self.side(), height: self.size.1 as i32 };
             let soft = self.px(24.) as u16;
+            let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
+            marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
             marks.push(Mark::Shadow { x: 0, y: 0, width: rect.width as u16, height: rect.height as u16, radius: 0, soft, color: [0, 0, 0, 0x60] });
             marks.push(filled(rect, 0., self.scale, tint(c.window, 255)));
             self.list_marks(theme, &mut marks);
@@ -1768,7 +2101,7 @@ impl Bar {
         let mut text = String::new();
         self.describe_list(&mut text);
         if let Some(panel) = self.panel() {
-            let _ = writeln!(text, "panel right {panel}");
+            let _ = writeln!(text, "panel {} {panel}", if self.panel_over().is_some() { "over" } else { "right" });
         }
         if let Some(edge) = self.edge() {
             let _ = writeln!(text, "edge sidebar {edge}");
@@ -1778,15 +2111,18 @@ impl Bar {
         for (button, rect) in self.sections().into_iter().chain(self.empty_buttons()) {
             let _ = writeln!(text, "button {} {rect}", button.name());
         }
-        if let Some(id) = self.browsers.active {
-            let _ = writeln!(text, "browser-focus {id}");
+        if let Some(page) = self.browsers.active {
+            let _ = writeln!(text, "browser-focus {page}");
         }
-        for id in self.ids() {
-            if let Some(page) = self.browsers.anchor(id)
-                && let Some(who) = self.browsers.activity(id)
-            {
-                let _ = writeln!(text, "browser-activity {page} {who}");
-            }
+        for key in self.browsers.keys() {
+            let (page, dock) = (self.browsers.page(key).unwrap_or_default(), self.browsers.dock_of(key));
+            let place = match dock {
+                Some(Dock::Beside(terminal)) => format!("beside {terminal}"),
+                _ => "tab".into(),
+            };
+            let mark = if self.browsers.recording(key) { " recording" } else { "" };
+            let who = self.page_agents(key);
+            let _ = writeln!(text, "page {key} {page} {place}{mark} |{}{who}", if who.is_empty() { "" } else { " " });
         }
         for shown in self.shown.iter().filter(|shown| shown.header.height > 0) {
             let _ = writeln!(text, "header {} {}", shown.id, shown.header);
@@ -1795,10 +2131,15 @@ impl Bar {
             }
         }
         for slot in &self.browsers.slots {
-            let _ = writeln!(text, "browser-pane {} {}", slot.id, slot.frame);
-            let _ = writeln!(text, "browser-header {} {}", slot.id, slot.header(self.scale));
-            if !slot.zoom {
-                let _ = writeln!(text, "browser-divider {} {}", slot.id, slot.divider);
+            let _ = writeln!(text, "browser-pane {} {}", slot.page, slot.page_rect());
+            if let Some(line) = slot.header() {
+                let _ = writeln!(text, "header {} {line}", slot.key);
+                let (more, close) = self.page_buttons(line);
+                let _ = writeln!(text, "button {}.page-menu {more}", slot.key);
+                let _ = writeln!(text, "button {}.close {close}", slot.key);
+            }
+            if slot.line > 0 && !slot.zoom {
+                let _ = writeln!(text, "browser-divider {} {}", slot.page, slot.divider);
             }
         }
         // On that side of the part a Terminal ends.
@@ -1820,6 +2161,17 @@ impl Bar {
     }
 }
 
+/// Where the home folder of `path` most likely is, on a computer that does
+/// not tell it.
+fn home_of(path: &str) -> &str {
+    let deep = match path.split('/').nth(1) {
+        Some("root") => 2,
+        Some("Users" | "home") if path.split('/').nth(2).is_some_and(|name| !name.is_empty() && name != "Shared") => 3,
+        _ => return "",
+    };
+    path.match_indices('/').nth(deep - 1).map_or(path, |(end, _)| &path[..end])
+}
+
 /// The card everything is worked on in: a hairline edge, then its face, of
 /// the Terminals' background.
 fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -1827,15 +2179,6 @@ fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let ring = Rect { x: card.x - edge, y: card.y - edge, width: card.width + 2 * edge, height: card.height + 2 * edge };
     marks.push(filled(ring, size::RADIUS + 0.5, scale, theme.chrome.edge));
     marks.push(filled(card, size::RADIUS, scale, tint(theme.background, 255)));
-}
-
-/// What a row calls a folder: the last part of its path, as a shell's
-/// prompt does; the home folder `~`.
-fn folder_name(folder: &str, home: &str) -> String {
-    if folder == home {
-        return "~".into();
-    }
-    folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").into()
 }
 
 /// The innermost row (`across`) or column holding Terminal `id` in `node`:
@@ -1881,5 +2224,669 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
             let high = (room * (before + next) / total) as i32;
             gaps.push(Divider { rect: after, id, side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop::font::Font;
+
+    fn glyphs(scale: f64) -> Glyphs {
+        Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
+    }
+
+    /// The rectangle a line of the scene starting with `words` gives.
+    fn place(bar: &Bar, words: &str) -> Option<Rect> {
+        let scene = bar.describe();
+        let line = scene.lines().find_map(|line| line.strip_prefix(words)?.strip_prefix(' '))?;
+        let n: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).take(4).collect();
+        Some(Rect { x: n[0], y: n[1], width: n[2], height: n[3] })
+    }
+
+    fn middle(rect: Rect) -> (f64, f64) {
+        (f64::from(rect.x) + f64::from(rect.width) / 2., f64::from(rect.y) + f64::from(rect.height) / 2.)
+    }
+
+    /// A window with these Terminals, all in one folder, each its own tab.
+    fn window(ids: &[u32], size: (usize, usize)) -> Bar {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = ids.iter().map(|&id| Node::Terminal(id)).collect();
+        bar.projects.preview(ids.iter().map(|&id| (id, id, "/Code/orbit".into())));
+        bar.look_at(ids[0]);
+        bar.lay_out(size, 1.0);
+        bar.measure(&mut glyphs(1.0));
+        bar
+    }
+
+    /// A page opened from Terminal 1 as a tab, titled.
+    fn with_page(size: (usize, usize)) -> (Bar, u32) {
+        let mut bar = window(&[1, 2], size);
+        let (key, front) = bar.open_page(700, 1, Opening::Tab);
+        assert!(front);
+        bar.browsers.set_title(700, "Orbit · Flight control");
+        bar.lay_out(size, 1.0);
+        (bar, key)
+    }
+
+    /// Drags a tab or Pane to a point and lets go of it there.
+    fn drag(bar: &mut Bar, id: u32, to: (f64, f64), whole: bool) -> (Vec<Request>, Option<u32>) {
+        bar.start_drag(id, (600., 400.), whole);
+        bar.drag_to(to);
+        bar.end_drag()
+    }
+
+    #[test]
+    fn a_page_is_a_tab_of_the_workspace_that_fills_the_card_with_its_menu_in_the_strip() {
+        let (mut bar, key) = with_page((1800, 900));
+        assert_eq!(bar.tab_order(), [1, 2, key]);
+        assert_eq!(bar.ids(), [1, 2, key]);
+        bar.look_at(key);
+        assert_eq!((bar.selection(), bar.focus()), (Some(key), Some(1)));
+        assert!(bar.panes().is_empty());
+        let slot = bar.browsers.slots[0];
+        assert_eq!((slot.page, slot.page_rect(), slot.header()), (700, bar.main_area(), None));
+        let scene = bar.describe();
+        assert!(scene.contains(&format!("\ntab {key} ")) && scene.contains(" front Orbit · Flight control\n"), "{scene}");
+        let menu = place(&bar, &format!("button {key}.page-menu")).unwrap();
+        assert_eq!(bar.button_at(middle(menu).0, middle(menu).1), Some(Button::PageMenu(key)));
+        // Back to a Terminal the page waits in its tab, the menu goes.
+        bar.look_at(2);
+        assert!(bar.browsers.slots.is_empty() && place(&bar, &format!("button {key}.page-menu")).is_none());
+        assert_eq!(bar.last_page(), Some(700));
+    }
+
+    #[test]
+    fn a_link_opens_beside_its_terminal_where_both_keep_480_points_and_else_as_a_tab_after_it() {
+        let mut bar = window(&[1, 2], (1800, 900));
+        assert!(bar.main_area().width >= 961, "{:?}", bar.main_area());
+        let (key, front) = bar.open_page(700, 1, Opening::Link(1));
+        assert!(front);
+        assert_eq!((bar.browsers.host(key), bar.split_of(1)), (Some(1), vec![1, key]));
+        bar.look_at(key);
+        assert_eq!(bar.focus(), Some(1));
+        let slot = bar.browsers.slots[0];
+        let line = slot.header().unwrap();
+        assert_eq!(line.height, 26);
+        assert_eq!(bar.panes()[0].part.x + bar.panes()[0].part.width + 1, slot.frame.x);
+        assert_eq!(place(&bar, &format!("header {key}")), Some(line));
+        assert_eq!(bar.header_at(middle(line).0, middle(line).1), Some(key));
+        let cross = place(&bar, &format!("button {key}.close")).unwrap();
+        assert_eq!(bar.button_at(middle(cross).0, middle(cross).1), Some(Button::Close(key)));
+        // The tab goes by the Terminal's name, and its cross closes the
+        // Terminal alone.
+        assert!(bar.describe().contains("\ntab 1 ") && !bar.describe().contains("· Orbit"), "{}", bar.describe());
+        let tab = place(&bar, "tab 1").unwrap();
+        let (x, y) = (tab.x + tab.width - 12, middle(tab).1);
+        assert_eq!(bar.button_at(f64::from(x), y), Some(Button::Close(1)));
+        // Too narrow for both: a tab right after the Terminal's.
+        let mut narrow = window(&[1, 2], (1100, 700));
+        let (other, _) = narrow.open_page(701, 1, Opening::Link(1));
+        assert_eq!(narrow.browsers.host(other), None);
+        assert_eq!(narrow.tab_order(), [1, other, 2]);
+    }
+
+    #[test]
+    fn an_agents_page_never_comes_in_front_nor_takes_the_place_of_one_beside_its_terminal() {
+        let mut bar = window(&[1, 2], (1800, 900));
+        let (first, front) = bar.open_page(700, 2, Opening::Agent { background: false });
+        assert!(!front);
+        assert_eq!((bar.browsers.host(first), bar.selection()), (Some(2), Some(1)));
+        let (second, front) = bar.open_page(701, 2, Opening::Agent { background: false });
+        assert!(!front);
+        assert_eq!((bar.browsers.host(first), bar.browsers.host(second)), (Some(2), None));
+        assert_eq!(bar.tab_order(), [1, 2, second]);
+        let (third, _) = bar.open_page(702, 1, Opening::Agent { background: true });
+        assert_eq!(bar.browsers.host(third), None);
+        assert_eq!(bar.tab_order(), [1, third, 2, second]);
+        // A page a page opened comes right after it, in front if it was.
+        bar.look_at(second);
+        let (popup, front) = bar.open_page(703, second, Opening::After(second));
+        assert!(front);
+        assert_eq!(bar.tab_order(), [1, third, 2, second, popup]);
+        assert_eq!(bar.browsers.opener(popup), Some(2));
+        // A page opened from a page, and one from that: their Terminal.
+        let (child, _) = bar.open_page(704, popup, Opening::Tab);
+        let (grandchild, _) = bar.open_page(705, child, Opening::Tab);
+        assert_eq!((bar.browsers.opener(child), bar.browsers.opener(grandchild)), (Some(2), Some(2)));
+    }
+
+    #[test]
+    fn a_page_put_beside_a_terminal_sends_the_one_there_to_the_tab_after_it_and_outlives_it() {
+        let mut bar = window(&[1, 2], (1800, 900));
+        let (first, _) = bar.open_page(700, 1, Opening::Link(1));
+        let (second, _) = bar.open_page(701, 1, Opening::Tab);
+        bar.look_at(second);
+        assert_eq!(bar.page_beside(second), Some(1));
+        assert_eq!((bar.browsers.host(second), bar.browsers.host(first)), (Some(1), None));
+        assert_eq!(bar.workspace_tabs().0, [vec![1, second], vec![first], vec![2]]);
+        bar.page_to_tab(second);
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![second], vec![first], vec![2]]);
+        // The Terminal it stood beside closes: the page stays, a tab.
+        bar.page_beside(first);
+        bar.sidebar.rows = vec![Node::Terminal(2)];
+        bar.browsers.retain(|id| id == 2);
+        bar.lay_out((1800, 900), 1.0);
+        assert_eq!(bar.browsers.host(first), None);
+        assert!(bar.browsers.page(first).is_some() && bar.browsers.page(second).is_some());
+    }
+
+    #[test]
+    fn a_page_tab_dragged_onto_a_terminal_stands_beside_it_and_by_its_line_goes_back_to_the_strip() {
+        let (mut bar, key) = with_page((1800, 900));
+        bar.look_at(2);
+        let pane = bar.panes()[0].part;
+        let (requests, selection) = drag(&mut bar, key, (f64::from(pane.x + 4), middle(pane).1), true);
+        assert!(requests.is_empty());
+        assert_eq!(selection, Some(key));
+        assert_eq!(bar.browsers.host(key), Some(2));
+        bar.look_at(key);
+        assert_eq!(bar.split_ids(), [key, 2]);
+        assert_eq!(bar.browsers.slots[0].side, Side::Left);
+        // Never beside another page.
+        let (other, _) = bar.open_page(701, 2, Opening::Tab);
+        bar.look_at(key);
+        let web = bar.browsers.slots[0].frame;
+        bar.start_drag(other, middle(web), true);
+        assert_eq!(bar.drag.unwrap().drop, None);
+        bar.cancel_drag();
+        bar.look_at(key);
+        // Let go of after the last tab, it comes last.
+        let last = place(&bar, &format!("tab {other}")).unwrap();
+        let (requests, _) = drag(&mut bar, key, (f64::from(last.x + last.width - 2), middle(last).1), false);
+        assert!(requests.is_empty());
+        assert_eq!(bar.browsers.host(key), None);
+        assert_eq!(bar.tab_order(), [1, 2, other, key]);
+        let first = place(&bar, "tab 1").unwrap();
+        drag(&mut bar, key, (f64::from(first.x + 2), middle(first).1), true);
+        assert_eq!(bar.tab_order(), [key, 1, 2, other]);
+    }
+
+    #[test]
+    fn a_terminal_let_go_of_on_a_page_tab_takes_its_place_with_the_page_beside_it() {
+        let (mut bar, key) = with_page((1800, 900));
+        bar.look_at(key);
+        let web = bar.browsers.slots[0].frame;
+        let (requests, selected) = drag(&mut bar, 1, (f64::from(web.x + 10), 440.0), true);
+        assert_eq!(selected, Some(1));
+        assert!(matches!(requests.as_slice(), [Request::Tab { id: 1, at: 2 }]), "{requests:?}");
+        assert_eq!((bar.browsers.host(key), bar.browsers.slots.is_empty()), (Some(1), false));
+    }
+
+    #[test]
+    fn the_strip_shows_the_pages_of_the_workspace_in_front_alone() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2)];
+        bar.projects.preview([(1, 1, "/Code/orbit".into()), (2, 2, "/Code/atlas".into())].into_iter());
+        bar.look_at(1);
+        bar.lay_out((1800, 900), 1.0);
+        let (orbit, _) = bar.open_page(700, 1, Opening::Tab);
+        let (atlas, _) = bar.open_page(701, 2, Opening::Tab);
+        assert_eq!(bar.tab_order(), [1, orbit]);
+        // A page of another workspace brings it in front.
+        bar.look_at(atlas);
+        assert_eq!((bar.focus(), bar.tab_order()), (Some(2), vec![2, atlas]));
+        assert_eq!(bar.last_page(), Some(701));
+    }
+
+    #[test]
+    fn a_tab_goes_between_others_or_beside_a_pane_and_a_pane_comes_out_of_its_split() {
+        let mut bar = window(&[1, 2, 3], (1280, 800));
+        let third = place(&bar, "tab 3").unwrap();
+        let end = (f64::from(third.x + third.width - 2), middle(third).1);
+        // Where it is already, it goes nowhere.
+        bar.start_drag(3, end, true);
+        assert!(bar.dragging() && bar.drag.unwrap().drop.is_none());
+        assert!(bar.cancel_drag() && !bar.dragging());
+        let (requests, _) = drag(&mut bar, 1, end, true);
+        assert!(matches!(requests.as_slice(), [Request::Move { id: 1, at: 3 }]), "{requests:?}");
+        let pane = bar.panes()[0].part;
+        let (requests, _) = drag(&mut bar, 2, (f64::from(pane.x + pane.width - 4), middle(pane).1), true);
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 2, target: 1, side: 1 }, Request::Focus { id: 2 }]), "{requests:?}");
+        // A Split's Panes: one is taken out by the line over it.
+        bar.sidebar.rows = vec![Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)]), Node::Terminal(3)];
+        bar.lay_out((1280, 800), 1.0);
+        let over = place(&bar, "header 2").unwrap();
+        assert_eq!(bar.header_at(middle(over).0, middle(over).1), Some(2));
+        let third = place(&bar, "tab 3").unwrap();
+        let (requests, _) = drag(&mut bar, 2, (f64::from(third.x + third.width - 2), middle(third).1), false);
+        assert!(matches!(requests.as_slice(), [Request::Tab { id: 2, at: 3 }]), "{requests:?}");
+        // All of it has no one place beside another, and the list takes
+        // nothing.
+        for to in [(600., 500.), (40., 120.)] {
+            bar.start_drag(1, to, true);
+            assert!(bar.drag.unwrap().drop.is_none(), "{to:?}");
+            bar.cancel_drag();
+        }
+    }
+
+    #[test]
+    fn the_strip_shows_the_tabs_of_the_workspace_in_front_alone() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = (1..=3).map(Node::Terminal).collect();
+        bar.projects.preview([(1, "/Code/orbit"), (2, "/Code/atlas"), (3, "/Code/orbit")].into_iter().map(|(id, folder)| (id, id, folder.into())));
+        bar.look_at(1);
+        bar.lay_out((1280, 800), 1.0);
+        let tabs = |bar: &Bar| (1..=3).filter(|id| place(bar, &format!("tab {id}")).is_some()).collect::<Vec<_>>();
+        assert_eq!((tabs(&bar), bar.tab_order()), (vec![1, 3], vec![1, 3]));
+        bar.look_at(2);
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(tabs(&bar), [2]);
+        // A folder the listing has not told of yet stands alone.
+        bar.sidebar.rows.push(Node::Terminal(4));
+        bar.look_at(4);
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!((tabs(&bar), bar.tab_order()), (vec![], vec![4]));
+    }
+
+    #[test]
+    fn tabs_without_room_go_behind_one_button_and_the_one_in_front_stays() {
+        let ids: Vec<u32> = (1..=24).collect();
+        let mut bar = window(&ids, (1280, 800));
+        let shown = |bar: &Bar| ids.iter().copied().filter(|id| place(bar, &format!("tab {id}")).is_some()).collect::<Vec<_>>();
+        for front in [1, 12, 24] {
+            bar.look_at(front);
+            bar.lay_out((1280, 800), 1.0);
+            let shown = shown(&bar);
+            assert!(shown.contains(&front) && shown.len() < ids.len(), "{front} of {shown:?}");
+            assert_eq!(shown.len() + bar.more_tabs().len(), ids.len());
+            // None reaches another, and what opens one more stays.
+            let card = bar.card();
+            let add = place(&bar, "button new-tab").unwrap();
+            let mut before = card.x;
+            for id in &shown {
+                let tab = place(&bar, &format!("tab {id}")).unwrap();
+                assert!(tab.x > before && tab.width >= 80, "{tab:?}");
+                before = tab.x + tab.width;
+            }
+            let more = place(&bar, "button more-tabs").unwrap();
+            assert!(before < more.x && more.x + more.width < add.x && add.x + add.width <= card.x + card.width, "{more:?} {add:?}");
+        }
+        // With room for all, there is none behind.
+        let bar = window(&[1, 2, 3], (1280, 800));
+        assert!(bar.more_tabs().is_empty() && place(&bar, "button more-tabs").is_none());
+    }
+
+    #[test]
+    fn the_tab_under_the_pointer_and_the_one_in_front_can_be_closed() {
+        let mut bar = window(&[1, 2], (1280, 800));
+        let theme = Theme::named("dark").unwrap();
+        let crosses = |bar: &Bar| bar.marks(&theme).iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, .. })).count();
+        assert_eq!(crosses(&bar), 1);
+        let second = place(&bar, "tab 2").unwrap();
+        assert!(bar.point_at(Some((f64::from(second.x + 20), middle(second).1))));
+        assert_eq!(crosses(&bar), 2);
+        assert!(!bar.point_at(Some((f64::from(second.x + 21), middle(second).1))), "nothing changes within a tab");
+        let cross = middle(place(&bar, "button 2.close").unwrap());
+        assert_eq!((bar.button_at(cross.0, cross.1), bar.tab_at(cross.0, cross.1)), (Some(Button::Close(2)), Some(2)));
+        assert!(bar.point_at(None));
+        assert_eq!(crosses(&bar), 1);
+        // A Split is closed Pane by Pane, at the lines over them.
+        bar.sidebar.rows = vec![Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)])];
+        bar.lay_out((1280, 800), 1.0);
+        let tab = place(&bar, "tab 1").unwrap();
+        assert_eq!(place(&bar, "tab 2"), Some(tab));
+        assert_eq!(bar.button_at(f64::from(tab.x + tab.width - 12), middle(tab).1), None);
+        let cross = middle(place(&bar, "button 2.close").unwrap());
+        assert_eq!(bar.button_at(cross.0, cross.1), Some(Button::Close(2)));
+        // It is drawn over the fading of a Pane keys do not go to.
+        assert!(bar.point_at(Some(cross)));
+        let over = bar.over(&theme);
+        let fade = over.iter().position(|mark| matches!(mark, Mark::Rect { .. })).unwrap();
+        assert!(over.iter().position(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, .. })).is_some_and(|at| at > fade));
+    }
+
+    #[test]
+    fn the_core_telling_back_a_terminal_the_app_asked_for_before_another_takes_no_keys_back() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let tell = |focus: u32| {
+            let mut told = lock(&told);
+            told.sidebar.rows = (1..=4).map(Node::Terminal).collect();
+            told.sidebar.focus = Some(focus);
+            told.changed = true;
+        };
+        tell(1);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(1));
+        // Keys go to 3, then 4, before the Core tells back 3: they stay.
+        bar.look_at(3);
+        bar.look_at(4);
+        tell(3);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(4));
+        tell(4);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(4));
+        // Moved from elsewhere, they follow.
+        tell(2);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(2));
+        // Asked for where the Core looks already, nothing comes back; once
+        // something asked after it does, keys follow the Core again.
+        bar.look_at(2);
+        bar.look_at(1);
+        tell(1);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        tell(3);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(3));
+        // However many such requests pile up.
+        for _ in 0..200 {
+            bar.look_at(3);
+        }
+        tell(4);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(4));
+    }
+
+    #[test]
+    fn a_helper_gone_before_the_core_echoes_its_focus_returns_keys_to_its_opener() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 2);
+        layout.focus(2).unwrap();
+        let tell = |layout: &crate::layout::Layout| {
+            let mut told = lock(&told);
+            told.sidebar = layout.sidebar();
+            told.changed = true;
+        };
+        tell(&layout);
+        bar.take();
+        bar.look_at(3);
+        layout.focus(3).unwrap();
+        layout.remove(3);
+        tell(&layout);
+        bar.take();
+        assert_eq!(bar.focus(), Some(2));
+        assert!(bar.asked.is_empty());
+        layout.add_helper(4, 1);
+        layout.remove(2);
+        assert_eq!(layout.sidebar().focus, Some(1));
+    }
+
+    #[test]
+    fn a_helper_is_a_tab_after_its_opener_while_it_works_and_goes_behind_the_others_once_done() {
+        let mut bar = window(&[1, 2], (1280, 800));
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 1);
+        bar.sidebar = layout.sidebar();
+        let says = |status: &str| Facts { id: 3, status: status.into(), app: "codex".into(), program: "codex".into(), ..Facts::default() };
+        bar.facts.insert(3, says("working"));
+        bar.lay_out((1280, 800), 1.0);
+        let x = |bar: &Bar, id: u32| place(bar, &format!("tab {id}")).map(|r| r.x);
+        assert!(x(&bar, 1) < x(&bar, 3) && x(&bar, 3) < x(&bar, 2), "{}", bar.describe());
+        bar.facts.insert(3, says("idle"));
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(x(&bar, 3), None);
+        assert_eq!(bar.more_tabs().iter().map(|(tab, _)| tab.clone()).collect::<Vec<_>>(), [Tab::Panes(vec![3])]);
+        bar.look_at(3);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(x(&bar, 3).is_some() && bar.more_tabs().is_empty());
+    }
+
+    #[test]
+    fn matching_shells_in_a_split_or_a_workspace_are_told_apart_by_number() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        {
+            let mut t = lock(&told);
+            t.sidebar.rows = vec![
+                Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(12), 500_000)]),
+                Node::Terminal(3),
+                Node::Terminal(4),
+            ];
+            for id in [1, 12, 3, 4] {
+                t.facts.insert(id, Facts { id, program: "zsh".into(), ..Facts::default() });
+            }
+            t.sidebar.focus = Some(12);
+            t.changed = true;
+        }
+        bar.take();
+        bar.lay_out((1120, 720), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let theme = Theme::named("dark").unwrap();
+        for id in [1, 12] {
+            let label = format!("#{id} zsh");
+            assert_eq!(bar.pane_title(id), label);
+            assert!(bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, style: Style::Helper, .. } if **text == label)));
+            // The editable name, commands and saved state remain unchanged.
+            assert_eq!(bar.name(id), "zsh");
+        }
+        assert_eq!(bar.pane_title(3), "zsh");
+        {
+            let mut t = lock(&told);
+            t.facts.get_mut(&12).unwrap().name = "Build".to_owned();
+            t.changed = true;
+        }
+        bar.take();
+        assert_eq!(bar.pane_title(1), "zsh");
+        assert_eq!(bar.pane_title(12), "Build");
+        // A late workspace list can link another tab to this split.
+        assert!(bar.projects.preview([1, 12, 3, 4].into_iter().map(|id| {
+            let folder = if id == 4 { "/Atlas" } else { "/Orbit" };
+            (id, id, folder.to_owned())
+        })));
+        bar.number_matching_panes();
+        assert_eq!(bar.pane_title(1), "#1 zsh");
+        assert_eq!(bar.pane_title(3), "#3 zsh");
+        assert_eq!(bar.pane_title(4), "zsh");
+        assert_eq!(bar.pane_title(12), "Build");
+    }
+
+    #[test]
+    fn what_is_measured_in_pixels_is_measured_again_at_another_scale() {
+        let mut bar = window(&[1], (1100, 700));
+        bar.facts.insert(1, Facts { id: 1, title: "moonship".into(), ..Facts::default() });
+        bar.lay_out((2200, 1400), 2.0);
+        bar.measure(&mut glyphs(2.0));
+        let at_two = bar.wide(Style::Tab, "moonship");
+        // The window moved to a display of a point to a pixel.
+        bar.lay_out((1100, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let at_one = bar.wide(Style::Tab, "moonship");
+        assert!((at_one * 2 - at_two).abs() <= 2, "{at_one} pixels at one, {at_two} at two");
+    }
+
+    #[test]
+    fn the_list_is_as_wide_as_it_is_made_from_its_least_to_its_most_leaving_work_its_least() {
+        let mut bar = window(&[1], (1200, 700));
+        bar.lay_out((2400, 1400), 2.0);
+        // As it starts: the edge is the margin between the rows and the
+        // card, the window's height down.
+        assert_eq!((bar.width(), bar.edge(), bar.card().x), (284.0, Some(Rect { x: 556, y: 0, width: 16, height: 1400 }), 568));
+        // Made wider, on whole points: the rows, the card and what the list
+        // owns go with its edge.
+        assert!(bar.set_width(300.4));
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!((bar.width(), bar.card().x), (300.0, 600));
+        assert!(bar.owns(599.0) && !bar.owns(600.0));
+        assert!(bar.edge_at(588.0, 0.0) && bar.edge_at(603.0, 1399.0));
+        assert!(!bar.edge_at(587.0, 700.0) && !bar.edge_at(604.0, 700.0) && !bar.edge_at(590.0, 1400.0));
+        assert!(!bar.set_width(300.0), "where it is already");
+        // From its least to its most.
+        assert!(bar.set_width(1000.0));
+        assert_eq!(bar.width(), 400.0);
+        assert!(bar.set_width(10.0));
+        assert_eq!(bar.width(), 240.0);
+        // As wide in a window narrowed, and made no wider there than leaves
+        // work its least.
+        assert!(bar.set_width(300.0));
+        bar.lay_out((1200, 1400), 2.0);
+        assert_eq!(bar.width(), 300.0);
+        assert!(bar.set_width(390.0));
+        assert_eq!((bar.width(), bar.narrow()), (332.0, false));
+        // Before the window is known, a width kept from before is taken
+        // whole, from the least to the most.
+        let mut kept = Bar::new(Shared::default());
+        kept.set_width(350.0);
+        assert_eq!(kept.width(), 350.0);
+        kept.set_width(500.0);
+        assert_eq!(kept.width(), 400.0);
+        // Put back as it starts; put away, it has no edge and no room.
+        assert!(bar.reset_width());
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!(bar.width(), 284.0);
+        bar.hide(true);
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!((bar.edge(), bar.card().x, bar.owns(40.)), (None, 12, false));
+        assert!(place(&bar, "button sidebar").is_some());
+        bar.hide(false);
+        bar.lay_out((2400, 1400), 2.0);
+        assert!(bar.edge_at(560.0, 700.0));
+    }
+
+    #[test]
+    fn a_window_too_narrow_for_both_lays_the_list_over_the_card_when_asked() {
+        let mut bar = window(&[1], (1280, 800));
+        assert!(!bar.narrow() && !bar.peek(true));
+        bar.lay_out((460, 800), 1.0);
+        assert!(bar.narrow() && !bar.owns(20.) && bar.card().x == 6);
+        assert!(bar.peek(true) && bar.owns(20.) && bar.peeking());
+        assert_eq!(bar.card().x, 6, "the work under it keeps its place");
+        let theme = Theme::named("dark").unwrap();
+        assert!(bar.over(&theme).iter().any(|mark| matches!(mark, Mark::Shadow { .. })));
+        assert!(bar.peek(false) && !bar.owns(20.));
+        // With room again, it stands beside the card and over nothing.
+        bar.peek(true);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(!bar.peeking() && bar.owns(20.) && bar.card().x == 284);
+    }
+
+    #[test]
+    fn the_panel_gives_way_before_the_card_does() {
+        let mut bar = window(&[1], (1280, 800));
+        let panel = bar.panel().expect("a panel");
+        assert_eq!((panel.width, panel.x + panel.width), (304, 1274));
+        assert_eq!(bar.card().x + bar.card().width, panel.x - 6);
+        assert!(bar.panel_grip(f64::from(panel.x - 3), 400.));
+        assert!(bar.resize_panel(900.) && bar.panel_width == 520.);
+        bar.lay_out((1200, 800), 1.0);
+        assert!(bar.card().width >= 420, "{:?}", bar.card());
+        bar.lay_out((900, 800), 1.0);
+        assert!(bar.panel().is_none() && !bar.panel_fits() && place(&bar, "button changes").is_none());
+        bar.lay_out((1280, 800), 1.0);
+        bar.panel_open = Some(false);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(bar.panel().is_none() && place(&bar, "button panel").is_some() && place(&bar, "button changes").is_none());
+        assert_eq!(bar.card().x + bar.card().width, 1274);
+    }
+
+    #[test]
+    fn by_itself_the_panel_comes_only_where_a_terminal_keeps_eighty_columns() {
+        let mut bar = window(&[1], (1280, 800));
+        let mut lay = |open, width| {
+            bar.panel_open = open;
+            bar.lay_out((width, 800), 1.0);
+            (bar.panel().is_some(), bar.panes()[0].room.width / 8)
+        };
+        let shown: Vec<_> = (900..1600).filter(|&width| lay(None, width).0).collect();
+        // From one width on, and that is the least that has the room.
+        assert_eq!(shown.len(), 1600 - shown[0]);
+        assert_eq!((lay(None, shown[0]).1, lay(Some(true), shown[0] - 1).1), (80, 79));
+        assert!((1230..=1280).contains(&shown[0]), "{}", shown[0]);
+        // Opened by hand it stays as long as the card keeps its own least.
+        assert!(lay(Some(true), 1100).0 && !lay(Some(true), 900).0 && lay(Some(true), 1100).0);
+        assert!(!lay(Some(false), 1599).0);
+        // Where there is none, its button is there.
+        assert!(!lay(None, 1100).0 && place(&bar, "button panel").is_some());
+    }
+
+    #[test]
+    fn a_window_too_narrow_for_the_panel_lays_it_over_the_card_when_asked() {
+        let mut bar = window(&[1], (900, 800));
+        let (card, button) = (bar.card(), middle(place(&bar, "button panel").expect("a way to it")));
+        assert!(bar.peek_panel(true) && !bar.peek_panel(true));
+        bar.lay_out((900, 800), 1.0);
+        let panel = bar.panel().expect("a panel");
+        assert_eq!((panel.width, panel.x + panel.width, bar.card()), (304, 894, card));
+        // What lies under it is out of reach, and its edge is no handle.
+        assert!(bar.button_at(button.0, button.1) != Some(Button::Panel) && !bar.panel_grip(f64::from(panel.x - 3), 400.));
+        let (x, y) = middle(place(&bar, "button files").unwrap());
+        assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::Files)));
+        assert!(bar.panel_covers(f64::from(panel.x)) && !bar.panel_covers(f64::from(panel.x - 20)));
+        // With room for both it stands beside the card, if it is wanted there.
+        bar.lay_out((1280, 800), 1.0);
+        assert!(bar.panel_over().is_none() && bar.panel().is_some());
+        bar.lay_out((900, 800), 1.0);
+        assert!(bar.panel().is_none());
+        // In the smallest window it never reaches past the edges.
+        bar.lay_out((300, 400), 1.0);
+        bar.peek_panel(true);
+        assert_eq!((bar.panel().unwrap().x, bar.panel().unwrap().width), (6, 288));
+    }
+
+    #[test]
+    fn a_closed_panel_leaves_its_button_telling_the_lines() {
+        use super::super::shipping::Pill;
+        let mut bar = window(&[1], (1280, 800));
+        bar.pill = Some(Pill::Lines(42, 7));
+        bar.lay_out((1280, 800), 1.0);
+        let plain = place(&bar, "button panel").unwrap();
+        assert!(!bar.describe().contains("+42"), "an open panel says it itself");
+        bar.panel_open = Some(false);
+        bar.lay_out((1280, 800), 1.0);
+        let pill = place(&bar, "button panel").unwrap();
+        assert!(pill.width > plain.width + 50 && bar.describe().contains(" +42 −7\n"), "{}", bar.describe());
+        for (told, says) in [(Pill::Lines(0, 3), " −3\n"), (Pill::Files(1), " 1 file\n"), (Pill::Files(12), " 12 files\n")] {
+            bar.pill = Some(told);
+            bar.lay_out((1280, 800), 1.0);
+            assert!(bar.describe().contains(says), "{}", bar.describe());
+        }
+        bar.pill = None;
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(place(&bar, "button panel").unwrap().width, plain.width);
+        // Where it would cost a tab it tells nothing.
+        let mut bar = window(&[1, 2], (389, 700));
+        bar.pill = Some(Pill::Lines(42, 7));
+        bar.lay_out((389, 700), 1.0);
+        assert!(place(&bar, "tab 1").is_some() && place(&bar, "tab 2").is_some(), "{}", bar.describe());
+        assert!(bar.describe().contains("\nbutton panel ") && !bar.describe().contains("+42"), "{}", bar.describe());
+    }
+
+    #[test]
+    fn a_press_moves_the_window_where_nothing_else_is_on_the_line_of_its_buttons() {
+        let mut bar = window(&[1], (1280, 800));
+        let tab = place(&bar, "tab 1").unwrap();
+        let add = place(&bar, "button new-tab").unwrap();
+        let beside = f64::from(add.x + add.width + 40);
+        assert!(bar.moves_window(100., 12.) && bar.moves_window(beside, 26.));
+        assert!(!bar.moves_window(middle(tab).0, 26.) && !bar.moves_window(middle(add).0, 26.) && !bar.moves_window(beside, 60.));
+        let toggle = place(&bar, "button sidebar").unwrap();
+        assert!(!bar.moves_window(middle(toggle).0, middle(toggle).1));
+        // A window in full screen goes nowhere, and has no buttons to keep
+        // clear of.
+        bar.hide(true);
+        bar.lay_out((1280, 800), 1.0);
+        let beside = place(&bar, "button sidebar").unwrap().x;
+        assert!(bar.set_full_screen(true) && !bar.set_full_screen(true));
+        bar.lay_out((1280, 800), 1.0);
+        assert!(!bar.moves_window(100., 12.));
+        assert!(place(&bar, "button sidebar").unwrap().x < beside || cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn a_window_with_nothing_open_offers_what_starts_something() {
+        let mut bar = Bar::new(Shared::default());
+        bar.lay_out((1280, 800), 1.0);
+        let theme = Theme::named("dark").unwrap();
+        let says = |bar: &Bar, words: &str| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
+        assert!(bar.nothing() && says(&bar, "Open a project to start"));
+        let folder = place(&bar, "button start-folder").unwrap();
+        let workspace = place(&bar, "button start-workspace").unwrap();
+        assert!(folder.x < workspace.x && place(&bar, "button new-tab").is_none());
+        assert_eq!(bar.button_at(middle(folder).0, middle(folder).1), Some(Button::OpenFolder));
+        // With a project, a task comes first.
+        bar.projects.preview([(1, 1, "/Code/orbit".into())].into_iter());
+        bar.lay_out((1280, 800), 1.0);
+        assert!(says(&bar, "Start something, or pick a workspace"));
+        assert!(place(&bar, "button start-workspace").unwrap().x < place(&bar, "button start-folder").unwrap().x);
+        let bar = window(&[1], (1280, 800));
+        assert!(!bar.nothing() && place(&bar, "button start-folder").is_none());
     }
 }

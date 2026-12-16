@@ -22,8 +22,11 @@
 
 static GtkWidget *overlay;
 static void (*notifyPane)(void *, unsigned, unsigned);
-static std::map<unsigned, P> current;
+// Where the window shows pages, by number, in points from its top left,
+// with the card's bottom corners each reaches.
 static std::map<unsigned, GdkRectangle> frames;
+static std::map<unsigned, unsigned> corners;
+static unsigned long shows;
 static bool testing, isolatedProfile, started, failed, bridged, bound, switching;
 bool browserQuitting;
 static std::vector<P> pages;
@@ -219,7 +222,8 @@ static P pageFor(cef_browser_t *b) {
 static void detach(const P &page);
 static void present(const P &page);
 static void fitBrowser();
-static P newPage(unsigned anchor, const std::string &url, std::string &error, bool internal);
+static P newPage(unsigned opener, const std::string &url, std::string &error, bool internal,
+                 const std::string &origin);
 static void enroll(const P &page);
 
 // Chromium's Linux loop dispatches GTK sources on the same GLib context.
@@ -248,20 +252,15 @@ static void checkTermination() {
     leaveBrowserLoop();
 }
 
-std::vector<P> group(unsigned anchor) {
-  std::vector<P> rows;
+void tell(const P &page, PageNews news) {
+  if (!browserQuitting && overlay && notifyPane && page && page->number)
+    notifyPane(overlay, (unsigned)page->number, news);
+}
+static P numbered(const std::string &number) {
   for (auto &page : pages)
-    if (page->anchor == anchor && !page->forgotten)
-      rows.push_back(page);
-  return rows;
-}
-P currentPage(unsigned anchor) {
-  auto found = current.find(anchor);
-  return found == current.end() ? nullptr : found->second;
-}
-void pane(unsigned anchor, PaneAction action) {
-  if (!browserQuitting && overlay && notifyPane && anchor)
-    notifyPane(overlay, anchor, action);
+    if (std::to_string(page->number) == number)
+      return page;
+  return nullptr;
 }
 void focusTerminal() {
   if (testing || !overlay)
@@ -274,7 +273,7 @@ static void detach(const P &page) {
   if (!page)
     return;
   captureHide(page);
-  bool focused = page->attached && paneHasFocus(page->anchor);
+  bool focused = page->attached && paneHasFocus(page->number);
   leavePane(page);
   // GTK leaves the keyboard nowhere when its widget goes away.
   if (focused && !switching)
@@ -283,18 +282,20 @@ static void detach(const P &page) {
 static void present(const P &page) {
   if (!page)
     return;
-  auto frame = frames.find(page->anchor);
-  if (frame == frames.end() || !overlay || !page->host || page->forgotten) {
+  auto frame = frames.find(page->number);
+  if (frame == frames.end() || !overlay || !page->host) {
     detach(page);
     return;
   }
   // The App supplies points from the top left of its view.
   GdkRectangle r = frame->second;
-  if (r.width < 120 || r.height - page->stripHeight - kToolbar < 60) {
+  if (r.width < 120 || r.height - kToolbar < 60) {
     detach(page);
     return;
   }
-  showPane(page, r);
+  if (!page->attached)
+    page->shown = ++shows;
+  showPane(page, r, corners[page->number]);
   if (page->focusWhenShown && !testing)
     focusPane(page, page->address.empty() || page->address == "about:blank");
   page->focusWhenShown = false;
@@ -309,61 +310,40 @@ static void present(const P &page) {
   }
 }
 static void fitBrowser() {
-  std::vector<P> shown;
-  for (auto &entry : current)
-    shown.push_back(entry.second);
-  for (auto &page : shown)
-    present(page);
+  // Pages that go first, so that the keyboard can move to one that comes.
+  std::vector<P> all = pages;
+  for (auto &page : all)
+    if (!frames.count(page->number))
+      present(page);
+  for (auto &page : all)
+    if (frames.count(page->number))
+      present(page);
 }
+// Each page shown: "number,x,y,width,height,corners". The others go.
 static void applyLayout(const char *arg) {
   frames.clear();
+  corners.clear();
   gchar **parts = g_strsplit(arg, " ", -1);
   for (gchar **part = parts; *part; part++) {
-    unsigned anchor, side, zoom, standalone, stripHeight;
+    unsigned number, round = 0;
     int x, y, w, h;
-    if (sscanf(*part, "%u,%d,%d,%d,%d,%u,%u,%u,%u", &anchor, &x, &y, &w, &h, &side, &zoom,
-               &standalone, &stripHeight) != 9)
+    if (sscanf(*part, "%u,%d,%d,%d,%d,%u", &number, &x, &y, &w, &h, &round) < 5)
       continue;
-    frames[anchor] = GdkRectangle{x, y, w, h};
-    if (P p = currentPage(anchor)) {
-      p->zoomed = zoom;
-      p->standalone = standalone;
-      p->stripHeight = CLAMP((int)stripHeight, 36, 66);
-      p->side = side;
-    }
+    frames[number] = GdkRectangle{x, y, w, h};
+    corners[number] = round;
   }
   g_strfreev(parts);
   fitBrowser();
 }
-void hidePane(const P &page) {
+void updateBrowserActivity(const P &page) {
   if (!page)
     return;
-  page->focusWhenShown = false;
-  detach(page);
-  captureDismiss(page);
-  pane(page->anchor, PaneHide);
-  focusTerminal();
+  page->reportedRecording = captureRecording(page);
+  tell(page, PageActivity);
 }
-void refreshTabs(unsigned anchor) {
-  if (stripAttached(anchor))
-    drawTabs(anchor);
-}
-void updateBrowserActivity(unsigned anchor) {
-  refreshTabs(anchor);
-  pane(anchor, PaneActivity);
-}
-void switchPage(int delta) {
-  if (!selected)
-    return;
-  auto tabs = group(selected->anchor);
-  int count = (int)tabs.size();
-  if (!count)
-    return;
-  int i = 0;
-  for (int j = 0; j < count; j++)
-    if (tabs[j] == selected)
-      i = j;
-  tabs[(i + delta + count) % count]->activate(true);
+void refreshTabs(const P &page) {
+  if (page && page->reportedRecording != captureRecording(page))
+    updateBrowserActivity(page);
 }
 
 std::string hostName(const std::string &url) {
@@ -443,7 +423,7 @@ static int CEF_CALLBACK beforePopup(cef_life_span_handler_t *, cef_browser_t *br
   Ref a{browser}, b{frame};
   P opener = pageFor(browser);
   std::string url = text(target);
-  if (browserQuitting || !opener || opener->forgotten || opener->tools || !gesture ||
+  if (browserQuitting || !opener || !opener->host || opener->tools || !gesture ||
       pages.size() >= kMaxPages ||
       !(url.empty() || webURL(url) || url == "about:blank" || prefixed(url, "blob:")))
     return 1;
@@ -493,7 +473,7 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
     tools = true;
   }
   toolsFor = 0;
-  if (!host || !opener || opener->forgotten || browserQuitting || pages.size() >= kMaxPages) {
+  if (!host || !opener || !opener->host || browserQuitting || pages.size() >= kMaxPages) {
     if (host)
       host->close_browser(host, 1);
     releaseCEF(host);
@@ -505,7 +485,9 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   page->identifier = browser->get_identifier(browser);
   page->host = host;
   page->number = ++nextNumber;
-  page->anchor = opener->anchor;
+  page->opener = opener->opener;
+  // A tab right after the page it came from: the window decides.
+  page->origin = "page " + std::to_string(opener->number);
   page->tools = tools;
   page->width = opener->width;
   page->height = opener->height;
@@ -513,12 +495,10 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   if (tools)
     page->title = "Developer Tools";
   enroll(page);
-  // Leave Chromium's creation of the page before showing it.
-  std::weak_ptr<Page> from = opener;
-  soon([page, from] {
-    P opener = from.lock();
-    if (opener && page->host && currentPage(opener->anchor) == opener && opener->attached)
-      page->activate(paneHasFocus(opener->anchor));
+  // Leave Chromium's creation of the page before the window hears of it.
+  soon([page] {
+    if (page->host)
+      tell(page, PageOpened);
   });
 }
 static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *browser) {
@@ -526,56 +506,26 @@ static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *b
   releaseCEF(browser);
   if (!page || page == adopting)
     return;
-  unsigned key = page->anchor;
-  bool front = currentPage(key) == page;
-  auto tabs = group(key);
-  int i = 0;
-  for (size_t j = 0; j < tabs.size(); j++)
-    if (tabs[j] == page)
-      i = (int)j;
-  bool focused = front && page->attached && paneHasFocus(key);
   if (!browserQuitting)
     rememberTab(page);
   captureRevoke(page);
   closeScriptDialog(page);
-  switching = front && tabs.size() > 1 && !page->forgotten && !browserQuitting;
   detach(page);
-  switching = false;
   page->cancel("The page closed");
+  bool enrolled = std::find(pages.begin(), pages.end(), page) != pages.end();
   pages.erase(std::remove(pages.begin(), pages.end(), page), pages.end());
+  frames.erase(page->number);
+  removePane(page->number);
   if (selected == page)
     selected = nullptr;
-  if (front)
-    current.erase(key);
   releaseCEF(page->observer);
   page->observer = nullptr;
   releaseCEF(page->host);
   page->host = nullptr;
   releaseCEF(page->browser);
   page->browser = nullptr;
-  if (!page->forgotten && !browserQuitting) {
-    if (front && tabs.size() > 1) {
-      P next = tabs[i + 1 < (int)tabs.size() ? i + 1 : i - 1];
-      next->side = page->side;
-      next->zoomed = page->zoomed;
-      next->standalone = page->standalone;
-      next->stripHeight = page->stripHeight;
-      next->focusWhenShown = focused;
-      current[key] = next;
-      if (!selected)
-        selected = next;
-      present(next);
-      pane(next->anchor, PaneTitle);
-    }
-    if (tabs.size() == 1) {
-      removePane(key);
-      if (focused)
-        focusTerminal();
-      pane(key, PaneClosed);
-    }
-  } else if (group(key).empty())
-    removePane(key);
-  refreshTabs(key);
+  if (enrolled)
+    tell(page, PageClosed);
   checkTermination();
 }
 
@@ -589,9 +539,7 @@ static void CEF_CALLBACK titleChanged(cef_display_handler_t *, cef_browser_t *br
   if (g_utf8_strlen(value.c_str(), -1) > 100)
     value.resize(g_utf8_offset_to_pointer(value.c_str(), 100) - value.c_str());
   page->title = value;
-  refreshTabs(page->anchor);
-  if (currentPage(page->anchor) == page)
-    pane(page->anchor, PaneTitle);
+  tell(page, PageTitle);
 }
 static void CEF_CALLBACK addressChanged(cef_display_handler_t *, cef_browser_t *browser,
                                         cef_frame_t *frame, const cef_string_t *url) {
@@ -612,7 +560,8 @@ static void CEF_CALLBACK addressChanged(cef_display_handler_t *, cef_browser_t *
     if (page->response)
       page->cancel("Page changed to a Chromium or extension screen");
   }
-  refreshTabs(page->anchor);
+  // A page without a title goes by its address.
+  tell(page, PageTitle);
   syncToolbar(page);
 }
 static const char *cursorName(cef_cursor_type_t type) {
@@ -734,27 +683,23 @@ static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *bro
     captureDismiss(page);
   return !allowed;
 }
-// A modified click asks for another tab. Keep it in this pane.
+// A modified click asks for another tab: right after this one.
 static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *browser,
                                     cef_frame_t *frame, const cef_string_t *target,
                                     cef_window_open_disposition_t disposition, int gesture) {
   Ref a{browser}, b{frame};
   P source = pageFor(browser);
   std::string url = text(target);
-  if (!source || source->forgotten || !gesture || !webURL(url))
+  if (!source || !source->host || !gesture || !webURL(url))
     return 1;
-  bool front = disposition != CEF_WOD_NEW_BACKGROUND_TAB;
   std::weak_ptr<Page> from = source;
-  soon([from, url, front] {
+  soon([from, url] {
     P source = from.lock();
-    if (!source || !source->host || source->forgotten || browserQuitting)
+    if (!source || !source->host || browserQuitting)
       return;
     std::string error;
-    P tab = newPage(source->anchor, url, error, false);
-    if (!tab)
+    if (!newPage(source->opener, url, error, false, "page " + std::to_string(source->number)))
       browserNotice(source, error);
-    else if (front && currentPage(source->anchor) == source && source->attached)
-      tab->activate(true);
   });
   return 1;
 }
@@ -915,9 +860,8 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
   if (command == MenuOpenTab) {
     soon([page, link] {
       std::string error;
-      P tab = page->host && !page->forgotten ? newPage(page->anchor, link, error, false) : nullptr;
-      if (tab && currentPage(page->anchor) == page && page->attached)
-        tab->activate(true);
+      if (page->host)
+        newPage(page->opener, link, error, false, "page " + std::to_string(page->number));
     });
     return 1;
   }
@@ -951,7 +895,7 @@ static int CEF_CALLBACK unloadDialog(cef_jsdialog_handler_t *, cef_browser_t *br
                                      cef_jsdialog_callback_t *callback) {
   Ref a{browser}, b{callback};
   P page = pageFor(browser);
-  if (!page || !page->attached || testing || page->forgotten || browserQuitting) {
+  if (!page || !page->attached || testing || !page->host || browserQuitting) {
     callback->cont(callback, 1, nullptr);
     return 1;
   }
@@ -1047,7 +991,7 @@ static void CEF_CALLBACK devToolsEvent(cef_dev_tools_message_observer_t *, cef_b
                                        size_t length) {
   P page = pageFor(browser);
   releaseCEF(browser);
-  if (!page || page->forgotten || length > 256 * 1024 || !webDocument(page->address))
+  if (!page || !page->host || length > 256 * 1024 || !webDocument(page->address))
     return;
   std::string event = text(method);
   if (event != "Overlay.inspectNodeRequested" && event != "Overlay.inspectModeCanceled" &&
@@ -1343,16 +1287,16 @@ static void observePage(const P &page) {
 }
 static void enroll(const P &page) {
   pages.push_back(page);
+  // A page opened behind is nobody's current until it is shown.
+  page->shown = page->origin.rfind("agent-background", 0) == 0 ? 0 : ++shows;
   // A page starts asleep. Showing it or driving it wakes it.
   page->host->was_hidden(page->host, 1);
-  if (group(page->anchor).size() == 1)
-    pane(page->anchor, PaneRegister);
   page->ensureObserver();
   if (!page->tools)
     page->startObserving();
-  refreshTabs(page->anchor);
 }
-static P newPage(unsigned anchor, const std::string &url, std::string &error, bool internal) {
+static P newPage(unsigned opener, const std::string &url, std::string &error, bool internal,
+                 const std::string &origin) {
   if (browserQuitting) {
     error = "Moonship is closing";
     return nullptr;
@@ -1369,13 +1313,14 @@ static P newPage(unsigned anchor, const std::string &url, std::string &error, bo
   if (!error.empty())
     return nullptr;
   P page = std::make_shared<Page>();
-  page->anchor = anchor;
+  page->opener = opener;
+  page->origin = origin;
   page->address = url;
   page->internal = internal;
   page->scale = paneScale();
-  if (P shown = currentPage(anchor)) {
-    page->width = shown->width;
-    page->height = shown->height;
+  if (selected) {
+    page->width = selected->width;
+    page->height = selected->height;
   }
   cef_window_info_t info = {};
   info.size = sizeof(info);
@@ -1399,6 +1344,7 @@ static P newPage(unsigned anchor, const std::string &url, std::string &error, bo
   }
   page->number = ++nextNumber;
   enroll(page);
+  tell(page, PageOpened);
   return page;
 }
 
@@ -1428,50 +1374,15 @@ void Page::settle() {
   });
 }
 bool Page::focusLocation() { return focusAddress(shared_from_this()); }
-void Page::activate(bool focus) {
-  if (forgotten || !host)
+// Takes the keys, now if it is shown or once it is.
+void Page::focus() {
+  if (!host)
     return;
-  P self = shared_from_this();
-  P previous = currentPage(anchor);
-  if (previous != self) {
-    if (previous) {
-      focus |= previous->attached && paneHasFocus(anchor);
-      zoomed = previous->zoomed;
-      standalone = previous->standalone;
-      stripHeight = previous->stripHeight;
-      side = previous->side;
-      switching = true;
-      detach(previous);
-      captureDismiss(previous);
-      switching = false;
-    }
-    current[anchor] = self;
-  }
-  selected = self;
-  focusWhenShown = focus;
-  if (!frames.count(anchor))
-    pane(anchor, PaneShow);
-  if (previous != self)
-    pane(anchor, PaneTitle);
-  if (focus)
-    pane(anchor, PaneFocus);
-  present(self);
+  selected = shared_from_this();
+  focusWhenShown = true;
+  present(selected);
 }
-void Page::reveal() {
-  activate(false);
-  if (!attached && currentPage(anchor).get() == this)
-    pane(anchor, PaneReveal);
-}
-void Page::visitAgent(unsigned agent) { pane(agent, PaneAgent); }
-void Page::newTab() {
-  std::string error;
-  P page = newPage(anchor, "about:blank", error, false);
-  if (!page) {
-    gtk_widget_error_bell(overlay);
-    return;
-  }
-  page->activate(true);
-}
+void Page::reveal() { tell(shared_from_this(), PageShow); }
 void Page::requestClose() {
   if (host)
     host->close_browser(host, 0);
@@ -1520,19 +1431,19 @@ void Page::stopFinding() {
     host->stop_finding(host, 1);
 }
 void Page::perform(const std::string &op) {
-  if (!host || forgotten)
+  if (!host)
     return;
   P self = shared_from_this();
   selected = self;
-  if (op != "terminal" && op != "hide" && !prefixed(op, "tab-")) {
-    pane(anchor, PaneFocus);
-    if (!testing && attached && !paneHasFocus(anchor))
-      focusPane(self, false);
-  }
-  if (op == "annotate" || op == "record" || op == "review" || op == "discard" || op == "unshare")
+  if ((op == "annotate" || op == "record" || op == "review" || op == "pick") && !testing &&
+      attached && !paneHasFocus(number))
+    focusPane(self, false);
+  if (op == "annotate" && !attached) {
+    markWhenShown = true;
+    tell(self, PageShow);
+  } else if (op == "annotate" || op == "record" || op == "review" || op == "discard" ||
+             op == "unshare")
     capturePerform(self, op);
-  else if (op == "save-tabs" || op == "restore-tabs" || op == "forget-tabs" || op == "reopen")
-    manageTabs(anchor, self, op, group(anchor));
   else if (op == "back")
     browser->go_back(browser);
   else if (op == "forward")
@@ -1541,48 +1452,25 @@ void Page::perform(const std::string &op) {
     browser->reload(browser);
   else if (op == "stop")
     browser->stop_load(browser);
-  else if (prefixed(op, "tab-")) {
-    for (auto &p : group(anchor))
-      if (p->number == atoi(op.c_str() + 4))
-        p->activate(true);
-  } else if (op == "manage-extensions" || op == "visit-store")
+  else if (op == "manage-extensions" || op == "visit-store")
     extensions(op == "manage-extensions");
   else if (op == "close-admin" && testing)
     closeAdmin();
   else if (op == "new")
-    newTab();
+    tell(self, PageNew);
   else if (op == "close")
     requestClose();
-  else if (op == "hide")
-    hidePane(self);
-  else if (op == "zoom")
-    pane(anchor, PaneZoom);
-  else if (op == "axis")
-    pane(anchor, side < 2 ? PaneBelow : PaneRight);
-  else if (op == "left")
-    pane(anchor, PaneLeft);
-  else if (op == "right")
-    pane(anchor, PaneRight);
-  else if (op == "above")
-    pane(anchor, PaneAbove);
-  else if (op == "below")
-    pane(anchor, PaneBelow);
-  else if (op == "reset")
-    pane(anchor, PaneReset);
-  else if (op == "detach")
-    pane(anchor, PaneTab);
-  else if (op == "terminal") {
-    pane(anchor, PaneReturn);
-    focusTerminal();
-  } else if (op == "tools")
+  else if (op == "tools")
     inspect();
-  else if (op == "phone")
-    previewWidth(390, 844);
-  else if (op == "tablet")
-    previewWidth(768, 1024);
-  else if (op == "fit")
-    previewWidth(0, 0);
-  else if (op == "pick")
+  else if (op == "phone" || op == "tablet" || op == "fit") {
+    size = op;
+    if (op == "phone")
+      previewWidth(390, 844);
+    else if (op == "tablet")
+      previewWidth(768, 1024);
+    else
+      previewWidth(0, 0);
+  } else if (op == "pick")
     pickElement();
   else if (op == "copy" && webURL(address)) {
     if (!testing)
@@ -1594,14 +1482,14 @@ void Page::perform(const std::string &op) {
     g_object_unref(launcher);
   }
 }
-// Developer Tools open as a tab of the same pane. Chromium's own tools
+// Developer Tools open as a tab right after the page. Chromium's own tools
 // window would need a display connection of its own.
 void Page::inspect() {
-  if (!host || tools || forgotten)
+  if (!host || tools)
     return;
-  for (auto &p : group(anchor))
-    if (p->tools) {
-      p->activate(true);
+  for (auto &p : pages)
+    if (p->tools && p->origin == "page " + std::to_string(number)) {
+      p->reveal();
       return;
     }
   cef_window_info_t info = {};
@@ -1614,10 +1502,6 @@ void Page::inspect() {
   host->show_dev_tools(host, &info, lend(client), &settings, nullptr);
 }
 
-P openTab(unsigned anchor, const std::string &address) {
-  std::string error;
-  return newPage(anchor, address, error, false);
-}
 void browserNotice(const P &, const std::string &message) {
   if (!testing)
     noticeSheet(message, "");
@@ -1663,14 +1547,14 @@ void pasteClipboard(const P &page) {
 // supplied by the Sidebar, never a field supplied in a browser request.
 static std::map<unsigned, std::string> agentNames;
 
-// Keep fast commands readable without redrawing the strip on each poll.
-// A long-running wait remains visible until its reply or cancellation.
+// Keep fast commands in sight for two seconds without telling the window
+// of each poll. A long-running wait stays until its reply or cancellation.
 struct BrowserAccess {
-  unsigned terminal = 0, anchor = 0, pending = 0;
-  int page = 0;
+  unsigned terminal = 0, pending = 0;
+  std::weak_ptr<Page> page;
   double last = 0;
   std::string operation;
-  bool expiring = false, named = false;
+  bool expiring = false;
 };
 static std::vector<std::shared_ptr<BrowserAccess>> accesses;
 static void expire(const std::shared_ptr<BrowserAccess> &a) {
@@ -1680,7 +1564,7 @@ static void expire(const std::shared_ptr<BrowserAccess> &a) {
   double left = a->last + 2 - monotonic();
   if (left <= 0) {
     accesses.erase(std::remove(accesses.begin(), accesses.end(), a), accesses.end());
-    updateBrowserActivity(a->anchor);
+    updateBrowserActivity(a->page.lock());
     return;
   }
   a->expiring = true;
@@ -1695,32 +1579,24 @@ static void finishAccess(const std::shared_ptr<BrowserAccess> &a) {
 }
 static std::shared_ptr<BrowserAccess> beginAccess(unsigned terminalID, const P &page,
                                                   const std::string &op) {
-  unsigned anchor = page->anchor;
   page->lastAgent = terminalID;
   std::shared_ptr<BrowserAccess> a;
   for (auto &entry : accesses)
-    if (entry->page == page->number && entry->terminal == terminalID) {
+    if (entry->page.lock() == page && entry->terminal == terminalID) {
       a = entry;
       break;
     }
+  bool fresh = !a;
   if (!a) {
     a = std::make_shared<BrowserAccess>();
-    a->anchor = anchor;
-    a->page = page->number;
+    a->page = page;
     a->terminal = terminalID;
     accesses.push_back(a);
   }
-  bool promote = accesses.back() != a;
-  if (promote) {
-    accesses.erase(std::remove(accesses.begin(), accesses.end(), a), accesses.end());
-    accesses.push_back(a);
-  }
   a->pending++;
-  if (promote || !a->named || (a->pending == 1 && op != a->operation)) {
-    a->operation = op;
-    a->named = true;
-    updateBrowserActivity(anchor);
-  }
+  a->operation = op;
+  if (fresh)
+    updateBrowserActivity(page);
   return a;
 }
 static std::string actor(unsigned terminalID) {
@@ -1728,54 +1604,31 @@ static std::string actor(unsigned terminalID) {
   return (name == agentNames.end() ? std::string("Terminal") : name->second) + " #" +
          std::to_string(terminalID);
 }
-std::string lastAgent(const P &page) { return page->lastAgent ? actor(page->lastAgent) : ""; }
-std::vector<BrowserActivity> agentActivity(unsigned anchor, int page) {
-  std::vector<BrowserActivity> rows;
-  auto addRow = [&rows](unsigned tid, const std::string &op) {
-    if (!tid)
-      return;
-    for (auto &row : rows)
-      if (row.terminal == tid)
-        return;
-    std::string name = actor(tid);
-    rows.push_back({tid, name, name + " · " + op});
-  };
-  for (auto &p : pages)
-    if (p->anchor == anchor && (!page || p->number == page) && !p->forgotten &&
-        captureRecording(p))
-      addRow(captureRecorder(p), "record");
-  for (int pass = 0; pass < 2; pass++)
-    for (auto a = accesses.rbegin(); a != accesses.rend(); ++a)
-      if ((*a)->anchor == anchor && (!page || (*a)->page == page) &&
-          ((*a)->pending > 0) == (pass == 0))
-        addRow((*a)->terminal, (*a)->operation);
-  return rows;
-}
-static std::string activityLabel(unsigned anchor, bool detail) {
-  std::string out;
-  for (auto &row : agentActivity(anchor, 0)) {
-    if (!out.empty())
-      out += detail ? "\n" : " · ";
-    out += detail ? row.detail : row.name;
-  }
-  return out;
+// The Terminals working with a page now, the one recording it first.
+static std::vector<unsigned> agentActivity(const P &page) {
+  std::vector<unsigned> ids;
+  if (page && captureRecording(page) && captureRecorder(page))
+    ids.push_back(captureRecorder(page));
+  for (auto a = accesses.rbegin(); a != accesses.rend(); ++a)
+    if ((*a)->page.lock() == page && std::find(ids.begin(), ids.end(), (*a)->terminal) == ids.end())
+      ids.push_back((*a)->terminal);
+  return ids;
 }
 
+// The page a Terminal means by "current": the one it opened that was shown
+// last, or the only page shown, which it may only read.
 static P agentPage(unsigned caller) {
-  if (P local = currentPage(caller))
-    return local;
-  // A helper without its own pane can use a single visible tab. Do not
-  // guess between multiple panes or silently redirect a command on focus.
-  P only;
-  for (auto &entry : current) {
-    const P &p = entry.second;
-    if (p->forgotten || !p->attached)
-      continue;
-    if (only)
-      return nullptr;
-    only = p;
+  P own, only;
+  int visible = 0;
+  for (auto &p : pages) {
+    if (p->opener == caller && p->host && p->shown && (!own || p->shown > own->shown))
+      own = p;
+    if (p->attached) {
+      visible++;
+      only = p;
+    }
   }
-  return only;
+  return own ? own : visible == 1 ? only : nullptr;
 }
 static bool listed(const std::string &value, std::initializer_list<const char *> names) {
   for (const char *name : names)
@@ -1794,16 +1647,16 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     Json rows = Json::array();
     P active = agentPage(caller);
     for (auto &p : pages) {
-      if (p->forgotten)
+      if (!p->host)
         continue;
       Json row = Json::object();
       row.set("page", p->number);
-      row.set("terminal", p->anchor);
+      row.set("terminal", p->opener);
       row.set("title", p->title);
       row.set("url", p->address);
       row.set("feedback", captureShared(p));
       row.set("recording", captureRecording(p));
-      row.set("selected", p == currentPage(p->anchor));
+      row.set("selected", p->attached);
       row.set("current", p == active);
       row.set("visible", p->attached);
       rows.push(row);
@@ -1817,15 +1670,15 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
       reply("", "Expected an HTTP or HTTPS URL");
       return;
     }
+    // Beside the agent's own Terminal, or a tab behind: never the keys.
     std::string error;
-    P p = newPage(caller, args.back(), error, false);
+    std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
+    P p = newPage(caller, args.back(), error, false, origin);
     if (!p) {
       reply("", error);
       return;
     }
     finishAccess(beginAccess(caller, p, cmd));
-    if (!background)
-      p->activate(false);
     reply(std::to_string(p->number) + "\n", "");
     return;
   }
@@ -1837,12 +1690,13 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
   P active = useCurrent ? agentPage(caller) : nullptr;
   std::vector<P> all = pages;
   for (auto &p : all) {
-    if (p->forgotten || (useCurrent ? active != p : args[1] != std::to_string(p->number)))
+    if (!p->host || (useCurrent ? active != p : args[1] != std::to_string(p->number)))
       continue;
-    if (useCurrent && caller != p->anchor &&
+    if (useCurrent && caller != p->opener &&
         !listed(cmd, {"feedback", "attachment", "snapshot", "text", "wait", "wait-text", "picked",
                       "console", "network", "screenshot", "fullpage"})) {
-      reply("", "Use the numeric page id from browser list to act in another terminal's pane.");
+      reply("", "Use the numeric page id from browser list to act on a page another terminal "
+                "opened.");
       return;
     }
     bool plain = !cmd.empty() && cmd.size() <= 24 &&
@@ -1877,8 +1731,8 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     }
     return;
   }
-  reply("", useCurrent ? "No unique current tab. Use browser list and specify a page id."
-                       : "No such page. Use browser list for open tabs.");
+  reply("", useCurrent ? "No unique current page. Use browser list and specify a page id."
+                       : "No such page. Use browser list for open pages.");
 }
 
 // The sole socket writer owns fd. Never block the main thread on a reader.
@@ -2059,15 +1913,18 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     g_strfreev(parts);
   }
   const std::string op = tokens.empty() ? "" : tokens[0];
-  unsigned anchor = tokens.size() > 1 ? (unsigned)strtoul(tokens[1].c_str(), nullptr, 10) : 0;
-  P page = currentPage(anchor);
-  if (op == "color" && tokens.size() == 4) {
+  P page = tokens.size() > 1 ? numbered(tokens[1]) : nullptr;
+  // The card's colour, which the address row is of.
+  if (op == "color" && tokens.size() == 5) {
     setPaneColor(atof(tokens[1].c_str()) / 255, atof(tokens[2].c_str()) / 255,
                  atof(tokens[3].c_str()) / 255);
     return "ok";
   }
+  // Whether it is recorded, then the Terminals working with it.
   if (op == "activity") {
-    actionResult = activityLabel(anchor, false);
+    actionResult = page && captureRecording(page) ? "1" : "0";
+    for (unsigned terminal : agentActivity(page))
+      actionResult += " " + std::to_string(terminal);
     return actionResult.c_str();
   }
   if (op == "agents") {
@@ -2080,14 +1937,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       if (id > 0)
         names[(unsigned)id] = pair.substr(eq + 1);
     }
-    if (names != agentNames) {
-      agentNames = names;
-      std::vector<unsigned> keys;
-      for (auto &entry : current)
-        keys.push_back(entry.first);
-      for (unsigned key : keys)
-        updateBrowserActivity(key);
-    }
+    agentNames = names;
     return "ok";
   }
   if (op == "focus-terminal") {
@@ -2099,102 +1949,83 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     return "ok";
   }
   if (op == "title") {
-    actionResult = page ? tabName(page) : "New Tab";
+    actionResult = page ? tabName(page) : "New Page";
     return actionResult.c_str();
   }
-  if (op == "close-tab") {
-    if (page)
-      page->requestClose();
+  if (op == "origin") {
+    actionResult = page ? page->origin : "";
+    return actionResult.c_str();
+  }
+  // What holds of a page now, for its menu.
+  if (op == "menu" && page) {
+    actionResult = page->size;
+    if (webURL(page->address))
+      actionResult += " web";
+    if (page->picking)
+      actionResult += " picking";
+    if (captureRecording(page))
+      actionResult += " recording";
+    if (captureBusy(page))
+      actionResult += " busy";
+    if (captureDraft(page))
+      actionResult += " draft";
+    if (captureShared(page))
+      actionResult += " shared";
+    return actionResult.c_str();
+  }
+  if (op == "close" && page) {
+    page->requestClose();
     return "ok";
   }
-  if (op == "close-pane") {
-    auto tabs = group(anchor);
-    auto closeAll = [tabs](bool yes) {
-      if (yes)
-        for (auto &p : tabs)
-          p->requestClose();
-    };
-    if (tabs.size() > 1 && !testing)
-      confirmSheet("Close all " + std::to_string(tabs.size()) + " tabs in this browser pane?", "",
-                   "Close Tabs", closeAll);
-    else
-      closeAll(true);
+  if (op == "focus" && page) {
+    page->focus();
     return "ok";
   }
-  if (op == "forget") {
-    forgetTabs(anchor);
-    bool focused = page && page->attached && paneHasFocus(anchor);
-    auto tabs = group(anchor);
-    current.erase(anchor);
-    frames.erase(anchor);
-    for (auto &p : tabs) {
-      p->forgotten = true;
-      captureRevoke(p);
-      switching = true;
-      detach(p);
-      switching = false;
-      p->cancel("Terminal closed");
-      if (p->host)
-        p->host->close_browser(p->host, 1);
+  if (op == "perform" && page && tokens.size() == 3) {
+    page->perform(tokens[2]);
+    return "ok";
+  }
+  // A page opened from a Terminal: its number.
+  if (op == "open" || op == "new" || op == "reopen") {
+    unsigned opener = tokens.size() > 1 ? (unsigned)strtoul(tokens[1].c_str(), nullptr, 10) : 0;
+    std::string url = "about:blank";
+    if (op == "open") {
+      if (tokens.size() < 3)
+        return nullptr;
+      url = request.substr(op.size() + tokens[1].size() + 2);
     }
-    removePane(anchor);
-    if (focused)
-      focusTerminal();
-    return "ok";
+    if (op == "reopen") {
+      url = reopenAddress();
+      if (url.empty())
+        return nullptr;
+    }
+    std::string error;
+    P p = newPage(opener, url, error, false, "");
+    if (!p) {
+      if (!testing)
+        noticeSheet("Could not open Chromium", error);
+      else
+        g_printerr("moonship: browser: %s\n", error.c_str());
+      return nullptr;
+    }
+    // A blank page takes the keys in its address once it is shown.
+    p->focusWhenShown = op == "new";
+    actionResult = std::to_string(p->number);
+    return actionResult.c_str();
   }
   bool clicked = false;
-  if (op == "reopen" || op == "restore-tabs") {
-    manageTabs(anchor, page, op, group(anchor));
-  } else if (op == "annotate") {
-    if (page) {
-      page->markWhenShown = true;
-      page->activate(true);
-    } else {
-      browserNotice(nullptr, "Open a browser page in this Terminal before marking it up");
-    }
-  } else if (op == "toggle" && page && page->attached) {
-    hidePane(page);
-  } else if (op == "toggle" || op == "focus" || op == "open" || op == "new") {
-    bool link = op == "open";
-    auto tabs = group(anchor);
-    P p = (link || op == "new") ? nullptr : page ? page : tabs.empty() ? nullptr : tabs.back();
-    if (!p) {
-      std::string url = "about:blank";
-      if (link) {
-        if (tokens.size() < 3)
-          return nullptr;
-        url = request.substr(op.size() + tokens[1].size() + 2);
-      }
-      std::string error;
-      p = newPage(anchor, url, error, false);
-      if (!p) {
-        if (!testing)
-          noticeSheet("Could not open Chromium", error);
-        else
-          g_printerr("moonship: browser: %s\n", error.c_str());
-        return nullptr;
-      }
-    }
-    p->activate(true);
-  } else if (testing) {
+  if (testing && op.compare(0, 6, "click-") == 0) {
     selected = page;
-    if (op == "close" && selected)
-      selected->requestClose();
-    if (op == "next")
-      switchPage(1);
-    if (op.compare(0, 6, "click-") == 0) {
-      clicked = page && testClick(page, op.substr(6));
-      if (!clicked)
-        return nullptr;
-    }
+    clicked = page && testClick(page, op.substr(6));
+    if (!clicked)
+      return nullptr;
   }
   if (!testing)
     return "ok";
-  P shown = currentPage(anchor);
-  selected = shown;
+  P shown = page;
   Json state = Json::object();
   bool inside = true;
-  auto frame = frames.find(anchor);
+  auto frame = shown ? frames.find(shown->number) : frames.end();
   if (shown && frame != frames.end() && gtk_widget_get_width(overlay) > 0)
     inside = frame->second.x >= 0 && frame->second.y >= 0 &&
              frame->second.x + frame->second.width <= gtk_widget_get_width(overlay) &&
@@ -2217,10 +2048,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("pages", (unsigned long)pages.size());
   state.set("address", shown ? shown->address : "");
   state.set("title", shown ? shown->title : "");
-  state.set("side", shown ? shown->side : 0u);
-  state.set("zoom", shown && shown->zoomed);
-  state.set("standalone", shown && shown->standalone);
-  state.set("anchor", shown ? shown->anchor : 0u);
+  state.set("opener", shown ? shown->opener : 0u);
+  state.set("size", shown ? shown->size : "");
   state.set("picking", shown && shown->picking);
   state.set("recording", shown && captureRecording(shown));
   state.set("capturing", shown && (shown->markWhenShown || captureBusy(shown)));
@@ -2228,14 +2057,15 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("reviewing", shown && captureReviewing(shown));
   state.set("feedback", shown && captureShared(shown));
   state.set("failure", shown ? captureFailure(shown) : "");
-  state.set("barHeight", shown ? stripBarHeight(anchor) : 0);
-  state.set("strip", shown && stripAttached(anchor));
   state.set("dragging", panesDragging());
   state.set("clicked", clicked);
   state.set("terminalResponder", terminalFocused());
   state.set("started", started);
   state.set("page", shown ? shown->number : 0);
-  state.set("activity", activityLabel(anchor, true));
+  std::string activity;
+  for (unsigned terminal : agentActivity(shown))
+    activity += (activity.empty() ? "" : " ") + std::to_string(terminal);
+  state.set("activity", activity);
   // The pages draw off screen. The address row is the adapter's own.
   state.set("chrome", false);
   state.set("windowless",
