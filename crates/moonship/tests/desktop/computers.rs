@@ -165,6 +165,40 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
 }
 
 #[test]
+fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "said last");
+    // How many pixels of the first lines are not the background.
+    let words = |app: &mut App| {
+        let picture = pair.here.0.join("seen.png");
+        app.ask(&format!("frame {}", picture.display()));
+        let (width, _, rgba) = ::desktop::png::read(&picture).unwrap();
+        let [x, y, w, h] = rect_of(&app.scene(), "pane 1 ").map(|n| n as usize);
+        let at = |x: usize, y: usize| &rgba[(y * width + x) * 4..][..3];
+        let ground = at(x + w - 8, y + h / 2).to_vec();
+        (y..y + h / 4).flat_map(|y| (x..x + w).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) != ground).count()
+    };
+    let before = words(&mut app);
+    assert!(before > 100, "{before}");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, "\nlink ");
+    assert!(app.scene().contains(" studio is disconnected\n"), "{}", app.scene());
+    let after = words(&mut app);
+    // All but the cursor.
+    assert!(after * 2 > before, "{after} of {before} pixels are left");
+    maybe_save_frame(&mut app, &pair.here.0, "link-lost");
+    // Nothing typed there goes anywhere, and the word leads back.
+    app.ask("commit LOST");
+    app.click("button connect");
+    until(|| !app.scene().contains("\nlink ") && app.scene().contains("bridge studio 0 0 0 0 online"));
+    works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
+    let text = pair.there.ok(&["read", "1"]);
+    assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
+}
+
+#[test]
 fn a_computer_nobody_asked_for_is_not_dialed_and_its_heading_connects_to_it_alone() {
     let pair = Pair::new();
     pair.run(&["bridge", "disconnect", "studio"]);
@@ -223,8 +257,9 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     app.pick("Atlas");
     until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
     app.click("button pick-done");
-    works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
     assert_terminal_folder(&pair.here, "1", "Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
     app.click("workspace studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "there-again");
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);

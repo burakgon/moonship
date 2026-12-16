@@ -300,6 +300,8 @@ impl Bar {
             return message.to_owned();
         }
         match (facts.attention_status(), facts.attention_kind()) {
+            // A bell says no more than that.
+            ("blocked", _) if facts.inferred => "Wants your attention".into(),
             ("blocked", "auth") => "Sign in to continue".into(),
             ("blocked", "permission") => "Needs your approval".into(),
             ("blocked", _) => "Needs your answer".into(),

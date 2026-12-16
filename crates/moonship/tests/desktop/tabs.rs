@@ -253,10 +253,9 @@ fn a_helper_has_a_tab_and_a_row_while_it_works_and_can_be_kept_as_a_tab_of_its_o
     let helper = host.ok(&["open", "--parent", "1", "--", "sh", "-c", script]).trim().to_owned();
     // Right after the one that opened it, and under the workspace's row.
     until(|| strip(&mut app) == ["1", &helper, "2"]);
-    see(&mut app, &format!("\nhelper local.{helper} "));
-    let scene = app.scene();
-    assert!(scene.lines().any(|line| line.starts_with("helper ") && line.contains(" working ") && line.contains("Check the docs") && line.ends_with("| Reading")), "{scene}");
-    assert_eq!(rect_of(&scene, "pane 1 "), before, "the helper took room from its opener");
+    let tells = |line: &str| line.starts_with("helper ") && line.contains(" working ") && line.contains("Check the docs") && line.ends_with("| Reading");
+    until(|| app.scene().lines().any(tells));
+    assert_eq!(rect_of(&app.scene(), "pane 1 "), before, "the helper took room from its opener");
     assert_eq!(app.menu_of(&format!("helper local.{helper}")), ["Open", "Keep as Its Own Tab", "Close"]);
     app.choose("Open");
     until(|| panes(&mut app) == [helper.as_str()]);

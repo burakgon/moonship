@@ -411,6 +411,8 @@ pub struct Bar {
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
+    /// Whether it lists another computer, which does not tell its home.
+    pub away: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -460,6 +462,7 @@ impl Bar {
             pointer: None,
             spin: 0,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
+            away: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -1039,7 +1042,8 @@ impl Bar {
     }
 
     pub fn abbreviate(&self, path: &str) -> String {
-        std::path::Path::new(path).strip_prefix(&self.home).ok().filter(|_| !self.home.is_empty()).map_or_else(
+        let home = if self.away { home_of(path) } else { &self.home };
+        std::path::Path::new(path).strip_prefix(home).ok().filter(|_| !home.is_empty()).map_or_else(
             || path.to_owned(),
             |tail| if tail.as_os_str().is_empty() { "~".into() } else { format!("~/{}", tail.display()) },
         )
@@ -1835,6 +1839,17 @@ impl Bar {
         }
         text
     }
+}
+
+/// Where the home folder of `path` most likely is, on a computer that does
+/// not tell it.
+fn home_of(path: &str) -> &str {
+    let deep = match path.split('/').nth(1) {
+        Some("root") => 2,
+        Some("Users" | "home") if path.split('/').nth(2).is_some_and(|name| !name.is_empty() && name != "Shared") => 3,
+        _ => return "",
+    };
+    path.match_indices('/').nth(deep - 1).map_or(path, |(end, _)| &path[..end])
 }
 
 /// The card everything is worked on in: a hairline edge, then its face, of
