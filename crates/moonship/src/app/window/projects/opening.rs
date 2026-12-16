@@ -3,7 +3,8 @@
 //! intervening one. Never move it across a connection interruption.
 use super::*;
 use crate::app::{
-    card::{Paint, tint},
+    card::{self, Paint},
+    icons::Icon,
     projects,
 };
 use super::handing::Words;
@@ -11,6 +12,12 @@ use pane::Input;
 
 const INPUT_WAIT: Duration = Duration::from_secs(3);
 const OPEN_WAIT: Duration = Duration::from_secs(15);
+/// A workspace takes longer: its branch is fetched and its files are written
+/// first.
+const START_WAIT: Duration = Duration::from_secs(180);
+const START_INPUT_WAIT: Duration = Duration::from_secs(20);
+/// From when on it is worth telling that something is being opened.
+const SHOW_AFTER: Duration = Duration::from_millis(300);
 // A cold login script can leave the kernel echoing input for most of
 // a second. A shell with an intentionally empty prompt must still work.
 const SILENT_SHELL_WAIT: Duration = Duration::from_millis(1200);
@@ -42,9 +49,12 @@ pub(in super::super) struct Opening {
     route: Connection,
     interruptions: u64,
     label: String,
+    /// The workspace that is being made and will have this Terminal.
+    start: Option<u64>,
     from: Option<u32>,
     launch: Launch,
     earlier: Vec<EarlierFocus>,
+    since: Instant,
     deadline: Instant,
     blank_until: Option<Instant>,
     #[cfg(target_os = "linux")]
@@ -58,8 +68,9 @@ pub(in super::super) struct Opening {
 
 impl Opening {
     fn limit_input(&mut self, view: View) {
-        self.deadline = self.deadline.min(Instant::now() + INPUT_WAIT);
-        view.waker().wake_after(INPUT_WAIT + Duration::from_millis(1));
+        let wait = if self.start.is_some() && !matches!(self.launch, Launch::Opened(_)) { START_INPUT_WAIT } else { INPUT_WAIT };
+        self.deadline = self.deadline.min(Instant::now() + wait);
+        view.waker().wake_after(wait + Duration::from_millis(1));
     }
 
     // A login shell can attach before its editor disables kernel echo.
@@ -189,9 +200,11 @@ impl Viewer {
             route: self.connection.clone(),
             interruptions,
             label,
+            start: None,
             from: self.bar.as_ref().and_then(Bar::focus),
             launch,
             earlier,
+            since: Instant::now(),
             deadline: Instant::now() + OPEN_WAIT,
             blank_until: None,
             #[cfg(target_os = "linux")]
@@ -201,6 +214,7 @@ impl Viewer {
             words: None,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
+        view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
         view.request_frame();
     }
 
@@ -246,13 +260,36 @@ impl Viewer {
         }
     }
 
-    /// A Terminal this window asked for is open. Go there. What is typed
-    /// before it shows is for it, and it has the size of this window.
+    /// A Terminal that is open already comes to the front, and what is typed
+    /// before it shows is for it.
     pub(in super::super) fn go_to_opened(&mut self, view: View, label: String, id: u32) {
         let answer = self.begin_opening(view, label, false);
         if answer.send(Ok(id)).is_ok() {
             view.waker().wake();
         }
+    }
+
+    /// What is typed from now on is for the workspace that is being made,
+    /// not for the Terminal still in front, until the user turns to
+    /// something else. The sender tells its Terminal once it is there.
+    pub(in super::super) fn wait_for_start(&mut self, view: View, start: u64, label: String) -> mpsc::Sender<Result<u32, String>> {
+        let answer = self.begin_opening(view, label, false);
+        if let Some(job) = &mut self.project_actions.opening {
+            job.start = Some(start);
+            job.deadline = Instant::now() + START_WAIT;
+            view.waker().wake_after(START_WAIT + Duration::from_millis(1));
+        }
+        answer
+    }
+
+    /// Whether the window waits for a start to go there.
+    pub(in super::super) fn waits_for(&self, start: u64) -> bool {
+        self.project_actions.opening.as_ref().is_some_and(|job| job.start == Some(start))
+    }
+
+    pub(in super::super) fn stop_waiting(&mut self, view: View) {
+        self.project_actions.opening = None;
+        view.request_frame();
     }
 
     pub(in super::super) fn open_workspace_tab(&mut self, view: View, id: String) {
@@ -409,6 +446,9 @@ impl Viewer {
         let Some(mut job) = self.project_actions.opening.take() else {
             return;
         };
+        if job.since.elapsed() < SHOW_AFTER * 2 {
+            view.request_frame();
+        }
         if !self.connection.same(&job.route) {
             view.request_frame();
             return;
@@ -515,10 +555,28 @@ impl Viewer {
         }
     }
 
+    /// What is said of it, and whether something went wrong.
+    fn opening_says(&self) -> (String, bool) {
+        if let Some(reason) = &self.project_actions.failure {
+            return (reason.clone(), true);
+        }
+        let Some(job) = &self.project_actions.opening else {
+            let host = self.fleet.connecting_to().unwrap_or_default();
+            return (format!("Connecting to {host}…"), false);
+        };
+        let verb = if job.start.is_some() { "Starting" } else { "Opening" };
+        let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you typed goes to {}", job.label) };
+        (says, false)
+    }
+
+    /// A label near the foot of what is in front.
     fn opening_area(&self) -> Rect {
+        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let main = self.main_workspace();
-        let height = (self.glyphs.scale * 28.0).round() as i32;
-        Rect { y: main.y + main.height - height, height, ..main }
+        let wide = (Style::Tab.wide(&self.opening_says().0) * self.glyphs.scale).ceil() as i32 + px(84.);
+        let width = wide.min(main.width - px(24.)).max(0);
+        let height = px(34.);
+        Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height }
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
@@ -535,57 +593,25 @@ impl Viewer {
     }
 
     pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {
-        if !self.opening() {
+        // A Terminal opens in less time than it takes to read this.
+        let slow = self.project_actions.opening.as_ref().is_none_or(|job| !job.held.is_empty() || job.since.elapsed() >= SHOW_AFTER);
+        if !self.opening() || !slow && self.project_actions.failure.is_none() {
             return;
         }
-        let mut p = Paint {
-            marks,
-            scale: self.glyphs.scale,
-        };
-        let area = self.opening_area();
         let chrome = self.theme.chrome;
-        let (message, key, color) = if let Some(reason) = &self.project_actions.failure {
-            (reason.clone(), "Esc  Return", chrome.status[4])
-        } else if let Some(job) = &self.project_actions.opening {
-            if job.held.is_empty() {
-                (format!("Opening {}…", job.label), "Esc  Return", chrome.secondary)
-            } else {
-                (
-                    format!("Input held for {}", job.label),
-                    "Esc  Discard",
-                    chrome.status[1],
-                )
-            }
+        let (says, wrong) = self.opening_says();
+        let area = self.opening_area();
+        card::small(area, 10., self.glyphs.scale, &self.theme, marks);
+        let mut p = Paint { marks, scale: self.glyphs.scale };
+        let (icon, ink) = if wrong {
+            (Icon::Problem, chrome.status[4])
         } else {
-            let host = self.fleet.connecting_to().unwrap_or_default();
-            (
-                format!("Connecting to {host} · input paused"),
-                "Esc  Return",
-                chrome.secondary,
-            )
+            (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent())
         };
-        p.fill(area, 0., tint(chrome.card, 255));
-        p.fill(
-            Rect {
-                width: p.px(3.),
-                ..area
-            },
-            0.,
-            tint(color, 255),
-        );
-        let body = p.inset(area, 10., 0.);
-        let key = if body.width < p.px(256.) { "Esc" } else { key };
-        let gap = p.px(if key == "Esc" { 34. } else { 88. });
-        p.text(
-            Rect {
-                width: body.width - gap,
-                ..body
-            },
-            &message,
-            Style::Note,
-            Align::Start,
-            chrome.label,
-        );
-        p.text(body, key, Style::Note, Align::End, chrome.secondary);
+        p.sized(Rect { x: area.x + p.px(12.), width: p.px(14.), ..area }, icon, 14., ink);
+        let x = area.x + p.px(34.);
+        let end = area.x + area.width - p.px(12.);
+        p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
+        p.text(Rect { x, width: end - p.px(34.) - x, ..area }, &says, Style::Tab, Align::Start, chrome.label);
     }
 }

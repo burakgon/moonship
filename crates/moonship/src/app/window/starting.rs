@@ -26,6 +26,8 @@ pub(super) struct Starting {
     draft: String,
     starts: Vec<Start>,
     count: u64,
+    /// Tells the window the Terminal of the one it waits for.
+    awaited: Option<(u64, mpsc::Sender<Result<u32, String>>)>,
     /// The card was asked for before the projects were known.
     early: bool,
     wanted: Option<(Wanted, Connection)>,
@@ -171,16 +173,6 @@ impl Viewer {
     /// The card, or the folders over it, get every event that is for what
     /// is in front.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
-        // Whoever goes on working does not want to be taken elsewhere.
-        let busy = match event {
-            Event::Key(key) => key.kind == Some(KeyKind::Down),
-            Event::Mouse(mouse) => mouse.kind == MouseKind::Down,
-            Event::Paste(_) | Event::Text(_) | Event::Drop { .. } | Event::Command(_) => true,
-            _ => false,
-        };
-        if busy {
-            self.starting.starts.iter_mut().for_each(|start| start.follow = false);
-        }
         if let Event::Folder(path) = event {
             self.folder_chosen(view, path.clone());
             return true;
@@ -249,11 +241,19 @@ impl Viewer {
     fn start_card(&mut self, view: View) {
         let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
         self.starting.count += 1;
-        self.starting.starts.push(Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, card.order()));
+        let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, card.order());
+        let name = start.name();
+        self.starting.starts.push(start);
+        self.await_start(view, self.starting.count, name);
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         self.list_starts(view);
         view.request_frame();
+    }
+
+    fn await_start(&mut self, view: View, id: u64, name: String) {
+        let answer = self.wait_for_start(view, id, name);
+        self.starting.awaited = Some((id, answer));
     }
 
     pub(super) fn change_card(&mut self, view: View, change: Change) {
@@ -280,7 +280,10 @@ impl Viewer {
         let starts = &mut self.starting.starts;
         let Some(at) = starts.iter().position(|start| start.id == id) else { return };
         if starts[at].failed().is_none() {
-            starts[at].follow = true;
+            let (route, name) = (starts[at].connection.clone(), starts[at].name());
+            if self.connection.same(&route) || self.go_to(view, route.name()) {
+                self.await_start(view, id, name);
+            }
             return;
         }
         let start = starts.remove(at);
@@ -338,25 +341,30 @@ impl Viewer {
 
     fn start_made(&mut self, view: View, id: u64, terminal: u32, warning: Option<String>) {
         let Some(start) = self.starting.starts.iter().find(|start| start.id == id) else { return };
-        let (route, name, follow) = (start.connection.clone(), start.row().name, start.follow);
+        let route = start.connection.clone();
         if let Some(bar) = self.bar_of(&route) {
             bar.projects.refresh();
             if warning.is_some() {
                 bar.word = warning;
             }
         }
-        if follow && self.connection.same(&route) && !self.tool_in_front() {
+        if self.waits_for(id)
+            && let Some((_, answer)) = self.starting.awaited.take_if(|(awaited, _)| *awaited == id)
+        {
             self.park_editor();
-            self.leave_document();
-            self.go_to_opened(view, name, terminal);
+            let _ = answer.send(Ok(terminal));
         }
         view.waker().wake();
     }
 
     fn start_failed(&mut self, view: View, id: u64) {
-        let at = self.starting.starts.iter().position(|start| start.id == id);
-        let Some(at) = at.filter(|&at| self.starting.starts[at].follow) else { return };
-        if self.connection.same(&self.starting.starts[at].connection) && !self.tool_in_front() {
+        if !self.waits_for(id) {
+            return;
+        }
+        // Whoever waits for it sees at once what is wrong, with everything
+        // as it was written.
+        self.stop_waiting(view);
+        if let Some(at) = self.starting.starts.iter().position(|start| start.id == id) {
             let start = self.starting.starts.remove(at);
             self.reopen(view, start);
         }

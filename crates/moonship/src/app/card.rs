@@ -43,6 +43,26 @@ pub fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     marks.push(filled(card, RADIUS, scale, [r, g, b, 255]));
 }
 
+/// A smaller one, as for a word about what goes on: an edge and a close
+/// shadow.
+pub fn small(card: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    let px = |points: f64| (points * scale).round() as i32;
+    let alpha = if theme.is_dark() { 0x80 } else { 0x20 };
+    marks.push(Mark::Shadow {
+        x: card.x,
+        y: card.y + px(4.0),
+        width: card.width as u16,
+        height: card.height as u16,
+        radius: px(radius) as u16,
+        soft: px(16.0) as u16,
+        color: [0, 0, 0, alpha],
+    });
+    let ring = px(0.5).max(1);
+    let edge = Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring };
+    marks.push(filled(edge, radius + 0.5, scale, theme.chrome.edge));
+    marks.push(filled(card, radius, scale, tint(theme.chrome.card, 255)));
+}
+
 /// Shared geometry for controls in the agent composer and connection list.
 pub struct Paint<'m, 'a> {
     pub marks: &'m mut Vec<Mark<'a>>,

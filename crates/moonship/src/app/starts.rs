@@ -35,9 +35,6 @@ pub struct Start {
     state: State,
     /// What the list had of this project before.
     before: HashSet<String>,
-    /// Nothing else was done since it was asked for: the window goes there
-    /// once it is ready.
-    pub follow: bool,
 }
 
 /// How the list shows it.
@@ -79,7 +76,6 @@ impl Start {
                 Err(_) => State::Failed("This computer has no room for another task right now.".into()),
             },
             before,
-            follow: true,
         }
     }
 
@@ -116,7 +112,7 @@ impl Start {
 
     /// What it is called before the computer says so: the same rule names
     /// it there.
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
     }
 

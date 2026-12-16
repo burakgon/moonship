@@ -1417,6 +1417,11 @@ impl Bar {
         self.lay_out_main();
     }
 
+    /// How far what turns has turned.
+    pub fn step(&self) -> u8 {
+        self.spin
+    }
+
     /// The project a new workspace is offered for first: the one in front,
     /// or else the one used last. A separate task starts where the project
     /// does, not from the work that happens to be open.
