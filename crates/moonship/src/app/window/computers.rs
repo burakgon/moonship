@@ -538,6 +538,9 @@ impl Viewer {
                 if self.computer_draft.as_ref().is_some_and(|draft| draft.sent() == Some(&name)) {
                     self.computer_draft = None;
                 }
+                if let Some(card) = &mut self.computers {
+                    card.added(&name);
+                }
             }
             (Doing::Set(..), Ok(())) => {
                 if let Some(card) = self.computers.as_mut().filter(|card| card.waits_for(&name)) {

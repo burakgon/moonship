@@ -404,6 +404,12 @@ impl Computers {
         }
     }
 
+    /// A computer added from what was put away: there is nothing left to
+    /// write for it.
+    pub fn added(&mut self, name: &str) {
+        self.draft = self.draft.take().filter(|form| form.sent() != Some(name));
+    }
+
     /// Whether a form waits for this computer on the card now.
     pub fn waits_for(&self, name: &str) -> bool {
         matches!(&self.face, Face::Form(form) if form.sent() == Some(name))
