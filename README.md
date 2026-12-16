@@ -59,7 +59,7 @@ In a terminal you have the agent’s own program, as always. As a chat you read 
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
 - **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
-- **It goes on without the window.** Quit, update or close the lid: the same chat is there when you come back, and on your phone meanwhile.
+- **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
 Claude Code and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
 
