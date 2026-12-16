@@ -1121,6 +1121,21 @@ static void extensions(bool manage) {
   releaseCEF(b);
 }
 
+// Whether the desktop opens a key ring with its session, by the names
+// Chromium knows. On any other a question for the ring's password may never
+// be seen, and no page loads before it is answered.
+static bool keyRing() {
+  const char *session = g_getenv("XDG_CURRENT_DESKTOP");
+  char **names = g_strsplit(session ? session : "", ":", -1);
+  bool opens = false;
+  for (char **name = names; *name; name++)
+    for (const char *known : {"GNOME", "KDE", "Unity", "X-Cinnamon", "XFCE", "Pantheon", "Deepin",
+                              "DDE", "UKUI", "COSMIC"})
+      opens |= !g_ascii_strcasecmp(*name, known);
+  g_strfreev(names);
+  return opens;
+}
+
 static std::string startChromium() {
   if (started)
     return "";
@@ -1241,7 +1256,8 @@ static std::string startChromium() {
   std::string platform = "--ozone-platform=" + ozone;
   char *exe = realpath("/proc/self/exe", nullptr);
   // Never the App's own arguments. Chromium must load the toolkit the App
-  // already uses. Both test modes use a private profile and no key ring.
+  // already uses. The key ring keeps the cookies' key where the desktop opens
+  // it. Both test modes use a private profile and no key ring.
   char *args[] = {exe ? exe : (char *)"moonship",
                   (char *)"--no-first-run",
                   (char *)"--no-default-browser-check",
@@ -1251,7 +1267,7 @@ static std::string startChromium() {
                   (char *)"--password-store=basic",
                   (char *)"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                   nullptr};
-  cef_main_args_t argv = {isolatedProfile ? 8 : 6, args};
+  cef_main_args_t argv = {isolatedProfile ? 8 : keyRing() ? 6 : 7, args};
   cef_settings_t options = {};
   options.size = sizeof(options);
   options.no_sandbox = 0;

@@ -258,7 +258,7 @@ fn a_workspace_for_a_github_task_starts_without_the_link() {
     here.bridge_to(&there);
     let key = field(&there.ok(&["projects", "bases", &id]), "key").to_owned();
     let hex = |text: &str| (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect::<Vec<_>>();
-    let digest = Command::new("/usr/bin/shasum").args(["-a", "256"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn();
+    let digest = Command::new(if cfg!(target_os = "linux") { "sha256sum" } else { "shasum" }).args(if cfg!(target_os = "linux") { &[][..] } else { &["-a", "256"] }).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn();
     let folder = {
         use std::io::Write;
         let mut digest = digest.unwrap();

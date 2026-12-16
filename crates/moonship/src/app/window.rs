@@ -52,7 +52,6 @@ use super::alerts::{self, Alert, Alerts};
 use super::find_bar::FindBar;
 use super::naming::{Field, Named, Prompt};
 use super::changes::{Changes, Home, Notebooks, Outcome};
-use crate::review::Call;
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
@@ -1254,15 +1253,7 @@ impl Viewer {
     /// the first file that changed.
     fn open_review(&mut self, view: View, what: Option<super::changes::Shown>, name: &str) {
         let Some(bar) = &self.bar else { return };
-        let (Some(id), Some(ws)) = (bar.focus(), bar.workspace_in_front()) else { return };
-        let here = Call::list(id, bar.works_in(id).unwrap_or_default());
-        let home = Home {
-            terminal: id,
-            workspace: ws.id.clone(),
-            project: ws.project.clone(),
-            folder: ws.folder.clone(),
-            call: Call::workspace(&ws.id).filter(|_| !self.shipping.older()).unwrap_or(here),
-        };
+        let Some(home) = bar.focus().and_then(|id| Home::of(bar, id, self.shipping.older())) else { return };
         let looks = self.shipping.told().looks;
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
@@ -1294,6 +1285,7 @@ impl Viewer {
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
         if self.for_window(event) { return false; }
+        self.settle_reviews();
         let area = self.review_area();
         let Some(changes) = &mut self.changes else { return false };
         // It goes with its workspace. A computer that is lost keeps what it

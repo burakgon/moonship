@@ -318,7 +318,8 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     terminal_in(&pair.here, "Atlas", "Shell");
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("studio.Orbit").is_some_and(|row| row.front) && app.row("local.Atlas").is_some());
+    // Its branch is known: the computer has told its projects.
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front && row.aside == "main") && app.row("local.Atlas").is_some());
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| offline(&mut app));
     let says = |app: &mut App, what: &str| app.scene().lines().any(|line| line.starts_with(what) && line.ends_with(" studio is not connected."));
