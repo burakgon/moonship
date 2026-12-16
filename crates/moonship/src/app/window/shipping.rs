@@ -25,6 +25,7 @@ impl Viewer {
             id: ws.id.clone(),
             terminal,
             folder: bar.works_in(terminal).unwrap_or_default().to_owned(),
+            leaves: !ws.main(),
             pulse: bar.pulse(ws, self.panes.iter().filter_map(|pane| Some((pane.id, pane.row()?)))),
             panel: self.changes_area().is_some() && if self.control { self.visible } else { view.on_screen() },
             active: self.in_front(view),
@@ -117,9 +118,8 @@ impl Viewer {
         {
             return false;
         }
-        let leaves = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| !ws.main());
         let look = self.seeing(area);
-        let Some(pressed) = self.shipping.input(view, event, &look, leaves, &self.theme) else { return false };
+        let Some(pressed) = self.shipping.input(view, event, &look, &self.theme) else { return false };
         if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Moved) {
             self.forget_pointer(view);
         }

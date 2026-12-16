@@ -569,6 +569,35 @@ fn the_button_follows_the_pull_request_on_github() {
 }
 
 #[test]
+fn a_merged_workspace_is_deleted_from_the_button() {
+    let mut ship = Ship::at_github("MERGED SUCCESS");
+    // The project's own folder is nothing to delete.
+    see(&mut ship.app, "\nship pull ");
+    assert!(!ship.panel().iter().any(|line| line.starts_with("next ")), "{:?}", ship.panel());
+    let home = ship.host.0.clone();
+    ship.git(&["switch", "-q", "main"]);
+    let id = first_workspace(&ship.host.ok(&["projects", "list"])).to_owned();
+    ship.host.ok(&["projects", "create", &id, "Draw faster"]);
+    let list = ship.host.ok(&["projects", "list"]);
+    let folder = PathBuf::from(list.split("\"folder\":\"").find(|part| part.contains("draw-faster")).unwrap().split('"').next().unwrap());
+    git_in(&folder, &home, &["merge", "-q", "--ff-only", "topic"]);
+    git_in(&folder, &home, &["update-ref", "refs/remotes/origin/ms/draw-faster", "HEAD"]);
+    let reply = std::fs::read_to_string(home.join("reply")).unwrap().replace("topic", "ms/draw-faster");
+    std::fs::write(home.join("reply"), reply).unwrap();
+    ship.host.ok(&["focus", "2"]);
+    ship.see(" Delete workspace…\n");
+    assert!(ship.panel().iter().any(|line| line.starts_with("pull #128 Merged")), "{:?}", ship.panel());
+    ship.app.click("ship next");
+    see(&mut ship.app, "\ndelete card ");
+    see(&mut ship.app, "\ndelete confirm ");
+    until(|| ship.app.scene().lines().any(|line| line.starts_with("delete-says ") && !line.contains("Looking at")));
+    ship.app.ask(RETURN.replace(" 100000 ", " 0 ").as_str());
+    until(|| !folder.exists());
+    until(|| ship.app.row("local.Draw_faster").is_none());
+    until(|| !ship.git(&["branch"]).contains("draw-faster"));
+}
+
+#[test]
 fn a_push_made_in_the_shell_is_followed_and_asked_about_at_github() {
     let mut ship = Ship::at_github("");
     ship.see(" Open pull request…\n");
