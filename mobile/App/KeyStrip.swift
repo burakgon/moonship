@@ -33,16 +33,25 @@ struct KeyStrip: View {
     @State private var lastModifier: (UInt8, ContinuousClock.Instant)?
 
     var body: some View {
-        controls
-            .buttonStyle(.plain)
-            .padding(.horizontal, 5).padding(.vertical, 3)
-            .background(theme.sheet)
-            .overlay(alignment: .top) { Rectangle().fill(theme.onGround).frame(height: 0.5) }
-            .onChange(of: preferences.keyBar) {
-                terminal.modifiers = 0
-                terminal.locked = 0
-                lastModifier = nil
+        Group {
+            if terminal.showsArrowKeys && terminal.historyPosition == nil {
+                arrowKeys
+            } else {
+                controls
             }
+        }
+        .onChange(of: terminal.historyPosition != nil) { _, reading in
+            if reading { terminal.showsArrowKeys = false }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5).padding(.vertical, 3)
+        .background(theme.sheet)
+        .overlay(alignment: .top) { Rectangle().fill(theme.onGround).frame(height: 0.5) }
+        .onChange(of: preferences.keyBar) {
+            terminal.modifiers = 0
+            terminal.locked = 0
+            lastModifier = nil
+        }
     }
 
     private var controls: some View {
@@ -73,6 +82,12 @@ struct KeyStrip: View {
                             if let key = layout.reveal(after: previous) { scroll.scrollTo(key) }
                         }
                 }
+                // Always in sight, whatever is in the row beside it.
+                DirectionKey(terminal: terminal, session: session, height: keyHeight) {
+                    haptic()
+                    terminal.showsArrowKeys = true
+                }.id(ObjectIdentifier(terminal))
+                    .padding(.leading, KeyBandMetrics.gap - 2)
             }
             if let host = terminal.host { KeyBarAttach(host: host, terminal: terminal) }
             Button {
@@ -83,6 +98,59 @@ struct KeyStrip: View {
                     name: terminal.keyboard ? "keyboard.chevron.compact.down" : "keyboard",
                     label: terminal.keyboard ? "Hide keyboard" : "Show keyboard")
             }.accessibilityIdentifier("keyboard")
+        }
+    }
+
+    /// A tap in the middle of the direction key opens keys of full size,
+    /// with return beside them: a question asked with a list is answered
+    /// with the keyboard down.
+    private var arrowKeys: some View {
+        GeometryReader { proxy in
+            if let hinge = DisplayDivision.active(in: proxy, minimum: CGSize(width: 140, height: 100)), hinge.horizontal {
+                HStack(spacing: 0) {
+                    HStack(spacing: KeyBandMetrics.gap) {
+                        closeArrows
+                        arrows([7, 9])
+                    }.frame(width: hinge.firstEnd)
+                    Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
+                    HStack(spacing: KeyBandMetrics.gap) { arrows([10, 8, 2]) }.frame(width: hinge.length(first: false))
+                }.frame(height: proxy.size.height)
+            } else {
+                HStack(spacing: KeyBandMetrics.gap) {
+                    closeArrows
+                    arrows([7, 9, 10, 8, 2])
+                }
+                .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.frame(height: max(52, keyHeight + 8))
+    }
+
+    private var closeArrows: some View {
+        Button {
+            terminal.showsArrowKeys = false
+        } label: {
+            ToolIcon(name: "chevron.backward", label: "Show key bar")
+        }.accessibilityIdentifier("close-arrow-keys")
+    }
+
+    private func arrows(_ keys: [UInt16]) -> some View {
+        ForEach(keys, id: \.self) { code in
+            let enter = code == 2
+            Button {
+                guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
+                terminal.key(code)
+                haptic()
+            } label: {
+                StripKeyLabel(key: .code(code), symbols: true)
+                    .frame(minWidth: 40, maxWidth: .infinity, minHeight: max(39, keyHeight - 5))
+                    .foregroundStyle(enter ? theme.sheet : .primary)
+                    .background(
+                        enter ? AnyShapeStyle(.primary) : AnyShapeStyle(theme.onGround), in: .rect(cornerRadius: 11)
+                    )
+                    .frame(minHeight: 44).contentShape(.rect)
+            }.buttonRepeatBehavior(enter ? .disabled : .enabled)
+                .id(session)
+                .accessibilityIdentifier("arrow-key-\(code)")
         }
     }
 

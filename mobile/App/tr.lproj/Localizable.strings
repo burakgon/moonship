@@ -37,6 +37,7 @@
 "Answered" = "Yanıtlandı";
 "Appearance" = "Görünüm";
 "Apply and connect" = "Uygula ve bağlan";
+"Arrow keys" = "Yön tuşları";
 "Arrow" = "Ok";
 "Arrow pad" = "Yön düğmesi";
 "Attach" = "Bağlan";
@@ -61,6 +62,8 @@
 "Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştir. Gerekirse SSH ile de bağlanabilirsin.";
 "Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çöz.";
 "Scan again" = "Yeniden tara";
+"Show key bar" = "Tuş çubuğunu göster";
+"Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokun, tekrarlamak için sürükle.";
 "Terminal folder changed. Reopen Changes from the terminal." = "Terminalin klasörü değişti. Değişiklikler’i terminalden yeniden aç.";
 "Cancel" = "Vazgeç";
 "Cancel upload" = "Yüklemeyi iptal et";

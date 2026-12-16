@@ -1,5 +1,9 @@
 # Moonship on Linux
 
+This is about the desktop. To work *on* a Linux computer from another one you
+need none of it: add it there as a computer, and Moonship
+[puts itself on it](bridges.md).
+
 Use the x86-64 package on a recent Linux system with glibc 2.39 or later.
 The desktop needs a Wayland or X11 session, GTK 4.14 or later, Pango, Cairo, libpng 1.6,
 OpenGL 3.3 and EGL. Use a UTF-8 locale and a monospaced font. Install

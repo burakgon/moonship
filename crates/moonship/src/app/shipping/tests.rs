@@ -372,7 +372,7 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
 fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
     let shipping = Shipping { works: vec![work], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: width * 2, height: 1000 };
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())) };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)) };
     (shipping.scene(&look, theme), area)
 }
 
@@ -403,6 +403,9 @@ fn every() -> Vec<(&'static str, Work)> {
     let mut unknown = work(state(&[]), None);
     unknown.state = None;
     all.push(("reading", unknown));
+    let mut older = work(state(&[]), None);
+    (older.state, older.unread) = (None, Some("Could not open changes.".into()));
+    all.push(("older", older));
     let mut trouble = work(state(&[("next", "\"push\""), ("ahead", "2")]), None);
     trouble.fail("Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.".into());
     all.push(("trouble", trouble));
@@ -445,6 +448,17 @@ fn everything_that_is_drawn_is_said_and_stays_in_the_panel() {
             }
         }
     }
+}
+
+#[test]
+fn a_computer_with_an_older_moonship_offers_to_update_it() {
+    let (_, older) = every().into_iter().find(|(name, _)| *name == "older").unwrap();
+    let (scene, _) = shown(older, 304, &OLED);
+    assert!(scene.words.contains("studio runs Moonship 0.5.0. Update it to see what changed here."), "{}", scene.words);
+    assert!(scene.place(Action::Update).is_some());
+    // One that can be read has nothing to say about it.
+    let (scene, _) = shown(work(state(&[("next", "\"push\""), ("ahead", "2")]), None), 304, &OLED);
+    assert!(scene.place(Action::Update).is_none());
 }
 
 #[test]
