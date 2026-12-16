@@ -8,7 +8,7 @@ use super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
-    theme::Theme,
+    theme::{Rgb, Theme},
 };
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::borrow::Cow;
@@ -39,12 +39,23 @@ pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., color));
 }
 
+/// What stands before a row's name.
+pub enum Face {
+    Icon(Icon),
+    /// A project's letters, in its color.
+    Tile(String, usize),
+    /// Nothing, in a list of things that are only said.
+    None,
+}
+
 pub struct Item<'a> {
-    pub icon: Icon,
+    pub face: Face,
     pub name: Cow<'a, str>,
     /// Beside the name, and at the row's end.
     pub aside: Cow<'a, str>,
     pub end: Cow<'a, str>,
+    /// What goes on there, after everything else.
+    pub state: Option<(Icon, Rgb)>,
 }
 
 /// What the user did with it.
@@ -75,6 +86,8 @@ pub struct Layout {
     field: Rect,
     list: Rect,
     rows: Vec<(usize, Rect)>,
+    /// The rows that only say what the ones under them are.
+    heads: Vec<usize>,
     button: Option<Rect>,
     /// How many rows there are, and fit.
     count: usize,
@@ -113,22 +126,30 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, list, rows, button, count, room: most, scale }
+        Layout { card, field, list, rows, heads: vec![], button, count, room: most, scale }
     }
 
     fn go(&mut self, to: usize, layout: &Layout) {
-        self.at = to.min(layout.count.saturating_sub(1));
-        self.top = self.top.clamp((self.at + 1).saturating_sub(layout.room) as f64, self.at as f64);
+        let to = to.min(layout.count.saturating_sub(1));
+        self.at = if to < self.at { layout.settle(to, false) } else { layout.settle(to, true) };
+        // The heading over the first of its rows comes into view with it.
+        let first = if self.at > 0 && layout.heads.contains(&(self.at - 1)) { self.at - 1 } else { self.at };
+        self.top = self.top.clamp((self.at + 1).saturating_sub(layout.room) as f64, first as f64);
         self.hover = None;
     }
 
+    /// The row Return takes.
+    fn current(&self, layout: &Layout) -> usize {
+        layout.settle(self.at.min(layout.count.saturating_sub(1)), true)
+    }
+
     fn step(&mut self, by: isize, layout: &Layout) -> Pick {
-        self.go(self.at.saturating_add_signed(by), layout);
+        self.go(self.current(layout).saturating_add_signed(by), layout);
         Pick::Stay
     }
 
     pub fn chosen(&self, layout: &Layout) -> Option<usize> {
-        (layout.count > 0).then(|| self.at.min(layout.count - 1))
+        (layout.count > 0).then(|| self.current(layout))
     }
 
     pub fn input(&mut self, view: View, event: &Event, layout: &Layout) -> Pick {
@@ -149,7 +170,7 @@ impl Picker {
                         }
                         0x24 | 0x4c if key.repeat => return Pick::Stay,
                         0x24 | 0x4c if primary && layout.button.is_some() => return Pick::Done,
-                        0x24 | 0x4c => return if layout.count > 0 { Pick::Take(self.at.min(layout.count - 1)) } else { Pick::Stay },
+                        0x24 | 0x4c => return self.chosen(layout).map_or(Pick::Stay, Pick::Take),
                         0x7e if !primary => return self.step(-1, layout),
                         0x7d if !primary => return self.step(1, layout),
                         0x74 => return self.step(-page, layout),
@@ -190,6 +211,7 @@ impl Picker {
             Event::Left => (self.hover, self.over_button) = (None, false),
             Event::Mouse(mouse) => {
                 let row = layout.rows.iter().find(|(_, rect)| rect.contains(mouse.x, mouse.y)).map(|&(at, _)| at);
+                let row = row.filter(|at| !layout.heads.contains(at));
                 let button = layout.button.is_some_and(|rect| rect.contains(mouse.x, mouse.y));
                 match mouse.kind {
                     MouseKind::Moved => {
@@ -244,16 +266,36 @@ impl Picker {
         let caret = self.text.paint_in(Style::Task, &mut p, theme, layout.text(), true, hint).unwrap_or(layout.field);
         let rule = p.px(0.5).max(1);
         p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., c.rule);
-        let chosen = self.at.min(layout.count.saturating_sub(1));
+        let chosen = self.current(layout);
         for &(at, r) in &layout.rows {
+            if layout.heads.contains(&at) {
+                let low = Rect { x: r.x + p.px(10.), y: r.y + p.px(10.), height: r.height - p.px(10.), width: r.width - p.px(20.) };
+                p.text(low, &item(at).name, Style::Section, Align::Start, c.tertiary);
+                continue;
+            }
             if at == chosen {
                 p.fill(r, 9., c.focus_on_card());
             } else if self.hover == Some(at) {
                 p.fill(r, 9., c.hover);
             }
             let item = item(at);
-            p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, item.icon, if at == chosen { c.label } else { c.secondary });
-            let (mut x, mut end) = (r.x + p.px(36.), r.x + r.width - p.px(10.));
+            let lead = Rect { x: r.x + p.px(8.), width: p.px(20.), ..r };
+            match &item.face {
+                Face::Icon(icon) => p.icon(lead, *icon, if at == chosen { c.label } else { c.secondary }),
+                Face::Tile(letters, hue) => {
+                    let (ink, under) = theme.hue(*hue);
+                    let tile = Rect { y: r.y + (r.height - lead.width) / 2, height: lead.width, ..lead };
+                    p.fill(tile, 6., under);
+                    p.text(tile, letters, Style::Chip, Align::Center, ink);
+                }
+                Face::None => {}
+            }
+            let x = if matches!(item.face, Face::None) { 10. } else { 38. };
+            let (mut x, mut end) = (r.x + p.px(x), r.x + r.width - p.px(10.));
+            if let Some((icon, ink)) = item.state {
+                p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..r }, icon, 15., ink);
+                end -= p.px(23.);
+            }
             let wide = |style: Style, text: &str| (style.wide(text) * layout.scale).ceil() as i32 + 1;
             if !item.end.is_empty() {
                 let width = wide(Style::Message, &item.end).min((end - x) / 2);
@@ -293,9 +335,13 @@ impl Picker {
     /// The rows in sight, as the window's tests read them.
     pub fn describe<'a>(&self, layout: &Layout, item: impl Fn(usize) -> Item<'a>) -> String {
         let mut out = format!("picker card {}{} text {}\n", layout.card, self.text.describe(), self.text.value);
-        let chosen = self.at.min(layout.count.saturating_sub(1));
+        let chosen = self.current(layout);
         for &(at, rect) in &layout.rows {
             let item = item(at);
+            if layout.heads.contains(&at) {
+                out.push_str(&format!("pick-head {at} {rect} {}\n", item.name));
+                continue;
+            }
             let mark = if at == chosen { " chosen" } else { "" };
             let aside = [&item.aside, &item.end].into_iter().filter(|text| !text.is_empty()).map(|text| format!(" | {text}")).collect::<String>();
             out.push_str(&format!("pick {at} {rect}{mark} {}{aside}\n", visible(&item.name)));
@@ -308,6 +354,28 @@ impl Picker {
 }
 
 impl Layout {
+    pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
+        self.heads = heads;
+        self
+    }
+
+    pub fn row_at(&self, x: f64, y: f64) -> Option<usize> {
+        self.rows.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(at, _)| at)
+    }
+
+    pub fn rect(&self, at: usize) -> Option<Rect> {
+        self.rows.iter().find(|(row, _)| *row == at).map(|&(_, rect)| rect)
+    }
+
+    /// The nearest row that can be chosen, onward or back, or the other way
+    /// at an end.
+    fn settle(&self, at: usize, onward: bool) -> usize {
+        let free = |at: &usize| !self.heads.contains(at);
+        let (mut after, mut before) = (at..self.count, (0..=at).rev());
+        let found = if onward { after.find(free).or_else(|| before.find(free)) } else { before.find(free).or_else(|| after.find(free)) };
+        found.unwrap_or(at)
+    }
+
     fn text(&self) -> Rect {
         let px = |n: f64| (n * self.scale).round() as i32;
         Rect { x: self.card.x + px(46.), width: self.card.width - px(64.), ..self.field }
@@ -337,6 +405,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn headings_are_passed_over_in_both_directions() {
+        let mut picker = Picker::default();
+        let lay = |picker: &Picker| picker.lay_out((1280, 800), 1., (12, 12), None).with_heads(vec![0, 4, 9]);
+        assert_eq!(picker.chosen(&lay(&picker)), Some(1));
+        picker.step(2, &lay(&picker));
+        assert_eq!(picker.chosen(&lay(&picker)), Some(3));
+        picker.step(1, &lay(&picker));
+        assert_eq!(picker.chosen(&lay(&picker)), Some(5));
+        picker.step(-1, &lay(&picker));
+        assert_eq!(picker.chosen(&lay(&picker)), Some(3));
+        picker.step(100, &lay(&picker));
+        assert_eq!(picker.chosen(&lay(&picker)), Some(11));
+        picker.step(-100, &lay(&picker));
+        assert_eq!(picker.chosen(&lay(&picker)), Some(1), "never the heading above it");
     }
 
     #[test]

@@ -205,7 +205,7 @@ impl Viewer {
     }
 
     pub(super) fn show_notes(&mut self, view: View, check: bool) {
-        self.switching = None;
+        self.finding = None;
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }

@@ -27,14 +27,6 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn title(&self) -> String {
-        if self.name == self.project {
-            self.project.clone()
-        } else {
-            format!("{} · {}", self.project, self.name)
-        }
-    }
-
     /// The project's own folder, with the Terminals that were always
     /// there. It goes by the project's name.
     pub fn main(&self) -> bool {
@@ -382,6 +374,11 @@ impl Projects {
     // and the full listing. Several folders may become one workspace.
     pub fn last_used(&self, ws: &Workspace) -> Option<u32> {
         self.most_recent(&ws.terminals)
+    }
+
+    /// When it was used last, of this window's times: the greater, the later.
+    pub fn used(&self, ws: &Workspace) -> u64 {
+        ws.terminals.iter().filter_map(|id| self.last_used.get(id)).max().map_or(0, |used| used + 1)
     }
 
     pub fn remember(&mut self, id: u32) {

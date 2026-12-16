@@ -1,0 +1,105 @@
+//! Search in the window: what it can find here, and where a choice leads.
+use super::*;
+use crate::app::finder::{Finder, Goal, Outcome, Scope};
+
+impl Viewer {
+    /// Opens it, or puts it away if it shows the same already.
+    pub(super) fn search(&mut self, view: View, scope: Scope) {
+        view.request_frame();
+        if self.finding.take().is_some_and(|open| open.scope == scope) {
+            return;
+        }
+        let Some(bar) = &self.bar else { return };
+        let front = (self.connection.name(), bar);
+        let bars = std::iter::once(front).chain(self.fleet.ready_bars().filter(|(name, _)| *name != front.0));
+        let mut finder = Finder::open(bars, scope, self.connection.remote());
+        if scope == Scope::Servers {
+            finder = finder.with_servers(self.read_servers(view));
+        }
+        if let Some(id) = bar.focus()
+            && let Some(folder) = bar.works_in(id)
+            && !self.connection.stale()
+        {
+            let known = self.explorer.catalog(&self.connection, bar, id);
+            finder = finder.with_files(view, &self.connection, id, folder, known, &self.recent_files);
+        }
+        self.finding = Some(finder);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    pub(super) fn finding_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(finder) = &mut self.finding else { return false };
+        let (size, scale) = (self.size, self.glyphs.scale);
+        match event {
+            Event::Wake => {
+                if finder.wake(view, &self.recent_files) {
+                    view.request_frame();
+                }
+                return false;
+            }
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::SelectAll) => {
+                    finder.select_all();
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers) => return false,
+                Some(Command::CloseTerminal) => {
+                    self.put_search_away(view);
+                    return true;
+                }
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                Some(_) => {
+                    self.put_search_away(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            _ => return false,
+        }
+        let outcome = finder.input(view, event, size, scale);
+        if finder.wants_servers() {
+            let servers = self.read_servers(view);
+            self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
+        }
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Close => self.put_search_away(view),
+            Outcome::Go(goal) => self.go_to_found(view, goal),
+            Outcome::Menu(Goal::Server(route, server), row) => self.server_menu(view, &route, server, row),
+            Outcome::Menu(..) => {}
+        }
+        true
+    }
+
+    pub(super) fn put_search_away(&mut self, view: View) {
+        self.finding = None;
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    fn go_to_found(&mut self, view: View, goal: Goal) {
+        let terminal = self.finding.as_ref().and_then(Finder::terminal);
+        self.put_search_away(view);
+        match goal {
+            Goal::Row(action) => self.list_action(view, action),
+            Goal::Tab(computer, id) => self.list_action(view, sidebar::Action::Helper { computer, terminal: id }),
+            Goal::File(path, line) => {
+                if let Some(id) = terminal {
+                    self.open_file(view, id, path, line.unwrap_or(1));
+                }
+            }
+            Goal::Server(route, server) => {
+                let preview = self.preview(&route, server);
+                self.open_server(view, preview);
+            }
+            // It does what its keys do from the same place.
+            Goal::Command(command) => {
+                self.return_to_document(view);
+                self.handle(view, Event::Command(command as isize));
+            }
+        }
+    }
+}

@@ -344,53 +344,6 @@ impl Viewer {
         }
     }
 
-    pub(super) fn terminal_switcher(&self) -> Option<Switcher> {
-        let bar = self.bar.as_ref()?;
-        let mut entries = Vec::new();
-        let mut saved = Vec::new();
-        let mut include = |route: &Connection, source: &Bar, trail: &Trail<Spot>| {
-            use super::super::switcher::Jump;
-            let recent: HashMap<_, _> = source.projects.workspaces.iter()
-                .filter_map(|ws| source.workspace_terminal(ws).map(|terminal| (terminal, ws)))
-                .collect();
-            for id in source.ids() {
-                let mut jump = Jump::new(route, source, id);
-                if let Some(ws) = recent.get(&id) {
-                    if let Some(key) = trail.recent(|s| s.terminal == id).and_then(|s| s.document)
-                        && let Some(doc) = self.document_at(route, source, id, key)
-                    {
-                        entries.push(Jump::document(route, id, ws, doc));
-                    } else {
-                        jump = jump.last_used(ws);
-                    }
-                }
-                entries.push(jump);
-            }
-            if source.projects.ready {
-                saved.extend(
-                    source
-                        .projects
-                        .workspaces
-                        .iter()
-                        .filter(|ws| ws.terminals.is_empty())
-                        .map(|ws| super::super::switcher::Jump::saved(route, source, ws)),
-                );
-            }
-        };
-        // This is the sidebar order even if a computer is collapsed.
-        for name in std::iter::once("local").chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
-        {
-            if name == self.connection.name() {
-                include(&self.connection, bar, &self.trail);
-            } else if let Some(other) = self.fleet.others.get(name).filter(|p| p.ready()) {
-                include(&other.connection, &other.bar, &other.trail);
-            }
-        }
-        entries.extend(saved);
-        entries.extend(super::super::switcher::Jump::commands(&self.connection));
-        Some(Switcher::terminals(entries))
-    }
-
     pub(super) fn show_waiting(&mut self, view: View) {
         let next = |route: &Connection, bar: &Bar| {
             let id = bar.attention().first().copied()?;
@@ -412,22 +365,13 @@ impl Viewer {
         }
     }
 
-    pub(super) fn local_preview(&self) -> Option<super::super::switcher::Local> {
-        if !desktop::browser::available() {
-            return None;
+    /// This computer, whether it is in front or not.
+    pub(super) fn local_bar(&self) -> Option<(&Connection, &Bar)> {
+        if !self.connection.remote() {
+            return Some((&self.connection, self.bar.as_ref()?));
         }
-        let (route, bar) = if self.connection.remote() {
-            let local = self.fleet.others.get("local").filter(|p| p.ready())?;
-            (&local.connection, &local.bar)
-        } else {
-            (&self.connection, self.bar.as_ref()?)
-        };
-        let anchor = bar.browser_target()?;
-        (!route.stale() && !route.remote()).then(|| super::super::switcher::Local {
-            route: route.clone(),
-            anchor,
-            name: bar.name(anchor).into_owned(),
-        })
+        let local = self.fleet.others.get("local").filter(|parked| parked.ready())?;
+        Some((&local.connection, &local.bar))
     }
 
     pub(super) fn visit_terminal(&mut self, view: View, route: &Connection, id: u32) {
@@ -631,7 +575,7 @@ impl Viewer {
             || self.screen.is_some()
             || self.hooking.is_some()
             || self.confirmation.is_some()
-            || self.switching.is_some()
+            || self.finding.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()

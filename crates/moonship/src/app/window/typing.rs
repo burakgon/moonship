@@ -37,11 +37,6 @@ impl Viewer {
             }
             return true;
         }
-        if let Some(switcher) = &mut self.switching {
-            switcher.edit(|field| field.insert(text, pasted));
-            view.request_frame();
-            return true;
-        }
         if let Some(renaming) = &mut self.renaming {
             renaming.type_in(text, pasted);
             view.request_frame();
@@ -66,7 +61,7 @@ impl Viewer {
         if self.confirmation.is_some() || self.notes.is_some() || self.opening() {
             return false;
         }
-        if self.starting.in_front() {
+        if self.starting.in_front() || self.finding.is_some() {
             return true;
         }
         if !self.blocking_dialog() && self.explorer.searching() {
@@ -86,9 +81,6 @@ impl Viewer {
         }
         if let Some(screen) = &self.screen {
             return screen.typing().is_some();
-        }
-        if let Some(switcher) = &self.switching {
-            return switcher.details.is_none();
         }
         if self.renaming.is_some() {
             return true;

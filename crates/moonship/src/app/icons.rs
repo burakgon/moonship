@@ -41,12 +41,9 @@ pub enum Icon {
     Monitor,
     Server,
     Refresh,
-    Power,
     Pencil,
     Copy,
     Trash,
-    /// An arrow out of a card.
-    Detach,
     More,
     Right,
     Down,
@@ -291,7 +288,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             disc((4.9, 11.0), 0.7),
         ],
         Icon::Refresh => vec![stroke(arc((8.0, 8.0), 4.9, 0.0, 0.83)), line([(12.9, 2.7), (12.9, 5.6), (10.0, 5.6)])],
-        Icon::Power => vec![line([(8.0, 2.4), (8.0, 7.6)]), stroke(arc((8.0, 8.4), 5.0, -0.143, 0.643))],
         Icon::Pencil => {
             vec![round([(3.0, 13.0), (3.7, 10.1), (10.7, 3.1), (12.9, 5.3), (5.9, 12.3), (3.0, 13.0)], 0.4), line([(9.2, 4.6), (11.4, 6.8)])]
         }
@@ -306,11 +302,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(6.8, 7.2), (6.8, 10.4)]),
             line([(9.2, 7.2), (9.2, 10.4)]),
         ],
-        Icon::Detach => vec![
-            line([(9.2, 3.2), (12.8, 3.2), (12.8, 6.8)]),
-            line([(12.6, 3.4), (7.6, 8.4)]),
-            round([(11.6, 9.4), (11.6, 12.8), (3.2, 12.8), (3.2, 4.4), (6.6, 4.4)], 1.2),
-        ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
         Icon::Down => vec![line([(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)])],
@@ -321,7 +312,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 30] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -345,11 +336,9 @@ mod tests {
         Icon::Monitor,
         Icon::Server,
         Icon::Refresh,
-        Icon::Power,
         Icon::Pencil,
         Icon::Copy,
         Icon::Trash,
-        Icon::Detach,
         Icon::More,
         Icon::Right,
         Icon::Down,

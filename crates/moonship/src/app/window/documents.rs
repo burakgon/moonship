@@ -560,7 +560,6 @@ impl Viewer {
                     return true;
                 }
                 // Each puts away again what it opened.
-                Command::OpenFile if self.changes.is_none() => Reach::Document,
                 Command::Review if self.changes.is_some() => Reach::Document,
                 _ => command.reach(),
             };

@@ -4,7 +4,7 @@ use crate::app::menus::Reach;
 
 impl Viewer {
     pub(super) fn file_area(&self) -> Rect {
-        if self.files.as_ref().is_some_and(|f| f.picking()) {
+        if self.files.as_ref().is_some_and(|f| f.arriving()) {
             Rect {
                 x: 0,
                 y: 0,
@@ -19,10 +19,8 @@ impl Viewer {
         }
     }
 
-    pub(super) fn open_file(&mut self, view: View, id: u32, initial: Option<(String, usize)>) {
-        if let Some((path, line)) = &initial
-            && self.return_to_file(view, id, path, *line)
-        {
+    pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
+        if self.return_to_file(view, id, &path, line) {
             return;
         }
         let Some(bar) = &self.bar else { return };
@@ -34,12 +32,7 @@ impl Viewer {
                 && f.connection.same(&self.connection)
                 && let Some(catalog) = tree
             {
-                f.select(
-                    view,
-                    catalog,
-                    &self.recent_files,
-                    initial.as_ref().map(|(path, line)| (path.as_str(),*line)),
-                );
+                f.select(view, catalog, &path, line);
                 view.request_frame();
             }
             return;
@@ -49,8 +42,8 @@ impl Viewer {
             id,
             folder,
             self.connection.clone(),
-            initial,
-            tree.map(|c| (c, &self.recent_files)),
+            (path, line),
+            tree,
         )));
         self.pressed = None;
         view.request_frame();
@@ -78,7 +71,7 @@ impl Viewer {
             Event::Close => (f.command(Command::Quit as isize), true),
             Event::Command(n)
                 if Command::numbered(*n)
-                    .is_none_or(|c| c == Command::Quit || c != Command::OpenFile && c.reach() != Reach::Document) =>
+                    .is_none_or(|c| c == Command::Quit || c.reach() != Reach::Document) =>
             {
                 (f.command(*n), true)
             }
@@ -111,12 +104,6 @@ impl Viewer {
                 let closed = f.tab;
                 self.files = None;
                 self.document_closed(closed);
-            }
-            Outcome::Selected(path, line) => {
-                let id = f.id;
-                if !self.return_to_file(view, id, &path, line) && let Some(f) = &mut self.files {
-                    f.open_path(view, path, line);
-                }
             }
             Outcome::Opened(previous, line) => self.document_opened(view, previous, line),
             Outcome::Command(n) => {
