@@ -223,7 +223,8 @@ fn a_lost_agent_is_said_and_what_it_may_have_read_is_unsure_and_never_sent_again
     let lost = quiet(&mut client);
     assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure","why":"It may have arrived.""#), "{lost}");
     assert!(lost.contains("Claude Code ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
-    assert!(lost.contains(r#""held":"The last turn failed.""#), "{lost}");
+    // Held is told only while something waits to go.
+    assert!(!lost.contains(r#""held""#), "{lost}");
     assert_eq!(log(&ms).matches("took ").count(), 1);
     // The next message starts it again, resuming the conversation it has.
     client.ask(r#"{"do":"go"}"#);
@@ -244,9 +245,8 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     send(&mut client, "die young");
     quiet(&mut client);
     client.ask(r#"{"do":"go"}"#);
-    // Claude says it has no record of the conversation it has.
-    std::fs::write(ms.dir.join("home/forget"), "").unwrap();
-    write_program(&ms.dir.join("bin/claude"), STAND_IN.replace("if ($resume && !-e $file)", "if ($resume && -e \"$ENV{HOME}/forget\")").as_bytes());
+    // Claude has lost its record of the conversation it had.
+    std::fs::remove_dir_all(ms.dir.join("home/.claude/projects/stand-in")).unwrap();
     send(&mut client, "still there?");
     logged(&ms, "turn still there?");
     let turn = quiet(&mut client);
@@ -262,7 +262,7 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     let limit = quiet(&mut client);
     assert!(limit.contains(r#""limit":{"until":"#) && limit.contains(r#""name":"5-hour limit""#), "{limit}");
     assert!(limit.contains("Your usage limit is used up until ") && limit.contains(r#""action":{"id":"continue-at-reset","name":"Go On at "#), "{limit}");
-    assert!(limit.contains(r#""end":"failed""#) && limit.contains(r#""held""#), "{limit}");
+    assert!(limit.contains(r#""end":"failed""#) && !limit.contains(r#""held""#), "{limit}");
     client.ask(r#"{"do":"go"}"#);
     send(&mut client, "signin");
     let signin = quiet(&mut client);

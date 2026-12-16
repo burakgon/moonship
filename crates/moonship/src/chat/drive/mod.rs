@@ -115,6 +115,9 @@ pub enum Event {
     Unsure(String),
     /// The agent will never read it: back to the head of the queue.
     Unread(String),
+    /// It was never given to the agent, whose process did not start: it
+    /// failed, and may be sent again.
+    NotSent(String),
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
     /// What the driver knows of the state: `phase` (only starting,

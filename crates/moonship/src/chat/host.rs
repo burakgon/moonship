@@ -703,7 +703,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("moonship");
-        std::fs::copy("/bin/sleep", &program).unwrap();
+        // A copy of a program of the system, signed as ours: macOS ends a
+        // copy of its own that still carries Apple's signature, with a
+        // crash report each time.
+        let copy = |to: &std::path::Path| {
+            std::fs::copy("/bin/sleep", to).unwrap();
+            if cfg!(target_os = "macos") {
+                let signed = std::process::Command::new("/usr/bin/codesign").args(["-s", "-", "-f"]).arg(to).output().unwrap();
+                assert!(signed.status.success(), "{signed:?}");
+            }
+        };
+        copy(&program);
         let mut child = std::process::Command::new(&program).arg("30").spawn().unwrap();
         let pid = child.id() as sys::Pid;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -712,7 +722,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // A new file renamed over the old path, as an update puts it.
-        std::fs::copy("/bin/sleep", dir.join("moonship.new")).unwrap();
+        copy(&dir.join("moonship.new"));
         std::fs::rename(dir.join("moonship.new"), &program).unwrap();
         let after = sys::program_path(pid);
         let still = moonship(pid);
