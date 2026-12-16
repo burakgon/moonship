@@ -163,3 +163,37 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     until(|| !offline(&mut app) && app.scene().contains("bridge studio 0 0 0 0 online"));
     works_in(&mut app, &pair, "studio.Atlas", "2", "-again");
 }
+
+#[test]
+fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.click("workspace studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "said last");
+    // How many pixels of the first lines are not the background.
+    let words = |app: &mut App| {
+        let picture = pair.here.0.join("seen.png");
+        app.ask(&format!("frame {}", picture.display()));
+        let (width, _, rgba) = ::desktop::png::read(&picture).unwrap();
+        let [x, y, w, h] = rect_of(&app.scene(), "pane 1 ").map(|n| n as usize);
+        let at = |x: usize, y: usize| &rgba[(y * width + x) * 4..][..3];
+        let ground = at(x + w - 8, y + h / 2).to_vec();
+        (y..y + h / 4).flat_map(|y| (x..x + w).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) != ground).count()
+    };
+    let before = words(&mut app);
+    assert!(before > 100, "{before}");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, "\nlink ");
+    assert!(app.scene().contains(" studio is disconnected\n"), "{}", app.scene());
+    let after = words(&mut app);
+    // All but the cursor.
+    assert!(after * 2 > before, "{after} of {before} pixels are left");
+    maybe_save_frame(&mut app, &pair.here.0, "link-lost");
+    // Nothing typed there goes anywhere, and the word leads back.
+    app.ask("commit LOST");
+    app.click("button connect");
+    until(|| !app.scene().contains("\nlink ") && app.scene().contains("bridge studio 0 0 0 0 online"));
+    works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
+    let text = pair.there.ok(&["read", "1"]);
+    assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
+}
