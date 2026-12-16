@@ -284,6 +284,8 @@ impl Changes {
                     self.display.bands.len() as f64
                 }
             }
+            0x73 => self.change_file(view, g, isize::MIN),
+            0x77 => self.change_file(view, g, isize::MAX),
             _ if !key.repeat => match base.as_str() {
                 "[" => return Some(Previous),
                 "]" => return Some(Next),

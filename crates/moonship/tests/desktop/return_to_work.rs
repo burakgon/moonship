@@ -359,6 +359,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             "review-changes",
             "command 44", // Rename Terminal
             "command 52", // Set Up Agents
+            #[cfg(target_os = "macos")]
             "command 66", // Connect Phone
             "button nav-files",
             "button new-terminal",
@@ -490,6 +491,11 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
         app.ask("command 14");
         escape_to_the_file(&mut app, tool);
     }
+    app.ask("review-changes");
+    until(|| app.scene().contains("change refresh "));
+    app.ask("command 14");
+    assert!(app.scene().contains("change refresh "), "{}", app.scene());
+    app.ask("command 7"); // Close
     app.ask("command 27");
     for tool in ["workspace-board", "bots", "agent-inbox", "settings", "computers"] {
         app.ask(tool);
@@ -499,6 +505,68 @@ fn a_file_never_lets_a_shortcut_empty_the_terminal_behind_it() {
     app.ask("commit after");
     until(|| host.ok(&["read", "1"]).contains("after"));
     assert_eq!(host.ok(&["read", "1", "--all"]).matches("shell-draft").count(), 2);
+}
+
+/// The shortcuts that scroll and search a Terminal do so with the file or
+/// the review in front of it.
+#[test]
+fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let text: String = (1..=300).map(|n| format!("line{n} end\n")).collect();
+    std::fs::write(host.0.join("Orbit/long.txt"), text).unwrap();
+    app.click("explorer refresh");
+    until(|| app.scene().contains("explorer-file long.txt "));
+    app.click("explorer-file long.txt");
+    until(|| app.scene().contains("file-line 1 "));
+    app.ask("command 18"); // Scroll to Bottom
+    until(|| app.scene().contains("file-line 300 ") && !app.scene().contains("file-line 1 "));
+    app.ask("command 15"); // Scroll to Top
+    until(|| app.scene().contains("file-line 1 ") && !app.scene().contains("file-line 300 "));
+    // Shift and the key for a word, with the arrow to the right. An arrow
+    // is a function key with a character of its own on a Mac.
+    let word = if cfg!(target_os = "linux") { 1 << 18 } else { 1 << 19 };
+    app.ask(&format!("key down 7c {:x} ef9c83 ef9c83 ef9c83", word | 1 << 17 | 1 << 21 | 1 << 23));
+    assert_eq!(app.ask("copy").trim(), "ok line1");
+    app.ask("command 43"); // Use Selection for Find
+    app.ask("command 21"); // Select All, in the field now
+    assert_eq!(app.ask("copy").trim(), "ok line1");
+    until(|| app.scene().contains("file next "));
+    send_key(&mut app, 0x35, 0);
+    app.ask("review-changes");
+    // The keyboard starts in the list: the last file has one line.
+    until(|| app.scene().contains("change-file 1 ") && app.scene().contains("change-line 9 "));
+    app.ask("command 18");
+    until(|| app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 9 "));
+    app.ask("command 15");
+    until(|| app.scene().contains("change-line 9 "));
+    app.click("change-file 0");
+    until(|| app.scene().contains("change-line 1 "));
+    app.ask("command 18");
+    until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 1 "));
+    app.ask("command 15");
+    until(|| app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 300 "));
+    app.ask("command 17"); // Page Down
+    until(|| !app.scene().contains("change-line 1 ") && !app.scene().contains("change-line 300 "));
+    app.ask("command 16"); // Page Up
+    until(|| app.scene().contains("change-line 1 "));
+    app.ask("command 43");
+    app.ask("commit line300");
+    until(|| app.scene().contains("change-line 300 "));
+    assert_eq!(host.ok(&["read", "1"]).trim(), "shell-draft");
+}
+
+#[test]
+fn quit_ends_the_window_from_a_review() {
+    use std::io::Write;
+    let host = Client::new();
+    let mut app = start(&host);
+    app.click("file save");
+    until(|| app.scene().contains("files-lines 1 1 1 false"));
+    app.ask("review-changes");
+    until(|| app.scene().contains("change refresh "));
+    writeln!(app.child.stdin.as_mut().unwrap(), "command 23").unwrap();
+    until(|| app.child.try_wait().unwrap().is_some());
 }
 
 /// A Split changes in sight: a tool in front of it goes away first. A file

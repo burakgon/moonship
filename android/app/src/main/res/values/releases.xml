@@ -19,6 +19,8 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
+    <string name="release_return">Keep the terminal you were using</string>
+    <string name="release_return_hint">Open New workspace from a project’s menu, then go back. Your terminal stays selected until a new workspace opens.</string>
     <string name="release_paste">Review commands before pasting</string>
     <string name="release_paste_hint">If a program could run each line immediately, check the terminal and text before pasting. Cancel keeps your draft.</string>
     <string name="release_comparison">Compare release notes</string>

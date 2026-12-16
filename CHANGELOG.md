@@ -4,16 +4,16 @@
 
 ### Keep your place
 
-- Open Settings, the Board, Agents or another tool while a file or review is in front. When you leave the tool, your edits, cursor and scroll position are as you left them. In 0.15.8, most menu commands closed the file or asked you to save it. Now only Close does.
+- Open Settings, the Board, Agents or another tool while a file or review is in front. When you leave the tool, your edits, cursor and scroll position are as you left them. In 0.15.8, most menu commands closed the file or review, or asked you to save. Now they leave it open.
 - The file or review stays in view behind the tool. A file beside a terminal keeps its room, so the program in that terminal isn’t redrawn.
 - Press Escape once to leave New task, New agent tab or Add computer. You return to where you opened it.
 - Press Escape while writing to an agent about a review. The review comes back with your notes.
-- Clear Scrollback does nothing while a file or a tool covers the terminal. Output you can’t see stays in its history.
-- On Mac, ⌘Home and ⌘End go to the start and end of a file or review. In a file, ⌘E starts Find with the selected text.
+- Clear Scrollback does nothing while a file, review or tool covers the terminal. Output you can’t see stays in its history.
+- On Mac, ⌘Home, ⌘End, ⌘Page Up and ⌘Page Down move through the file or changes in front. In a review’s file list, they move between files. In a file, ⌘E starts Find with the selected text.
 
 ### On Android
 
-- Open New workspace from a project’s menu and go back. The terminal you were using stays selected. This needs the new Android build. These GitHub downloads update Mac and Linux.
+- Open New workspace from a project’s menu and go back. The terminal you were using stays selected. The Android source code in this release has the fix. Downloads are for Mac and Linux.
 
 ## 0.15.8 · 2026-12-15
 

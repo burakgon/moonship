@@ -19,6 +19,8 @@
     <string name="release_ahead">GitHub’daki sürüm, yüklü %1$s sürümünden daha yeni.</string>
     <string name="release_equal">Sürüm numarası yüklü %1$s ile aynı.</string>
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
+    <string name="release_return">Kullandığınız terminal seçili kalır</string>
+    <string name="release_return_hint">Proje menüsünden Yeni çalışma alanı’nı açıp geri dönebilirsiniz. Yeni bir çalışma alanı açılana kadar terminaliniz değişmez.</string>
     <string name="release_paste">Yapıştırmadan önce komutları inceleyin</string>
     <string name="release_paste_hint">Bazı programlar her satırı hemen çalıştırır. Moonship bu durumda önce terminali ve metni gösterir. Vazgeçerseniz taslağınız korunur.</string>
     <string name="release_comparison">Sürüm notlarını karşılaştırın</string>

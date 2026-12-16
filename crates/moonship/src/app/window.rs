@@ -1434,8 +1434,15 @@ impl Viewer {
             return matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. });
         }
         match event {
-            Event::Command(n) if changes.can_switch() && !matches!(Command::numbered(*n), Some(Command::Review | Command::Find | Command::FindNext | Command::FindPrevious | Command::SelectAll | Command::CloseTerminal)) => {
-                self.put_away_changes();
+            // Quit, or an item of a row's menu: the window answers it, and
+            // the review waits in its tab.
+            Event::Command(n)
+                if changes.can_switch()
+                    && Command::numbered(*n).is_none_or(|c| {
+                        c == Command::Quit || c != Command::Review && c.reach() != super::menus::Reach::Document
+                    }) =>
+            {
+                self.set_aside();
                 view.request_frame();
                 return false;
             }

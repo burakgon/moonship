@@ -521,7 +521,17 @@ fn escape_from_a_new_task_or_tab_returns_to_where_it_was_asked_for() {
             send_key(&mut app, 0x35, 0);
             assert!(!app.scene().contains("agent-inbox "), "{page} at {width} stopped at the list");
         }
+        // Left unsent, it waits for the next time.
+        app.ask("command 73");
+        if width == 1400 {
+            app.ask("commit Draw the map");
+        }
+        app.ask("select-all");
+        assert_eq!(app.ask("copy").trim(), "ok Draw the map", "at {width}");
+        send_key(&mut app, 0x35, 0);
+        assert!(!app.scene().contains("agent-inbox "), "a draft at {width} stopped at the list");
     }
+    assert!(!c.ok(&["read", &parent]).contains("Draw the map"));
 }
 
 #[test]
