@@ -239,6 +239,28 @@ static BOOL windowShortcut(NSEvent *event, NSEventModifierFlags flags, NSString 
   return NO;
 }
 
+// The window's menu item a key stands for, found by what its key types and
+// the modifiers held: a capital letter holds Shift.
+static NSMenuItem *menuItemFor(NSMenu *menu, NSString *key, NSEventModifierFlags flags) {
+  NSEventModifierFlags held = NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                              NSEventModifierFlagControl | NSEventModifierFlagOption;
+  for (NSMenuItem *item in menu.itemArray) {
+    if (item.submenu) {
+      NSMenuItem *found = menuItemFor(item.submenu, key, flags);
+      if (found)
+        return found;
+      continue;
+    }
+    NSString *equivalent = item.keyEquivalent, *lower = equivalent.lowercaseString;
+    NSEventModifierFlags mask = item.keyEquivalentModifierMask & held;
+    if (![lower isEqual:equivalent])
+      mask |= NSEventModifierFlagShift;
+    if (equivalent.length && [lower isEqual:key] && mask == flags && item.enabled && item.action)
+      return item;
+  }
+  return nil;
+}
+
 // A page's context menu is an AppKit NSMenu. Its tracking loop
 // consumes events before sendEvent: until the closing animation ends.
 static __weak NSMenu *contextMenu;
@@ -309,8 +331,11 @@ static __weak NSMenu *contextMenu;
         [selected stopPicking];
         return;
       }
-      if (windowShortcut(event, flags, key) && [NSApp.mainMenu performKeyEquivalent:event])
+      NSMenuItem *item = windowShortcut(event, flags, key) ? menuItemFor(NSApp.mainMenu, key, flags) : nil;
+      if (item) {
+        [NSApp sendAction:item.action to:item.target from:item];
         return;
+      }
       if (flags == NSEventModifierFlagCommand) {
         if ([key isEqual:@"l"]) {
           [selected focusLocation];
@@ -1731,20 +1756,24 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
   if ([identifier hasPrefix:@"key-"]) {
     // A physical key can have opposite meanings across keyboard layouts.
     // Send both the key code and translated characters through NSApplication.
+    // The window's own keys typed in a page, too: ⌘T, ⌘W, ⌃Tab and ⇧⌘B.
+    NSEventModifierFlags command = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
     NSDictionary *keys = @{
-      @"key-tr-minus" : @[ @24, @"-" ],
-      @"key-tr-plus" : @[ @21, @"+" ],
-      @"key-tr-equal" : @[ @29, @"=" ],
-      @"key-us-equal" : @[ @24, @"=" ],
-      @"key-us-minus" : @[ @27, @"-" ],
-      @"key-reset" : @[ @29, @"0" ]
+      @"key-tr-minus" : @[ @24, @"-", @(command) ],
+      @"key-tr-plus" : @[ @21, @"+", @(command | shift) ],
+      @"key-tr-equal" : @[ @29, @"=", @(command | shift) ],
+      @"key-us-equal" : @[ @24, @"=", @(command) ],
+      @"key-us-minus" : @[ @27, @"-", @(command) ],
+      @"key-reset" : @[ @29, @"0", @(command) ],
+      @"key-new" : @[ @17, @"t", @(command) ],
+      @"key-close" : @[ @13, @"w", @(command) ],
+      @"key-next-tab" : @[ @48, @"\t", @(NSEventModifierFlagControl) ],
+      @"key-browser" : @[ @11, @"B", @(command | shift) ]
     };
     NSArray *key = keys[identifier];
     if (!key || !self.nativeWindow)
       return NO;
-    NSEventModifierFlags flags = NSEventModifierFlagCommand;
-    if ([identifier isEqual:@"key-tr-plus"] || [identifier isEqual:@"key-tr-equal"])
-      flags |= NSEventModifierFlagShift;
+    NSEventModifierFlags flags = [key[2] unsignedIntegerValue];
     [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
                                  modifierFlags:flags

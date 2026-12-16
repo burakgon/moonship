@@ -308,7 +308,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
                                     cwd=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             retry(lambda: "pane " + tid + " " in ask("describe"))
             retry(lambda: (home / "run" / "browser.sock").is_socket())
+            # Room for the page beside its Terminal, where the driver finds both.
+            ask("resize 1800 900")
             page = str(run("open", url + "input"))
+            run("show", page)
             run("wait", page, "#target")
             # An agent command keeps CEF awake for a second. Stay off the
             # browser socket throughout the native interaction.
@@ -719,6 +722,23 @@ def exercise(home, cli, httpd, listener, window_input=False):
         state("click-review-discard")
         assert not state()["draft"]
 
+        if not LINUX:
+            # The window's keys typed in a page: ⌘T, ⌃Tab, ⌘W, ⇧⌘B.
+            front_page(first["page"])
+            assert state("click-key-new")["clicked"]
+            retry(lambda: state()["pages"] == 2 and state()["page"] != first["page"])
+            typed = state()["page"]
+            assert where(typed) == "tab" and front_tab() == key(typed)
+            assert state("click-key-next-tab")["clicked"]
+            retry(lambda: front_tab() != key(typed))
+            front_page(typed)
+            assert state("click-key-close")["clicked"]
+            retry(lambda: state()["pages"] == 1)
+            front_page(first["page"])
+            assert state("click-key-browser")["clicked"]
+            retry(lambda: "browser-focus " not in scene())
+            print("⌘T, ⌃Tab, ⌘W and ⇧⌘B in a page passed", flush=True)
+
         # View ▸ New Browser Page: a tab of its own, in front; ⌘W closes it
         # and the Terminal it was opened from comes back.
         ask("command 58")
@@ -896,6 +916,51 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert marked.read_bytes().startswith(b"\x89PNG") and (marked.stat().st_mode & 0o777) == 0o600
         check_cover(marked, first_share)
         run("attachment", tab, first_share["id"], str(marked), deny=True)
+        state("click-review-current")
+        state("click-review-undo")
+        state("click-review-pending")
+        state("click-review-redo-key")
+        state("click-review-current")
+        # Undoing an edit returns to the existing revision. An extra click
+        # must not break an attachment request already on the clipboard.
+        state("click-review-share")
+        assert run("feedback", tab) == first_share
+        # Do not replace a share with an unfinished stroke. Keep the cover
+        # at the last visible position if the user closes the editor.
+        state("click-review-undo")
+        state("click-review-undo-key")
+        state("click-review-cover-drag")
+        state("click-review-share")
+        assert run("feedback", tab) == first_share
+        state("click-review-dismiss")
+        choose(int(tab), "Review Capture…")
+        retry(lambda: state()["reviewing"])
+        state("click-review-cover-tap")
+        # Same mark count on a new branch cannot identify the old revision.
+        state("click-review-pending")
+        state("click-review-discard")  # Hide retains edits and the previous share.
+        choose(int(tab), "Review Capture…")
+        retry(lambda: state()["reviewing"])
+        state("click-review-pending")
+        assert run("feedback", tab) == first_share
+        state("click-review-share")
+        state("click-review-current")
+        updated = run("feedback", tab)
+        assert updated["id"] != first_share["id"] and updated["regions"] == regions
+        assert updated["url"] == ""
+        revised = home / "updated.png"
+        run("attachment", tab, updated["id"], str(revised))
+        check_cover(revised, updated)
+        print("Both shared revisions contain only opaque pixels inside both covers")
+        run("attachment", tab, first_share["id"], str(home / "stale.png"), deny=True)
+        state("click-review-revoke")
+        assert run("feedback", tab) is None
+        # With both covers undone, a new, explicit share includes the URL.
+        state("click-review-undo")
+        state("click-review-undo")
+        state("click-review-share")
+        unmasked = run("feedback", tab)
+        assert unmasked["url"] == url and not any(r["shape"] == "cover" for r in unmasked["regions"])
         state("click-review-revoke")
         assert run("feedback", tab) is None
         state("click-review-discard")
@@ -927,8 +992,6 @@ def exercise(home, cli, httpd, listener, window_input=False):
         clip = home / "review.mp4"
         run("attachment", tab, feedback["id"], str(clip))
         check_video(clip)
-        choose(int(tab), "Stop Sharing Capture")
-        assert run("feedback", tab) is None
         state("click-review-discard")
         run("record", tab, "start")
         assert state()["recording"]
@@ -938,6 +1001,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         recorded = home / "test.mp4"
         run("record", tab, "stop", str(recorded))
         check_video(recorded, minimum_frames=20)
+        assert not state()["recording"]
+        run("record", tab, "start")
+        choose(int(tab), "Stop Recording")
+        run("record", tab, "stop", str(home / "canceled.mp4"), deny=True)
         assert not state()["recording"]
         # Going to another tab ends a recording of the page.
         run("record", tab, "start")
@@ -966,6 +1033,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         full = home / "document.png"
         run("fullpage", tab, str(full))
         assert int.from_bytes(full.read_bytes()[20:24], "big") >= 2800
+        assert run("eval", tab, "scrollY") == 0
         run("eval", tab, "document.body.style.height='99999px'")
         run("fullpage", tab, str(home / "huge.png"), deny=True)
         run("eval", tab, "document.body.style.height='2800px'")
@@ -1049,7 +1117,11 @@ def exercise(home, cli, httpd, listener, window_input=False):
         retry(lambda: not state()["activity"] and place(tab) == "tab |")
         assert {p["page"] for p in other("list")} == {int(tab), int(second)}
         assert "Gönder" in str(other("snapshot", tab))
-        other("attachment", tab, feedback["id"], str(home / "other.mp4"), deny=True)
+        other("attachment", tab, feedback["id"], str(home / "other.mp4"))
+        assert (home / "other.mp4").read_bytes() == (home / "review.mp4").read_bytes()
+        choose(int(tab), "Stop Sharing Capture")
+        assert run("feedback", tab) is None
+        run("attachment", tab, feedback["id"], str(home / "revoked.mp4"), deny=True)
         assert "requires a process" in other("list", owner=tid, deny=True)
         remote = str(other("open", url))
         other("wait", remote)
@@ -1059,6 +1131,14 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert "browser-focus " in scene() and f"browser-focus {remote}\n" not in scene()
         ask("commit AfterOpen")
         assert run("eval", tab, field) == "Yenilendi"
+        # A page behind takes input as one in front does.
+        ask("command 58")
+        retry(lambda: not next(p for p in run("list") if p["page"] == int(tab))["visible"])
+        run("fill", tab, "#name", "Arka planda 🌙")
+        assert run("eval", tab, field) == "Arka planda 🌙"
+        assert state()["page"] != int(tab)
+        ask("command 7")
+        retry(lambda: len(run("list")) == 3)
         other("show", tab)
         retry(lambda: state()["page"] == int(tab) and state()["attached"])
         other("fill", tab, "#name", "Başka terminal")
