@@ -358,8 +358,6 @@ pub struct Bar {
     /// In a window too narrow for the panel it lies over the card.
     panel_peeking: bool,
     pub panel_width: f64,
-    /// How wide a Terminal's cell is, in pixels.
-    pub cell: usize,
     /// What is told of the changes while the panel is closed.
     pub pill: Option<super::shipping::Pill>,
     pub projects: super::projects::Projects,
@@ -440,7 +438,6 @@ impl Bar {
             panel_open: None,
             panel_peeking: false,
             panel_width: panel::WIDTH,
-            cell: 0,
             pill: None,
             projects: Default::default(),
             tabs: Default::default(),
@@ -492,7 +489,7 @@ impl Bar {
         self.full_screen = old.full_screen;
         self.hidden = old.hidden;
         self.panel = old.panel;
-        (self.panel_open, self.cell) = (old.panel_open, old.cell);
+        self.panel_open = old.panel_open;
         self.panel_width = old.panel_width;
         self.list = std::mem::take(&mut old.list);
         self.list.reveal = true;
@@ -2399,7 +2396,6 @@ mod tests {
     #[test]
     fn by_itself_the_panel_comes_only_where_a_terminal_keeps_eighty_columns() {
         let mut bar = window(&[1], (1280, 800));
-        bar.cell = 8;
         let mut lay = |open, width| {
             bar.panel_open = open;
             bar.lay_out((width, 800), 1.0);

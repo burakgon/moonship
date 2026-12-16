@@ -179,6 +179,8 @@ fn lines_chosen_in_a_file_go_to_the_agent_with_their_place() {
     see(&mut app, "file-line 2 ");
     let [x, y, _, h] = rect_of(&app.scene(), "file-line 2 ");
     app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    // The button names the one agent of the workspace.
+    see(&mut app, " Ask Codex\n");
     app.click("file ask");
     takes(&mut app, &host, &codex, &["notes.txt:2", "Second"]);
     assert!(!given(&host, &codex).contains("First"), "{}", given(&host, &codex));

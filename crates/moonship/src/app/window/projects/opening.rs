@@ -558,7 +558,8 @@ impl Viewer {
     /// What is said of it, and whether something went wrong.
     fn opening_says(&self) -> (String, bool) {
         if let Some(reason) = &self.project_actions.failure {
-            return (reason.clone(), true);
+            let room = f64::from(self.main_workspace().width) / self.glyphs.scale - 24. - 84.;
+            return (sentences(reason, |words| Style::Tab.wide(words) <= room).into(), true);
         }
         let Some(job) = &self.project_actions.opening else {
             let host = self.fleet.connecting_to().unwrap_or_default();
@@ -589,7 +590,7 @@ impl Viewer {
             Some(_) => "holding",
             None => "connecting",
         };
-        rows.push_str(&format!("opening {state} {}\n", self.opening_area()));
+        rows.push_str(&format!("opening {state} {} {}\n", self.opening_area(), self.opening_says().0));
     }
 
     pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {
@@ -613,5 +614,30 @@ impl Viewer {
         let end = area.x + area.width - p.px(12.);
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
         p.text(Rect { x, width: end - p.px(34.) - x, ..area }, &says, Style::Tab, Align::Start, chrome.label);
+    }
+}
+
+/// As many of its sentences as there is room for, the first in any case.
+fn sentences(says: &str, fits: impl Fn(&str) -> bool) -> &str {
+    let mut shorter = says.rmatch_indices(". ").map(|(end, _)| &says[..=end]);
+    let mut words = says;
+    while !fits(words)
+        && let Some(less) = shorter.next()
+    {
+        words = less;
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn what_has_no_room_goes_by_the_sentence() {
+        let says = "This folder moved. Check it on this computer. Then open it again.";
+        let within = |room: usize| super::sentences(says, |words| words.len() <= room);
+        assert_eq!(within(100), says);
+        assert_eq!(within(60), "This folder moved. Check it on this computer.");
+        assert_eq!((within(20), within(5)), ("This folder moved.", "This folder moved."));
+        assert_eq!(super::sentences("No room at all", |_| false), "No room at all");
     }
 }

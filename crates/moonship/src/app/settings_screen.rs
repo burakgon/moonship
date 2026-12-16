@@ -3,8 +3,9 @@
 //! its own line and no other, as a person would write it, and the window
 //! behind shows it. What a new Terminal runs and where it starts are typed:
 //! what a field says is kept when it loses the keyboard, on Return and when
-//! the card closes. What the settings would not take is said in red under
-//! its row, as is what is wrong in the file.
+//! the card closes; Escape leaves it as its setting was. What the settings
+//! would not take is said in red under its row, as is what is wrong in the
+//! file.
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -199,9 +200,9 @@ fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 
-/// How a key leaves a field: Return and Tab stay while what it says cannot
-/// be kept; Escape, a click elsewhere and closing the card let it go when
-/// they come again after that was said.
+/// How a field is left keeping what it says: Return and Tab stay while
+/// that cannot be kept; a click elsewhere and closing the card let it go
+/// when they come again after that was said. Escape keeps nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leave {
     Stay,
@@ -220,7 +221,9 @@ pub struct SettingsScreen {
     fonts: Option<Vec<String>>,
     focus: Option<Part>,
     hover: Option<Part>,
-    held: Option<Part>,
+    /// The control pressed, where it was then: a click counts where it was
+    /// made though the rows move as it leaves a field.
+    held: Option<(Part, Rect)>,
     /// The field typed in, and what it says.
     typing: Option<(Part, TextField)>,
     /// What a field said when it was left to be written, until the window
@@ -429,6 +432,8 @@ impl SettingsScreen {
         };
         // From the card's top, before it scrolls.
         let mut y = px(TOP);
+        // How much of it the red sentences take.
+        let mut said = 0;
         let (mut heads, mut rows) = (Vec::new(), Vec::new());
         for (name, group) in GROUPS {
             y += px(16.);
@@ -471,6 +476,7 @@ impl SettingsScreen {
                 let lines = wrap(self.says(Some(row)));
                 let says: Vec<_> = lines.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(ROW - 4. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
                 let high = px(ROW) + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(2.) };
+                said += high - px(ROW);
                 let rule = Rect { x: pad, y: y + high - px(1.), width: inner, height: px(1.) };
                 rows.push(Laid { row, label, controls, value, says, rule });
                 y += high;
@@ -479,10 +485,14 @@ impl SettingsScreen {
         let end: Vec<_> = wrap(self.says(None)).into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(8. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
         if !end.is_empty() {
             y += px(8.) + px(LINE) * end.len() as i32;
+            said += px(8.) + px(LINE) * end.len() as i32;
         }
         let file = Rect { x: pad, y: y + px(10.), width: wide(Style::Message, "Open the settings file") + px(2.), height: px(18.) };
         let natural = file.y + file.height + px(14.);
-        let card = picker::place(size, scale, natural);
+        // Where it would be without what is said in red: it reaches down for
+        // that, so that the rows stay where they are as it comes and goes.
+        let calm = picker::place(size, scale, natural - said);
+        let card = Rect { height: natural.min(size.1 as i32 - calm.y - px(8.)).max(calm.height), ..calm };
         let most = (natural - card.height).max(0);
         let scrolled = px(self.top).clamp(0, most);
         let place = |r: Rect| Rect { x: card.x + r.x, y: card.y + r.y - scrolled, ..r };
@@ -669,16 +679,17 @@ impl SettingsScreen {
         let field = self.typing.as_ref().and_then(|(open, _)| form.rect(*open));
         match mouse.kind {
             MouseKind::Moved => {
-                window::set_pointer(match part {
-                    Some(Part::Command | Part::Folder) => Pointer::Text,
-                    Some(_) => Pointer::Link,
-                    None => Pointer::Arrow,
-                });
+                window::set_pointer(Self::pointer_for(part));
                 self.hover = part;
             }
             MouseKind::Down if mouse.button == 0 => {
                 if !form.card.contains(mouse.x, mouse.y) {
                     return Outcome::Close.into();
+                }
+                // A new click: what was said of the last change is said no
+                // more, unless this one comes to the same.
+                if self.typing.is_none() {
+                    self.refused = None;
                 }
                 if let (Some(r), Some((_, text))) = (field, &mut self.typing)
                     && r.contains(mouse.x, mouse.y)
@@ -699,7 +710,7 @@ impl SettingsScreen {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
-                    _ => self.held = part,
+                    _ => self.held = part.and_then(|part| Some((part, form.rect(part)?))),
                 }
                 return answer;
             }
@@ -714,13 +725,26 @@ impl SettingsScreen {
                 if let Some((_, text)) = &mut self.typing {
                     text.dragging = false;
                 }
-                if let Some(held) = self.held.take().filter(|held| Some(*held) == part) {
+                if let Some((held, _)) = self.held.take().filter(|(_, at)| at.contains(mouse.x, mouse.y)) {
                     return self.press(held, form, now);
                 }
             }
             _ => {}
         }
         Answer::default()
+    }
+
+    fn pointer_for(part: Option<Part>) -> Pointer {
+        match part {
+            Some(Part::Command | Part::Folder) => Pointer::Text,
+            Some(_) => Pointer::Link,
+            None => Pointer::Arrow,
+        }
+    }
+
+    /// The pointer over a pixel of the window.
+    pub fn pointer(&self, now: &Now, size: (usize, usize), scale: f64, x: f64, y: f64) -> Pointer {
+        Self::pointer_for(Self::at(&self.form(now, size, scale), now, x, y))
     }
 
     fn key(&mut self, view: View, key: &Key, form: &Form, now: &Now) -> Answer {
@@ -733,8 +757,15 @@ impl SettingsScreen {
                 return Answer::default();
             }
             let leave = match key.code {
-                0x35 if key.repeat => return Answer::default(),
-                0x35 => Leave::Go,
+                // Escape goes back a step: the field is left as its
+                // setting was, a way out of what was half typed.
+                0x35 => {
+                    if !key.repeat {
+                        self.typing = None;
+                        (self.refused, self.told) = (None, None);
+                    }
+                    return Answer::default();
+                }
                 0x24 | 0x4c | 0x30 => Leave::Stay,
                 _ => {
                     if field.edit_key(view, key) {
@@ -860,7 +891,7 @@ impl SettingsScreen {
     fn control(&self, part: Part, r: Rect, now: &Now, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
         let c = &theme.chrome;
         let usable = Self::usable(part, now);
-        let face = tint(c.label, if !usable { 0x08 } else if self.hover == Some(part) || self.held == Some(part) { 0x20 } else { 0x12 });
+        let face = tint(c.label, if !usable { 0x08 } else if self.hover == Some(part) || self.held.is_some_and(|(held, _)| held == part) { 0x20 } else { 0x12 });
         match part {
             Part::Look(choice) => {
                 let on = look(now.settings) == choice;

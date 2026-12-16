@@ -42,10 +42,12 @@ impl Panel {
 pub const WIDTH: f64 = 304.0;
 const LEAST: f64 = 240.0;
 const MOST: f64 = 520.0;
-/// What the card keeps beside it, and the columns a Terminal has in that
-/// where the panel comes by itself.
+/// What the card keeps beside it.
 const CARD: f64 = 420.0;
-const COLUMNS: i32 = 80;
+/// What a Terminal keeps where the panel comes by itself: eighty columns of
+/// the text as it is at first. Larger text takes nothing away from the
+/// window.
+const TERMINAL: f64 = 640.0;
 const PILL_GAP: f64 = 8.0;
 
 impl Bar {
@@ -70,7 +72,7 @@ impl Bar {
         let panel = self.panel_column(self.panel_room());
         let open = self.panel_open.unwrap_or_else(|| {
             let left = self.panel_room() + self.px(CARD) - panel.width;
-            left - 2 * self.px(size::MAIN_X) >= COLUMNS * self.cell as i32
+            left - 2 * self.px(size::MAIN_X) >= self.px(TERMINAL)
         });
         (open && self.panel_fits()).then_some(panel)
     }

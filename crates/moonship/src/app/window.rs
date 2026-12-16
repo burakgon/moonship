@@ -274,6 +274,8 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
+    // Before a Core leaves the first files of a new user.
+    super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
     let writer = cli::connect().map_err(|e| e.to_string())?;
@@ -282,7 +284,6 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
     }
     let told = sidebar::Shared::default();
-    super::releases::begin();
     let mut bar = Bar::new(told.clone());
     bar.away = connection.remote();
     // Put away as it was left, as Rex keeps it; never in a test, which
@@ -2909,7 +2910,6 @@ impl Viewer {
             }
             return;
         };
-        bar.cell = cell.0;
         bar.lay_out(self.size, scale);
         for pane in &mut self.panes {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
@@ -2947,7 +2947,8 @@ impl Viewer {
         }
         if let Some(host) = self.connection.host() {
             let state = host.state();
-            let syncing = self.connection.stale() || self.panes.iter().any(|p| lock(&p.live).accepting().is_none());
+            let waits = |live: &pane::Live| live.accepting().is_none() && !live.over();
+            let syncing = self.connection.stale() || self.panes.iter().any(|p| waits(&lock(&p.live)));
             rows.push_str(&format!("bridge {} 0 0 0 0 {}\n", host.name, if syncing && state == "online" { "syncing" } else { state }));
         }
         let panes: String = self
