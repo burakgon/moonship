@@ -108,10 +108,10 @@ fn git_with_limit(
     if result == Err(LARGE) && args.first() == Some(&"status") { Err(MANY) } else { result }
 }
 
-/// Bound both time and output for noninteractive Git operations.
+/// Bound both time and output for noninteractive Git and GitHub operations.
 /// Neither a hung child nor a diagnostic containing credentials reaches
 /// the caller. Git diff --no-index also uses exit code 1 for a difference.
-fn capture(
+pub(crate) fn capture(
     cmd: &mut Command,
     input: Option<&[u8]>,
     timeout: Duration,

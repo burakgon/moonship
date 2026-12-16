@@ -1,0 +1,149 @@
+//! One bounded, read-only GitHub query. Match GitHub's branch, not
+//! necessarily the local branch name. A fork can have the same name.
+use super::github::{self, Github};
+use crate::json::{self, Kind, Value, quoted};
+use crate::review::ship::Progress;
+
+const FAILED: &str = "Check the GitHub connection and repository access on this computer, then refresh.";
+const INVALID: &str = "Check the repository and refresh to verify the pull request.";
+
+const QUERY: &str = r#"query($owner:String!, $name:String!, $branch:String!, $head:String!, $base:String!) {
+  repository(owner:$owner, name:$name) {
+    nameWithOwner viewerPermission
+    defaultBranchRef { name target { oid } }
+    base: ref(qualifiedName:$base) { name target { oid } }
+    head: ref(qualifiedName:$head) { name target { oid } }
+    pullRequests(first:20, headRefName:$branch, orderBy:{field:UPDATED_AT,direction:DESC}) {
+      pageInfo { hasNextPage }
+      nodes {
+        number title url state isDraft isCrossRepository headRefName headRefOid baseRefName
+        commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+      }
+    }
+  }
+}"#;
+
+pub(super) struct Pull {
+    pub state: &'static str,
+    pub base: String,
+    pub head: String,
+    pub json: String,
+}
+
+pub(super) struct Snapshot {
+    pub write: bool,
+    pub base: String,
+    pub start: String,
+    pub head: Option<String>,
+    pub pull: Option<Pull>,
+}
+
+pub(super) fn lookup(repo: &str, p: &Progress) -> Result<Snapshot, String> {
+    let _permit = github::Permit::acquire()?;
+    let gh = Github::connect(repo.into())?;
+    let repo = &gh.repo;
+    let (owner, name) = repo.split_once('/').ok_or(INVALID)?;
+    let branch = &p.push.as_ref().ok_or(INVALID)?.target;
+    let vars = format!(
+        r#"{{"owner":{},"name":{},"branch":{},"head":{},"base":{}}}"#,
+        quoted(owner), quoted(name), quoted(branch),
+        quoted(&format!("refs/heads/{branch}")), quoted(&format!("refs/heads/{}", p.base))
+    );
+    let request = format!(r#"{{"query":{},"variables":{vars}}}"#, quoted(QUERY));
+    let text = gh.graphql(&request, FAILED)?;
+    snapshot(&text, repo, branch, p).ok_or(INVALID.into())
+}
+
+fn hash(value: &Value) -> Option<&str> {
+    let hash = value.as_str()?;
+    (matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash)
+}
+
+fn label(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.is_empty() && super::super::valid_label(s, 4096))
+}
+
+fn flag(text: &str, value: &Value) -> Option<bool> {
+    matches!(value.kind, Kind::Bool).then(|| &text[value.start..value.end] == "true")
+}
+
+fn snapshot(text: &str, repo: &str, branch: &str, p: &Progress) -> Option<Snapshot> {
+    let root = json::parse(text)?;
+    let r = root.get("data")?.get("repository")?;
+    if root.get("errors").is_some() || !r.get("nameWithOwner")?.as_str()?.eq_ignore_ascii_case(repo) {
+        return None;
+    }
+    let write = matches!(r.get("viewerPermission")?.as_str(), Some("ADMIN" | "MAINTAIN" | "WRITE"));
+    let base = if p.chosen { r.get("base")? } else { r.get("defaultBranchRef")? };
+    let (base, start) = if matches!(base.kind, Kind::Null) {
+        (p.base.clone(), String::new())
+    } else {
+        let name = label(base.get("name")?)?;
+        if p.chosen && name != p.base {
+            return None;
+        }
+        (name.to_owned(), hash(base.get("target")?.get("oid")?)?.to_owned())
+    };
+    let head = match r.get("head")? {
+        Value { kind: Kind::Null, .. } => None,
+        h if label(h.get("name")?)? == branch => Some(hash(h.get("target")?.get("oid")?)?.to_owned()),
+        _ => return None,
+    };
+    let pulls = r.get("pullRequests")?;
+    let Kind::Array(rows) = &pulls.get("nodes")?.kind else { return None };
+    if rows.len() > 20 {
+        return None;
+    }
+    let mut pull = None;
+    for row in rows {
+        if flag(text, row.get("isCrossRepository")?)? || row.get("headRefName")?.as_str()? != branch {
+            continue;
+        }
+        let pr = parse_pull(text, row, repo)?;
+        if matches!(pr.state, "open" | "draft") {
+            pull = Some(pr);
+            break;
+        }
+        // A new use of a closed or merged branch starts a different task.
+        if pull.is_none() && pr.head == p.head {
+            pull = Some(pr);
+        }
+    }
+    if pull.is_none() && flag(text, pulls.get("pageInfo")?.get("hasNextPage")?)? {
+        return None;
+    }
+    Some(Snapshot { write, base, start, head, pull })
+}
+
+fn parse_pull(text: &str, row: &Value, repo: &str) -> Option<Pull> {
+    let (number, url) = github::item_number(text, row, repo)?;
+    let title = quoted(label(row.get("title")?)?);
+    let state = match row.get("state")?.as_str()? {
+        "OPEN" if flag(text, row.get("isDraft")?)? => "draft",
+        "OPEN" => "open",
+        "CLOSED" => "closed",
+        "MERGED" => "merged",
+        _ => return None,
+    };
+    let base = label(row.get("baseRefName")?)?.to_owned();
+    let head = hash(row.get("headRefOid")?)?.to_owned();
+    let Kind::Array(nodes) = &row.get("commits")?.get("nodes")?.kind else { return None };
+    let [node] = nodes.as_slice() else { return None };
+    let commit = node.get("commit")?;
+    if hash(commit.get("oid")?)? != head {
+        return None;
+    }
+    let checks = match commit.get("statusCheckRollup")? {
+        Value { kind: Kind::Null, .. } => "none",
+        rollup => match rollup.get("state")?.as_str()? {
+            "SUCCESS" => "passing",
+            "ERROR" | "FAILURE" => "failing",
+            "PENDING" | "EXPECTED" => "running",
+            _ => return None,
+        },
+    };
+    let json = format!(
+        r#"{{"number":{number},"title":{title},"url":"{url}","state":"{state}","checks":"{checks}"}}"#
+    );
+    Some(Pull { state, base, head, json })
+}

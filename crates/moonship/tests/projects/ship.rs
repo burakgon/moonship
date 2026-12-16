@@ -173,3 +173,113 @@ fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
     assert!(field(&busy, "reason").contains("Finish"));
     assert_eq!(integer(&busy, "files"), 1);
 }
+
+struct Topic {
+    host: Host,
+    folder: PathBuf,
+    id: String,
+    tip: String,
+    base: String,
+}
+
+impl Topic {
+    fn new() -> Self {
+        let host = Host::new();
+        let folder = host.repo();
+        git(&folder, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+        git(&folder, &["switch", "-c", "topic"]);
+        git(&folder, &["commit", "--allow-empty", "-m", "Fix the search bar"]);
+        let id = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").into();
+        let hash = |branch: &str| std::fs::read_to_string(folder.join(".git/refs/heads").join(branch)).unwrap().trim().to_owned();
+        let (tip, base) = (hash("topic"), hash("main"));
+        host.install("bin/gh", include_str!("ship-gh"));
+        Self { host, folder, id, tip, base }
+    }
+
+    fn refresh(&self) -> String {
+        self.host.ok(&["projects", "ship", &self.id, "--refresh"])
+    }
+
+    fn reply(&self, pulls: &str) -> String {
+        let text = format!(r#"{{"data":{{"repository":{{
+          "id":"R_123","nameWithOwner":"team/Orbit","viewerPermission":"WRITE",
+          "defaultBranchRef":{{"name":"main","target":{{"oid":"{base}"}}}},
+          "base":{{"name":"main","target":{{"oid":"{base}"}}}},
+          "head":{{"name":"topic","target":{{"oid":"{head}"}}}},
+          "pullRequestTemplates":[],
+          "pullRequests":{{"nodes":[{pulls}],"pageInfo":{{"hasNextPage":false}}}}
+        }}}}}}"#, base = self.base, head = self.tip);
+        self.save(&text);
+        text
+    }
+
+    fn save(&self, text: &str) {
+        std::fs::write(self.host.0.join("reply"), text).unwrap();
+    }
+
+    fn pr(&self, state: &str, check: &str) -> String {
+        format!(r#"{{"number":12,"url":"https://github.com/team/Orbit/pull/12","title":"Search",
+        "isCrossRepository":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main",
+        "state":"{state}","isDraft":false,"commits":{{"nodes":[{{"commit":{{"oid":"{head}",
+        "statusCheckRollup":{{"state":"{check}"}}}}}}]}}}}"#, head = self.tip)
+    }
+}
+
+#[test]
+fn github_updates_only_the_branch_in_this_repository_and_keeps_git_on_failure() {
+    let t = Topic::new();
+    t.reply("");
+    assert_eq!(field(&t.refresh(), "next"), "open");
+    for (state, check, expected) in [("OPEN", "PENDING", "running"), ("OPEN", "FAILURE", "failing"), ("CLOSED", "SUCCESS", "passing")] {
+        let pull = t.pr(state, check);
+        let fork = pull.replace("false", "true").replace("Search", "Someone else");
+        t.reply(&format!("{fork},{pull}"));
+        let view = t.refresh();
+        assert_eq!(field(&view, "next"), "view", "{view}");
+        assert!(view.contains(r#""published":true"#) && view.contains(r#""checked":true"#));
+        assert_eq!(field(&view, "title"), "Search");
+        assert_eq!(field(&view, "state"), state.to_lowercase());
+        assert_eq!(field(&view, "checks"), expected);
+        assert_eq!(integer(&view, "ahead"), 0);
+        assert_eq!(integer(&view, "number"), 12);
+    }
+    t.reply(&t.pr("OPEN", "PENDING").replace(r#""isDraft":false"#, r#""isDraft":true"#));
+    assert_eq!(field(&t.refresh(), "state"), "draft");
+    t.reply(&t.pr("OPEN", "SUCCESS").replace("team/Orbit/pull/12", "someone/else/pull/12"));
+    let blocked = t.refresh();
+    assert!(blocked.contains(r#""pr":null"#) && !blocked.contains("someone"));
+    let denied = t.reply("");
+    t.save(&denied.replace("WRITE", "READ").replace(
+        &format!(r#""head":{{"name":"topic","target":{{"oid":"{}"}}}}"#, t.tip), r#""head":null"#));
+    let denied = t.refresh();
+    assert!(field(&denied, "reason").contains("access"), "{denied}");
+    std::fs::write(t.host.0.join("signed-out"), "").unwrap();
+    let offline = t.refresh();
+    assert!(field(&offline, "reason").contains("gh auth login") && !offline.contains("private-account"));
+    assert_eq!(field(&offline, "branch"), "topic");
+    assert_eq!(integer(&offline, "ahead"), 1);
+    assert!(offline.contains(r#""checked":false"#));
+}
+
+#[test]
+fn a_slow_lookup_leaves_the_bridge_free_and_cannot_hide_new_edits() {
+    use std::process::Stdio;
+    let t = Topic::new();
+    t.reply(&t.pr("MERGED", "SUCCESS"));
+    let here = Host::new();
+    here.bridge_to(&t.host);
+    let wait = t.host.0.join("wait");
+    std::fs::write(&wait, "").unwrap();
+    let args = ["--on", "studio", "projects", "ship", &t.id, "--refresh"];
+    let pending = here.command(&args).stdout(Stdio::piped()).spawn().unwrap();
+    until(|| t.host.0.join("read").exists());
+    std::fs::write(t.folder.join("new"), "work\n").unwrap();
+    let local = here.ok(&args[..5]);
+    assert_eq!(field(&local, "next"), "commit");
+    assert!(here.ok(&["--on", "studio", "projects", "list"]).contains(&t.id));
+    std::fs::remove_file(wait).unwrap();
+    let full = String::from_utf8(pending.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(field(&full, "next"), "commit", "{full}");
+    assert_eq!(field(&full, "state"), "merged");
+    assert!(full.contains(r#""checked":true"#));
+}

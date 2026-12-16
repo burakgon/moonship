@@ -6,6 +6,9 @@ use crate::review::ship;
 use crate::wire::Writer;
 use std::os::unix::net::UnixStream;
 
+mod remote;
+mod status;
+
 const TEXT: usize = 24 << 10;
 const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
 
@@ -30,7 +33,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     let [action, id, rest @ ..] = args else { return Err(super::UNKNOWN.into()) };
     let folder = super::saved_folder(&mut core, id)?;
     match (*action, rest) {
-        ("ship", [] | ["--refresh"]) => Ok(status(id, &folder)),
+        ("ship", [] | ["--refresh"]) => status::report(&mut core, id, &folder, !rest.is_empty()),
         ("commit", [] | [_, _]) => {
             let p = ship::commit_preview(&folder)?;
             if p.paths.len() > 10_000 {
@@ -69,44 +72,4 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
         }
         _ => Err(super::UNKNOWN.into()),
     }
-}
-
-fn status(id: &str, folder: &str) -> String {
-    let p = ship::progress(folder).unwrap_or_else(|reason| {
-        let mut p = ship::Progress { reason, ..Default::default() };
-        if let Some((_, branch)) = super::checkout::describe(folder) {
-            p.branch = branch;
-        } else {
-            p.reason = "Open a Git checkout or initialize this folder with git init.";
-        }
-        p
-    });
-    let (remote, target, repo) = match &p.push {
-        Some(push) => (push.remote.as_str(), push.target.as_str(), github::repository(&push.destination).unwrap_or_default()),
-        None => ("", "", String::new()),
-    };
-    let (next, reason) = if p.blocked {
-        ("none", p.reason)
-    } else if p.files > 0 {
-        ("commit", "")
-    } else if !p.reason.is_empty() {
-        ("none", p.reason)
-    } else if p.behind {
-        ("none", "Bring this branch up to date with its remote in Terminal.")
-    } else if p.ahead > 0 {
-        ("push", "")
-    } else if repo.is_empty() {
-        ("none", "Open the pull request on your Git server in a browser.")
-    } else {
-        ("none", "")
-    };
-    format!(
-        concat!(
-            r#"{{"version":1,"workspace":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
-            r#""ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":false,"#,
-            r#""pr":null,"next":"{}","reason":{}}}"#,
-        ),
-        quoted(id), quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.files, p.added, p.removed,
-        p.ahead, p.published, quoted(remote), quoted(target), quoted(&repo), !repo.is_empty(), next, quoted(reason),
-    )
 }

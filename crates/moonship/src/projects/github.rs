@@ -1,6 +1,35 @@
-//! Identify the GitHub repository from Git's effective push destination.
+//! Use the host GitHub CLI and the repository from Git's effective push destination.
+use crate::json::{Kind, Value};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 const REPOSITORY: &str = "Choose a GitHub repository for this branch.";
+
+const INSTALL: &str = "Install GitHub CLI (gh) on this computer, then refresh.";
+const SIGN_IN: &str = "Check your connection and run gh auth login --hostname github.com on this computer.";
+
+// Leave room for interactive Bridge requests while GitHub is slow.
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+pub(super) struct Permit;
+
+impl Permit {
+    pub(super) fn acquire() -> Result<Self, String> {
+        let jobs = ACTIVE.fetch_add(1, Ordering::Relaxed);
+        let permit = Self;
+        if jobs >= 4 {
+            return Err("GitHub is busy on this computer. Wait and refresh.".into());
+        }
+        Ok(permit)
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 fn repo_name(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else {
@@ -15,6 +44,10 @@ fn repo_name(repo: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+fn number(value: &str) -> bool {
+    !value.starts_with('0') && value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<i32>().is_ok()
+}
+
 pub(super) fn repository(origin: &str) -> Result<String, String> {
     let prefixes = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"];
     let path = prefixes
@@ -27,4 +60,75 @@ pub(super) fn repository(origin: &str) -> Result<String, String> {
         return Err(REPOSITORY.into());
     }
     Ok(repo.into())
+}
+
+pub(super) struct Github {
+    program: PathBuf,
+    pub(super) repo: String,
+}
+
+impl Github {
+    pub(super) fn connect(repo: String) -> Result<Self, String> {
+        let program = crate::agents::program_path("gh").ok_or(INSTALL)?;
+        let gh = Self { program, repo };
+        gh.run_with_input(&["auth", "status", "--hostname", "github.com", "--active"], None, SIGN_IN)?;
+        Ok(gh)
+    }
+
+    pub(super) fn graphql(&self, request: &str, failure: &'static str) -> Result<String, String> {
+        self.run_with_input(
+            &["api", "graphql", "--hostname", "github.com", "--method", "POST", "--input", "-"],
+            Some(request.as_bytes()), failure,
+        )
+    }
+
+    /// No terminal, interactive prompts or repository-selected command.
+    /// Account details in stderr and raw JSON stay on this computer.
+    fn run_with_input(&self, args: &[&str], input: Option<&[u8]>, failure: &'static str) -> Result<String, String> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args)
+            .current_dir("/")
+            .env("PWD", "/")
+            .env_remove("OLDPWD")
+            .env("PATH", crate::agents::search_path())
+            .env("GH_HOST", "github.com")
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_TELEMETRY", "0")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
+            .env("NO_COLOR", "1")
+            .env_remove("OSC7577_TOKEN");
+        for key in [
+            "GH_REPO",
+            "GH_DEBUG",
+            "GH_FORCE_TTY",
+            "GH_REFRESH_LOG_PATH",
+            "GH_PAGER",
+            "PAGER",
+            "CLICOLOR_FORCE",
+            "GH_BROWSER",
+            "BROWSER",
+        ] {
+            command.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            if key.as_encoded_bytes().starts_with(b"GIT_") || key.as_encoded_bytes().starts_with(b"MOONSHIP_") {
+                command.env_remove(key);
+            }
+        }
+        let bytes = crate::review::capture(&mut command, input, Duration::from_secs(8), 1 << 20, false, failure)
+            .map_err(|_| failure)?;
+        String::from_utf8(bytes).map_err(|_| failure.into())
+    }
+}
+
+pub(super) fn item_number<'a>(text: &'a str, row: &Value, repo: &str) -> Option<(&'a str, String)> {
+    let value = row.get("number")?;
+    let n = &text[value.start..value.end];
+    if !matches!(value.kind, Kind::Number) || !number(n) || !repo_name(repo) {
+        return None;
+    }
+    let url = format!("https://github.com/{repo}/pull/{n}");
+    row.get("url")?.as_str()?.eq_ignore_ascii_case(&url).then_some((n, url))
 }

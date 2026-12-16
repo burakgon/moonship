@@ -1,0 +1,91 @@
+use super::{CHANGED, github, quoted, remote, ship};
+use std::os::unix::net::UnixStream;
+
+const SYNC: &str = "Bring this branch up to date with its remote in Terminal.";
+const ACCESS: &str = "Ask for push access to this repository or sign in with a different account.";
+const SERVER: &str = "Open the pull request on your Git server in a browser.";
+
+fn next<'a>(p: &ship::Progress, repo: &str, checked: Option<&remote::Snapshot>, error: &'a str) -> (&'static str, &'a str) {
+    if p.blocked {
+        return ("none", p.reason);
+    }
+    if p.files > 0 {
+        return ("commit", error);
+    }
+    if !p.reason.is_empty() {
+        return ("none", p.reason);
+    }
+    let pull = checked.and_then(|s| s.pull.as_ref());
+    if let Some(pr) = pull && pr.head == p.head {
+        return (if pr.state == "merged" { "delete" } else { "view" }, "");
+    }
+    if p.behind {
+        return ("none", SYNC);
+    }
+    if p.ahead > 0 {
+        if checked.is_some_and(|s| !s.write) {
+            return ("none", ACCESS);
+        }
+        return ("push", error);
+    }
+    if pull.is_some() {
+        return ("view", "");
+    }
+    if repo.is_empty() {
+        return ("none", SERVER);
+    }
+    if let Some(s) = checked && let Some(push) = &p.push && p.published && push.target != p.base {
+        if s.start.is_empty() {
+            return ("none", "Publish the starting branch on GitHub before opening a pull request.");
+        }
+        if s.start != p.head {
+            return if s.write { ("open", "") } else { ("none", ACCESS) };
+        }
+    }
+    ("none", error)
+}
+
+pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: bool) -> Result<String, String> {
+    let mut p = ship::progress(folder).unwrap_or_else(|reason| {
+        let mut p = ship::Progress { reason, ..Default::default() };
+        if let Some((_, branch)) = super::super::checkout::describe(folder) {
+            p.branch = branch;
+        } else {
+            p.reason = "Open a Git checkout or initialize this folder with git init.";
+        }
+        p
+    });
+    let repo = p.push.as_ref().and_then(|push| github::repository(&push.destination).ok()).unwrap_or_default();
+    let mut error = String::new();
+    let mut server = None;
+    if refresh && !repo.is_empty() {
+        let answer = remote::lookup(&repo, &p);
+        let current = ship::progress(folder)?;
+        if super::super::saved_folder(core, id)? != folder || current.push != p.push {
+            return Err(CHANGED.into());
+        }
+        p = current;
+        match answer {
+            Ok(s) => {
+                p.base.clone_from(s.pull.as_ref().map_or(&s.base, |pr| &pr.base));
+                if p.compare(folder, s.head.as_deref(), &s.start).is_err() {
+                    p.behind = true;
+                }
+                server = Some(s);
+            }
+            Err(reason) => error = reason,
+        }
+    }
+    let (next, reason) = next(&p, &repo, server.as_ref(), &error);
+    let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
+    let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
+    Ok(format!(
+        concat!(
+            r#"{{"version":1,"workspace":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
+            r#""ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
+            r#""pr":{},"next":"{}","reason":{}}}"#,
+        ),
+        quoted(id), quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.files, p.added, p.removed,
+        p.ahead, p.published, quoted(remote), quoted(target), quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason),
+    ))
+}

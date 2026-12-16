@@ -1,0 +1,19 @@
+#!/bin/sh
+# A github.com account only inside this disposable home.
+set -eu
+[ "$PWD" = / ] && [ "$GH_HOST" = github.com ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 1
+[ -z "${GH_REPO-}${GIT_DIR-}${MOONSHIP_TERMINAL-}" ] || exit 1
+if [ "$1 $2" = "auth status" ]; then
+    [ ! -f "$HOME/signed-out" ] || { echo private-account >&2; exit 1; }
+    exit 0
+fi
+[ "$1 $2" = "api graphql" ] || exit 1
+case " $* " in *" --input - "*) ;; *) exit 1 ;; esac
+input=$(cat)
+case "$input" in
+    *'repository(owner:'*)
+        printf '%s\n' "$input" > "$HOME/read"
+        while [ -f "$HOME/wait" ]; do sleep 0.05; done
+        cat "$HOME/reply" ;;
+    *) exit 1 ;;
+esac

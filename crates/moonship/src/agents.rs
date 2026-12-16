@@ -490,10 +490,39 @@ impl Agent {
     }
 }
 
+/// Finder starts the bundle with the system path. Include Homebrew there,
+/// also for programs using /usr/bin/env in their interpreter line. Preserve
+/// a CLI caller's explicit PATH, including deliberately restricted ones.
+pub fn search_path() -> std::ffi::OsString {
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    let system = "/usr/bin:/bin:/usr/sbin:/sbin";
+    if path.as_encoded_bytes().starts_with(system.as_bytes()) && crate::bundled() {
+        let with_bundle = std::env::current_exe().ok().and_then(|file| {
+            file.parent().map(|dir| format!("{system}:{}", dir.display()))
+        });
+        if path == system || with_bundle.is_some_and(|p| path == p.as_str()) {
+            path.push(":/opt/homebrew/bin:/usr/local/bin");
+        }
+    }
+    path
+}
+
 /// Whether this process itself would find `name`.
 pub fn on_path(name: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).any(|dir| dir.is_absolute() && crate::sys::executable(&dir.join(name)))
+}
+
+/// Other tools such as gh keep their own, narrower search.
+pub fn program_path(name: &str) -> Option<PathBuf> {
+    let path = search_path();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .chain(home_folder().filter(|dir| dir.is_absolute()).into_iter().flat_map(|home| {
+            [home.join(".local/bin"), home.join(".opencode/bin"), home.join(".bun/bin"), home.join(".cargo/bin")]
+        }))
+        .map(|dir| dir.join(name))
+        .find(|file| crate::sys::executable(file))
 }
 
 /// An environment variable naming a folder, if it is set to one.

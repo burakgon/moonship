@@ -9,6 +9,7 @@ pub(crate) struct Progress {
     pub branch: String,
     pub head: String,
     pub base: String,
+    pub chosen: bool,
     pub files: usize,
     pub added: usize,
     pub removed: usize,
@@ -49,7 +50,9 @@ fn base(root: &str, repo: &Checkout) -> Result<(String, String)> {
 pub(crate) fn progress(root: &str) -> Result<Progress> {
     let repo = inspect(root, publish::HOOKS)?;
     let (base, start) = base(root, &repo)?;
+    let chosen = repo.config.get(&format!("branch.{}.moonshipbase", repo.branch)) == Some(base.as_str());
     let mut p = Progress {
+        chosen,
         branch: repo.branch.clone(), head: repo.state.head.clone(), base, ..Progress::default()
     };
     p.changes(root)?;
@@ -66,23 +69,34 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
         let name = format!("refs/remotes/{}/{}\0", push.remote, push.target);
         push.tracking.lines().find_map(|s| s.strip_prefix(&name)).filter(|s| oid(s))
     });
-    p.published = tracking.is_some();
-    if !p.head.is_empty() {
-        let relative = tracking.or_else(|| (p.base != p.branch).then_some(start.as_str()));
-        if let Some(other) = relative.filter(|s| !s.is_empty()) {
-            let range = format!("{}...{other}", p.head);
-            let counts = read(root, &["rev-list", "--left-right", "--count", &range, "--"])?;
-            let (ahead, behind) = counts.trim().split_once('\t').ok_or(READ)?;
-            p.ahead = ahead.parse().map_err(|_| READ)?;
-            p.behind = p.published && behind != "0";
-        } else {
-            p.ahead = read(root, &["rev-list", "--count", &p.head, "--"])?.trim().parse().map_err(|_| READ)?;
-        }
-    }
+    let tracking = tracking.map(str::to_owned);
+    p.compare(root, tracking.as_deref(), &start)?;
     Ok(p)
 }
 
 impl Progress {
+    /// An unfetched remote tip may not exist here. Never fetch implicitly
+    /// or suggest overwriting it on the strength of a stale tracking ref.
+    pub(crate) fn compare(&mut self, root: &str, tracking: Option<&str>, start: &str) -> Result<()> {
+        self.published = tracking.is_some();
+        self.behind = false;
+        if self.head.is_empty() || tracking == Some(&self.head) {
+            self.ahead = 0;
+            return Ok(());
+        }
+        let relative = tracking.or_else(|| (self.base != self.branch).then_some(start));
+        if let Some(other) = relative.filter(|s| !s.is_empty()) {
+            let range = format!("{}...{other}", self.head);
+            let counts = read(root, &["rev-list", "--left-right", "--count", &range, "--"])?;
+            let (ahead, behind) = counts.trim().split_once('\t').ok_or(READ)?;
+            self.ahead = ahead.parse().map_err(|_| READ)?;
+            self.behind = self.published && behind != "0";
+        } else {
+            self.ahead = read(root, &["rev-list", "--count", &self.head, "--"])?.trim().parse().map_err(|_| READ)?;
+        }
+        Ok(())
+    }
+
     fn changes(&mut self, root: &str) -> Result<()> {
         let rows = read(root, &[
             "status", "--porcelain=v1", "-bz", "--untracked-files=all", "--renames", "--ignore-submodules=all",
