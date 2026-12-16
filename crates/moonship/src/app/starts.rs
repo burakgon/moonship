@@ -61,9 +61,9 @@ impl Start {
         let names: HashSet<String> = used.iter().map(|ws| ws.name.to_lowercase()).collect();
         let before = used.iter().map(|ws| ws.id.clone()).collect();
         let (route, job, waker) = (connection.clone(), order.clone(), view.waker());
-        let latest = projects.tasks;
+        let (latest, named) = (projects.tasks, projects.named_workspaces);
         let working = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
-            if tx.send(make(&route, &job, latest, &names)).is_ok() {
+            if tx.send(make(&route, &job, (latest, named), &names)).is_ok() {
                 waker.wake();
             }
         });
@@ -163,12 +163,13 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 }
 
 /// Asks the computer for it. Only a name that is taken is tried again with
-/// another: nothing was made then.
-fn make(connection: &Connection, order: &Order, latest: bool, used: &HashSet<String>) -> Result<Made, String> {
+/// another: nothing was made then. An earlier Moonship does not fetch the
+/// `latest` commit, nor is a workspace `named` there.
+fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
     let key = match order.place {
         Place::Folder => None,
         _ => {
-            let project = new_workspace::branches(connection, &order.source.id, &order.source.folder).map_err(|issue| issue.message().to_owned())?;
+            let project = new_workspace::branches(connection, &order.source.id, &order.source.folder, named).map_err(|issue| issue.message().to_owned())?;
             let Some(base) = order.place.find(&project) else {
                 return Err("That branch is gone. Choose another one to start from.".into());
             };

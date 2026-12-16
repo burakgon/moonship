@@ -349,7 +349,7 @@ impl Viewer {
                 }
                 menu.rule();
                 // A project's own folder goes by the project's name.
-                if bar.projects.ready && !ws.main() {
+                if bar.projects.ready && bar.projects.tasks && !ws.main() {
                     menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
                 }
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();

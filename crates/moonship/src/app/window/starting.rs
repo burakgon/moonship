@@ -258,9 +258,10 @@ impl Viewer {
         let (Some(card), Some(bar)) = (self.starting.card.take(), &self.bar) else { return };
         let order = card.order();
         // Without a word to tell it by, work in the project's folder is a
-        // tab of the row that folder has.
+        // tab of the row that folder has. An earlier Moonship keeps one row
+        // for a folder whatever it is called.
         if order.place == Place::Folder
-            && order.words.trim().is_empty()
+            && (order.words.trim().is_empty() || !bar.projects.named_workspaces)
             && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
         {
             native::set_pointer(Pointer::Arrow);

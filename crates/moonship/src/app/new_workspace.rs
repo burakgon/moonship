@@ -145,6 +145,9 @@ pub struct NewWorkspace {
     /// its Moonship can pass one on.
     agents: Vec<String>,
     tasks: bool,
+    /// Whether the computer tells work in one folder apart, and which
+    /// branch the project starts from.
+    names: bool,
     known: Known,
     /// Whether the computer did not answer when last looked at.
     lost: bool,
@@ -195,6 +198,7 @@ impl NewWorkspace {
             agent,
             agents,
             tasks: bar.projects.tasks,
+            names: bar.projects.named_workspaces,
             known: Known::Nothing,
             branches: None,
             says: None,
@@ -240,9 +244,9 @@ impl NewWorkspace {
         }
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
-        let (id, folder) = (self.source.id.clone(), self.source.folder.clone());
+        let (id, folder, names) = (self.source.id.clone(), self.source.folder.clone(), self.names);
         let reading = std::thread::Builder::new().name("branches".into()).spawn(move || {
-            if tx.send(branches(&connection, &id, &folder)).is_ok() {
+            if tx.send(branches(&connection, &id, &folder, names)).is_ok() {
                 waker.wake();
             }
         });
@@ -294,8 +298,15 @@ impl NewWorkspace {
         if self.connection.disconnected() {
             return Some((format!("{} is not connected.", self.computer()), true));
         }
-        if let (Known::Failed(issue), true) = (&self.known, self.place != Place::Folder) {
-            return Some((issue.message().into(), true));
+        if !self.names && (!self.branching() || self.place == Place::Folder) {
+            return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&self.source.project), self.computer()), false));
+        }
+        match &self.known {
+            Known::Failed(Issue::Old) if self.place != Place::Folder => {
+                return Some((format!("Update Moonship on {} to start a branch there.", self.computer()), true));
+            }
+            Known::Failed(issue) if self.place != Place::Folder => return Some((issue.message().into(), true)),
+            _ => {}
         }
         if !self.tasks && !self.agent.is_empty() {
             return Some((format!("Update Moonship on {} to start its agents with a task.", self.computer()), false));
@@ -754,13 +765,61 @@ fn plain(name: &str) -> &str {
 }
 
 /// What a computer knows of the branches of a saved workspace's project.
-pub fn branches(connection: &Connection, id: &str, folder: &str) -> Result<Project, Issue> {
+/// One that keeps no names is not asked for the default branch: it would
+/// refuse the question.
+pub fn branches(connection: &Connection, id: &str, folder: &str, names: bool) -> Result<Project, Issue> {
     if connection.retired() || connection.stale() {
         return Err(Issue::Offline);
     }
     let stream = connection.stream(false).map_err(|_| Issue::Offline)?;
-    match workspaces::run(stream, connection.remote(), Call::saved(id, folder).with_default())? {
+    let call = Call::saved(id, folder);
+    match workspaces::run(stream, connection.remote(), if names { call.with_default() } else { call })? {
         Answer::Project(project) => Ok(project),
         _ => Err(Issue::Check),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The card for a project on a computer that keeps names, or does not.
+    fn card(names: bool, git: bool) -> NewWorkspace {
+        let folder = "/work/orbit".to_owned();
+        NewWorkspace {
+            connection: Connection::default(),
+            source: Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git },
+            words: Editor::task(String::new()),
+            agent: String::new(),
+            place: Place::Fresh,
+            agents: vec![],
+            tasks: names,
+            names,
+            known: Known::Nothing,
+            lost: false,
+            branches: None,
+            says: None,
+            hover: None,
+            held: None,
+            focus: Part::Words,
+        }
+    }
+
+    #[test]
+    fn a_computer_before_0_16_says_what_becomes_of_work_in_a_folder_it_has() {
+        let tab = Some(("It opens as a tab of orbit. Update Moonship on this computer to keep it apart.".to_owned(), false));
+        assert_eq!(card(true, false).note(), None);
+        assert_eq!(card(false, false).note(), tab);
+        let mut shared = card(false, true);
+        assert_eq!(shared.note(), None, "a branch is kept apart by every version");
+        shared.place = Place::Folder;
+        assert_eq!(shared.note(), tab);
+    }
+
+    #[test]
+    fn one_that_is_too_old_for_branches_is_called_by_its_name() {
+        let mut card = card(false, true);
+        card.known = Known::Failed(Issue::Old);
+        assert_eq!(card.note(), Some(("Update Moonship on this computer to start a branch there.".into(), true)));
     }
 }
