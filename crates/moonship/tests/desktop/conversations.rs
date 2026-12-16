@@ -43,19 +43,6 @@ fn background(c: &Client, parent: &str, text: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-#[track_caller]
-fn see(app: &mut App, what: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
-    loop {
-        let scene = app.scene();
-        if scene.contains(what) {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "missing {what} in {scene}");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
 fn interactive_tools(c: &Client, name: &str) {
     let bin = c.0.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();

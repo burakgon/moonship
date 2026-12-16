@@ -153,6 +153,20 @@ fn until(mut condition: impl FnMut() -> bool) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+/// Waits until the scene has these words, and tells what it had instead.
+#[track_caller]
+fn see(app: &mut App, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    loop {
+        let scene = app.scene();
+        if scene.contains(what) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "missing {what} in {scene}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_target_is_explicit_and_profiles_cannot_add_shell_or_ssh_options() {
     let client = Client::new();
@@ -1001,6 +1015,52 @@ impl App {
         self.ask(&format!("mouse down 1 {x} {y}"));
         self.ask(&format!("mouse up 1 {x} {y}"));
     }
+    /// The items of the menu that is open, from its top.
+    fn menu(&mut self) -> Vec<String> {
+        let scene = self.scene();
+        let items = scene.lines().filter_map(|line| line.trim_start_matches("ok ").strip_prefix("context "));
+        items.map(|item| item.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+    }
+    /// The menu a right click on something shows.
+    fn menu_of(&mut self, what: &str) -> Vec<String> {
+        self.right_click(what);
+        self.menu()
+    }
+    fn choose(&mut self, item: &str) {
+        self.ask(&format!("context-choose {item}"));
+    }
+    /// Opens a tab with what the "+" of the strip offers.
+    fn add_tab(&mut self, item: &str) {
+        self.click("button new-tab");
+        self.choose(item);
+    }
+    /// Shows the panel's files, and waits until one of them is there.
+    #[track_caller]
+    fn show_files(&mut self, wanted: &str) {
+        see(self, "\nbutton files ");
+        self.click("button files");
+        see(self, &format!("\nexplorer-{wanted} "));
+    }
+    /// A workspace in the list, by its computer and its name.
+    fn row(&mut self, name: &str) -> Option<Row> {
+        let scene = self.scene();
+        let line = scene.lines().find_map(|line| line.strip_prefix("workspace ")?.strip_prefix(name)?.strip_prefix(' '))?;
+        let (place, says) = line.split_once(" |").unwrap();
+        let words: Vec<_> = place.split(' ').collect();
+        Some(Row {
+            state: words[4].to_owned(),
+            front: words[5] == "front",
+            terminal: words[6].to_owned(),
+            aside: words.get(7).copied().unwrap_or_default().to_owned(),
+            says: says.trim().to_owned(),
+        })
+    }
+    /// What the map of computers shows, without the list behind it: both
+    /// name the computers.
+    fn map(&mut self) -> String {
+        let scene = self.scene();
+        scene.find("map card ").map(|at| scene[at..].to_owned()).unwrap_or_else(|| panic!("no map: {scene}"))
+    }
     fn center_of(&mut self, what: &str) -> (i32, i32) {
         let scene = self.scene();
         let lines = scene.strip_prefix("ok ").unwrap_or(&scene);
@@ -1011,6 +1071,17 @@ impl App {
     }
 }
 
+/// What a workspace's row says: its state, whether it is the one in front,
+/// the Terminal a press shows or 0, what stands beside its name, and its
+/// second line.
+#[derive(Debug, PartialEq)]
+struct Row {
+    state: String,
+    front: bool,
+    terminal: String,
+    aside: String,
+    says: String,
+}
 
 #[test]
 fn change_review_compares_commits_and_branches_without_staging_historical_lines(){

@@ -1,0 +1,229 @@
+//! Notes of a review and lines of a file on their way to the agent that
+//! works in the same workspace.
+use super::*;
+
+/// Says who it is and what it does, takes a paste in brackets as the real
+/// agents do, and keeps every byte it is given.
+const AGENT: &str = r#"#!/bin/sh
+stty raw -echo
+printf '\033]2;%s\007\033]7501;state=%s:app=codex\007\033[?2004h' "${1:-Codex}" "${2:-idle}"
+exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
+"#;
+
+/// A project with a file nobody has committed, its shell in front.
+fn project(host: &Client) {
+    install_in(host, ".local/bin/codex", AGENT);
+    github_fixture(host);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
+}
+
+/// An agent in the project's folder, once it has said what it does.
+fn agent(host: &Client, name: &str, state: &str) -> String {
+    let program = host.0.join(".local/bin/codex");
+    let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), name, state]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{id}\t"))));
+    id
+}
+
+/// What an agent was given, every byte of it.
+fn given(host: &Client, id: &str) -> String {
+    std::fs::read_to_string(host.0.join(format!("given-{id}"))).unwrap_or_default()
+}
+
+/// Writes a note on "First", the first line of the only new file. Git says
+/// two things about the file before it.
+#[track_caller]
+fn note(app: &mut App, text: &str) {
+    app.ask("review-changes");
+    see(app, "change-line 2 ");
+    app.click("change-line 2");
+    app.click("change comment");
+    app.ask(&format!("commit {text}"));
+    app.click("change save");
+    see(app, "change-note 0 ");
+}
+
+/// The review no longer shows notes an agent was given, and brings them
+/// back when asked.
+#[track_caller]
+fn gave_its_notes(app: &mut App) {
+    app.ask("review-changes");
+    see(app, "change-line 2 ");
+    assert!(!app.scene().contains("change-note 0 "), "{}", app.scene());
+    app.click("change notes");
+    app.click("change undo");
+    see(app, "change-edit 0 ");
+}
+
+/// The agent has these words in its prompt: in the brackets of one paste,
+/// and without the Return that would send them.
+#[track_caller]
+fn takes(app: &mut App, host: &Client, id: &str, wanted: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while !given(host, id).ends_with("\x1b[201~") {
+        assert!(std::time::Instant::now() < deadline, "{id} has {:?}\n{}", given(host, id), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let given = given(host, id);
+    assert!(given.starts_with("\x1b[200~") && given.matches("\x1b[200~").count() == 1, "{given:?}");
+    for words in wanted {
+        assert!(given.contains(words), "no {words:?} in {given:?}");
+    }
+}
+
+/// A window on the project, with its first Terminal in front.
+fn window(host: &Client, state: &str) -> App {
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.state == state) && app.scene().contains("pane 1 "));
+    app
+}
+
+/// Nothing covers the Terminal in front: no file, no review, no card.
+#[track_caller]
+fn uncovered(app: &mut App, id: &str) {
+    see(app, &format!("\npane {id} "));
+    let scene = app.scene();
+    for cover in ["change refresh ", "files-lines ", "\nbehind ", " card "] {
+        assert!(!scene.contains(cover), "{cover}covers the agent: {scene}");
+    }
+}
+
+#[test]
+fn notes_of_a_review_go_to_the_one_agent_of_the_workspace_and_wait_there_for_return() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "working");
+    let mut app = window(&host, "working");
+    note(&mut app, "Why this line?");
+    app.click("change ask");
+    takes(&mut app, &host, &codex, &["notes.txt", "First", "Why this line?"]);
+    uncovered(&mut app, &codex);
+    app.ask("commit  Thanks.");
+    until(|| given(&host, &codex).ends_with("Thanks."));
+    assert!(host.ok(&["read", "1"]).trim().is_empty());
+    gave_its_notes(&mut app);
+}
+
+#[test]
+fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others_nothing() {
+    let host = Client::new();
+    project(&host);
+    let layout = agent(&host, "Fix the layout", "working");
+    let tests = agent(&host, "Write the tests", "idle");
+    let mut app = window(&host, "working");
+    // The one looked at last is offered first.
+    app.click(&format!("tab {tests}"));
+    see(&mut app, &format!("\npane {tests} "));
+    app.click(&format!("tab {layout}"));
+    see(&mut app, &format!("\npane {layout} "));
+    note(&mut app, "Cover this one too");
+    app.click("change ask");
+    assert_eq!(app.menu(), ["Fix the layout", "Write the tests", "New Codex"]);
+    // With nobody chosen, nothing is sent and the notes stay.
+    assert!(app.scene().contains("change-note 0 "), "{}", app.scene());
+    app.click("change ask");
+    app.choose("Write the tests");
+    takes(&mut app, &host, &tests, &["notes.txt", "Cover this one too"]);
+    uncovered(&mut app, &tests);
+    assert_eq!(given(&host, &layout), "");
+}
+
+#[test]
+fn where_no_agent_works_a_new_one_starts_in_the_folder_with_the_words_in_its_prompt() {
+    let host = Client::new();
+    project(&host);
+    let mut app = window(&host, "quiet");
+    note(&mut app, "Start here");
+    app.click("change ask");
+    assert_eq!(app.menu(), ["New Codex"]);
+    app.choose("New Codex");
+    takes(&mut app, &host, "2", &["notes.txt", "Start here"]);
+    uncovered(&mut app, "2");
+    assert_eq!(host.ok(&["projects", "list"]).matches(r#""terminals":[1,2]"#).count(), 1);
+    assert!(host.ok(&["read", "1"]).trim().is_empty());
+    gave_its_notes(&mut app);
+}
+
+#[test]
+fn an_agent_that_waits_for_an_answer_comes_to_the_front_and_gets_no_words_until_it_has_it() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "blocked:kind=permission");
+    let mut app = window(&host, "waiting");
+    note(&mut app, "Not an approval");
+    app.click("change ask");
+    uncovered(&mut app, &codex);
+    see(&mut app, "opening failed ");
+    // Return first, as a person does who reads what the line says.
+    send_key(&mut app, 0x24, 0);
+    assert_eq!(given(&host, &codex), "", "words or a Return reached a question for a permission");
+    send_key(&mut app, 0x35, 0);
+    app.ask("commit y");
+    until(|| given(&host, &codex) == "y");
+    app.ask("review-changes");
+    see(&mut app, "change-note 0 ");
+}
+
+#[test]
+fn lines_chosen_in_a_file_go_to_the_agent_with_their_place() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    let [x, y, _, h] = rect_of(&app.scene(), "file-line 2 ");
+    app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    app.click("file ask");
+    takes(&mut app, &host, &codex, &["notes.txt:2", "Second"]);
+    assert!(!given(&host, &codex).contains("First"), "{}", given(&host, &codex));
+    uncovered(&mut app, &codex);
+    // The file waits in its tab.
+    app.click("file-tab notes.txt");
+    see(&mut app, "files-lines 2 2 ");
+}
+
+#[test]
+fn a_file_beside_the_terminal_stays_beside_the_agent_it_gave_its_lines_to() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    app.ask("resize 1460 840");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 1 ");
+    app.click("button split");
+    see(&mut app, "file-divider right ");
+    app.click("file ask");
+    takes(&mut app, &host, &codex, &["notes.txt:1", "First"]);
+    see(&mut app, &format!("\npane {codex} "));
+    see(&mut app, "file-divider right ");
+    app.ask("commit  go on");
+    until(|| given(&host, &codex).ends_with(" go on"));
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "First\nSecond\nThird\n");
+    assert!(app.scene().contains("files-lines 1 1 4 false"), "{}", app.scene());
+}
+
+#[test]
+fn notes_on_another_computers_files_go_to_the_agent_there() {
+    let pair = Pair::new();
+    for host in [&pair.here, &pair.there] {
+        project(host);
+        assert_eq!(agent(host, "Codex", "idle"), "2");
+    }
+    pair.there.ok(&["focus", "1"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
+    note(&mut app, "On studio");
+    app.click("change ask");
+    takes(&mut app, &pair.there, "2", &["notes.txt", "On studio"]);
+    uncovered(&mut app, "2");
+    assert_eq!(given(&pair.here, "2"), "");
+}

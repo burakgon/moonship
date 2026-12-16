@@ -343,6 +343,11 @@ impl Projects {
         ids.iter().filter_map(|&id| Some((*self.last_used.get(&id)?, id))).max().map(|(_, id)| id)
     }
 
+    /// Puts those used last first. Those never used keep their order.
+    pub fn latest_first(&self, ids: &mut [u32]) {
+        ids.sort_by_key(|id| std::cmp::Reverse(self.last_used.get(id)));
+    }
+
     pub fn workspace_index(&self, id: u32) -> Option<usize> {
         self.by_terminal.get(&id).copied()
     }
