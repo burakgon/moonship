@@ -118,6 +118,9 @@ struct Theme: Codable, Hashable, Identifiable {
 
     @MainActor private static var tints = [UInt64: Color]()
     var sheet: Color { Color(rgb: background) }
+    /// What lies on the terminal's ground (the tab in front, keys, hairlines):
+    /// its text colour mixed into that ground, so it fits every theme.
+    var onGround: Color { Color(rgb: foreground).opacity(0.09) }
     var backdrop: Color { Color(rgb: backdropRGB) }
     var muted: Color { Color(rgb: mutedRGB) }
 

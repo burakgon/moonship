@@ -37,7 +37,7 @@ struct KeyStrip: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 5).padding(.vertical, 3)
             .background(theme.sheet)
-            .overlay(alignment: .top) { Divider().opacity(0.7) }
+            .overlay(alignment: .top) { Rectangle().fill(theme.onGround).frame(height: 0.5) }
             .onChange(of: preferences.keyBar) {
                 terminal.modifiers = 0
                 terminal.locked = 0
@@ -141,7 +141,7 @@ struct KeyStrip: View {
             .foregroundStyle(active ? theme.tint : .primary)
             .padding(.horizontal, width == nil ? 8 : 4).frame(width: width)
             .frame(minWidth: 44, minHeight: max(39, keyHeight - 5))
-            .background(active ? theme.tint.opacity(0.2) : Color.primary.opacity(0.1), in: .rect(cornerRadius: 11))
+            .background(active ? theme.tint.opacity(0.2) : theme.onGround, in: .rect(cornerRadius: 11))
             .overlay(alignment: .bottom) {
                 if locked { Capsule().fill(theme.tint).frame(width: 14, height: 2).padding(4) }
             }

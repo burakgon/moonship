@@ -9,7 +9,6 @@
 #include "include/capi/views/cef_window_delegate_capi.h"
 #include "include/capi/views/cef_box_layout_capi.h"
 #include "include/capi/cef_request_context_capi.h"
-#include "include/cef_color_ids.h"
 #include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -570,19 +569,6 @@ static int canClose(cef_window_delegate_t *self, cef_window_t *window) {
   releaseCEF(window);
   return ok;
 }
-// Chromium's toolbar and the frame round its top corners show are the
-// card's: the bar runs straight under the tabs, as the window draws them.
-static void paintFrame(cef_window_t *window) {
-  if (!cardColor || !window)
-    return;
-  window->set_theme_color(window, CEF_ColorToolbar, cardColor);
-  window->set_theme_color(window, CEF_ColorFrameActive, cardColor);
-  window->set_theme_color(window, CEF_ColorFrameInactive, cardColor);
-}
-static void themeChanged(cef_window_delegate_t *self, cef_window_t *window, int chrome) {
-  paintFrame(window);
-  releaseCEF(window);
-}
 static void destroyed(cef_window_delegate_t *self, cef_window_t *window) {
   liveWindows--;
   releaseCEF(window);
@@ -879,7 +865,6 @@ static NSString *startChromium(void) {
   windows.value.is_frameless = frameless;
   windows.value.can_close = canClose;
   windows.value.on_window_destroyed = destroyed;
-  windows.value.on_theme_colors_changed = themeChanged;
   views.value.get_browser_runtime_style = viewStyle;
   views.value.get_chrome_toolbar_type = toolbarStyle;
   views.value.get_delegate_for_popup_browser_view = popupDelegate;
@@ -974,6 +959,10 @@ static void present(Page *page) {
     return;
   }
   NSWindow *child = page.nativeWindow;
+  // A titled window has round corners of its own, which would cut the
+  // top of Chromium's toolbar under the straight line of the tabs.
+  if (child.styleMask & NSWindowStyleMaskTitled)
+    child.styleMask = NSWindowStyleMaskBorderless;
   // A transparent test window lets presses fall through where it is not
   // opaque: it keeps its square corners.
   if (!testing)
@@ -1010,19 +999,26 @@ static void fitBrowser(void) {
   for (Page *page in pages.copy)
     present(page);
 }
-// Light or dark as the theme is, the bar in the card's colour.
+// Chromium light or dark as the theme is, whatever the system's look.
+// Chromium takes the new scheme at once but does not always draw a window
+// open in it again (seen with CEF 156): each is told its theme changed.
 static void applyTheme(Page *page) {
-  if (!cardColor || !page->host || !page->window)
+  if (!cardColor || !page->host)
     return;
   cef_request_context_t *context = page->host->get_request_context(page->host);
-  if (context) {
-    cef_color_variant_t mode = cardDark ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_LIGHT;
-    if (context->get_chrome_color_scheme_mode(context) != mode)
-      context->set_chrome_color_scheme(context, mode, 0);
-    releaseCEF(context);
-  }
-  paintFrame(page->window);
-  page->window->theme_changed(page->window);
+  if (!context)
+    return;
+  cef_color_variant_t mode = cardDark ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_LIGHT;
+  BOOL changed = context->get_chrome_color_scheme_mode(context) != mode;
+  if (changed)
+    context->set_chrome_color_scheme(context, mode, 0);
+  releaseCEF(context);
+  if (changed)
+    dispatch_async(dispatch_get_main_queue(), ^{
+      for (Page *open in pages)
+        if (open->window)
+          open->window->theme_changed(open->window);
+    });
 }
 // Each page shown: "number,x,y,width,height,corners" in points, with the
 // card's bottom corners it reaches: 1 the left, 2 the right. The others go.
