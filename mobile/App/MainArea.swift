@@ -58,6 +58,7 @@ struct MainArea: View {
         .background(Color(rgb: theme.background))
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .tint(.primary)
         .navigationBarBackButtonHidden(size == .compact)
         .background { if size == .compact { SwipeBack().frame(width: 0, height: 0) } }
 
@@ -69,7 +70,7 @@ struct MainArea: View {
                 ToolbarItem(placement: .topBarLeading) { WorkspaceBack(host: host) }
             }
             if let terminal = host.selectedTerminal {
-                ToolbarItem(placement: .principal) { WorkspaceTitle(host: host, terminal: terminal) }
+                ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
                 ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal) }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
@@ -129,7 +130,7 @@ struct WorkspaceBack: View {
 }
 
 /// The workspace's name, and its branch under it.
-struct WorkspaceTitle: View {
+struct WorkspaceHeading: View {
     let host: Computer
     let terminal: Terminal
 

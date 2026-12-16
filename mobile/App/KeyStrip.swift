@@ -193,46 +193,6 @@ struct KeyBand<Keys: View>: View {
     let minimum: CGFloat
     @ViewBuilder let keys: (CGFloat) -> Keys
 
-    fileprivate struct Position: Equatable {
-        let width: CGFloat
-        let offset: CGFloat
-
-        init(_ scroll: ScrollGeometry) {
-            let viewport = scroll.containerSize.width
-            let full = scroll.contentSize.width
-            guard viewport > 0, full > viewport + 1 else {
-                width = 0
-                offset = 0
-                return
-            }
-            let progress = min(1, max(0, scroll.contentOffset.x / (full - viewport)))
-            width = min(viewport, max(25, viewport * viewport / full))
-            offset = ((viewport - width) * progress).rounded()
-        }
-    }
-    // Only the thumb changes while panning. Keep frame updates out of
-    // the scroll content so they cannot trigger another geometry pass.
-    @Observable fileprivate final class Indicator {
-        var position: Position?
-    }
-    @State private var indicator = Indicator()
-
-    private struct Track: View {
-        let indicator: Indicator
-        var body: some View {
-            if let position = indicator.position, position.width > 0 {
-                Canvas { context, size in
-                    let track = CGRect(origin: .zero, size: size)
-                    let thumb = CGRect(x: position.offset, y: 0, width: position.width, height: size.height)
-                    context.fill(Capsule().path(in: track), with: .color(.primary.opacity(0.1)))
-                    context.fill(Capsule().path(in: thumb), with: .color(.secondary))
-                }
-                .frame(height: 2.5)
-                .allowsHitTesting(false)
-            }
-        }
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let metrics = KeyBandMetrics(available: proxy.size.width, minimum: minimum)
@@ -248,8 +208,6 @@ struct KeyBand<Keys: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             // A flick on a narrow cover should not skip multiple screens of keys.
             .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByFew, anchor: .leading))
-            .onScrollGeometryChange(for: Position.self, of: Position.init) { _, value in indicator.position = value }
-            .background(alignment: .bottomLeading) { Track(indicator: indicator) }
         }
     }
 }

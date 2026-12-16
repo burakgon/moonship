@@ -48,6 +48,14 @@ enum Panel: Identifiable {
         }
     }
 
+    /// A short form over the list, drawn as the mock-up's card.
+    var isCard: Bool {
+        switch self {
+        case .newWorkspace, .delete: true
+        default: false
+        }
+    }
+
     var id: String { String(describing: self) }
 }
 
@@ -71,6 +79,8 @@ final class Fleet {
         needsAccount(host) ? host.profile.name + " · " + host.profile.accountLabel : host.profile.name
     }
 
+    /// What is being written in New workspace, kept while the sheet is closed.
+    let startDraft = StartDraft()
     var pendingClose: DeferredClose?
     var panel: Panel? {
         didSet {

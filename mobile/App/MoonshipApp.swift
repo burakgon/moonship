@@ -276,7 +276,7 @@ private struct WorkspaceSheet: View {
                 }
             }
         }
-        .presentationBackground(theme.sheet)
+        .presentationBackground(fleet.panel?.isCard == true ? Ink.card : theme.sheet)
         .tint(theme.interfaceTint)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)

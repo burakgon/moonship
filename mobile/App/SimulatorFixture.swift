@@ -11,6 +11,13 @@
             if let at = arguments.firstIndex(of: "-MoonshipTestTheme"), at + 1 < arguments.count {
                 Preferences.shared.choice = arguments[at + 1]
             }
+            if let at = arguments.firstIndex(of: "-MoonshipTestTask"), at + 2 < arguments.count {
+                startDraft.words = arguments[at + 1]
+                startDraft.agent = arguments[at + 2]
+            }
+            if let at = arguments.firstIndex(of: "-MoonshipTestPlace"), at + 1 < arguments.count {
+                startDraft.place = .from(arguments[at + 1])
+            }
             if ProcessInfo.processInfo.arguments.contains("-MoonshipBlank") {
                 started = true
                 return true

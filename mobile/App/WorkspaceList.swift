@@ -17,7 +17,7 @@ struct WorkspaceEntry: Identifiable {
         let state: WorkspaceState
     }
     let row: Projects.Row
-    var id: Data { row.id }
+    var id: Data { start.map { Data($0.id.uuidString.utf8) } ?? row.id }
     let letters: String
     let hue: Int
     let name, aside, line: String
@@ -26,6 +26,8 @@ struct WorkspaceEntry: Identifiable {
     let closed: Bool
     let pinned: Bool
     let helpers: [Helper]
+    /// One on its way, or one that failed to start.
+    var start: Starting? = nil
 }
 
 extension Computer {
@@ -128,15 +130,42 @@ extension Computer {
                 rows.append(Projects.Row(workspace: nil, folder: profile.name, terminals: projects.ungrouped))
             }
         }
-        let hues = Self.hues(rows.map { ($0.workspace?.root ?? $0.folder, $0.project) })
-        let entries = rows.map(entry)
-        let hue = { (row: Projects.Row) in hues[row.workspace?.root ?? row.folder] ?? 0 }
-        let withHues = entries.map { e in
-            WorkspaceEntry(
-                row: e.row, letters: e.letters, hue: hue(e.row), name: e.name, aside: e.aside, line: e.line,
+        // The rows of one project stand together, where it first appears, in
+        // the computer's order; those holding a pinned Terminal come first.
+        let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
+        var roots = [String]()
+        var byRoot = [String: [Projects.Row]]()
+        for row in rows {
+            if byRoot[root(row)] == nil { roots.append(root(row)) }
+            byRoot[root(row), default: []].append(row)
+        }
+        rows = roots.flatMap { byRoot[$0] ?? [] }
+        let order = Dictionary(layout.ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let pin = { (row: Projects.Row) in
+            row.terminals.filter(self.layout.pins.contains).compactMap { order[$0] }.min() ?? Int.max
+        }
+        rows = rows.enumerated().sorted { (pin($0.element), $0.offset) < (pin($1.element), $1.offset) }.map(\.element)
+        let hues = Self.hues(rows.map { (root($0), $0.project) })
+        var entries = rows.map { row in
+            let e = entry(row)
+            return WorkspaceEntry(
+                row: row, letters: e.letters, hue: hues[root(row)] ?? 0, name: e.name, aside: e.aside, line: e.line,
                 state: e.state, closed: e.closed, pinned: e.pinned, helpers: e.helpers)
         }
-        return withHues.filter(\.pinned) + withHues.filter { !$0.pinned }
+        // One on its way stands where it will be: last of its project.
+        for start in projects.starts {
+            let source = start.order.source
+            let row = Projects.Row(workspace: nil, folder: source.root, terminals: [])
+            let entry = WorkspaceEntry(
+                row: row, letters: Self.letters(source.project), hue: hues[source.root] ?? 0,
+                name: ReviewSource.visible(start.order.name), aside: projects.projectName(for: source),
+                line: start.failure ?? String(localized: "Starting…"),
+                state: start.failure == nil ? .working : .failed, closed: false, pinned: false, helpers: [],
+                start: start)
+            let last = entries.lastIndex { root($0.row) == source.root }
+            entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
+        }
+        return entries
     }
 
     private func entry(_ row: Projects.Row) -> WorkspaceEntry {
@@ -304,6 +333,7 @@ struct WorkspaceList: View {
         }
 
         .safeAreaInset(edge: .bottom) { searchBar }
+        .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
         .alert(
             "Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
@@ -405,7 +435,9 @@ struct WorkspaceList: View {
             fleet.expanded && host === fleet.current && host.selected.map(entry.row.terminals.contains) == true
         let waiting = entry.state == .waiting
         return Button {
-            if !host.online {
+            if let start = entry.start {
+                if start.failure != nil { fleet.reopen(start, on: host) }
+            } else if !host.online {
                 fleet.connect(host)
             } else if entry.row.terminals.isEmpty && entry.row.workspace == nil {
                 fleet.show(host)
@@ -424,8 +456,9 @@ struct WorkspaceList: View {
                         Text(verbatim: entry.name).font(.callout.weight(.semibold))
                     }
                     .foregroundStyle(entry.closed ? Ink.secondary : .primary)
-                    Text(verbatim: entry.line).font(.subheadline)
-                        .foregroundStyle(waiting ? Ink.waitingText : Ink.secondary)
+                    PathLine(text: entry.line).font(.subheadline)
+                        .foregroundStyle(
+                            waiting ? Ink.waitingText : entry.start?.failure != nil ? Ink.failed : Ink.secondary)
                 }
                 .lineLimit(type.isAccessibilitySize ? 2 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -438,7 +471,18 @@ struct WorkspaceList: View {
         .buttonStyle(.plain).padding(.horizontal, 8)
         .accessibilityIdentifier("workspace-row-" + entry.name)
         .accessibilityValue(Text(verbatim: entry.line))
-        .contextMenu { if host.online { actions(entry, host) } }
+        .contextMenu {
+            if let start = entry.start {
+                if start.failure != nil {
+                    Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
+                    Button("Dismiss", systemImage: "xmark", role: .destructive) {
+                        host.projects.starts.removeAll { $0 === start }
+                    }
+                }
+            } else if host.online {
+                actions(entry, host)
+            }
+        }
     }
 
     private func helper(_ entry: WorkspaceEntry, _ helper: WorkspaceEntry.Helper, on host: Computer) -> some View {
@@ -465,7 +509,7 @@ struct WorkspaceList: View {
         if let item = row.workspace {
             Button("New tab", systemImage: "plus") { fleet.openProject(item, on: host) }
             if host.projects.canStart(in: item) {
-                Button("New workspace from here…", systemImage: "plus.square.on.square") {
+                Button("New workspace from here…", systemImage: "arrow.triangle.branch") {
                     fleet.panel = .newWorkspace(host.id, item)
                 }
             }
@@ -494,6 +538,27 @@ struct WorkspaceList: View {
             }
         } else {
             Button("New tab", systemImage: "plus") { fleet.newTerminal(on: host) }
+        }
+    }
+}
+
+/// A line under a name. A path keeps its end, which is the part that tells:
+/// it is cut at the front, the last folder always whole.
+struct PathLine: View {
+    let text: String
+
+    var body: some View {
+        if text.hasPrefix("/") || text.hasPrefix("~/") {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: text).fixedSize()
+                ForEach(Array(stride(from: min(parts.count - 1, 4), through: 1, by: -1)), id: \.self) { keep in
+                    Text(verbatim: "…/" + parts.suffix(keep).joined(separator: "/")).fixedSize()
+                }
+                Text(verbatim: "…/" + (parts.last ?? text)).truncationMode(.head)
+            }
+        } else {
+            Text(verbatim: text)
         }
     }
 }

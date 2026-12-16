@@ -43,6 +43,8 @@ final class Projects {
     /// What comes next for each workspace, as last read in this connection.
     private(set) var ships = [Data: ShipStatus]()
     @ObservationIgnored private var shipping = [Data: Task<Void, Never>]()
+    /// Workspaces on their way, shown last in their project until listed.
+    var starts = [Starting]()
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false

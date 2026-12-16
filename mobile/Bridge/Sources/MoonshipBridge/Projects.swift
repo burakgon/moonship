@@ -227,3 +227,42 @@ extension Bridge {
         try await project("delete", preview.workspace, args: [preview.key])
     }
 }
+
+/// What the computer made: the new Terminal, the name it chose, and what to
+/// check when copying ignored files had problems.
+public struct StartedWorkspace: ProjectResponse, Equatable {
+    let version: Int
+    public let terminal: TerminalID
+    public let name: String?
+    public let warning: String?
+
+    func validate() throws {
+        guard terminal != 0 else { throw BridgeFailure.malformed }
+    }
+}
+
+extension Bridge {
+    /// Starts a workspace with `projects create` (a branch and folder of its
+    /// own, from the base `key`) or `projects share` (the same folder, `key`
+    /// nil). An empty `name` with a task lets the computer name it. Never
+    /// sent again by itself: only a taken name is worth another try.
+    public func start(
+        from item: ProjectWorkspace, name: String, base key: Data?, latest: Bool, agent: String?, task: String?
+    ) async throws -> StartedWorkspace {
+        var args: [String]
+        if let key {
+            guard key.count == 32 else { throw BridgeFailure.malformed }
+            args = [name, latest ? "--latest" : "--base", key.map { String(format: "%02x", $0) }.joined()]
+        } else {
+            args = [name]
+        }
+        if let agent, !agent.isEmpty { args += ["--agent", agent] }
+        if let task, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard task.utf8.count <= 16_384, !task.utf8.contains(0), agent?.isEmpty == false else {
+                throw WorkspaceIssue.invalid
+            }
+            args += ["--task", task]
+        }
+        return try await project(key == nil ? "share" : "create", item.id, args: args)
+    }
+}
