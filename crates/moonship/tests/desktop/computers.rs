@@ -108,9 +108,9 @@ fn a_computer_lost_while_in_front_lets_the_user_go_on_elsewhere_and_takes_nothin
             _ => app.click(way),
         }
         if way == "button search" {
-            see(&mut app, "switcher card ");
-            app.ask("commit local Atlas");
-            send_key(&mut app, 0x24, 0);
+            see(&mut app, "picker card ");
+            app.ask("commit this atlas");
+            app.pick("Atlas");
         }
         works_in(&mut app, &pair, "local.Atlas", "2", "elsewhere");
         pair.run(&["bridge", "connect", "studio"]);

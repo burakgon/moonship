@@ -16,7 +16,7 @@ fn a_click_on_a_notification_shows_its_terminal_whatever_is_in_front() {
             "computers" => "map card ",
             "command 44" => "rename card ",
             "command 80" => "notes installed ",
-            _ => "switcher card ",
+            _ => "picker card ",
         };
         see(&mut app, shown);
         app.ask("notify-click 2");

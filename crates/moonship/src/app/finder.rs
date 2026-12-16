@@ -61,7 +61,8 @@ impl Entry {
         let found = words.iter().map(|word| {
             let near = score(word, name, place, "");
             if self.tab {
-                return near.filter(|grade| *grade <= 2);
+                // Its number finds it whole: #1 is not #12.
+                return if word.starts_with('#') { (place == word).then_some(0) } else { near.filter(|grade| *grade <= 2) };
             }
             let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_)) || *grade <= 3);
             near.or_else(|| more.contains(word.as_str()).then_some(4))
@@ -606,6 +607,22 @@ mod tests {
         // A name in another language, and a state.
         assert!(names(&finder("çalışma alanı")).contains(&"New Workspace".to_owned()));
         assert!(names(&finder("waiting")).contains(&"orbit".to_owned()));
+    }
+
+    #[test]
+    fn a_tab_is_found_by_its_whole_number() {
+        let mut finder = finder("");
+        for (name, number) in [("zsh", "#1"), ("zsh", "#12")] {
+            finder.places.push(Entry { tab: true, ..place(name, number, "") });
+        }
+        let found = |finder: &mut Finder, typed: &str| {
+            finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+            finder.find();
+            finder.rows.iter().filter_map(|row| if let Row::Place(at) = row { Some(finder.places[*at].words[1].clone()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(found(&mut finder, "#1"), ["#1"]);
+        assert_eq!(found(&mut finder, "zsh #12"), ["#12"]);
+        assert_eq!(found(&mut finder, "zsh"), ["#1", "#12"]);
     }
 
     #[test]
