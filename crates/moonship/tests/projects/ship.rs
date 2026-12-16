@@ -384,9 +384,16 @@ fn status_explains_plain_unborn_missing_remote_busy_and_other_servers() {
     assert_eq!(field(&read(), "next"), "push");
     git(&host.0, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let published = read();
-    assert_eq!(field(&published, "next"), "none");
-    assert!(field(&published, "reason").contains("server"));
+    assert_eq!((field(&published, "next"), field(&published, "reason")), ("none", ""));
     assert!(published.contains(r#""refresh":false"#));
+    // Only a branch with something of its own has anything to open there.
+    git(&host.0, &["switch", "-q", "-c", "topic"]);
+    git(&host.0, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    assert_eq!(field(&read(), "reason"), "");
+    git(&host.0, &["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    git(&host.0, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    assert!(field(&read(), "reason").contains("server"), "{}", read());
+    git(&host.0, &["switch", "-q", "main"]);
     std::fs::write(host.0.join(".git/MERGE_HEAD"), "busy").unwrap();
     std::fs::write(host.0.join("changes"), "work\n").unwrap();
     let busy = read();

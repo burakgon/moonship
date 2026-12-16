@@ -29,6 +29,7 @@ struct Look {
 
 const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.) };
 const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.) };
+const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.) };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -224,6 +225,10 @@ impl Editor {
     /// Larger, without a frame around it: the one thing its card is for.
     pub fn task(text: String) -> Self {
         Self { look: TASK, ..Self::new(text) }
+    }
+    /// The message of a commit, in the panel.
+    pub fn commit(text: String) -> Self {
+        Self { look: COMMIT, ..Self::new(text) }
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)

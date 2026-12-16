@@ -1,0 +1,678 @@
+//! Where everything in the panel's Changes goes. One pass draws it, tells
+//! where a press lands and says it in words, so that the three never differ.
+use super::state::{Checks, Standing, State, Step, age, files};
+use super::{Doing, Shipping, Work};
+use crate::app::{
+    card::{Paint, tint},
+    changes::Shown,
+    glyphs::Style,
+    icons::Icon,
+    multiline::wrap,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    text_field::visible,
+    theme::{Rgb, Theme},
+};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Pull,
+    Next,
+    More,
+    Message,
+    Cancel,
+    Commit,
+    /// A push whose hooks are told: do it.
+    Push,
+    /// The box before a file, and its row.
+    Turn(usize),
+    File(usize),
+    /// All commits of the branch, and one of them.
+    Own,
+    Single(usize),
+}
+
+/// Sizes, in points, as the design has them.
+const SIDE: f64 = 10.;
+const ROW: f64 = 30.;
+const HEAD: f64 = 40.;
+const BUTTON: f64 = 36.;
+const CARET: f64 = 34.;
+const FIELD: f64 = 74.;
+const SMALL: f64 = 32.;
+const LINE: f64 = 15.;
+
+const MERGED: Rgb = [0xa3, 0x71, 0xf7];
+
+/// How the window looks at it when it is drawn.
+pub struct Look {
+    pub area: Rect,
+    pub scale: f64,
+    /// How far what turns has turned, and the time, in seconds since 1970.
+    pub step: u8,
+    pub now: u64,
+    /// What of it the card shows, for its row to be marked.
+    pub front: Option<Shown>,
+}
+
+pub struct Scene {
+    pub hits: Vec<(Action, Rect)>,
+    pub marks: Vec<Mark<'static>>,
+    pub words: String,
+    pub caret: Option<Rect>,
+    /// What scrolls, and how far it can.
+    pub list: Rect,
+    pub most: f64,
+}
+
+impl Scene {
+    pub fn at(&self, x: f64, y: f64) -> Option<Action> {
+        self.hits.iter().rev().find(|(_, rect)| rect.contains(x, y)).map(|&(action, _)| action)
+    }
+
+    pub fn place(&self, action: Action) -> Option<Rect> {
+        self.hits.iter().find(|(hit, _)| *hit == action).map(|&(_, rect)| rect)
+    }
+}
+
+thread_local! {
+    static WIDTHS: RefCell<HashMap<(Style, Box<str>), f64>> = RefCell::default();
+}
+
+/// A text is measured once: the same rows are laid out with every move of
+/// the pointer.
+fn wide(style: Style, text: &str) -> f64 {
+    WIDTHS.with_borrow_mut(|known| {
+        if let Some(width) = known.get(&(style, text.into())) {
+            return *width;
+        }
+        if known.len() > 8192 {
+            known.clear();
+        }
+        let width = style.wide(text);
+        known.insert((style, text.into()), width);
+        width
+    })
+}
+
+/// A name cut where it says least: in the middle.
+fn cut(style: Style, text: &str, room: f64) -> Cow<'_, str> {
+    if wide(style, text) <= room {
+        return Cow::Borrowed(text);
+    }
+    let parts: Vec<&str> = vt::graphemes(text).collect();
+    let keep = |count: usize| {
+        let head = count.div_ceil(2);
+        format!("{}…{}", parts[..head].concat(), parts[parts.len() - (count - head)..].concat())
+    };
+    let (mut low, mut high) = (0, parts.len().saturating_sub(1));
+    while low < high {
+        let count = (low + high).div_ceil(2);
+        if style.wide(&keep(count)) <= room { low = count } else { high = count - 1 }
+    }
+    Cow::Owned(keep(low))
+}
+
+/// A folder says most at its end.
+fn tail(style: Style, text: &str, room: f64) -> Cow<'_, str> {
+    if wide(style, text) <= room {
+        return Cow::Borrowed(text);
+    }
+    let short = text.match_indices('/').map(|(at, _)| format!("…{}", &text[at..])).find(|short| wide(style, short) <= room);
+    Cow::Owned(short.unwrap_or_default())
+}
+
+fn signed(sign: char, count: usize) -> String {
+    format!("{sign}{count}")
+}
+
+struct Draft<'a> {
+    p: Paint<'a, 'static>,
+    theme: &'a Theme,
+    hits: &'a mut Vec<(Action, Rect)>,
+    words: &'a mut String,
+    hover: Option<Action>,
+    held: Option<Action>,
+    /// What scrolls is cut off at its edges.
+    clip: Option<Rect>,
+}
+
+impl Draft<'_> {
+    fn px(&self, points: f64) -> i32 {
+        self.p.px(points)
+    }
+
+    fn wide(&self, style: Style, text: &str) -> i32 {
+        (wide(style, text) * self.p.scale).ceil() as i32 + 1
+    }
+
+    fn hit(&mut self, action: Action, rect: Rect) {
+        let top = self.clip.map_or(rect.y, |clip| rect.y.max(clip.y));
+        let end = self.clip.map_or(rect.y + rect.height, |clip| (rect.y + rect.height).min(clip.y + clip.height));
+        if end > top && rect.width > 0 {
+            self.hits.push((action, Rect { y: top, height: end - top, ..rect }));
+        }
+    }
+
+    fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
+        let _ = writeln!(self.words, "ship-{what} {rect} {words}");
+    }
+
+    fn over(&self, action: Action) -> bool {
+        self.hover == Some(action) || self.held == Some(action)
+    }
+
+    /// Added and removed lines at the end of a row: where they start.
+    fn lines(&mut self, row: Rect, style: Style, lines: Option<(usize, usize)>) -> (i32, String) {
+        let c = &self.theme.chrome;
+        let mut end = f64::from(row.x + row.width) - SIDE * self.p.scale;
+        let mut words = Vec::new();
+        for (sign, count, ink) in lines.into_iter().flat_map(|(added, removed)| [('−', removed, c.status[4]), ('+', added, c.status[3])]) {
+            if count == 0 {
+                continue;
+            }
+            let text = signed(sign, count);
+            let width = wide(style, &text) * self.p.scale;
+            // The pixel on each side of a label is for its edges.
+            let x = (end - width).round() as i32 - 1;
+            self.p.text(Rect { x, width: width.ceil() as i32 + 2, ..row }, &text, style, Align::Start, ink);
+            end -= width + 3. * self.p.scale;
+            words.push(text);
+        }
+        words.reverse();
+        (end as i32, words.join(" "))
+    }
+
+    fn heading(&mut self, what: &str, row: Rect, title: &str, lines: Option<(usize, usize)>) {
+        let text = Rect { y: row.y + self.px(16.), height: self.px(18.), ..row };
+        let (end, counts) = self.lines(text, Style::Total, lines);
+        let x = row.x + self.px(SIDE);
+        self.p.text(Rect { x, width: end - x, ..text }, title, Style::Total, Align::Start, self.theme.chrome.secondary);
+        self.say(format_args!("{what}"), row, &format!("{title} {counts}"));
+    }
+
+    /// The face of a button, and the ink on it.
+    fn face(&mut self, rect: Rect, radius: f64, alpha: u8) -> Rgb {
+        self.p.fill(rect, radius, tint(self.theme.chrome.label, alpha));
+        self.theme.background
+    }
+
+    fn sentence(&mut self, area: Rect, y: i32, words: &str, ink: Rgb) -> i32 {
+        let room = f64::from(area.width) / self.p.scale - 24.;
+        let mut y = y + self.px(8.);
+        for line in wrap(words, room.max(40.), |text| wide(Style::Note, text)) {
+            let row = Rect { x: area.x + self.px(12.), y, width: area.width - self.px(24.), height: self.px(LINE) };
+            self.p.text(row, words[line].trim_end(), Style::Note, Align::Start, ink);
+            y += self.px(LINE);
+        }
+        y
+    }
+}
+
+impl Shipping {
+    pub fn scene(&self, look: &Look, theme: &Theme) -> Scene {
+        let mut scene = Scene { hits: vec![], marks: vec![], words: String::new(), caret: None, list: Rect::default(), most: 0. };
+        let mut d = Draft {
+            p: Paint { marks: &mut scene.marks, scale: look.scale },
+            theme,
+            hits: &mut scene.hits,
+            words: &mut scene.words,
+            hover: self.hover,
+            held: self.held,
+            clip: None,
+        };
+        let area = look.area;
+        let _ = writeln!(d.words, "ship panel {area}");
+        let Some(work) = self.work() else { return scene };
+        let Some(state) = &work.state else {
+            let words = work.unread.as_deref().unwrap_or(if work.offline() { "" } else { "Reading changes…" });
+            let offline = work.away();
+            middle(&mut d, area, offline.as_deref().unwrap_or(words));
+            return scene;
+        };
+        if !state.git {
+            middle(&mut d, area, "This folder has no Git repository.");
+            return scene;
+        }
+        // Beside the choice between the panel's sides this keeps the room
+        // the design gives it.
+        let mut y = area.y + d.px(2.);
+        let first = Rect { y, height: d.px(36.), ..area };
+        y = branch(&mut d, first, state);
+        if let Some(pull) = &state.pull {
+            let row = Rect { y: y - d.px(4.), height: d.px(ROW), ..area };
+            pulled(&mut d, row, pull, look.step);
+            y = row.y + row.height + d.px(8.);
+        }
+        let writing = work.form.is_some();
+        if writing {
+            (y, scene.caret) = message(&mut d, Rect { y, height: area.y + area.height - y, ..area }, work, state, self.keys, look.step);
+        } else {
+            y = button(&mut d, Rect { y, ..area }, work, state, look.step);
+        }
+        let list = Rect { y, height: (area.y + area.height - y).max(0), ..area };
+        let (rows, commits) = (state.files.len(), if writing { None } else { state.commits.as_ref().filter(|own| !own.list.is_empty()) });
+        if rows == 0 && commits.is_none() {
+            if list.height > d.px(40.) {
+                let rest = Rect { height: list.height - d.px(80.).min(list.height / 3), ..list };
+                d.p.text(rest, "No changes", Style::Quiet, Align::Center, theme.chrome.tertiary);
+                d.say(format_args!("empty"), rest, "No changes");
+            }
+            return scene;
+        }
+        let (row, head) = (d.px(ROW), d.px(HEAD));
+        let full = if rows > 0 { head + row * rows as i32 } else { 0 } + commits.map_or(0, |own| head + row * own.list.len() as i32) + d.px(8.);
+        let most = f64::from(full - list.height).max(0.);
+        let top = list.y - work.scroll.clamp(0., most).round() as i32;
+        d.p.marks.push(Mark::Clip(Some(list)));
+        d.clip = Some(list);
+        let mut y = top;
+        let seen = |y: i32, height: i32| y + height > list.y && y < list.y + list.height;
+        if rows > 0 {
+            let heading = Rect { y, height: head, ..area };
+            if seen(y, head) {
+                let (title, lines) = match &work.form {
+                    Some(form) => (format!("{} of {}", form.count(&state.files), files(rows)), form.lines(&state.files)),
+                    None => (files(rows), state.lines),
+                };
+                d.heading("files", heading, &title, state.complete.then_some(lines));
+            }
+            y += head;
+            let first = ((list.y - y) / row).max(0) as usize;
+            let last = (((list.y + list.height - y) / row).max(0) as usize + 1).min(rows);
+            for at in first..last {
+                let rect = Rect { y: y + at as i32 * row, height: row, ..area };
+                file(&mut d, rect, work, state, at, look.front.as_ref());
+            }
+            y += row * rows as i32;
+        }
+        if let Some(own) = commits {
+            let heading = Rect { y, height: head, ..area };
+            if seen(y, head) {
+                if d.over(Action::Own) || look.front == Some(Shown::Compared(own.key)) {
+                    let lit = Rect { y: y + d.px(10.), height: d.px(30.), ..area };
+                    let color = if d.over(Action::Own) { theme.chrome.hover } else { theme.chrome.focus };
+                    d.p.fill(lit, 8., color);
+                }
+                let count = if own.more { format!("{}+ commits", own.list.len()) } else { commits_of(own.list.len()) };
+                let title = state.from().map_or_else(|| count.clone(), |base| format!("{count} since {}", visible(base)));
+                d.heading("commits", heading, &title, Some(own.lines));
+                d.hit(Action::Own, heading);
+            }
+            y += head;
+            for (at, commit) in own.list.iter().enumerate() {
+                let rect = Rect { y: y + at as i32 * row, height: row, ..area };
+                if seen(rect.y, row) {
+                    single(&mut d, rect, commit, at, look);
+                }
+            }
+        }
+        d.p.marks.push(Mark::Clip(None));
+        d.clip = None;
+        if most > 0. {
+            let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
+            let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
+            let bar = Rect { x: area.x + area.width - d.px(3.), y: at, width: d.px(3.), height };
+            d.p.fill(bar, 1.5, tint(theme.chrome.secondary, 0x6e));
+            if work.scroll > 0. {
+                let line = d.px(0.5).max(1);
+                d.p.fill(Rect { height: line, ..list }, 0., theme.chrome.rule);
+            }
+        }
+        (scene.list, scene.most) = (list, most);
+        scene
+    }
+}
+
+fn commits_of(count: usize) -> String {
+    if count == 1 { "1 commit".into() } else { format!("{count} commits") }
+}
+
+/// The one thing there is to say, where everything else would be.
+fn middle(d: &mut Draft<'_>, area: Rect, words: &str) {
+    if words.is_empty() {
+        return;
+    }
+    let room = f64::from(area.width) / d.p.scale - 32.;
+    let lines = wrap(words, room.max(40.), |text| wide(Style::Quiet, text));
+    let line = d.px(18.);
+    let mut y = area.y + (area.height - d.px(80.).min(area.height / 3) - line * lines.len() as i32) / 2;
+    let rect = Rect { y, height: line * lines.len() as i32, ..area };
+    for range in lines {
+        d.p.text(Rect { y, height: line, ..area }, words[range].trim_end(), Style::Quiet, Align::Center, d.theme.chrome.tertiary);
+        y += line;
+    }
+    d.say(format_args!("empty"), rect, words);
+}
+
+fn branch(d: &mut Draft<'_>, row: Rect, state: &State) -> i32 {
+    let c = d.theme.chrome;
+    let text = Rect { y: row.y + d.px(8.), height: d.px(18.), ..row };
+    d.p.sized(Rect { x: row.x + d.px(SIDE), width: d.px(14.), ..text }, Icon::Branch, 14., c.secondary);
+    let x = row.x + d.px(32.);
+    let room = row.x + row.width - d.px(SIDE) - x;
+    let name = match (state.branch.as_str(), state.head.get(..7)) {
+        ("", Some(head)) => format!("Detached at {head}"),
+        ("", None) => "No branch".into(),
+        (branch, _) => visible(branch),
+    };
+    let from = state.from().map(|base| format!("from {}", visible(base)));
+    // The branch itself says more than where it comes from.
+    let beside = from.as_ref().map(|from| d.wide(Style::Branch, from) + d.px(8.)).filter(|width| room - width >= d.px(90.).min(d.wide(Style::Branch, &name)));
+    let shown = cut(Style::Branch, &name, f64::from(room - beside.unwrap_or(0)) / d.p.scale).into_owned();
+    let width = d.wide(Style::Branch, &shown).min(room);
+    d.p.text(Rect { x, width, ..text }, &shown, Style::Branch, Align::Start, c.label);
+    if let (Some(from), Some(beside)) = (&from, beside) {
+        d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..text }, from, Style::Branch, Align::Start, c.tertiary);
+    }
+    let words = from.map_or_else(|| name.clone(), |from| format!("{name} {from}"));
+    d.say(format_args!("branch"), row, &words);
+    row.y + row.height
+}
+
+fn pulled(d: &mut Draft<'_>, row: Rect, pull: &super::Pull, step: u8) {
+    let c = d.theme.chrome;
+    if d.over(Action::Pull) {
+        d.p.fill(row, 8., c.hover);
+    }
+    let (ink, word) = match pull.state {
+        Standing::Open => (c.status[3], "Open"),
+        Standing::Draft => (c.secondary, "Draft"),
+        Standing::Merged => (MERGED, "Merged"),
+        Standing::Closed => (c.status[4], "Closed"),
+    };
+    d.p.sized(Rect { x: row.x + d.px(SIDE), width: d.px(14.), ..row }, Icon::PullRequest, 14., ink);
+    let number = format!("#{}", pull.number);
+    let x = row.x + d.px(32.);
+    let width = d.wide(Style::Branch, &number);
+    d.p.text(Rect { x, width, ..row }, &number, Style::Branch, Align::Start, c.label);
+    let x = x + width + d.px(8.);
+    d.p.text(Rect { x, width: d.wide(Style::Message, word), ..row }, word, Style::Message, Align::Start, c.secondary);
+    let checks = match pull.checks {
+        _ if matches!(pull.state, Standing::Merged | Standing::Closed) => None,
+        Checks::Failing => Some("Checks failing"),
+        Checks::Running => Some("Checks running"),
+        Checks::Passing | Checks::None => None,
+    };
+    if let Some(checks) = checks {
+        let width = d.wide(Style::Message, checks);
+        let start = row.x + row.width - d.px(SIDE) - width;
+        let sign = if pull.checks == Checks::Failing { 6. } else { 12. };
+        let lead = start - d.px(5. + sign);
+        if lead > x + d.wide(Style::Message, word) {
+            d.p.text(Rect { x: start, width, ..row }, checks, Style::Message, Align::Start, c.secondary);
+            let side = d.px(sign);
+            if pull.checks == Checks::Failing {
+                d.p.fill(Rect { x: lead, y: row.y + (row.height - side) / 2, width: side, height: side }, 3., tint(c.status[4], 255));
+            } else {
+                d.p.sized(Rect { x: lead, width: side, ..row }, Icon::Spinner(step), sign, c.status[1]);
+            }
+        }
+    }
+    d.say(format_args!("pull"), row, &format!("{number} {word}{}", checks.map(|checks| format!(" | {checks}")).unwrap_or_default()));
+    d.hit(Action::Pull, row);
+}
+
+/// The button and what is to be said under it: where that ends.
+fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -> i32 {
+    let c = d.theme.chrome;
+    let rect = Rect { x: area.x + d.px(8.), width: area.width - d.px(16.), height: d.px(BUTTON), ..area };
+    let mut y = area.y;
+    let busy = match work.doing() {
+        Some(Doing::Push) => Some("Pushing…"),
+        Some(Doing::Commit) => Some("Committing…"),
+        None => work.wondering().then_some("Checking GitHub…"),
+    };
+    let away = work.away();
+    if let Some(words) = busy {
+        let ink = d.face(rect, 10., 0xff);
+        turning(d, rect, words, step, ink);
+        d.say(format_args!("busy"), rect, words);
+        y += rect.height;
+    } else if let Some(next) = state.next {
+        let label = state.says(next);
+        if away.is_some() {
+            d.p.fill(rect, 10., tint(c.label, 0x12));
+            d.p.text(rect, &label, Style::Heading, Align::Center, c.tertiary);
+            d.say(format_args!("off"), rect, &label);
+        } else {
+            let more = Rect { x: rect.x + rect.width - d.px(CARET), width: d.px(CARET), ..rect };
+            let ink = d.face(rect, 10., if d.over(Action::Next) { 0xdd } else { 0xff });
+            d.p.text(rect, &label, Style::Heading, Align::Center, ink);
+            if d.over(Action::More) {
+                d.p.fill(more, 10., tint(ink, 0x1c));
+            }
+            d.p.fill(Rect { width: d.px(0.5).max(1), ..more }, 0., tint(ink, 0x2e));
+            d.p.sized(more, Icon::Down, 14., ink);
+            d.say(format_args!("next"), rect, &label);
+            d.say(format_args!("more"), more, "Other steps");
+            d.hit(Action::Next, rect);
+            d.hit(Action::More, more);
+        }
+        y += rect.height;
+    }
+    let trouble = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
+    if let Some(away) = &away {
+        y = d.sentence(area, y, away, c.secondary);
+        d.say(format_args!("away"), area, away);
+    } else if let Some(plan) = work.plan.as_ref().filter(|_| busy.is_none()) {
+        let words = format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target));
+        let top = y;
+        y = d.sentence(area, y, &words, c.secondary);
+        d.say(format_args!("hooks"), Rect { y: top, height: y - top, ..area }, &words);
+        let buttons = Rect { y: y + d.px(8.), ..rect };
+        y = pair(d, buttons, "Push", None, Action::Push, true);
+    } else if let Some(reason) = trouble.or(work.unread.as_deref()).or(Some(state.reason.as_str())).filter(|reason| !reason.is_empty() && busy.is_none()) {
+        let top = y;
+        y = d.sentence(area, y, reason, if trouble.is_some() { d.theme.status_label("error") } else { c.secondary });
+        d.say(format_args!("reason"), Rect { y: top, height: y - top, ..area }, reason);
+    }
+    y
+}
+
+/// What goes on, with the arc that turns, in the middle of a button.
+fn turning(d: &mut Draft<'_>, rect: Rect, words: &str, step: u8, ink: Rgb) {
+    let (side, gap) = (d.px(14.), d.px(8.));
+    let width = d.wide(Style::Heading, words);
+    let x = rect.x + (rect.width - width - side - gap) / 2;
+    d.p.sized(Rect { x, width: side, ..rect }, Icon::Spinner(step), 14., ink);
+    d.p.text(Rect { x: x + side + gap, width, ..rect }, words, Style::Heading, Align::Start, ink);
+}
+
+/// Cancel, and what is done instead: where they end.
+fn pair(d: &mut Draft<'_>, row: Rect, label: &str, key: Option<&str>, action: Action, ready: bool) -> i32 {
+    let c = d.theme.chrome;
+    let height = d.px(SMALL);
+    let cancel = Rect { height, width: d.wide(Style::Tab, "Cancel") + d.px(24.), ..row };
+    let lit = if d.over(Action::Cancel) { 0x20 } else { 0x12 };
+    d.p.fill(cancel, 9., tint(c.label, lit));
+    d.p.text(cancel, "Cancel", Style::Tab, Align::Center, c.label);
+    d.say(format_args!("cancel"), cancel, "Cancel");
+    d.hit(Action::Cancel, cancel);
+    let x = cancel.x + cancel.width + d.px(8.);
+    let main = Rect { x, width: row.x + row.width - x, height, ..row };
+    let ink = if ready {
+        d.face(main, 9., if d.over(action) { 0xdd } else { 0xff })
+    } else {
+        d.p.fill(main, 9., tint(c.label, 0x12));
+        c.tertiary
+    };
+    let keys = key.filter(|key| d.wide(Style::Heading, label) + d.wide(Style::Title, key) + d.px(24.) <= main.width);
+    let beside = keys.map_or(0, |key| d.wide(Style::Title, key) + d.px(8.));
+    let width = d.wide(Style::Heading, label).min(main.width - d.px(12.));
+    let x = main.x + (main.width - width - beside) / 2;
+    d.p.text(Rect { x, width, ..main }, label, Style::Heading, Align::Start, ink);
+    if let Some(key) = keys {
+        let mixed = if ready { mix(ink, c.label) } else { ink };
+        d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..main }, key, Style::Title, Align::Start, mixed);
+    }
+    d.say(format_args!("{}", if action == Action::Push { "push" } else { "commit-now" }), main, &format!("{label}{}", if ready { "" } else { " off" }));
+    if ready {
+        d.hit(action, main);
+    }
+    main.y + main.height
+}
+
+fn mix(a: Rgb, b: Rgb) -> Rgb {
+    std::array::from_fn(|i| ((u16::from(a[i]) + u16::from(b[i])) / 2) as u8)
+}
+
+/// The room a message is written in.
+fn well(theme: &Theme) -> Rgb {
+    match theme.chrome.window {
+        _ if !theme.is_dark() => theme.chrome.card,
+        [0, 0, 0] => [0x1a, 0x1a, 0x1c],
+        // As dark as the panel: its edge alone shows it.
+        window => window,
+    }
+}
+
+/// The message in place of the button: where it ends, and the caret.
+fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool, step: u8) -> (i32, Option<Rect>) {
+    let c = d.theme.chrome;
+    let Some(form) = &work.form else { return (area.y, None) };
+    let scale = d.p.scale;
+    let field = field(area, form, scale);
+    d.p.fill(field, 10., tint(well(d.theme), 255));
+    d.p.fill(field, 10., c.edge);
+    d.p.fill(d.p.inset(field, 1., 1.), 9., tint(well(d.theme), 255));
+    let committing = work.doing() == Some(Doing::Commit);
+    let caret = form.text.draw_focused(&mut d.p, field, d.theme, "Message", keys && !committing);
+    d.say(format_args!("message"), field, &format!("{}{}", form.text.field.describe(), visible(&form.text.field.value.replace('\n', "⏎"))));
+    if !committing {
+        d.hit(Action::Message, field);
+    }
+    let row = Rect { y: field.y + field.height + d.px(8.), ..field };
+    let mut y = if committing {
+        let main = Rect { height: d.px(SMALL), ..row };
+        let ink = d.face(main, 9., 0xff);
+        turning(d, main, "Committing…", step, ink);
+        d.say(format_args!("busy"), main, "Committing…");
+        main.y + main.height
+    } else {
+        let count = form.count(&state.files);
+        let label = if count == 0 { "Choose a file".into() } else { format!("Commit {}", files(count)) };
+        let ready = form.ready(&state.files) && work.away().is_none();
+        pair(d, row, &label, Some(if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" }), Action::Commit, ready)
+    };
+    let hint = form.preview.as_ref().and_then(|preview| match (preview.hooks, preview.signed) {
+        (true, true) => Some("Runs this repository’s hooks and signs the commit"),
+        (true, false) => Some("Runs this repository’s hooks"),
+        (false, true) => Some("Signs the commit"),
+        (false, false) => None,
+    });
+    let away = work.away();
+    let (words, ink) = match (&away, &form.problem) {
+        (Some(away), _) => (Some(away.as_str()), c.secondary),
+        (None, Some(problem)) => (Some(problem.as_str()), d.theme.status_label("error")),
+        (None, None) => (hint, c.secondary),
+    };
+    if let Some(words) = words {
+        let top = y;
+        y = d.sentence(area, y, words, ink);
+        let what = if form.problem.is_some() { "reason" } else { "hint" };
+        d.say(format_args!("{what}"), Rect { y: top, height: y - top, ..area }, words);
+    }
+    (y, (keys && !committing).then_some(caret))
+}
+
+/// It grows with what is written, as far as the files under it stay in
+/// sight.
+pub fn field(area: Rect, form: &super::Form, scale: f64) -> Rect {
+    let px = |points: f64| (points * scale).round() as i32;
+    let width = area.width - px(16.);
+    let most = (area.height * 2 / 5).max(px(FIELD));
+    Rect { x: area.x + px(8.), y: area.y, width, height: form.text.height(width, scale).clamp(px(FIELD), most) }
+}
+
+fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, front: Option<&Shown>) {
+    let c = d.theme.chrome;
+    let file = &state.files[at];
+    let shown = matches!(front, Some(Shown::File(path)) if *path == file.path);
+    let over = d.over(Action::File(at)) || d.over(Action::Turn(at));
+    if shown || over {
+        d.p.fill(row, 8., if shown { c.focus } else { c.hover });
+    }
+    let mut x = row.x + d.px(SIDE);
+    let mut mark = None;
+    if let Some(form) = &work.form {
+        let chosen = form.chosen(file);
+        let side = d.px(15.);
+        let square = Rect { x, y: row.y + (row.height - side) / 2, width: side, height: side };
+        if chosen {
+            d.p.fill(square, 4.5, tint(c.status[1], 255));
+            d.p.sized(square, Icon::Check, 11., [255; 3]);
+        } else {
+            d.p.sized(square, Icon::Unchecked, 17., c.tertiary);
+        }
+        mark = Some((chosen, Rect { x: row.x, width: square.x + side + d.px(4.) - row.x, ..row }));
+        x += side + d.px(8.);
+    }
+    let ink = match file.status {
+        'A' => c.status[3],
+        'D' | 'U' => c.status[4],
+        'R' => c.secondary,
+        _ => c.status[2],
+    };
+    let letter = file.status.to_string();
+    d.p.text(Rect { x, width: d.px(12.), ..row }, &letter, Style::Letter, Align::Start, ink);
+    x += d.px(18.);
+    let (end, counts) = d.lines(row, Style::Count, file.lines);
+    let path = visible(&file.path);
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let room = end - d.px(5.) - x;
+    let name = cut(Style::Tab, name, f64::from(room) / d.p.scale).into_owned();
+    let width = d.wide(Style::Tab, &name).min(room);
+    d.p.text(Rect { x, width, ..row }, &name, Style::Tab, Align::Start, c.label);
+    let rest = room - width - d.px(8.);
+    if rest > d.px(18.) {
+        let folder = tail(Style::Note, folder, f64::from(rest) / d.p.scale).into_owned();
+        d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
+    }
+    let from = if file.from.is_empty() { String::new() } else { format!(" from {}", visible(&file.from)) };
+    d.say(format_args!("file {at}"), row, &format!("{letter} {path}{from}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
+    d.hit(Action::File(at), row);
+    if let Some((chosen, rect)) = mark {
+        d.say(format_args!("box {at}"), rect, if chosen { "on" } else { "off" });
+        d.hit(Action::Turn(at), rect);
+    }
+}
+
+fn single(d: &mut Draft<'_>, row: Rect, commit: &super::state::Commit, at: usize, look: &Look) {
+    let c = d.theme.chrome;
+    let shown = look.front == Some(Shown::Compared(commit.key));
+    if shown || d.over(Action::Single(at)) {
+        d.p.fill(row, 8., if shown { c.focus } else { c.hover });
+    }
+    d.p.sized(Rect { x: row.x + d.px(8.), width: d.px(14.), ..row }, Icon::Commit, 14., c.tertiary);
+    let when = age(look.now, commit.time);
+    let width = d.wide(Style::Age, &when) + 1;
+    let end = row.x + row.width - d.px(SIDE) + 1 - width;
+    d.p.text(Rect { x: end, width, ..row }, &when, Style::Age, Align::End, c.tertiary);
+    let x = row.x + d.px(30.);
+    let subject = visible(&commit.subject);
+    d.p.text(Rect { x, width: end - d.px(8.) - x, ..row }, &subject, Style::Entry, Align::Start, c.label);
+    d.say(format_args!("commit {at}"), row, &format!("{subject} | {when}{}", if shown { " front" } else { "" }));
+    d.hit(Action::Single(at), row);
+}
+
+/// What the pointer rests on says in full.
+pub fn tip(work: &Work, action: Action) -> Option<String> {
+    let state = work.state.as_ref()?;
+    Some(match action {
+        Action::Next if state.next == Some(Step::Push) => format!("to {}/{}", state.remote, state.target),
+        Action::Pull => visible(&state.pull.as_ref()?.title),
+        Action::More => "Other steps".into(),
+        Action::File(at) | Action::Turn(at) => {
+            let file = state.files.get(at)?;
+            if file.from.is_empty() { visible(&file.path) } else { format!("{} → {}", visible(&file.from), visible(&file.path)) }
+        }
+        Action::Own => "Show what all of them change together".into(),
+        Action::Single(at) => visible(&state.commits.as_ref()?.list.get(at)?.subject),
+        _ => return None,
+    })
+}

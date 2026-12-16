@@ -35,7 +35,8 @@ fn next<'a>(
         return ("view", "");
     }
     if repo.is_empty() {
-        return ("none", SERVER);
+        let own = p.push.as_ref().is_some_and(|push| push.target != p.base) && !p.start.is_empty() && !p.already_in(folder, &p.start);
+        return ("none", if own { SERVER } else { "" });
     }
     if let Some(s) = checked && let Some(push) = &p.push && p.published && push.target != p.base {
         if s.start.is_empty() {

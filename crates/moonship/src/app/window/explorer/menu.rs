@@ -107,11 +107,7 @@ impl Viewer {
                 }
             }
             REVIEW if !target.directory => {
-                self.park_editor();
-                self.open_changes(view, id);
-                if let Some(review) = &mut self.changes {
-                    review.focus_path(view,target.path);
-                }
+                self.open_change(view, &target.path);
             }
             REVEAL if !self.connection.remote() && full.is_absolute() && !self.control => {
                 let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {

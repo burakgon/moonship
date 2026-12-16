@@ -636,18 +636,16 @@ impl Explorer {
 
 impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
-        let (behind, reviewing) = (self.behind(), self.reviewing());
+        let behind = self.behind();
         if let Some(bar) = &self.bar {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
-                if !reviewing {
-                    self.explorer.sync(bar, &self.connection, view);
-                    if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
-                        if self.explorer.follow_document(file, panel, self.glyphs.scale) {
-                            view.request_frame();
-                        }
-                    } else {
-                        self.explorer.revealed = None;
+                self.explorer.sync(bar, &self.connection, view);
+                if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
+                    if self.explorer.follow_document(file, panel, self.glyphs.scale) {
+                        view.request_frame();
                     }
+                } else {
+                    self.explorer.revealed = None;
                 }
             } else {
                 self.explorer.leave();
@@ -655,9 +653,6 @@ impl Viewer {
         }
     }
     pub(super) fn explorer_input(&mut self, view: View, event: &Event) -> bool {
-        if self.reviewing() {
-            return false;
-        }
         if matches!(
             event,
             Event::Left | Event::Resized { .. } | Event::Focus(false) | Event::Command(_)

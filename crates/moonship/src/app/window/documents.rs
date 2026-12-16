@@ -51,6 +51,10 @@ impl Editors {
         }
     }
 
+    pub fn review(&self, key: u64) -> Option<&Changes> {
+        self.reviews.iter().find(|review| review.tab == key)
+    }
+
     pub fn file(&self, key: u64) -> Option<&Files> {
         self.parked.iter().find(|f| f.tab == key).map(|f| &**f)
     }
@@ -245,12 +249,6 @@ impl Viewer {
         let shown = self.bar.as_ref()?.open_documents().iter().find(|d| d.active)?.key;
         let in_front = self.changes.as_ref().map(|c| c.tab).or(self.files.as_ref().map(|f| f.tab));
         (in_front != Some(shown)).then_some(shown)
-    }
-
-    /// Whether a review is in view, in front or behind a tool. It has the
-    /// Inspector as well.
-    pub(super) fn reviewing(&self) -> bool {
-        self.changes.is_some() || self.behind().is_some_and(|key| self.editors.reviews.iter().any(|c| c.tab == key))
     }
 
     /// Another place was chosen: a document set aside waits in its tab.
@@ -552,7 +550,6 @@ impl Viewer {
                 }
                 // Each puts away again what it opened.
                 Command::OpenFile if self.changes.is_none() => Reach::Document,
-                Command::Review if self.changes.is_some() => Reach::Document,
                 _ => command.reach(),
             };
             if reach == Reach::Document {

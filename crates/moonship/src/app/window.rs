@@ -18,6 +18,7 @@ mod files;
 mod documents;
 mod explorer;
 mod projects;
+mod shipping;
 mod starting;
 mod confirm;
 mod quit;
@@ -477,6 +478,7 @@ fn open(
         editors: Default::default(),
         recent_files: Default::default(),
         changes: None,
+        shipping: Default::default(),
         starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
@@ -1078,6 +1080,7 @@ struct Viewer {
     editors: documents::Editors,
     recent_files: super::files::Recent,
     changes: Option<Changes>,
+    shipping: super::shipping::Shipping,
     starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
@@ -1185,6 +1188,7 @@ impl Handler for Viewer {
             if !press {
                 self.remember_location();
             }
+            self.tend_shipping(view);
         }
         if let Some(bar) = &mut self.bar && self.chats.sync(view, &self.connection, bar, wake) {
             self.place();
@@ -1195,7 +1199,8 @@ impl Handler for Viewer {
         }
         let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
-            bar.browsers.sync(view, covered || bar.peeking(), self.glyphs.scale, bar.dragging());
+            let behind = bar.peeking() || bar.panel_over().is_some();
+            bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
         }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
@@ -1217,16 +1222,21 @@ impl Viewer {
         }
     }
 
-    fn open_changes(&mut self, view: View, id: u32) {
+    /// Opens the review of the workspace in front, at what was pressed.
+    fn open_review(&mut self, view: View, what: super::changes::Shown, name: &str) {
         let Some(bar) = &self.bar else { return };
+        let Some(id) = bar.focus() else { return };
         let folder = bar.works_in(id).unwrap_or_default().to_owned();
-        let branch = bar.projects.branch(id).map(str::to_owned);
-        self.put_away_changes();
-        if self.resume_review(view, &folder) {return;}
-        let mut changes = Changes::open(view, id, folder, self.connection.clone());
-        changes.follow_branch(view, branch.as_deref());
-        self.notebooks.restore(&mut changes);
-        self.changes = Some(changes);
+        self.leave_document();
+        if self.changes.as_ref().is_none_or(|changes| changes.folder != folder) && !self.resume_review(view, &folder) {
+            self.park_editor();
+            let mut changes = Changes::open(view, id, folder, self.connection.clone());
+            self.notebooks.restore(&mut changes);
+            self.changes = Some(changes);
+        }
+        if let Some(changes) = &mut self.changes {
+            changes.show(view, what, name);
+        }
         self.pressed = None;
         view.request_frame();
     }
@@ -1239,7 +1249,7 @@ impl Viewer {
 
     fn review_surface(&self) -> super::changes::Surface {
         let main = self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace());
-        super::changes::Surface { main, panel: self.bar.as_ref().and_then(Bar::panel_area) }
+        super::changes::Surface { main, panel: None }
     }
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
@@ -1261,7 +1271,7 @@ impl Viewer {
             Event::Command(n)
                 if changes.can_switch()
                     && Command::numbered(*n).is_none_or(|c| {
-                        c == Command::Quit || c != Command::Review && c.reach() != super::menus::Reach::Document
+                        c == Command::Quit || c.reach() != super::menus::Reach::Document
                     }) =>
             {
                 self.set_aside();
@@ -1332,6 +1342,7 @@ impl Viewer {
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
+        if self.shipping_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
@@ -1676,11 +1687,7 @@ impl Viewer {
                         }
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
-                        Command::Review => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.open_changes(view, id);
-                            }
-                        }
+                        Command::Review => self.toggle_changes(view),
                         Command::DevelopmentServers => self.show_servers(view),
                         Command::Computers => {
                             self.computers = Some(super::computers::Map::manage(view, self.connection.name()));
@@ -3391,8 +3398,8 @@ impl Viewer {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
             rows.push_str(&format!("behind {name} {}\n", self.review_surface().main));
         }
-        if !self.reviewing()
-            && let Some(bar) = &self.bar
+        rows.push_str(&self.describe_shipping());
+        if let Some(bar) = &self.bar
             && bar.panel == sidebar::Panel::Files
             && let Some(panel) = bar.panel_area()
         {
@@ -3792,6 +3799,7 @@ impl Viewer {
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
         let marked = if self.opening() { ("", 0) } else { (self.marked.0.as_str(), self.marked.1) };
+        let writing = self.writing_message();
         let mut views: Vec<_> = self
             .panes
             .iter()
@@ -3799,7 +3807,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused;
+                let focused = i == self.focused && !writing;
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal
@@ -3814,7 +3822,6 @@ impl Viewer {
             view.set_text_cursor(x, y, cw, ch);
         }
         let step = if self.turning { self.step_at(started) } else { self.stilled };
-        let reviewing = self.reviewing();
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
@@ -3822,14 +3829,10 @@ impl Viewer {
         let surface = self.review_surface();
         let behind = self.behind();
         let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        if !reviewing
-            && let Some(bar) = &self.bar
-            && bar.panel == sidebar::Panel::Files
-            && let Some(panel) = bar.panel_area()
-        {
-            let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
-            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
-            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, &mut marks);
+        // In a narrow window the panel lies over everything the card shows.
+        let veiled = self.bar.as_ref().is_some_and(|bar| bar.panel_over().is_some());
+        if !veiled {
+            self.draw_panel(view, behind, &mut marks);
         }
         let mut over = Vec::new();
         if let Some(bar) = &self.bar {
@@ -3935,6 +3938,10 @@ impl Viewer {
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
+        if veiled && let Some(bar) = &self.bar {
+            bar.panel_ground(&self.theme, &mut over);
+            self.draw_panel(view, behind, &mut over);
+        }
         if let Some(map) = &self.computers {
             map.scene(self.size, self.glyphs.scale).marks(map, &self.theme, self.size, &mut over);
         }
@@ -4007,6 +4014,19 @@ impl Viewer {
         self.turn(view, started);
     }
 
+    /// What the panel has under the choice between its sides.
+    fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
+        let Some(bar) = &self.bar else { return };
+        let Some(panel) = bar.panel_area() else { return };
+        if bar.panel == sidebar::Panel::Files {
+            let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
+            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
+            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, marks);
+        } else if let Some(caret) = self.draw_shipping(marks) {
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
+        }
+    }
+
     /// The step of its turn a working Agent's arc is at, at `now`.
     fn step_at(&self, now: Instant) -> u8 {
         let steps = now.saturating_duration_since(self.turned).as_micros() / icons::STEP.as_micros();
@@ -4018,7 +4038,7 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !self.bar.as_ref().is_some_and(Bar::spinning) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();

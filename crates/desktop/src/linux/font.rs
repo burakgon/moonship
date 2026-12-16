@@ -154,6 +154,13 @@ impl Font {
     pub fn system(size: f64, weight: f64) -> Result<Self, String> {
         Self::new("sans-serif", size, (400. + 670. * weight) as i32, false, false)
     }
+    /// Fonts for screens have figures of one width there.
+    pub fn figures(size: f64, weight: f64) -> Result<Self, String> {
+        Self::system(size, weight)
+    }
+    pub fn letter(size: f64) -> Result<Self, String> {
+        Self::new("monospace", size, 700, false, true)
+    }
     pub fn named(family: &str, size: f64) -> Result<Option<Self>, String> {
         families()?
             .into_iter()

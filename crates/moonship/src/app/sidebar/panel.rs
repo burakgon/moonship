@@ -2,6 +2,8 @@
 //! lists its files. What is in it belongs to the window; its place, its
 //! width and the choice between the two are here.
 use super::*;
+use crate::app::projects::Workspace;
+use crate::app::shipping::{Pill, Pulse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Panel {
@@ -42,6 +44,7 @@ const LEAST: f64 = 240.0;
 const MOST: f64 = 520.0;
 /// What the card keeps beside it.
 const CARD: f64 = 424.0;
+const PILL_GAP: f64 = 8.0;
 
 impl Bar {
     /// The room there is for a panel, in pixels.
@@ -55,13 +58,61 @@ impl Bar {
         self.panel_room() >= self.px(LEAST) && self.size.1 as i32 >= self.px(300.)
     }
 
-    /// The panel's column, from the window's top to its bottom.
+    /// The panel's column, from the window's top to its bottom: beside the
+    /// card, or over it.
     pub fn panel(&self) -> Option<Rect> {
+        self.panel_beside().or_else(|| self.panel_over())
+    }
+
+    pub(super) fn panel_beside(&self) -> Option<Rect> {
         if self.panel_hidden || !self.panel_fits() {
             return None;
         }
-        let width = self.panel_room().min(self.px(self.panel_width));
-        Some(Rect { x: self.size.0 as i32 - self.px(size::EDGE) - width, y: 0, width, height: self.size.1 as i32 })
+        Some(self.panel_column(self.panel_room()))
+    }
+
+    /// In a window too narrow for both, the panel lies over the card while
+    /// something is chosen in it, as the list does at the left.
+    pub fn panel_over(&self) -> Option<Rect> {
+        (self.panel_peeking && !self.panel_fits()).then(|| self.panel_column(self.size.0 as i32 - 2 * self.px(size::EDGE)))
+    }
+
+    fn panel_column(&self, room: i32) -> Rect {
+        let width = room.min(self.px(self.panel_width));
+        Rect { x: self.size.0 as i32 - self.px(size::EDGE) - width, y: 0, width, height: self.size.1 as i32 }
+    }
+
+    /// Whether the panel covers what else is at a pixel of the window.
+    pub fn panel_covers(&self, x: f64) -> bool {
+        self.panel_over().is_some_and(|panel| x >= f64::from(panel.x - self.px(size::EDGE)))
+    }
+
+    /// Shows the panel over the card of a narrow window, or puts it away:
+    /// whether that changed.
+    pub fn peek_panel(&mut self, peeking: bool) -> bool {
+        let peeking = peeking && !self.panel_fits();
+        std::mem::replace(&mut self.panel_peeking, peeking) != peeking
+    }
+
+    /// The workspace the panel is about: that of the Terminal keys go to.
+    pub fn workspace_in_front(&self) -> Option<&Workspace> {
+        let id = self.focus()?;
+        self.projects.workspace(id).or_else(|| self.projects.workspace(self.sidebar.helpers.root(id)))
+    }
+
+    /// What goes on in a workspace, for the panel to see when that changes.
+    /// `rows` tells where each Terminal in sight is.
+    pub fn pulse(&self, ws: &Workspace, rows: impl Iterator<Item = (u32, u64)>) -> Pulse {
+        let told = || ws.terminals.iter().filter_map(|id| self.facts.get(id));
+        let ids = |status: &str| told().filter(|facts| facts.exited.is_none() && facts.attention_status() == status).map(|facts| facts.id).collect();
+        Pulse {
+            branch: ws.branch.clone(),
+            programs: told().map(|facts| (facts.id, facts.program.clone(), facts.exited.is_some())).collect(),
+            working: ids("working"),
+            asking: ids("blocked"),
+            // An agent tells by itself when it is done.
+            rows: rows.filter(|(id, _)| self.facts.get(id).is_some_and(|facts| facts.status.is_empty())).collect(),
+        }
     }
 
     /// What the panel has under the choice between its two sides.
@@ -72,7 +123,7 @@ impl Bar {
     }
 
     pub fn panel_grip(&self, x: f64, y: f64) -> bool {
-        self.panel().is_some_and(|panel| (x - f64::from(panel.x - self.px(size::EDGE / 2.))).abs() < 5. * self.scale && y >= 0. && y < f64::from(panel.height))
+        self.panel_beside().is_some_and(|panel| (x - f64::from(panel.x - self.px(size::EDGE / 2.))).abs() < 5. * self.scale && y >= 0. && y < f64::from(panel.height))
     }
 
     pub fn resize_panel(&mut self, width: f64) -> bool {
@@ -113,6 +164,66 @@ impl Bar {
             }
             p.text(r, section.label(), Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
         }
+    }
+
+    /// What the panel lies on, over the card of a narrow window.
+    pub fn panel_ground(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let Some(panel) = self.panel_over() else { return };
+        let edge = self.px(size::EDGE);
+        let ground = Rect { x: panel.x - edge, width: panel.width + 2 * edge, ..panel };
+        let (width, height) = (ground.width as u16, ground.height as u16);
+        marks.push(Mark::Shadow { x: ground.x, y: 0, width, height, radius: 0, soft: self.px(24.) as u16, color: [0, 0, 0, 0x60] });
+        marks.push(filled(ground, 0., self.scale, tint(theme.chrome.window, 255)));
+        marks.push(filled(Rect { width: self.px(1.).max(1), ..ground }, 0., self.scale, theme.chrome.edge));
+        self.panel_marks(theme, marks);
+    }
+
+    /// The parts of the pill that stands for the panel while it is closed,
+    /// each with the number of its color among the Statuses'.
+    fn pill_parts(&self) -> Vec<(String, Option<usize>)> {
+        match self.pill.filter(|_| self.panel().is_none()) {
+            Some(Pill::Lines(added, removed)) => {
+                let parts = [('+', added, 3), ('−', removed, 4)];
+                parts.into_iter().filter(|(_, count, _)| *count > 0).map(|(sign, count, ink)| (format!("{sign}{count}"), Some(ink))).collect()
+            }
+            Some(Pill::Files(1)) => vec![("1 file".into(), None)],
+            Some(Pill::Files(count)) => vec![(format!("{count} files"), None)],
+            None => vec![],
+        }
+    }
+
+    /// How wide the panel's button is, with what it says beside its icon.
+    pub(super) fn pill_width(&self) -> i32 {
+        let parts = self.pill_parts();
+        if parts.is_empty() {
+            return self.px(size::TAB);
+        }
+        let texts: i32 = parts.iter().map(|(text, _)| self.pill_text(text) + self.px(PILL_GAP)).sum();
+        self.px(10. + 16. + 10.) + texts
+    }
+
+    fn pill_text(&self, text: &str) -> i32 {
+        (Style::Pill.wide(text) * self.scale).ceil() as i32 + 1
+    }
+
+    pub(super) fn pill_marks(&self, r: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let c = &theme.chrome;
+        let mut p = Paint { marks, scale: self.scale };
+        if over {
+            p.fill(r, 8., c.hover);
+        }
+        let mut x = r.x + p.px(10.);
+        for (text, ink) in self.pill_parts() {
+            let width = self.pill_text(&text);
+            p.text(Rect { x, width, ..r }, &text, Style::Pill, Align::Start, ink.map_or(c.secondary, |ink| c.status[ink]));
+            x += width + p.px(PILL_GAP);
+        }
+        p.sized(Rect { x, width: p.px(16.), ..r }, Icon::Panel, 16., if over { c.label } else { c.secondary });
+    }
+
+    pub(super) fn pill_words(&self) -> String {
+        self.pill_parts().into_iter().map(|(text, _)| format!(" {text}")).collect()
     }
 
     pub(super) fn panel_texts() -> impl Iterator<Item = (Style, String)> {

@@ -162,6 +162,12 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
+                if bar.panel_over().is_some() && !bar.panel_covers(m.x) {
+                    bar.peek_panel(false);
+                    self.place();
+                    view.request_frame();
+                    return true;
+                }
                 if !left {
                     let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
@@ -218,17 +224,24 @@ impl Viewer {
     pub(super) fn show_panel(&mut self, view: View, panel: sidebar::Panel) {
         let Some(bar) = &mut self.bar else { return };
         bar.panel = panel;
-        if bar.panel_hidden {
+        if bar.panel().is_none() {
             self.toggle_panel(view);
         }
         view.request_frame();
     }
 
+    /// Where there is no room for it beside the card, it comes over it and
+    /// goes again. Only the other is a choice to remember.
     pub(super) fn toggle_panel(&mut self, view: View) {
         let Some(bar) = &mut self.bar else { return };
-        bar.panel_hidden = !bar.panel_hidden;
-        if !self.control {
-            native::remember(PANEL_HIDDEN, bar.panel_hidden);
+        if bar.panel_fits() {
+            bar.panel_hidden = !bar.panel_hidden;
+            if !self.control {
+                native::remember(PANEL_HIDDEN, bar.panel_hidden);
+            }
+        } else {
+            let shown = bar.panel_over().is_some();
+            bar.peek_panel(!shown);
         }
         self.place();
         view.request_frame();

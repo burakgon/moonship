@@ -1439,6 +1439,13 @@ impl Pane {
         }
     }
 
+    /// The row its program is at, counted from the first it ever had: none
+    /// while that takes the whole screen for itself.
+    pub(super) fn row(&self) -> Option<u64> {
+        let live = lock(&self.live);
+        (!live.incomplete() && !live.screen.modes().alt_screen).then(|| live.top() + live.screen.cursor().row as u64)
+    }
+
     pub(super) fn reading_position(&self) -> Option<u64> {
         self.wanted.or(self.restore_top)
     }

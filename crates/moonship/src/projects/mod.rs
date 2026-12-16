@@ -11,6 +11,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, open_created};
 pub(crate) use deletion::Facts;
+pub(crate) use shipping::CHANGED;
 pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -21,7 +22,7 @@ pub const FILES_LIMIT: usize = 1 << 20;
 pub(crate) const TASK_LIMIT: usize = 16 << 10;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
-const UNKNOWN: &str = "Unknown Projects command.";
+pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =

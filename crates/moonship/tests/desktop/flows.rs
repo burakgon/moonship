@@ -15,6 +15,8 @@ mod menus;
 mod opening;
 #[path = "return_to_work.rs"]
 mod return_to_work;
+#[path = "shipping.rs"]
+mod shipping;
 #[path = "tabs.rs"]
 mod tabs;
 

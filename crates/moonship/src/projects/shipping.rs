@@ -12,7 +12,7 @@ mod remote;
 mod status;
 
 const TEXT: usize = 24 << 10;
-const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
+pub(crate) const CHANGED: &str = "The workspace or Git changed since the preview. Review it again.";
 
 pub(super) fn input() -> Result<String, String> {
     use std::io::Read;

@@ -30,6 +30,7 @@ mod releases;
 mod rename_card;
 mod search;
 mod settings_screen;
+mod shipping;
 mod sidebar;
 pub mod sounds;
 mod sprites;

@@ -8,6 +8,8 @@ pub(crate) struct Progress {
     pub branch: String,
     pub head: String,
     pub base: String,
+    /// The tip of that in this clone, as far as it has one.
+    pub start: String,
     pub chosen: bool,
     pub changes: Changes,
     pub ahead: usize,
@@ -66,7 +68,7 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
     let (base, start, chosen) = base(root, &repo)?;
     let mut p = Progress {
         chosen,
-        branch: repo.branch.clone(), head: repo.state.head.clone(), base,
+        branch: repo.branch.clone(), head: repo.state.head.clone(), base, start,
         changes: changes(root, &repo.state.head)?, ..Progress::default()
     };
     if repo.busy || p.changes.conflict() {
@@ -83,6 +85,7 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
         push.tracking.lines().find_map(|s| s.strip_prefix(&name)).filter(|s| oid(s))
     });
     let tracking = tracking.map(str::to_owned);
+    let start = p.start.clone();
     p.compare(root, tracking.as_deref(), &start)?;
     Ok(p)
 }

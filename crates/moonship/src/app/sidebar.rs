@@ -350,7 +350,11 @@ pub struct Bar {
     pub starting: Vec<starts::Row>,
     pub panel: Panel,
     pub panel_hidden: bool,
+    /// In a window too narrow for the panel it lies over the card.
+    panel_peeking: bool,
     pub panel_width: f64,
+    /// What is told of the changes while the panel is closed.
+    pub pill: Option<super::shipping::Pill>,
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
@@ -424,7 +428,9 @@ impl Bar {
             starting: Vec::new(),
             panel: Panel::default(),
             panel_hidden: false,
+            panel_peeking: false,
             panel_width: panel::WIDTH,
+            pill: None,
             projects: Default::default(),
             tabs: Default::default(),
             documents: Vec::new(),
@@ -660,7 +666,7 @@ impl Bar {
     pub(super) fn card(&self) -> Rect {
         let edge = self.px(size::EDGE);
         let x = if self.beside() { self.side() } else { edge };
-        let end = self.panel().map_or(self.size.0 as i32, |panel| panel.x) - edge;
+        let end = self.panel_beside().map_or(self.size.0 as i32, |panel| panel.x) - edge;
         Rect { x, y: edge, width: (end - x).max(1), height: (self.size.1 as i32 - 2 * edge).max(1) }
     }
 
@@ -677,6 +683,9 @@ impl Bar {
             return None;
         }
         let found = |buttons: &[(Button, Rect)]| buttons.iter().find(|(_, rect)| rect.contains(x, y)).map(|&(button, _)| button);
+        if self.panel_covers(x) {
+            return found(&self.sections());
+        }
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
             .or_else(|| self.tab_close_at(x, y))
@@ -781,7 +790,7 @@ impl Bar {
     /// The Pane whose line is at a pixel of the window: by it, it is
     /// dragged out of its Split.
     pub fn header_at(&self, x: f64, y: f64) -> Option<u32> {
-        if self.owns(x) {
+        if self.owns(x) || self.panel_covers(x) {
             return None;
         }
         self.shown.iter().find(|shown| shown.header.contains(x, y)).map(|shown| shown.id)
@@ -1410,6 +1419,7 @@ impl Bar {
         (self.size, self.scale) = (size, scale);
         self.measured = false;
         self.peeking &= self.narrow();
+        self.panel_peeking &= !self.panel_fits();
         if let Some(id) = self.focus() {
             self.projects.remember(id);
         }
@@ -1632,7 +1642,9 @@ impl Bar {
         }
         card_face(self.card(), self.scale, theme, &mut marks);
         self.tab_marks(theme, &mut marks);
-        self.panel_marks(theme, &mut marks);
+        if self.panel_over().is_none() {
+            self.panel_marks(theme, &mut marks);
+        }
         for shown in &self.shown {
             self.header_marks(shown, theme, &mut marks);
         }
@@ -1752,7 +1764,7 @@ impl Bar {
         let mut text = String::new();
         self.describe_list(&mut text);
         if let Some(panel) = self.panel() {
-            let _ = writeln!(text, "panel right {panel}");
+            let _ = writeln!(text, "panel {} {panel}", if self.panel_over().is_some() { "over" } else { "right" });
         }
         if let Some(edge) = self.edge() {
             let _ = writeln!(text, "edge sidebar {edge}");
@@ -2325,12 +2337,58 @@ mod tests {
         bar.lay_out((1200, 800), 1.0);
         assert!(bar.card().width >= 424, "{:?}", bar.card());
         bar.lay_out((900, 800), 1.0);
-        assert!(bar.panel().is_none() && !bar.panel_fits() && place(&bar, "button panel").is_none());
+        assert!(bar.panel().is_none() && !bar.panel_fits() && place(&bar, "button changes").is_none());
         bar.lay_out((1280, 800), 1.0);
         bar.panel_hidden = true;
         bar.lay_out((1280, 800), 1.0);
         assert!(bar.panel().is_none() && place(&bar, "button panel").is_some() && place(&bar, "button changes").is_none());
         assert_eq!(bar.card().x + bar.card().width, 1274);
+    }
+
+    #[test]
+    fn a_window_too_narrow_for_the_panel_lays_it_over_the_card_when_asked() {
+        let mut bar = window(&[1], (900, 800));
+        let (card, button) = (bar.card(), middle(place(&bar, "button panel").expect("a way to it")));
+        assert!(bar.peek_panel(true) && !bar.peek_panel(true));
+        bar.lay_out((900, 800), 1.0);
+        let panel = bar.panel().expect("a panel");
+        assert_eq!((panel.width, panel.x + panel.width, bar.card()), (304, 894, card));
+        // What lies under it is out of reach, and its edge is no handle.
+        assert!(bar.button_at(button.0, button.1) != Some(Button::Panel) && !bar.panel_grip(f64::from(panel.x - 3), 400.));
+        let (x, y) = middle(place(&bar, "button files").unwrap());
+        assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::Files)));
+        assert!(bar.panel_covers(f64::from(panel.x)) && !bar.panel_covers(f64::from(panel.x - 20)));
+        // With room for both it stands beside the card, if it is wanted there.
+        bar.lay_out((1280, 800), 1.0);
+        assert!(bar.panel_over().is_none() && bar.panel().is_some());
+        bar.lay_out((900, 800), 1.0);
+        assert!(bar.panel().is_none());
+        // In the smallest window it never reaches past the edges.
+        bar.lay_out((300, 400), 1.0);
+        bar.peek_panel(true);
+        assert_eq!((bar.panel().unwrap().x, bar.panel().unwrap().width), (6, 288));
+    }
+
+    #[test]
+    fn a_closed_panel_leaves_its_button_telling_the_lines() {
+        use super::super::shipping::Pill;
+        let mut bar = window(&[1], (1280, 800));
+        bar.pill = Some(Pill::Lines(42, 7));
+        bar.lay_out((1280, 800), 1.0);
+        let plain = place(&bar, "button panel").unwrap();
+        assert!(!bar.describe().contains("+42"), "an open panel says it itself");
+        bar.panel_hidden = true;
+        bar.lay_out((1280, 800), 1.0);
+        let pill = place(&bar, "button panel").unwrap();
+        assert!(pill.width > plain.width + 50 && bar.describe().contains(" +42 −7\n"), "{}", bar.describe());
+        for (told, says) in [(Pill::Lines(0, 3), " −3\n"), (Pill::Files(1), " 1 file\n"), (Pill::Files(12), " 12 files\n")] {
+            bar.pill = Some(told);
+            bar.lay_out((1280, 800), 1.0);
+            assert!(bar.describe().contains(says), "{}", bar.describe());
+        }
+        bar.pill = None;
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(place(&bar, "button panel").unwrap().width, plain.width);
     }
 
     #[test]

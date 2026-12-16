@@ -83,6 +83,14 @@ enum Modal {
     History,
 }
 
+/// What a review shows: a file as it differs from the last commit, or what
+/// a commit or a whole branch changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    File(String),
+    Compared([u8; 32]),
+}
+
 pub enum Outcome {
     Stay,
     Close,
@@ -206,6 +214,23 @@ impl Changes {
         self.scope=None;
         self.filter=TextField::default();
         self.requested_path=Some(path);
+    }
+
+    pub fn show(&mut self, view: View, what: Shown, name: &str) {
+        match what {
+            Shown::File(path) => {
+                self.focus_path(view, path);
+                self.refresh(view);
+            }
+            Shown::Compared(key) => self.compare(view, key, name),
+        }
+    }
+
+    pub fn shown(&self) -> Option<Shown> {
+        match &self.history.current {
+            Some(revision) => Some(Shown::Compared(revision.key)),
+            None => self.file.as_ref().map(|file| Shown::File(file.path.clone())),
+        }
     }
 
     fn busy(&self) -> bool {

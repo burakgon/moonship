@@ -10,9 +10,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
     Plus,
-    /// A cross, and a plain tick.
+    /// A cross; a tick, bold enough for a small box, and the box without.
     Close,
     Check,
+    Unchecked,
     Search,
     /// The panel at the window's left, and the one at its right.
     Sidebar,
@@ -32,6 +33,7 @@ pub enum Icon {
     Problem,
     Complete,
     Branch,
+    Commit,
     PullRequest,
     Folder,
     File,
@@ -141,6 +143,14 @@ fn line<const N: usize>(points: [Point; N]) -> Part {
     stroke(points.to_vec())
 }
 
+/// A line drawn with another pen.
+fn thick(part: Part, pen: f64) -> Part {
+    match part.form {
+        Form::Line(points, _) => Part { form: Form::Line(points, pen), ..part },
+        Form::Fill(_) => part,
+    }
+}
+
 /// An arc round a point, from one angle to another, in turns from the
 /// right, down being a quarter.
 fn arc((x, y): Point, radius: f64, from: f64, to: f64) -> Vec<Point> {
@@ -208,7 +218,8 @@ fn shape(icon: Icon) -> Vec<Part> {
     match icon {
         Icon::Plus => vec![line([(8.0, 3.2), (8.0, 12.8)]), line([(3.2, 8.0), (12.8, 8.0)])],
         Icon::Close => vec![line([(4.8, 4.8), (11.2, 11.2)]), line([(11.2, 4.8), (4.8, 11.2)])],
-        Icon::Check => vec![line([(3.8, 8.4), (6.6, 11.2), (12.2, 5.0)])],
+        Icon::Check => vec![thick(line([(3.6, 8.4), (6.5, 11.3), (12.5, 4.9)]), 2.2)],
+        Icon::Unchecked => vec![thick(frame((1.6, 1.6), (12.8, 12.8), 3.6), 1.32)],
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
@@ -248,6 +259,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(4.6, 5.5), (4.6, 10.5)]),
             stroke(curve((11.4, 6.8), (11.4, 9.4), (4.6, 8.0), (4.6, 10.5))),
         ],
+        Icon::Commit => vec![ring((8.0, 8.0), 2.6), line([(8.0, 1.5), (8.0, 5.4)]), line([(8.0, 10.6), (8.0, 14.5)])],
         Icon::PullRequest => vec![
             ring((4.6, 3.9), 1.6),
             ring((4.6, 12.1), 1.6),
@@ -321,10 +333,11 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 34] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
+        Icon::Unchecked,
         Icon::Search,
         Icon::Sidebar,
         Icon::Panel,
@@ -336,6 +349,7 @@ mod tests {
         Icon::Problem,
         Icon::Complete,
         Icon::Branch,
+        Icon::Commit,
         Icon::PullRequest,
         Icon::Folder,
         Icon::File,
@@ -366,7 +380,7 @@ mod tests {
         let drawn = ALL.map(|icon| draw(icon, 48));
         for (i, data) in drawn.iter().enumerate() {
             let icon = ALL[i];
-            assert!(data.iter().any(|&ink| ink == 255), "{icon:?} is faint");
+            assert!(data.contains(&255), "{icon:?} is faint");
             let edge = (0..48).flat_map(|n| [n, 47 * 48 + n, n * 48, n * 48 + 47]);
             assert!(edge.into_iter().all(|pixel| data[pixel] == 0), "{icon:?} is cut at its box");
             assert!(drawn[..i].iter().all(|other| other != data), "{icon:?} looks like another");

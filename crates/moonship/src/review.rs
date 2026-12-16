@@ -34,7 +34,7 @@ const STALE: &str = "The change has moved on. Refresh to review it again.";
 const FAILED: &str = "Could not read changes. Check Git and folder access.";
 const UNSUPPORTED: &str = "Use Git to review this file type.";
 const BUSY: &str = "Git took too long. Refresh to check the current state.";
-const NOT_REPO: &str = "No Git repository in this terminal’s folder.";
+pub(crate) const NOT_REPO: &str = "No Git repository in this terminal’s folder.";
 const APPLY_FAILED: &str = "Could not update the index. Refresh and check the change.";
 const CONFLICT: &str = "Resolve the merge conflict before staging this file.";
 

@@ -72,6 +72,9 @@ impl Viewer {
         if !self.blocking_dialog() && self.explorer.searching() {
             return true;
         }
+        if self.writing_message() && !self.tool_in_front() {
+            return true;
+        }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
         }

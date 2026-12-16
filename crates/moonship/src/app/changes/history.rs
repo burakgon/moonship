@@ -192,10 +192,17 @@ impl Changes {
         } else {
             None
         };
+        let branches = self.history.branches;
+        self.compare_with(view, current, branches);
+    }
+    pub(super) fn compare(&mut self, view: View, key: [u8; 32], name: &str) {
+        self.compare_with(view, Some(Revision { key, name: name.into(), detail: String::new(), short: String::new() }), false);
+    }
+    fn compare_with(&mut self, view: View, current: Option<Revision>, branches: bool) {
         let fresh = Call::list(self.id, &self.folder);
         self.call = current.as_ref().map_or(fresh, |r| fresh.compare(r.key));
         self.history.current = current;
-        self.history.comparing = self.history.current.is_some() && self.history.branches;
+        self.history.comparing = self.history.current.is_some() && branches;
         self.history.pending = None;
         self.file = None;
         self.scope = None;
