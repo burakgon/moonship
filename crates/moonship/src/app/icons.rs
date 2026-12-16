@@ -294,9 +294,8 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(4.2, 12.8), (8.2, 12.8)]),
             frame((10.2, 6.2), (4.0, 7.0), 1.2),
         ],
-        Icon::Monitor => {
-            vec![frame((2.0, 3.0), (12.0, 7.8), 1.6), line([(8.0, 10.8), (8.0, 13.2)]), line([(5.4, 13.2), (10.6, 13.2)])]
-        }
+        // A screen and the line of its foot, without a stand.
+        Icon::Monitor => vec![frame((1.8, 2.6), (12.4, 8.6), 1.8), line([(5.6, 13.6), (10.4, 13.6)])],
         Icon::Server => vec![
             frame((2.2, 2.8), (11.6, 4.4), 1.3),
             frame((2.2, 8.8), (11.6, 4.4), 1.3),

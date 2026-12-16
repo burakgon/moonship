@@ -297,6 +297,9 @@ impl AppWindow {
     }
 }
 
+/// How many points wide the App's window is as it opens.
+const APP_WIDTH: usize = 1280;
+
 /// What the App says it draws, each thing's place in pixels of the window:
 /// lines of `describe` such as `row 3 16 92 532 64`.
 struct Described(Vec<(String, String, [usize; 4])>);
@@ -5847,7 +5850,7 @@ fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balanc
     ms.ok(&["focus", &b]);
     let mut app = AppWindow::open_app(&ms);
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / APP_WIDTH;
     app.describe_until(|d| d.find("divider", &format!("{b}.right")).is_some() && d.find("divider", &format!("{a}.right")).is_some());
     let press = |app: &mut AppWindow, code: u16, arrow: &str| key(app, "down", code, CONTROL | COMMAND, [arrow; 3]);
     let [left, right, up, down] = [(0x7b, "\u{f702}"), (0x7c, "\u{f703}"), (0x7e, "\u{f700}"), (0x7d, "\u{f701}")];
@@ -5948,7 +5951,7 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     ms.ok(&["join", &d, &c, "down"]);
     let mut app = AppWindow::open_app(&ms);
     let (width, height, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / APP_WIDTH;
     let (ab, bc, cd) = (format!("{a}.right"), format!("{b}.right"), format!("{c}.down"));
     let described = app.describe_until(|d| d.find("divider", &cd).is_some());
     // The Panes' headers meet the dividers between them, on whole pixels.
@@ -6001,7 +6004,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     // Wide enough for the panel beside every width of the list.
     assert_eq!(app.ask("resize 1440 800"), "ok");
     let (width, height, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / APP_WIDTH;
     // Where the list ends and the card starts, and the middle of the edge
     // between them: none while the list is put away.
     let side = |d: &Described| d.find("edge", "sidebar").and_then(|_| d.find("card", "window")).map(|card| card[0] / scale);
@@ -6094,7 +6097,7 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     }
     let mut app = AppWindow::open_app(&ms);
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / APP_WIDTH;
     app.describe_until(|d| (1..=10).all(|n| d.find("workspace", &format!("local.t{n:02}")).is_some()));
     app.settles();
     // The bytes of glyphs the App has sent the GPU.
@@ -6314,7 +6317,8 @@ fn command_p_finds_a_terminal_by_what_is_typed_and_shows_it() {
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("workspace", "local.atlas").is_some() && d.find("pane", &shell).is_some());
-    let until = |app: &mut AppWindow, wanted: &dyn Fn(Option<(&str, &[String], Option<&str>)>) -> bool| {
+    type Shown<'a> = Option<(&'a str, &'a [String], Option<&'a str>)>;
+    let until = |app: &mut AppWindow, wanted: &dyn Fn(Shown) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let shown = found(app);
@@ -8130,7 +8134,7 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     let shown = app.describe_until(|d| d.find("setting", "command").is_some());
     let [x, y, w, h] = shown.find("setting", "command").unwrap();
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / APP_WIDTH;
     // Where along the middle of the field its caret is drawn, in the dark
     // theme's cursor color: none while all is selected, or no field is open.
     let caret = |pixels: &[u8]| (x + 2..x + w - 2).find(|at| pixels[((y + h / 2) * width + at) * 4..][..3] == [0x0a, 0x84, 0xff]);
@@ -11323,11 +11327,12 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
     let (mut app, shown) = app_told(&ms);
     assert!(shown.find("hook", "card").is_some());
     assert_eq!(app.ask("hook"), format!("ok settings ~/.claude/settings.json\\ncommand {CLAUDE_HOOK}"));
-    // Drawn, its Add button in the theme's blue.
+    // Drawn as every question's main answer: in the colour of its words,
+    // not in a blue of its own.
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("hook", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!(b > r + 100 && b > g + 50, "the Add button is {r} {g} {b}");
+    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Add button is {r} {g} {b}");
     // Nothing typed or pasted goes past it, and return does not add the
     // hook: the card comes unasked.
     assert_eq!(app.ask("paste pasted"), "ok");
@@ -11402,7 +11407,7 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
 fn app_for_agents(ms: &Moonship) -> (AppWindow, Described) {
     // The Finder's PATH also looks in Homebrew and MacPorts.
     let mut app = AppWindow::open_app_from(ms, env!("CARGO_BIN_EXE_moonship").as_ref(), &[("PATH", "/usr/bin:/bin".to_owned())]);
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     (app, shown)
 }
 
@@ -11434,15 +11439,11 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     // Under Settings, with it: what the App itself is set up by, and what
     // it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    let direct = usize::from(cfg!(target_os = "macos"));
-    if direct == 1 {
-        assert!(app_menu[at - 1].starts_with("item Moonship Direct…\tcommand:\t\t0\t"), "{app_menu:#?}");
-    }
-    assert!(app_menu[at - 1 - direct].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
-const CARD_ASKS: &str = "title Teach your agents to use Moonship?";
+const CARD_ASKS: &str = "title Set up Claude Code and Codex?";
 const CARD_UNDO: &str = "note To take them away later: moonship skill remove";
 
 #[test]
@@ -11455,8 +11456,8 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     assert!(shown.find("agents", "card").is_none() && app.ask("agents") == "error no card asks about the agents");
     let set_up = set_up_agents(&mut app);
     let asks_for_none = [
-        CARD_ASKS,
-        "says No agent was found on this computer. Moonship can leave its skill where Codex, OpenCode and Pi read skills, for one that comes:",
+        "title Set up Moonship's skill?",
+        "says No agent was found on this computer. Moonship leaves its skill where Codex, OpenCode and Pi read skills, for one that comes:",
         "file skill  ~/.agents/skills/moonship/SKILL.md",
         "note To take it away later: moonship skill remove",
         "button Set Up",
@@ -11515,8 +11516,8 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     assert_eq!(
         agents_card(&mut app),
         [
-            CARD_ASKS,
-            "says Moonship can give the agents on this computer its skill, so that they know how to use it from the Terminals they run in:",
+            "title Set up Pi?",
+            "says Moonship adds its skill, which tells it how to use Moonship from a Terminal:",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -11553,7 +11554,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this computer its skill, and a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship adds its skill, which tells them how to use Moonship from a Terminal, and a hook, which tells each conversation the Terminal it runs in:",
             "file skill  ~/.claude/skills/moonship/SKILL.md",
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "file hook   ~/.claude/settings.json",
@@ -11565,11 +11566,11 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     );
     let written = || [".claude/skills", ".claude/settings.json", ".agents", ".codex/hooks.json"].map(|file| home.join(file).exists());
     assert_eq!(written(), [false; 4]);
-    // Drawn, its Set Up button in the theme's blue.
+    // Drawn as every question's main answer.
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("agents", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!(b > r + 100 && b > g + 50, "the Set Up button is {r} {g} {b}");
+    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Set Up button is {r} {g} {b}");
     // Nothing typed or pasted goes past it; return sets up, as the card
     // was asked for.
     assert_eq!(app.ask("paste pasted"), "ok");
@@ -11595,10 +11596,10 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let lines = agents_card_lines(&mut app);
     let at = lines.iter().position(|line| line.starts_with("says Claude Code's hook also")).unwrap();
     assert!(lines[at + 1].starts_with("+ ") && lines[at + 2] == "button OK", "{lines:#?}");
-    // Pango can wrap the approval notice too, depending on the desktop font.
+    // The approval notice can go on in a second line too, as a question's
+    // card is 400 points wide.
     let wraps = lines.iter().filter(|line| line.starts_with("+ ")).count();
-    let max_wraps = if cfg!(target_os = "linux") { 2 } else { 1 };
-    assert!((1..=max_wraps).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
+    assert!((1..=2).contains(&wraps) && lines.iter().all(|line| line.len() < 80), "{lines:#?}");
     if wraps == 2 {
         assert!(lines[at-2].starts_with("says Codex runs") && lines[at-1].starts_with("+ "), "{lines:#?}");
     }
@@ -11628,7 +11629,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
         agents_card(&mut app),
         [
             CARD_ASKS,
-            "says Moonship can give the agents on this computer a hook that tells each conversation it runs in a Moonship Terminal:",
+            "says Moonship adds a hook, which tells each conversation the Terminal it runs in:",
             "file hook   ~/.claude/settings.json",
             "note To take it away later: moonship skill remove",
             "button Set Up",
@@ -11701,9 +11702,10 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     });
     assert_eq!(app.ask(&set_up), "ok");
     wakes.join().unwrap();
-    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "row"));
+    let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     assert!(shown.find("agents", "card").is_some() && shown.find("hook", "card").is_none(), "{:?}", shown.0);
-    assert_eq!(agents_card(&mut app)[0], CARD_ASKS);
+    // With the Finder's PATH, agents of this computer's Homebrew may be named too.
+    assert!(agents_card(&mut app)[0].starts_with("title Set up Claude Code"));
 }
 
 #[test]
@@ -15175,7 +15177,12 @@ fn control_command_f_enters_full_screen_where_the_strip_takes_the_room_of_the_wi
     assert_eq!(app.ask("fullscreen exit"), "ok");
     let described = app.describe();
     let window = start(&described);
-    assert!(window.0 > full.0 + 100 && window.1 > full.1 + 100, "{window:?} in a window, {full:?} in full screen");
+    // On Linux they are in a bar of their own.
+    if cfg!(target_os = "macos") {
+        assert!(window.0 > full.0 + 100 && window.1 > full.1 + 100, "{window:?} in a window, {full:?} in full screen");
+    } else {
+        assert_eq!(window, full);
+    }
 
     // Resizing in full screen lays out cleanly and renders a frame.
     assert_eq!(app.ask("fullscreen enter"), "ok");

@@ -24,6 +24,15 @@ fn open_from_diff(app: &mut App) {
     app.click("change more");
     app.choose("Open File");
 }
+/// ⇧⌘Z, as the editor has no buttons for what Undo and Redo do.
+fn redo(app: &mut App) {
+    app.ask("key down 6 120000 7a 7a 5a");
+}
+/// Chooses from the menu of "…" in the file's top line.
+fn more(app: &mut App, item: &str) {
+    app.click("file more");
+    app.choose(item);
+}
 fn key(app: &mut App, code: u16, base: u8) {
     app.ask(&format!(
         "key down {code:x} 100000 {base:x} {base:x} {:x}",
@@ -170,9 +179,9 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         app.ask("paste tabs.last");
         ready(&mut app, "file save ");
         assert!(!fs::read_to_string(&doc).unwrap().contains("tabs.last"));
-        app.click("file undo");
+        key(&mut app, 0x06, b'z');
         assert!(!app.scene().contains("file save "));
-        app.click("file redo");
+        redo(&mut app);
         key(&mut app, 0x1, b's');
         ready(&mut app, "files-lines 9 9 12 false");
         assert!(fs::read_to_string(&doc).unwrap().contains("?? tabs.last"));
@@ -181,11 +190,13 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
         app.ask("select-all");
         app.ask("paste my draft");
         fs::write(&doc, "someone else's work").unwrap();
+        // Saved over what changed on disk: both are there at once, what was
+        // written in front.
         app.click("file save");
-        ready(&mut app, "files-error Conflict");
-        save(&mut app, "conflict");
-        app.click("file check");
         ready(&mut app, "file usedisk ");
+        save(&mut app, "conflict");
+        app.click("file disk");
+        ready(&mut app, "file draft ");
         save(&mut app, "compare");
         app.click("file draft");
         app.ask("select-all");
@@ -218,6 +229,53 @@ fn open_find_edit_conflict_and_quote_on_the_right_computer() {
             "# Orbit"
         );
     }
+}
+
+#[test]
+fn a_file_says_in_its_top_line_what_there_is_to_know_and_asks_beside_the_lines_chosen() {
+    let host = Client::new();
+    let (id, doc) = fixture(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1120 754");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    open_by_name(&mut app, "Sources/Navigation.swift", "Navigation.swift | Sources");
+    ready(&mut app, "file-line 5 ");
+    // Nothing to save, nothing said: the place, Find and "…" alone.
+    let scene = app.scene();
+    assert!(!scene.contains("file save ") && !scene.contains("files-notice ") && !scene.contains("file ask "), "{scene}");
+    let [_, top, _, _] = rect_of(&scene, &format!("files {id} "));
+    let [_, find, _, _] = rect_of(&scene, "file find ");
+    assert!(find < top + 64, "Find is in the top line: {scene}");
+    // "…" offers the path, a read again, the folder, as a menu at once.
+    app.click("file more");
+    let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+    assert_eq!(app.menu(), ["Copy Path", "Reload from Disk", reveal]);
+    app.choose("Copy Path");
+    assert!(app.ask("pasteboard").trim_end().ends_with("/Orbit/Sources/Navigation.swift"));
+    // What it did is said in the top line for a few seconds.
+    app.click("file more");
+    app.choose("Reload from Disk");
+    ready(&mut app, "files-notice Up to date");
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        !app.scene().contains("files-notice ")
+    });
+    // Lines chosen: the button to ask is under them, by the edge, never on them.
+    gutter(&mut app, 4, false);
+    gutter(&mut app, 5, true);
+    let scene = app.scene();
+    let [x, y, w, _] = rect_of(&scene, "file ask ");
+    let [_, line, _, h] = rect_of(&scene, "file-line 5 ");
+    let [left, _, width, _] = rect_of(&scene, &format!("files {id} "));
+    assert!(y >= line + h && x + w == left + width - 28, "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("file ask ") && l.ends_with(" Ask an agent")), "{scene}");
+    // Something to save: Edited, and Save beside it.
+    app.ask("commit changed");
+    ready(&mut app, "file save ");
+    key(&mut app, 0x1, b's');
+    until(|| app.scene().lines().any(|line| line.starts_with("files-lines 4 4 ") && line.ends_with(" false")));
+    assert!(!app.scene().contains("file save "));
+    assert!(fs::read_to_string(&doc).unwrap().contains("changed\n"));
 }
 
 #[test]
@@ -466,9 +524,9 @@ fn editing_a_file_keeps_terminal_tabs_live_and_preserves_the_draft_and_undo_stac
     ready(&mut app, "files-lines 1 1 1 true");
     app.ask("select-all");
     assert!(app.ask("copy").contains("My draft"));
-    app.click("file undo");
+    key(&mut app, 0x06, b'z');
     assert!(!app.scene().contains("file save "));
-    app.click("file redo");
+    redo(&mut app);
     app.click("file-tab-close Sources/Navigation.swift");
     assert!(app.scene().contains("file savethen "));
     app.click("file discard");
@@ -662,9 +720,9 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     app.ask("resize 1430 835");
     app.show_files("file README.md");
     app.click("explorer-file README.md");
-    ready(&mut app, "file preview ");
+    ready(&mut app, "file more ");
     app.ask("commit Draft ");
-    app.click("file preview");
+    more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     app.ask("commit hidden edit");
     app.click("file-split right");
@@ -675,8 +733,8 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     until(|| host.ok(&["read", &id]).contains("compile"));
     app.click("file-tab README.md");
     assert!(app.scene().contains("markdown-line 5 "));
-    app.click("file source");
-    ready(&mut app, "file preview ");
+    more(&mut app, "Source");
+    ready(&mut app, "file-line 1 ");
     app.ask("select-all");
     let copied = app.ask("copy");
     assert!(
@@ -686,7 +744,7 @@ fn markdown_preview_keeps_the_buffer_undo_and_line_links_while_docked() {
     key(&mut app, 0x06, b'z');
     ready(&mut app, "files-lines 1 1 16 false");
     app.click("file-split merge");
-    app.click("file preview");
+    more(&mut app, "Preview");
     ready(&mut app, "markdown-line 5 ");
     maybe_save_frame(&mut app, &host.0, "markdown-full");
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
@@ -1056,8 +1114,8 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     app.ask("resize 1370 844");
     app.show_files("file README.md");
     app.click("explorer-file README.md");
-    ready(&mut app,"file preview ");
-    app.click("file preview");
+    ready(&mut app,"file more ");
+    more(&mut app, "Preview");
     ready(&mut app,"markdown-line 4 ");
     let frame=app.scene();
     let (x,y)=app.center_of("markdown-line 4");
@@ -1071,7 +1129,7 @@ fn dragging_a_markdown_selection_copies_source_lines_without_editing_them() {
     key(&mut app,0x07,b'x');
     app.ask("commit Invalid");
     maybe_save_frame(&mut app,&host.0,"markdown-selection");
-    app.click("file source");
+    more(&mut app, "Source");
     app.ask("select-all");
     let result=app.ask("copy");
     assert!(!result.contains("Invalid") && result.contains("multiple tabs"),"{result}");

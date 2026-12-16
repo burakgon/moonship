@@ -319,7 +319,7 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
     for (tool, command, clicked) in [
         ("the tree", 0, "explorer find"),
         ("a new workspace", 81, ""),
-        ("a new computer", 62, "add computer"),
+        ("a new computer", 62, "computers-add"),
         ("Search", 25, ""),
         ("a review", 8, "change search"),
     ] {

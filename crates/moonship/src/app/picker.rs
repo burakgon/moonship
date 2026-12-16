@@ -285,6 +285,7 @@ impl Picker {
 
     /// Draws it, and tells where the caret is. `note` stands at its foot, or
     /// in place of the rows while there are none.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &self, layout: &Layout, theme: &Theme, hint: &str, note: &str, button: Option<&str>,
         item: impl Fn(usize) -> Item<'a>, marks: &mut Vec<Mark<'_>>,

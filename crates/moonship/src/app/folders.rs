@@ -12,13 +12,15 @@ use crate::review::workspaces::{self, Answer, Browse, Call, Folders as Listing, 
 use desktop::window::{Event, View};
 use std::sync::mpsc;
 
+type Reading = mpsc::Receiver<Result<Listing, Issue>>;
+
 pub struct Folders {
     pub connection: Connection,
     list: Picker,
     listing: Option<Listing>,
     steps: Vec<String>,
     /// The folder asked for, and the one it was asked from.
-    pending: Option<(Vec<String>, mpsc::Receiver<Result<Listing, Issue>>)>,
+    pending: Option<(Vec<String>, Reading)>,
     problem: Option<String>,
 }
 

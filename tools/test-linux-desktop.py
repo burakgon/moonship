@@ -27,6 +27,68 @@ def wait_for(probe):
     raise AssertionError(f"Timed out waiting for {probe}")
 
 
+class Window:
+    """The real GTK window, pressed through X11. One that is asked where its
+    things are keeps a clipboard of its own."""
+
+    def __init__(self, cli, cwd, env, asked):
+        self.env, self.cwd = env, cwd
+        self.app = sp.Popen([cli, "app", *(["--control", "--window-input"] if asked else [])], cwd=cwd, env=env, stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+        self.id = wait_for(lambda: self.xdo("search", "--onlyvisible", "--pid", self.app.pid).splitlines()[0])
+        self.xdo("windowfocus", "--sync", self.id)
+        time.sleep(.6)
+
+    def xdo(self, *args):
+        return sp.run(["xdotool", *map(str, args)], cwd=self.cwd, env=self.env, text=True, check=True, timeout=10, stdout=sp.PIPE).stdout.strip()
+
+    def ask(self, line):
+        print(line, file=self.app.stdin, flush=True)
+        assert select.select([self.app.stdout], [], [], 8)[0], "GTK window stopped responding"
+        return self.app.stdout.readline().rstrip("\n").replace("\\n", "\n")
+
+    def scene(self):
+        return self.ask("describe").splitlines()
+
+    def rect(self, words, scene=None):
+        line = next((s for s in scene or self.scene() if s.startswith(words + " ")), None)
+        return tuple(map(int, line[len(words):].split()[:4])) if line else None
+
+    def center(self, words):
+        scene = self.scene()
+        row, edge, card = self.rect(words, scene), self.rect("edge sidebar", scene), self.rect("card window", scene)
+        if not row or not edge or not card:
+            return None
+        # What GTK draws around the window's own content is outside it.
+        dims = dict(s.split("=") for s in self.xdo("getwindowgeometry", "--shell", self.id).splitlines())
+        panel = self.rect("panel right", scene)
+        width = panel[0] + panel[2] if panel else card[0] + card[2] + 6
+        border = max(0, (int(dims["WIDTH"]) - width) // 2)
+        top = int(dims["HEIGHT"]) - border - edge[3]
+        x, y, w, h = row
+        return x + border + w // 2, y + top + h // 2
+
+    def move(self, words):
+        x, y = wait_for(lambda: self.center(words))
+        self.xdo("mousemove", "--window", self.id, x, y)
+        return x, y
+
+    def click(self, words, button=1):
+        self.move(words)
+        self.xdo("click", button)
+
+    def key(self, *keys):
+        self.xdo("key", *keys)
+        time.sleep(.2)
+
+    def type(self, text):
+        self.xdo("type", "--delay", 22, text)
+
+    def close(self):
+        if self.app.poll() is None:
+            self.app.terminate()
+            self.app.wait(timeout=6)
+
+
 def exercise(cli, home, output):
     env = dict(os.environ, HOME=str(home), GDK_SCALE="1", MOONSHIP_SETTINGS=str(home / "settings"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_RUNTIME_DIR=str(home / "run"),
@@ -37,24 +99,24 @@ def exercise(cli, home, output):
         env.pop(name, None)
     (home / "settings").write_text("theme = dark\nupdates = off\n")
 
-    # Never contact an outside host while exercising the error + retry path.
+    # Never contact an outside host. "studio" is another Moonship in a folder
+    # of its own here, anything else refuses the key.
+    guest = home / "Atlas"
+    guest.mkdir()
+    peer = dict(HOME=str(guest), SHELL="/bin/sh", PATH="/usr/bin:/bin",
+                MOONSHIP_RUNTIME_DIR=str(guest / "run"),
+                MOONSHIP_RESTORE=str(guest / "restore"), MOONSHIP_SETTINGS=str(guest / "settings"))
+    serve = shlex.join(["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in peer.items()), str(cli), "bridge", "serve"])
     ssh = home / "ssh"
-    ssh.write_text("#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
+    ssh.write_text(f"#!/bin/sh\ncase \"$*\" in *studio*) exec {serve};; esac\necho 'Permission denied (publickey).' >&2\nexit 255\n")
     ssh.chmod(0o700)
     env["PATH"] = f"{home}:/usr/bin:/bin"
-    # A plain project with stable names across runs, independent of the
-    # temporary SSH, settings and runtime files in the fixture's home.
     project = home / "Orbit"
     project.mkdir()
-    (project / "Sources").mkdir()
     (project / "README.md").write_text("# Orbit\n")
 
     def run(*args, data=None):
-        return sp.run(args, cwd=project, env=env, input=data, text=True, check=True,
-                      timeout=10, stdout=sp.PIPE).stdout.strip()
-
-    def xdo(*args):
-        return run("xdotool", *map(str, args))
+        return sp.run(list(map(str, args)), cwd=project, env=env, input=data, text=True, check=True, timeout=10, stdout=sp.PIPE).stdout.strip()
 
     def ms(*args):
         return run(cli, *args)
@@ -63,77 +125,31 @@ def exercise(cli, home, output):
         time.sleep(.35)
         if output:
             output.mkdir(parents=True, exist_ok=True)
-            run("magick", "import", "-window", "root", str(output / f"{name}.png"))
+            run("import", "-window", "root", output / f"{name}.png")
 
-    ms("bridge", "add", "Studio", "dev@studio")
+    def copied(text):
+        sp.run(["xclip", "-selection", "clipboard", "-i"], cwd=home, env=env, text=True, input=text, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
     ident = ms("open", "--", "cat")
-    app = sp.Popen([cli, "app"], cwd=home, env=env)
+    win = Window(cli, project, env, asked=False)
     try:
-        win = wait_for(lambda: xdo("search", "--onlyvisible", "--pid", app.pid).splitlines()[0])
-        xdo("windowfocus", "--sync", win)
-        time.sleep(.45)
-        xdo("type", "--delay", 20, "Local terminal")
-        xdo("key", "Return")
+        win.type("Local terminal")
+        win.key("Return")
         wait_for(lambda: "Local terminal" in ms("read", ident))
-        capture("desktop")
-        # Check focus after using the native Sidebar toggle twice. The
-        # editor click below must land on the original sticky footer.
-        for state in ("hidden", "restored"):
-            xdo("mousemove", "--window", win, 25, 21, "click", 1)
-            # Use two distinct presses outside GTK's double-click interval.
-            time.sleep(.4)
-            capture(f"sidebar-{state}")
-        xdo("type", "--delay", 15, "After sidebar")
-        xdo("key", "Return")
-        wait_for(lambda: "After sidebar" in ms("read", ident))
-        # Clipboard requests must reach the terminal, UTF-8 intact.
+        # The clipboard, whole letters and all.
         payload = "İzmir çığ öşü ✓"
-        sp.run(["xclip", "-selection", "clipboard", "-i"], cwd=home, env=env,
-               text=True, input=payload, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-        xdo("key", "ctrl+shift+v")
+        copied(payload)
+        win.key("ctrl+shift+v")
         wait_for(lambda: payload in ms("read", ident))
-        xdo("key", "Return")
-        xdo("key", "ctrl+shift+a")
-        time.sleep(.15)
-        xdo("key", "ctrl+shift+c")
+        win.key("Return")
+        win.key("ctrl+shift+a")
+        win.key("ctrl+shift+c")
         wait_for(lambda: "Local terminal" in run("xclip", "-selection", "clipboard", "-o"))
-        xdo("key", "Escape")
-        xdo("mousemove", "--window", win, 405, 170, "click", 3)
-        capture("context")
-        xdo("key", "Escape")
-        time.sleep(.2)
-        xdo("key", "F10")
-        capture("menu")
-        xdo("key", "Escape")
-        time.sleep(.15)
-        xdo("key", "ctrl+shift+p")
-        capture("commands")
-        xdo("key", "Escape")
-        xdo("key", "ctrl+shift+comma")
-        capture("settings")
-        xdo("key", "Escape")
-        # Clicking the Sidebar footer opens the first field directly.
-        geom = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
-        xdo("mousemove", "--window", win, 133, int(geom["HEIGHT"]) - 12, "click", 1)
-        capture("editor")
-        xdo("type", "--delay", 15, "demo")
-        xdo("key", "Tab")
-        sp.run(["xclip", "-selection", "clipboard", "-i"], cwd=home, env=env,
-               text=True, input="dev@demo.local", check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-        xdo("key", "ctrl+v")
-        capture("filled")
-        xdo("key", "Return")
-        wait_for(lambda: "dev@demo.local" in ms("bridge", "list"))
-        time.sleep(.6)
-        capture("retry")
-        xdo("key", "Escape")
-        capture("computers")
-        xdo("key", "Escape")
-        time.sleep(.2)
-        # The user asks for a new tab and a paste. Make the clipboard
-        # slower than the new tab, without touching another process.
-        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env,
-                         cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        win.key("Escape")
+
+        # A new tab and a paste right after it. The clipboard is made slower
+        # than the tab, without touching another process.
+        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env, cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
         try:
             marker = "# delayed clipboard"
             owner.stdin.write(marker)
@@ -145,133 +161,170 @@ def exercise(cli, home, output):
                 Path(f"/proc/{core}/environ").read_bytes().split(b"\0"))
             os.kill(core, signal.SIGSTOP)
             try:
-                xdo("key", "ctrl+shift+t", "ctrl+shift+v")
+                win.xdo("key", "ctrl+shift+t", "ctrl+shift+v")
                 time.sleep(.2)
             finally:
                 os.kill(core, signal.SIGCONT)
-            wait_for(lambda: ms("layout").count("tab ") == 2 and "focus 2" in ms("layout"))
+            wait_for(lambda: ms("layout").count("tab ") == 2)
+            fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
             time.sleep(.25)
             owner.send_signal(signal.SIGCONT)
-            wait_for(lambda: marker in ms("read", "2"))
+            wait_for(lambda: marker in ms("read", fresh))
             assert marker not in ms("read", ident)
-            xdo("key", "ctrl+u")
+            win.key("ctrl+u")
         finally:
             owner.send_signal(signal.SIGCONT)
             owner.terminate()
             owner.wait(timeout=5)
-        xdo("key", "ctrl+shift+d")
+        win.key("ctrl+shift+d")
         wait_for(lambda: "split row(" in ms("layout"))
-        xdo("key", "ctrl+alt+shift+d")
+        win.key("ctrl+alt+shift+d")
         wait_for(lambda: "column(" in ms("layout"))
         capture("split")
-        # Exercise the real main menu's first action from the keyboard.
-        xdo("key", "F10")
-        time.sleep(.35)
-        xdo("key", "Return")
+        # The second action of the main menu, from the keyboard.
+        win.key("F10")
+        capture("menu")
+        win.key("Down", "Return")
         wait_for(lambda: ms("layout").count("tab ") == 2)
-        print("GTK launch, Sidebar, UTF-8 clipboard, menus, SSH form, retry and both split directions passed.")
-    finally:
-        if app.poll() is None:
-            app.terminate()
-            app.wait(timeout=6)
-        ms("shutdown")
+        win.close()
+        for tab in ms("layout").replace("(", " ").replace(")", " ").replace(",", " ").replace(":1", "").split():
+            if tab.isdigit() and tab != ident:
+                sp.run([cli, "close", tab], cwd=project, env=env, check=False, stderr=sp.DEVNULL)
+        wait_for(lambda: ms("layout").count("tab ") == 1)
+        win = Window(cli, project, env, asked=True)
+        win.type("Local terminal")
+        win.key("Return")
+        wait_for(lambda: "Local terminal" in ms("read", ident))
+        capture("desktop")
 
+        # Letters that are put together, and those of a Turkish keyboard. On
+        # plain US, xdotool maps dead_acute to a spare key and can restore it
+        # before GTK has seen the event.
+        def layout(name, variant=""):
+            run("setxkbmap", "-layout", name, "-variant", variant)
+            def active():
+                state = dict(line.split(":", 1) for line in run("setxkbmap", "-query").splitlines() if ":" in line)
+                return state.get("layout", "").strip() == name and state.get("variant", "").strip() == variant
+            wait_for(active)
 
-    # In a second window, give two independent Cores the same Terminal
-    # number. Only the SSH transport is stubbed, using a local child.
-    env["MOONSHIP_RESTORE"] = str(home / "next-restore")
-    env["MOONSHIP_RUNTIME_DIR"] = str(home / "next-run")
-    guest = home / "Atlas"
-    guest.mkdir()
-    peer = dict(HOME=str(guest), SHELL="/bin/sh", PATH="/usr/bin:/bin",
-                MOONSHIP_RUNTIME_DIR=str(guest / "run"),
-                MOONSHIP_RESTORE=str(guest / "restore"), MOONSHIP_SETTINGS=str(guest / "settings"))
-    ssh.write_text("#!/bin/sh\nexec " + shlex.join(["/usr/bin/env", "-i",
-                   *(f"{k}={v}" for k, v in peer.items()), str(cli), "bridge", "serve"]) + "\n")
-    other = None
-    try:
-        ms("bridge", "remove", "demo")
-        ms("bridge", "connect", "Studio")
-        remote = ms("--on", "Studio", "open", "--", "cat")
-        ms("--on", "Studio", "rename", remote, "Build logs")
-        ms("bridge", "add", "Workshop", "dev@workshop")
-        term = ms("open", "--", "sh", "-c", shlex.quote(str(cli)) + " --version; exec cat")
-        ms("rename", term, "Workspace")
-        assert term == remote, (term, remote)
-        # Ask this window for the current row geometry, but drive every
-        # pointer and key event through X11, including focus after a click.
-        other = sp.Popen([cli, "app", "--control", "--window-input"], cwd=home, env=env,
-                         stdin=sp.PIPE, stdout=sp.PIPE, text=True)
-        win = wait_for(lambda: xdo("search", "--onlyvisible", "--pid", other.pid).splitlines()[0])
-        xdo("windowfocus", "--sync", win)
-        time.sleep(1.5)
-        capture("machines")
-        xdo("key", "F10")
-        capture("linux-menu")
-        xdo("key", "Escape")
-        time.sleep(.2)
+        layout("us", "intl")
+        win.xdo("key", "--delay", "80", "dead_acute", "e")
+        wait_for(lambda: "é" in ms("read", ident))
+        layout("tr")
+        win.xdo("type", "--delay", "45", "ğüşıöç")
+        win.key("Return")
+        wait_for(lambda: "éğüşıöç" in ms("read", ident))
+        layout("us")
 
-        def center(tag):
-            print("describe", file=other.stdin, flush=True)
-            assert select.select([other.stdout], [], [], 8)[0], "GTK window stopped responding"
-            scene = other.stdout.readline().replace("\\n", "\n").splitlines()
+        # The list's edge is dragged, and a double click puts it back.
+        before = win.rect(f"pane {ident}")
+        x, y = win.move("edge sidebar")
+        win.xdo("mousedown", 1)
+        win.xdo("mousemove", "--window", win.id, x + 64, y)
+        time.sleep(.12)
+        win.xdo("mouseup", 1)
+        wait_for(lambda: win.rect(f"pane {ident}") != before)
+        time.sleep(.45)
+        win.xdo("click", "--repeat", "2", "--delay", "90", "1")
+        wait_for(lambda: win.rect(f"pane {ident}") == before)
+        # It goes and comes by its key, and typing still reaches the program.
+        win.key("ctrl+alt+shift+b")
+        wait_for(lambda: win.rect("workspace local.Orbit") is None)
+        capture("list-away")
+        win.key("ctrl+alt+shift+b")
+        wait_for(lambda: win.rect("workspace local.Orbit"))
+        win.type("After the list")
+        win.key("Return")
+        wait_for(lambda: "After the list" in ms("read", ident))
 
-            def rect(key):
-                line = next((s for s in scene if s.startswith(key + " ")), None)
-                return tuple(map(int, line.split()[2:6])) if line else None
+        # What a right click and the plus offer. This window tells it, and the
+        # other one has shown it.
+        def offered():
+            return [s.split(maxsplit=6)[-1] for s in win.scene() if s.startswith("context ")]
 
-            row, bar = rect(tag), rect("status-bar window")
-            if not row or not bar:
-                return None
-            # The GTK title bar and frame are outside the content area.
-            dims = dict(s.split("=") for s in xdo("getwindowgeometry", "--shell", win).splitlines())
-            border = (int(dims["WIDTH"]) - bar[2]) // 2
-            top = int(dims["HEIGHT"]) - border - bar[1] - bar[3]
-            x, y, width, height = row
-            return x + border + width // 2, y + top + height // 2
+        win.click(f"pane {ident}", 3)
+        wait_for(lambda: "Split Right" in offered())
+        win.click("button new-tab")
+        wait_for(lambda: offered()[:1] == ["Terminal"])
+        assert win.ask("context-choose Terminal").startswith("ok")
+        fresh = wait_for(lambda: next((tab for tab in ms("layout").split("focus ")[1].split() if tab != ident), None))
+        ms("close", fresh)
+        wait_for(lambda: ms("layout").count("tab ") == 1)
+        # Cards: Search, settings, a new workspace.
+        for keys, words in (("ctrl+shift+p", "search commands"), ("ctrl+shift+o", "search everything"), ("ctrl+shift+n", "new-workspace card")):
+            win.key(keys)
+            wait_for(lambda: win.rect(words))
+            capture(words.replace(" ", "-"))
+            win.key("Escape")
+            wait_for(lambda: not win.rect(words))
+        win.key("ctrl+shift+comma")
+        capture("settings")
+        win.key("Escape")
 
-        def click(tag):
-            x, y = wait_for(lambda: center(tag))
-            xdo("mousemove", "--window", win, x, y, "click", 1)
+        # A computer that refuses, then one that answers.
+        win.click("button computers")
+        wait_for(lambda: win.rect("computers card"))
+        capture("computers")
+        win.click("computers-add")
+        wait_for(lambda: win.rect("computers-field address"))
+        win.type("dev@demo.local")
+        win.key("Return")
+        wait_for(lambda: win.rect("computers-hint wrong"))
+        capture("refused")
+        win.key("ctrl+a")
+        win.type("dev@studio")
+        win.key("Return")
+        wait_for(lambda: not win.rect("computers card") and win.rect("computer studio"))
+        assert "demo" not in ms("bridge", "list")
+        capture("connected")
 
-        click("machine-workspace Studio.Atlas")
-        wait_for(lambda: "Build logs" in xdo("getwindowname", win))
-        xdo("type", "--delay", 22, "remote input")
-        xdo("key", "Return")
+        # Both computers have a Terminal of the same number. What is typed
+        # goes to the one in front.
+        remote = ms("--on", "studio", "open", "--", "cat")
+        ms("--on", "studio", "rename", remote, "Build logs")
+        ms("rename", ident, "Workspace")
+        assert remote == ident, (remote, ident)
+        row = wait_for(lambda: next((s.split()[1] for s in win.scene() if s.startswith("workspace studio.") and "Build logs" in s), None))
+        win.click(f"workspace {row}")
+        wait_for(lambda: "Build logs" in win.xdo("getwindowname", win.id))
+        win.type("remote input")
+        win.key("Return")
+        wait_for(lambda: "remote input" in ms("--on", "studio", "read", remote))
         capture("remote")
-        wait_for(lambda: "remote input" in ms("--on", "Studio", "read", remote))
-        assert "remote input" not in ms("read", term)
-        click("machine-workspace local.Orbit")
-        wait_for(lambda: "Workspace" in xdo("getwindowname", win))
-        xdo("type", "--delay", 22, "local input")
-        xdo("key", "Return")
-        wait_for(lambda: "local input" in ms("read", term))
-        assert "local input" not in ms("--on", "Studio", "read", remote)
-        click("machine-new Studio")
-        wait_for(lambda: ms("--on", "Studio", "layout").count("tab ") == 2)
-        assert ms("layout").count("tab ") == 1
+        win.click("workspace local.Orbit")
+        wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
+        win.type("local input")
+        win.key("Return")
+        wait_for(lambda: "local input" in ms("read", ident))
+        assert "local input" not in ms("--on", "studio", "read", remote) and "remote input" not in ms("read", ident)
         (home / "settings").write_text("theme = light\nupdates = off\n")
         time.sleep(.6)
         capture("light")
-        # Disconnect and reconnect from the power button while the
-        # selected Terminal belongs to the remote computer.
-        click("machine-toggle Studio")
-        wait_for(lambda: "offline" in ms("bridge", "status", "Studio").lower())
-        capture("offline")
-        click("machine-toggle Studio")
-        wait_for(lambda: "online" in ms("bridge", "status", "Studio").lower())
-        wait_for(lambda: "remote input" in ms("--on", "Studio", "read", remote))
-        print("GTK Sidebar routes input, + and power to the chosen computer.")
+        # Lost, the last screen stays, and one press leads back.
+        win.click(f"workspace {row}")
+        wait_for(lambda: "Build logs" in win.xdo("getwindowname", win.id))
+        ms("bridge", "disconnect", "studio")
+        wait_for(lambda: win.rect("link"))
+        capture("lost")
+        win.click("button connect")
+        wait_for(lambda: not win.rect("link") and "online" in ms("bridge", "status", "studio").lower())
+        wait_for(lambda: "remote input" in ms("--on", "studio", "read", remote))
+        win.click("workspace local.Orbit")
+        wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
+
+        print("GTK window, letters put together, the list's edge and key, clipboard, menus, cards, two computers, a lost one and splits passed.")
+    except BaseException:
+        capture("failed")
+        raise
     finally:
-        if other is not None and other.poll() is None:
-            other.terminate()
-            other.wait(timeout=6)
+        win.close()
         ms("shutdown")
-        sp.run([cli, "shutdown"], env=peer, cwd=guest, timeout=10, check=True)
+        sp.run([cli, "shutdown"], env=peer, cwd=guest, timeout=10, check=False)
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "--private-display":
-        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1100x700x24", "dbus-run-session",
+        os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1440x960x24 -noreset", "dbus-run-session",
                              "--", sys.executable, "-I", sys.argv[0], "--private-display", *sys.argv[1:]])
     with tempfile.TemporaryDirectory() as directory:
         exercise(Path(sys.argv[2]).absolute(), Path(directory),

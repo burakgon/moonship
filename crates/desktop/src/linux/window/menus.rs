@@ -20,8 +20,6 @@ library!(c"libgtk-4.so.1",
     gtk_window_set_transient_for(win:Ptr,parent:Ptr);
     gtk_window_set_modal(win:Ptr,modal:i32);
     gtk_window_set_destroy_with_parent(win:Ptr,setting:i32);
-    gtk_actionable_set_action_name(widget:Ptr,name:*const c_char);
-    gtk_widget_set_visible(widget:Ptr,visible:i32);
     gtk_file_dialog_new() -> Ptr;
     gtk_file_dialog_set_title(dialog:Ptr,title:*const c_char);
     gtk_file_dialog_set_accept_label(dialog:Ptr,label:*const c_char);
@@ -41,8 +39,6 @@ const ACT_ABOUT: usize = 7;
 /// The key of F11 as AppKit names it, beside the arrows the App's menus use.
 pub(super) const F11: &str = "\u{f70e}";
 
-const SIDEBAR: &str = "Hide Sidebar";
-const FIND: &str = "Find…";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
@@ -54,14 +50,14 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &[FIND, "Find Next", "Find Previous", "Use Selection for Find"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find"],
             &["Clear Scrollback"],
         ],
     ),
     (
         "View",
         &[
-            &[SIDEBAR, "Toggle Right Panel", "Changes"],
+            &["Hide Sidebar", "Toggle Right Panel", "Changes"],
             &["Bigger", "Smaller", "Actual Size"],
             &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
             &[FULL_SCREEN],
@@ -620,25 +616,6 @@ fn rebuild_gtk_menu(s: &State) {
         let old_model = s.menu_model.replace(root);
         if !old_model.is_null() {
             g_object_unref(old_model);
-        }
-
-        // The header bar's buttons give the App's own commands, and say
-        // what the App calls them now.
-        for (button, title) in [(s.side_button, SIDEBAR), (s.find_button, FIND)] {
-            let command = command_tag(s, title);
-            gtk_widget_set_visible(button, command.is_some() as i32);
-            let Some((tag, key, flags)) = command else { continue };
-            let action = name(&format!("win.{}", command_action_name(tag)));
-            gtk_actionable_set_action_name(button, action.as_ptr());
-            let said = s.titles.borrow().get(&tag).cloned().unwrap_or_else(|| title.to_owned());
-            let said = said.trim_end_matches('…');
-            let keys = key_label(key, flags, browser);
-            let tip = if keys.is_empty() {
-                said.to_owned()
-            } else {
-                format!("{said} ({keys})")
-            };
-            gtk_widget_set_tooltip_text(button, name(&tip).as_ptr());
         }
     }
 }

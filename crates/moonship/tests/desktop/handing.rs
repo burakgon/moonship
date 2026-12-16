@@ -200,6 +200,9 @@ fn a_file_beside_the_terminal_stays_beside_the_agent_it_gave_its_lines_to() {
     see(&mut app, "file-line 1 ");
     app.click("button split");
     see(&mut app, "file-divider right ");
+    // The button to ask shows where lines are chosen.
+    let [x, y, _, h] = rect_of(&app.scene(), "file-line 1 ");
+    app.ask(&format!("click {} {}", x + 9, y + h / 2));
     app.click("file ask");
     takes(&mut app, &host, &codex, &["notes.txt:1", "First"]);
     see(&mut app, &format!("\npane {codex} "));
