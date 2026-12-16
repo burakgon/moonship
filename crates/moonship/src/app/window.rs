@@ -3015,14 +3015,17 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
-        let named = bar.projects.named_workspaces;
+        // Another computer of before 0.17 looks for an agent outside its
+        // PATH only when it is asked by folder.
+        let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
+        let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
         if self.connection.remote() {
             argv.push(agent.name().to_owned());
         }
         let request = match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
-            // A computer of before 0.16 finds the workspace by its folder.
+            // The workspace is found by its folder.
             Some(ws) if !ws.folder.is_empty() => Request::Open { argv, cwd: ws.folder, env },
             _ => Request::Open { argv, cwd: if here.is_empty() { start } else { here }, env },
         };

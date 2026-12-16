@@ -893,7 +893,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         (shell, folder, vars)
     };
     let mut request = Request::decode(frame).ok_or_else(invalid)?;
-    if let Request::Helper { argv, .. } | Request::Open { argv, .. } = &mut request {
+    if let Request::Helper { argv, .. } | Request::Open { argv, .. } | Request::WorkspaceProgram { argv, .. } = &mut request {
         // Resolve only here. The viewer may have a different installation.
         crate::agents::pin(argv);
     }

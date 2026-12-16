@@ -46,7 +46,7 @@ impl Viewer {
         items.push(MenuItem::Choice("Copy Path".into(), FULL));
         if !source.computer.remote() {
             let label = if cfg!(target_os = "macos") {
-                "Reveal in Finder"
+                "Show in Finder"
             } else {
                 "Show in File Manager"
             };

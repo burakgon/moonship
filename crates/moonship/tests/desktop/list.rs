@@ -96,6 +96,7 @@ fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
     for (folder, script) in [
         ("Orbit", r"printf '\033]0;Review navigation\007\033]7501;state=blocked:kind=question:app=codex:msg=V2hpY2ggYnJhbmNoPw\007'; exec cat"),
         ("Atlas", r"printf '\033]9;Ready\033\\'; exec cat"),
+        ("Comet", r"sleep 1; printf '\a'; exec cat"),
     ] {
         std::fs::create_dir_all(host.0.join(folder)).unwrap();
         assert!(host.command(&["open", "--", "sh", "-c", script]).current_dir(host.0.join(folder)).output().unwrap().status.success());
@@ -103,9 +104,9 @@ fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
     host.ok(&["focus", &shell]);
     let mut app = window(&host, "1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.state == "waiting" && row.says == "Which branch?" && row.terminal == "2"));
-    // A notification is no question: what it said is not told as one.
-    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting"));
-    assert_eq!(app.row("local.Atlas").unwrap().says, "Needs your answer");
+    // A notification or a bell is no question, and none is made of it.
+    until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting" && row.says == "Ready"));
+    until(|| app.row("local.Comet").is_some_and(|row| row.state == "waiting" && row.says == "Wants your attention"));
     app.click("workspace local.Orbit");
     see(&mut app, "\npane 2 ");
     app.ask("commit my-answer");
