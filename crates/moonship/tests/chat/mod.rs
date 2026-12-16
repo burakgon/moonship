@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream;
 
 mod care;
 mod claude;
+mod codex;
 mod forms;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
