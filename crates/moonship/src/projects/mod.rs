@@ -77,6 +77,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
 Use --task with an interactive agent for a first message up to 16 KB.
+Use --agent chat:AGENT for a chat with an agent that list names in chatAgents.
 With a task, use "" for NAME to name the workspace from its first line.
 Use - for --task, MESSAGE or BODY to read from standard input.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made

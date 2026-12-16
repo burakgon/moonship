@@ -59,6 +59,14 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     if !rest.is_empty() {
         return Err(usage.into());
     }
+    // A chat not offered here is refused in plain words, before anything
+    // is made.
+    if let Some(chat) = crate::chat::named(result.agent).filter(|chat| !crate::chat::agents().contains(chat)) {
+        return Err(crate::chat::refused(chat));
+    }
+    if result.agent.starts_with("chat:") && crate::chat::named(result.agent).is_none() {
+        return Err(format!("{} names no agent that can be a chat.", result.agent));
+    }
     if result.task.is_some_and(|text| !workspaces::valid_task(result.agent, text)) {
         return Err("Choose an interactive agent and enter a task of up to 16 KB.".into());
     }

@@ -130,6 +130,21 @@ pub(crate) fn home() -> Option<PathBuf> {
 pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, Vec<String>)> {
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
     env.retain(|s| !s.starts_with("SSH_"));
+    // A chat: its name is its program, which the Core that opens the
+    // Terminal makes `moonship chat`; the first words go with it.
+    if let Some(chat) = crate::chat::named(agent) {
+        if !crate::chat::agents().contains(&chat) {
+            return Err(Issue::Unavailable);
+        }
+        argv = vec![agent.to_owned()];
+        if let Some(text) = task {
+            if !valid_task(agent, text) {
+                return Err(Issue::Unavailable);
+            }
+            argv.extend(["--message".to_owned(), text.to_owned()]);
+        }
+        return Ok((argv, env));
+    }
     if !agent.is_empty() {
         if !agents::interactive(agent) {
             return Err(Issue::Unavailable);
@@ -156,7 +171,7 @@ pub(crate) fn program(agent: &str, task: Option<&str>) -> Result<(Vec<String>, V
 }
 
 pub(crate) fn valid_task(agent: &str, text: &str) -> bool {
-    agents::interactive(agent) && text.len() <= crate::projects::TASK_LIMIT && !text.contains('\0') && !text.trim().is_empty()
+    (agents::interactive(agent) || crate::chat::named(agent).is_some()) && text.len() <= crate::projects::TASK_LIMIT && !text.contains('\0') && !text.trim().is_empty()
 }
 
 /// The preview and git use the same rule. Never pass the raw label to Git.

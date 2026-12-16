@@ -344,19 +344,40 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
 /// with when it started, which tells it from a later one given its number:
 /// the kernel is asked for the children of each, never for every process.
 fn note(group: sys::Pid, seen: &mut std::collections::HashMap<sys::Pid, u64>) {
-    let mut asked: Vec<sys::Pid> = vec![group];
-    asked.extend(seen.keys().copied());
+    note_with(group, seen, |pid| sys::process(pid).map(|p| p.started), sys::children);
+}
+
+/// As `note`, with how a process's start and children are found. A number
+/// noted is walked on from only while it names the very process noted; one
+/// that names another by now is forgotten, so that a stranger's children
+/// are never taken for the agent's.
+fn note_with(
+    group: sys::Pid,
+    seen: &mut std::collections::HashMap<sys::Pid, u64>,
+    started: impl Fn(sys::Pid) -> Option<u64>,
+    children: impl Fn(sys::Pid) -> Vec<sys::Pid>,
+) {
+    seen.retain(|&pid, &mut at| started(pid) == Some(at));
+    let mut asked: Vec<sys::Pid> = seen.keys().copied().collect();
+    // The agent itself is noted once, at the first look; from then on it is
+    // one noted like any other.
+    if seen.is_empty()
+        && let Some(at) = started(group)
+    {
+        seen.insert(group, at);
+        asked.push(group);
+    }
     asked.sort_unstable();
-    asked.dedup();
     let mut at = 0;
     while at < asked.len() && asked.len() < 4096 {
         let pid = asked[at];
         at += 1;
-        if let Some(p) = sys::process(pid) {
-            seen.entry(pid).or_insert(p.started);
-        }
-        for child in sys::children(pid) {
-            if !asked.contains(&child) {
+        for child in children(pid) {
+            if asked.contains(&child) {
+                continue;
+            }
+            if let Some(start) = started(child) {
+                seen.insert(child, start);
                 asked.push(child);
             }
         }
@@ -422,6 +443,27 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_given_to_another_process_is_never_walked_on_from() {
+        use std::collections::HashMap;
+        // The agent 10 had a tool 20; 20 ended, and its number now names a
+        // shell of another Terminal, started later, whose child is 30.
+        let mut seen: HashMap<sys::Pid, u64> = [(10, 1), (20, 2)].into();
+        let started = |pid| match pid {
+            10 => Some(1),
+            20 => Some(9),
+            30 => Some(10),
+            _ => None,
+        };
+        let children = |pid| if pid == 20 { vec![30] } else { Vec::new() };
+        note_with(10, &mut seen, started, children);
+        assert_eq!(seen, [(10, 1)].into());
+        // A first look notes the agent and what it started.
+        let mut first = HashMap::new();
+        note_with(40, &mut first, |pid| (pid == 40 || pid == 41).then_some(3), |pid| if pid == 40 { vec![41] } else { Vec::new() });
+        assert_eq!(first, [(40, 3), (41, 3)].into());
+    }
 
     #[test]
     fn a_number_given_to_another_process_since_it_was_noted_is_never_killed() {

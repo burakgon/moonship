@@ -242,6 +242,12 @@ pub fn shell_alone(shell: Pid) -> bool {
     })
 }
 
+/// The file of the program process `pid` runs, as the kernel knows it: with
+/// " (deleted)" after it once an update replaced the file.
+pub fn program_path(pid: Pid) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
 /// The processes whose parent is `pid`, as the kernel lists them for each
 /// of its threads.
 pub fn children(pid: Pid) -> Vec<Pid> {

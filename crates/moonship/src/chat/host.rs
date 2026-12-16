@@ -71,6 +71,12 @@ fn keeper() -> Option<sys::Pid> {
     descends(std::process::id() as sys::Pid, keeper).then_some(keeper)
 }
 
+/// Whether process `pid` runs Moonship's own program, also after an update
+/// replaced its file.
+fn moonship(pid: sys::Pid) -> bool {
+    sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
+}
+
 /// Whether process `pid` is `ancestor` or below it.
 fn descends(pid: sys::Pid, ancestor: sys::Pid) -> bool {
     let mut at = pid;
@@ -389,7 +395,10 @@ impl Host {
             }
             let fd = stream.as_raw_fd();
             let inside = match (self.keeper, sys::peer_pid(fd)) {
-                (Some(keeper), Some(pid)) => descends(pid as sys::Pid, keeper),
+                // A program in a Terminal; or one that left its parents, as
+                // a double fork does: a person's window, phone or shell
+                // speaks through Moonship's own program.
+                (Some(keeper), Some(pid)) => descends(pid as sys::Pid, keeper) || !moonship(pid as sys::Pid),
                 // A peer that cannot be told is no person's window.
                 (Some(_), None) => true,
                 (None, _) => false,
