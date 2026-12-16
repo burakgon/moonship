@@ -312,14 +312,6 @@ impl AppWindow {
         AppWindow::attend(&mut ms.command(&["app", "--control"]))
     }
 
-    /// Exercise individual Terminal rows, including pinned and helper rows,
-    /// with the same menu command that shows them in a window.
-    fn open_terminal_list(ms: &Moonship) -> AppWindow {
-        let mut app = Self::open_app(ms);
-        assert_eq!(app.ask("terminal-list"), "ok");
-        app
-    }
-
     fn describe(&mut self) -> Described {
         let reply = self.ask("describe");
         let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("describe: {reply}")).trim_start().replace("\\n", "\n");
@@ -8311,11 +8303,6 @@ fn notice_until(app: &mut AppWindow, wanted: &str) -> Described {
 /// The tabs of the strip, by their first Terminal, in their order.
 fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
-}
-
-/// The rows of the Sidebar, by Terminal, in their order.
-fn rows(described: &Described) -> Vec<String> {
-    described.0.iter().filter(|(kind, _, _)| kind == "row").map(|(_, id, _)| id.clone()).collect()
 }
 
 #[test]
